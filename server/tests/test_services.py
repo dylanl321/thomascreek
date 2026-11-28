@@ -438,7 +438,11 @@ def test_vpn_pool_hands_out_firewalla_clients(hub, people, home_client, tmp_path
     assert home_client.post("/v1/vpn/config", json={}, headers=avery.h).json() == a
     t = home_client.post("/v1/vpn/config", json={}, headers=theo.h).json()
     assert t["interface"]["addresses"] == ["10.11.12.3/32"]
-    # A child keeps the split tunnel: home ranges plus the VPN's DNS.
+    # A child's phone too (everyone, by default).
+    assert t["peer"]["allowed_ips"] == ["0.0.0.0/0", "::/0"] and t["all_traffic"] is True
+    # A role left out of vpn.full_tunnel_roles keeps the split tunnel: home ranges plus the VPN's DNS.
+    hub.config.vpn.full_tunnel_roles = ["admin", "adult"]
+    t = home_client.post("/v1/vpn/config", json={}, headers=theo.h).json()
     assert t["peer"]["allowed_ips"] == ["10.0.0.0/22", "10.11.12.1/32"] and t["all_traffic"] is False
     assert not hub.is_home("10.11.12.2")
     # Pool used up.
