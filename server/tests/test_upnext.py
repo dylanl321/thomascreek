@@ -298,3 +298,35 @@ def test_old_history_moves_into_its_own_table_once(tmp_path):
     again = DB(path)
     assert again.watch_bucket("person:p1")["movies"]["vod:a:9"]["position_s"] == 700
     assert again.watch_bucket("adult")["movies"]["vod:a:9"]["position_s"] == 700
+
+
+def test_episode_cards_say_which_episode(hub):
+    """Continue watching and Next episode name the episode: "S1 E1 · Pilot" (Dylan, Nov 29 2026)."""
+    _catalog(hub)
+    now = datetime.now(timezone.utc).timestamp()
+    remember(hub.db, "adult", {
+        "series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
+        "title": "Pilot", "position_s": 80,
+    }, now=now)
+    rows = {row["id"]: row for row in shelf(hub, "adult")["rows"]}
+    cont = next(i for i in rows["continue"]["items"] if i.get("episode_id") == "ep:thomas-creek:900")
+    assert cont["subtitle"] == "Cartoon Show" and cont["series_id"] == "series:thomas-creek:50"
+    assert cont["episode_line"].endswith("E1 · Pilot")
+    assert rows["next"]["items"][0]["episode_line"].endswith("E2 · Next")
+    films = [i for i in rows["continue"]["items"] if i["kind"] == "movie"]
+    assert all("episode_line" not in i for i in films)
+
+
+def test_an_episode_line_drops_the_show_name_and_its_own_number():
+    from hub.upnext import _episode_line
+
+    assert _episode_line({"season": 2, "number": 5, "title": "Community - S02E05 - Basic Genealogy",
+                          "series_name": "Community"}) == "S2 E5 · Basic Genealogy"
+    plex = {"season": 1, "number": 3, "title": "S1E3 · The Name", "series_name": "X"}
+    assert _episode_line(plex) == "S1 E3 · The Name"
+    assert _episode_line({"season": 1, "number": 4, "title": "Episode 4", "series_name": "X"}) == "S1 E4"
+    assert _episode_line({"season": None, "number": None, "title": "Pilot"}) == "Pilot"
+    assert _episode_line({"season": 2, "number": 5, "title": "EN - Community - S02E05 - Basic Genealogy",
+                          "series_name": "EN - Community"}) == "S2 E5 · Basic Genealogy"
+    assert _episode_line({"season": 2, "number": 6, "title": "Community S02E06", "series_name": "Community"}) == "S2 E6"
+    assert _episode_line({}) is None

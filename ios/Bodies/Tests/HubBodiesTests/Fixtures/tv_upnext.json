@@ -6,6 +6,7 @@
     {
      "backdrop_url": "/v1/art/backdrop/series:thomas-creek:50",
      "episode_id": "ep:thomas-creek:900",
+     "episode_line": "S1 E1 \u00b7 Pilot",
      "kind": "episode",
      "position_s": 80,
      "poster_url": "/v1/art/poster/series:thomas-creek:50",
@@ -23,6 +24,7 @@
     {
      "backdrop_url": "/v1/art/backdrop/series:thomas-creek:50",
      "episode_id": "ep:thomas-creek:901",
+     "episode_line": "S1 E2 \u00b7 Next",
      "kind": "episode",
      "poster_url": "/v1/art/poster/series:thomas-creek:50",
      "reason": "new episode of a series you watch or record",

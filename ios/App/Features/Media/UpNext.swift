@@ -43,8 +43,10 @@ struct UpNextStrip: View {
                     ProgressBar(value: progress).padding(.horizontal, 6).padding(.bottom, 4)
                 }
             }
-            Text(item.title).font(.caption.weight(.semibold)).foregroundStyle(Theme.fg).lineLimit(1).frame(width: 112, alignment: .leading)
-            if let subtitle = item.subtitle {
+            // An episode the hub named: the show's name over "S2 E5 · The Name", as on the TVs.
+            Text(item.episodeLine != nil ? (item.subtitle ?? item.title) : item.title)
+                .font(.caption.weight(.semibold)).foregroundStyle(Theme.fg).lineLimit(1).frame(width: 112, alignment: .leading)
+            if let subtitle = item.episodeLine ?? item.subtitle {
                 Text(subtitle).font(.caption2).foregroundStyle(Theme.dim).lineLimit(1).frame(width: 112, alignment: .leading)
             }
         }
