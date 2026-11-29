@@ -490,7 +490,16 @@ struct MediaItem: Codable, Hashable, Identifiable {
     var rating: String?
     var summary: String?
     var progress: Double?
+    /// The hub's line under an episode's card ("S2 E5 · The Name"); nil for a film or a show.
     var subtitle: String?
+    /// For an episode: its show (name and Plex id), so Continue watching can open the show's episodes.
+    var show: String?
+    var showId: String?
+    var season: Int?
+    var episode: Int?
+    var episodeTitle: String?
+    var viewOffsetS: Int?
+    var durationS: Int?
 }
 struct MediaList: Codable { var items: [MediaItem]; var requestable: [MediaItem]? }
 

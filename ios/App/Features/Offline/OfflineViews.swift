@@ -173,21 +173,54 @@ struct DownloadOptionsSheet: View {
 
 func byteSize(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 
-/// A show's episodes, each with its own download button.
+/// A show's episodes by season, each with its own download button, and one button for every episode after the one
+/// being watched (`from`, from Continue watching) or for all of them.
 struct EpisodesView: View {
     @Environment(HomeStore.self) private var store
     let show: MediaItem
+    /// The episode someone came from: it is marked, and "Download the rest" starts after it.
+    var from: String? = nil
     @State private var episodes: [MediaItem]?
+    @State private var queuing = false
+    private let downloads = Downloads.shared
+
+    /// The episodes "Download the rest" would start: after `from` in the hub's order, not already on this phone.
+    private var rest: [MediaItem] {
+        guard let episodes else { return [] }
+        let after = from.flatMap { id in episodes.firstIndex { $0.id == id } }.map { episodes.index(after: $0) } ?? episodes.startIndex
+        return episodes[after...].filter { downloads.title(for: $0.id) == nil }
+    }
 
     var body: some View {
         List {
             if let episodes {
-                ForEach(episodes) { e in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(e.title.replacingOccurrences(of: "\(show.title): ", with: "")).font(.subheadline.weight(.semibold))
-                        DownloadButton(item: e)
+                if !rest.isEmpty && store.reachable {
+                    Section {
+                        Button { Task { await downloadRest() } } label: {
+                            Label(queuing ? "Starting downloads…" : restLabel, systemImage: "arrow.down.circle.fill")
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 46)
+                        }
+                        .buttonStyle(.borderedProminent).disabled(queuing)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    } footer: {
+                        Text(AppSettings.downloadOnCellular ? "They download one after another in the background." : "They download one after another in the background, on Wi-Fi.")
                     }
-                    .padding(.vertical, 4)
+                }
+                ForEach(Array(seasons(episodes).enumerated()), id: \.offset) { _, group in
+                    Section(group.season.map { "Season \($0)" } ?? "Episodes") {
+                        ForEach(group.list) { e in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(line(e)).font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    if e.id == from { Pill(text: "Watching") }
+                                }
+                                DownloadButton(item: e)
+                            }
+                            .padding(.vertical, 4)
+                            .id(e.id)
+                        }
+                    }
                 }
                 if episodes.isEmpty { Text("No episodes found.").foregroundStyle(Theme.dim) }
             } else { ProgressView() }
@@ -196,6 +229,54 @@ struct EpisodesView: View {
         .task {
             do { episodes = (try await HubClient.shared.get("/v1/media/\(show.id)/episodes", as: MediaList.self)).items }
             catch { episodes = []; store.show(error.localizedDescription, isError: true) }
+        }
+    }
+
+    private var restLabel: String {
+        let n = rest.count
+        let what = n == 1 ? "1 episode" : "\(n) episodes"
+        return from == nil ? "Download all \(what)" : "Download the rest (\(what))"
+    }
+
+    /// The hub's line ("S1 E2 · Name"), else the old title with the show's name taken off.
+    private func line(_ e: MediaItem) -> String {
+        e.subtitle ?? e.title.replacingOccurrences(of: "\(show.title): ", with: "")
+    }
+
+    private func seasons(_ list: [MediaItem]) -> [(season: Int?, list: [MediaItem])] {
+        var order: [Int?] = []
+        var by: [Int?: [MediaItem]] = [:]
+        for e in list {
+            if by[e.season] == nil { order.append(e.season) }
+            by[e.season, default: []].append(e)
+        }
+        return order.map { (season: $0, list: by[$0] ?? []) }
+    }
+
+    /// One after another, each at the quality this person last picked (or the first the hub offers). A failure says
+    /// which episode and why, and the others still start.
+    private func downloadRest() async {
+        queuing = true
+        defer { queuing = false }
+        let want = AppSettings.downloadQuality
+        var started = 0
+        var failed: [String] = []
+        for e in rest {
+            do {
+                let options = try await downloads.options(for: e)
+                guard let o = options.first(where: { $0.quality == want }) ?? options.first else {
+                    failed.append(line(e)); continue
+                }
+                try await downloads.start(e, o)
+                started += 1
+            } catch {
+                failed.append("\(line(e)): \(error.localizedDescription)")
+            }
+        }
+        if failed.isEmpty {
+            store.show(started == 1 ? "Downloading 1 episode" : "Downloading \(started) episodes", show.title)
+        } else {
+            store.show("\(started) started, \(failed.count) didn't", failed.prefix(2).joined(separator: "\n"), isError: true)
         }
     }
 }
