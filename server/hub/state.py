@@ -71,6 +71,9 @@ class Hub:
         self.frigate = Frigate(config.frigate, vault)
         self._frigate_seen: dict[str, dict[str, Any]] = {}
         self._frigate_primed = False
+        from .frigatewatch import FrigateWatch
+
+        self.frigate_watch = FrigateWatch(self)
         self.plex = Plex(config.plex, vault)
         self.jellyseerr = Jellyseerr(config.jellyseerr, vault)
         self.sonarr = Arr("sonarr", config.sonarr, vault)
@@ -422,6 +425,7 @@ class Hub:
 
         self._dropbox = asyncio.create_task(watch(self.vault))
         self._frigate = asyncio.create_task(self._watch_frigate()) if self.frigate.enabled else None
+        self.frigate_watch.start()
         self._prober = asyncio.create_task(self._probe_services())
         self.app_update.start()
         self.tv_app.start()
@@ -705,6 +709,7 @@ class Hub:
             self._prober.cancel()
         if getattr(self, "_frigate", None):
             self._frigate.cancel()
+        await self.frigate_watch.stop()
         for a in self.adapters:
             await a.close()
         await self.apns.close()

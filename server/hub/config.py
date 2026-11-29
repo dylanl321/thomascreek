@@ -47,6 +47,9 @@ class FrigateConfig(ServiceConfig):
     mqtt_topic: str = "frigate/events"
     mqtt_tls: bool = False
     poll_s: float = 1.0
+    # Watch that Frigate is really pulling pictures (hub/frigatewatch.py), and restart it when it freezes.
+    watchdog: bool = True
+    auto_restart: bool = True
 
 
 class FirewallaConfig(BaseModel):
