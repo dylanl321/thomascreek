@@ -605,6 +605,10 @@ class HealthIn(BaseModel):
     home_crashes: int | None = None
     # A launcher TV: whether its Home-button guard is on (hub/tvlauncher.guard_off)
     launcher_guard: bool | None = None
+    # Home presses that ended on the TV's own home screen since the app started (hub/tvlauncher.setup)
+    launcher_home_missed: int | None = None
+    # What the TV has set up for the launcher itself: {home, guard, usage, overlay, repair, restricted, fire_tv, sdk}
+    launcher_setup: dict[str, Any] | None = None
 
 
 class StateIn(BaseModel):

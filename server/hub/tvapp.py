@@ -283,6 +283,17 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         error = _redact(raw.get("last_error"))
         if error:
             out["last_error"] = error
+        # A launcher TV: Home presses that ended on the TV's own home screen, and what it has set up itself.
+        missed = raw.get("launcher_home_missed")
+        if isinstance(missed, int) and not isinstance(missed, bool) and missed >= 0:
+            out["launcher_home_missed"] = min(missed, 100000)
+        if isinstance(raw.get("launcher_guard"), bool):
+            out["launcher_guard"] = raw["launcher_guard"]
+        from . import tvlauncher
+
+        setup = tvlauncher.clean_setup(raw.get("launcher_setup"))
+        if setup:
+            out["launcher_setup"] = setup
         return out
 
     def enqueue_command(self, install_id: str, command: dict[str, Any]) -> dict[str, Any]:

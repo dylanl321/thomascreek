@@ -133,12 +133,24 @@ async def test_the_box_gets_home_and_guard_and_gives_them_back(hub, people, home
     lines = [" ".join(c[2:]) for c in adb.calls if c[0] == "-s"]
     assert f"shell cmd package set-home-activity {ALIAS}" in lines
     assert "shell appops set me.dlewis.thomascreek.tv GET_USAGE_STATS allow" in lines
+    # The fallback may open the app from the background, and the app may put its own guard back.
+    assert "shell appops set me.dlewis.thomascreek.tv SYSTEM_ALERT_WINDOW allow" in lines
+    assert "shell pm grant me.dlewis.thomascreek.tv android.permission.WRITE_SECURE_SETTINGS" in lines
+    assert state["repair"] is True
+    undo = {c["what"]: c["undo"] for c in state["changes"]}
+    assert undo["Made Thomas Creek TV the home app"] == (
+        "cmd package set-home-activity com.google.android.tvlauncher/.MainActivity")
+    assert undo["Switched on the Home-button helper"] == (
+        "settings put secure enabled_accessibility_services com.other/.Reader")
+    _sign_in(home_client, people)
+    assert "What the hub changed on this TV" in home_client.get(f"/admin/devices/{TV_ID}?tab=home").text
     assert f"shell settings put secure enabled_accessibility_services com.other/.Reader:{GUARD}" in lines
 
     adb.calls.clear()
     tvlauncher.set_launcher(hub, TV_ID, {"on": False}, apply=False)
     back = await tvlauncher.apply_box(hub, TV_ID)
     assert back["home"] is False and back["note"] == "The previous home screen is back."
+    assert "changes" not in back
     lines = [" ".join(c[2:]) for c in adb.calls if c[0] == "-s"]
     assert "shell cmd package set-home-activity com.google.android.tvlauncher/.MainActivity" in lines
     assert not any("pm disable" in line or "pm enable" in line for line in lines)
@@ -244,3 +256,114 @@ def test_a_launcher_tv_whose_guard_is_off_gets_it_set_again_at_most_every_ten_mi
     clock[0] += tvlauncher.GUARD_RETRY_S
     beat(False)
     assert started == [TV_ID, TV_ID]  # not a launcher: nothing to set
+
+
+async def test_a_guard_the_tv_says_is_off_comes_off_the_list_and_goes_back_on(hub, people, home_client, monkeypatch):
+    """Listed but not running (a force stop, a reinstall): listing it again changes nothing, so off, then on."""
+    _key, headers = _tv(hub, home_client)
+    monkeypatch.setattr(tvlauncher, "ALIAS_WAIT_S", 0.0)
+    monkeypatch.setattr(tvlauncher, "REBIND_PAUSE_S", 0.0)
+    tvlauncher._rebind.clear()
+    adb = ScriptAdb(_replies())
+    hub.tv_app.adb = adb
+    boxes = hub.tv_app.boxes()
+    boxes["10.0.0.86"] = {"name": "Office TV", "auto": True}
+    hub.tv_app._save_boxes(boxes)
+    tvs = hub.tv_app.tvs()
+    tvs[TV_ID]["ip"] = "10.0.0.86"
+    hub.tv_app._save_tvs(tvs)
+    tvlauncher.set_launcher(hub, TV_ID, {"on": True}, apply=False)
+    services = [f"com.other/.Reader:{GUARD}"]
+    puts: list[str] = []
+
+    async def listed(args, limit):
+        adb.calls.append(args)
+        joined = " ".join(args)
+        if "settings get secure enabled_accessibility_services" in joined:
+            return tvlauncher_result(services[0])
+        if "settings put secure enabled_accessibility_services" in joined:
+            services[0] = args[-1]
+            puts.append(args[-1])
+        return await ScriptAdb._fake(adb, args, limit)
+
+    adb._run = listed
+    await tvlauncher.apply_box(hub, TV_ID)
+    assert puts == []  # already listed and nobody said it was off: left alone
+
+    started: list[str] = []
+    monkeypatch.setattr(tvlauncher, "start_apply", lambda h, install_id: started.append(install_id))
+    tvlauncher._guard_fix.clear()
+    sent = home_client.post("/v1/tv/state", headers=headers, json={
+        "foreground": True, "health": {"app_version": "1.4.1-tc.38", "launcher_guard": False}})
+    assert sent.status_code == 200 and started == [TV_ID]
+    state = await tvlauncher.apply_box(hub, TV_ID)
+    assert puts == ["com.other/.Reader", f"com.other/.Reader:{GUARD}"]
+    assert state["guard"] is True
+    await tvlauncher.apply_box(hub, TV_ID)
+    assert len(puts) == 2  # once per report, not on every later run
+
+
+def _beat(home_client, headers, **health):
+    sent = home_client.post("/v1/tv/state", headers=headers,
+                            json={"foreground": True, "health": {"app_version": "1.4.1-tc.38", **health}})
+    assert sent.status_code == 200, sent.text
+
+
+def test_the_tv_says_what_is_set_up_and_every_screen_gets_one_sentence(hub, people, home_client, monkeypatch):
+    _key, headers = _tv(hub, home_client)
+    monkeypatch.setattr(tvlauncher, "start_apply", lambda h, install_id: None)
+    dylan = people["phones"]["Dylan"]
+    tvlauncher.set_launcher(hub, TV_ID, {"on": True}, apply=False)
+
+    def launcher() -> dict:
+        got = dylan.client.get(f"/v1/tvs/{TV_ID}", headers=dylan.h)
+        assert got.status_code == 200, got.text
+        return got.json()["launcher"]
+
+    # An older build says nothing: nothing to add.
+    _beat(home_client, headers)
+    assert launcher() == {"on": True, "possible": True, "state": "ok", "line": "Every app",
+                          "why": "The TV hasn't listed its apps yet, so the hub can't check them. Open Thomas Creek "
+                                 "TV on it once."}
+    home_client.post("/v1/tv/apps/installed", headers=headers,
+                     json={"apps": [{"package": "com.netflix.ninja", "label": "Netflix"}]})
+    assert launcher()["why"] is None
+
+    # The helper is off and the hub has no way in: the TV shows the steps, and Android 13 holds the switch back.
+    _beat(home_client, headers, launcher_guard=False, launcher_setup={
+        "home": False, "guard": False, "usage": False, "overlay": False, "repair": False, "restricted": True,
+        "fire_tv": False, "sdk": 34, "serial": "never kept", "note": "nor this"})
+    kept = hub.tv_app.tvs()[TV_ID]["health"]["launcher_setup"]
+    assert kept == {"home": False, "guard": False, "usage": False, "overlay": False, "repair": False,
+                    "restricted": True, "fire_tv": False, "sdk": 34}
+    now = launcher()
+    assert now["state"] == "warn" and now["line"] == "Home button needs a step"
+    assert "Allow restricted settings" in now["why"]
+    _sign_in(home_client, people)
+    assert "Allow restricted settings" in home_client.get(f"/admin/devices/{TV_ID}?tab=home").text
+
+    # On, but it can't repair itself and the hub can't reach it.
+    _beat(home_client, headers, launcher_guard=True, launcher_setup={"guard": True, "repair": False})
+    assert "may need switching on again" in launcher()["why"]
+    _beat(home_client, headers, launcher_guard=True, launcher_setup={"guard": True, "repair": True})
+    assert launcher()["why"] is None
+
+    # Home keeps ending on the TV's own screen: an update of the TV may have broken the helper.
+    _beat(home_client, headers, launcher_guard=True, launcher_home_missed=2,
+          launcher_setup={"guard": True, "repair": True})
+    assert launcher()["why"] is None
+    _beat(home_client, headers, launcher_guard=True, launcher_home_missed=7,
+          launcher_setup={"guard": True, "repair": True})
+    assert "7 times" in launcher()["why"]
+
+
+def test_a_fire_tv_is_never_a_launcher_and_says_why(hub, people, home_client, monkeypatch):
+    _key, headers = _tv(hub, home_client)
+    monkeypatch.setattr(tvlauncher, "start_apply", lambda h, install_id: None)
+    dylan = people["phones"]["Dylan"]
+    _beat(home_client, headers, launcher_setup={"fire_tv": True, "sdk": 30})
+    put = dylan.client.put(f"/v1/tvapp/tvs/{TV_ID}/launcher", headers=dylan.h, json={"on": True})
+    assert put.status_code == 400 and "Fire TV keeps its own home screen" in put.json()["message"]
+    got = dylan.client.get(f"/v1/tvs/{TV_ID}", headers=dylan.h).json()["launcher"]
+    assert got["on"] is False and got["possible"] is False and "Fire TV" in got["why"]
+    assert dylan.client.put(f"/v1/tvapp/tvs/{TV_ID}/launcher", headers=dylan.h, json={"on": False}).status_code == 200
