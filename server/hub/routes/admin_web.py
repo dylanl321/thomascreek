@@ -1926,6 +1926,20 @@ async def test_keys(request: Request, h: Hub = Depends(hub)) -> Response:
     return _back(msg)
 
 
+@pages.post("/admin/frigate/restart")
+async def restart_frigate(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, _ = await _form_session(request, h)
+    if not h.frigate.enabled:
+        return _back("Frigate isn't set up on the hub.")
+    ok, why = await h.frigate_watch.restart(reason="admin")
+    h.db.log("frigate.restart", "ok" if ok else "failed", person_id=claims.get("per"), device_id=claims.get("dev"),
+             target="frigate",
+             detail=None if ok else why, source="web")
+    if ok:
+        return _back("Frigate is restarting. The cameras come back in about five minutes.")
+    return _back(f"Frigate wasn't restarted: {why}.")
+
+
 @pages.post("/admin/services/check")
 async def check_services(request: Request, h: Hub = Depends(hub)) -> Response:
     await _form_session(request, h)

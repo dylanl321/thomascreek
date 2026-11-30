@@ -424,6 +424,8 @@ async def health_detect(b: "Brain", trig: Trigger) -> Finding | None:
         items.append({"key": "crashed:" + ",".join(sorted(crashed)), "kind": "nas_apps", "apps": crashed,
                       "say": f"{len(crashed)} NAS app{'s' if len(crashed) != 1 else ''} stopped", "detail": ", ".join(crashed)})
     for h in b.hub.health():
+        if h.get("id") == "frigate" and b.hub.frigate_watch.in_grace(now):
+            continue  # the watchdog just restarted it and tells the admin itself
         if h.get("enabled") and not h.get("ok") and h.get("error") and h.get("id") != "home_assistant":
             items.append({"key": f"service:{h['id']}", "kind": "service", "service": h.get("title"),
                           "error": str(h["error"])[:200], "say": f"{h.get('title')} isn't answering",

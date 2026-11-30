@@ -121,6 +121,10 @@ def service_rows(h: Hub) -> list[dict[str, Any]]:
         out.append({**s, "ms": getattr(a, "last_ms", None), "checked": getattr(a, "last_checked", None),
                     "down_since": getattr(a, "down_since", None)})
     # Connections that aren't adapters.
+    watch = getattr(h, "frigate_watch", None)
+    feeds = watch.row() if watch is not None else None
+    if feeds is not None:
+        out.append(feeds)
     ws = h.ha_ws.health() if getattr(h.config.home_assistant, "websocket", False) and h.ha.enabled else None
     if ws is not None:
         out.append({"id": "ha_live", "title": "Home Assistant live updates", "enabled": True, "ok": ws["connected"],
@@ -165,7 +169,20 @@ def services_html(h: Hub, csrf: str) -> str:
     return f"""<h2 style="display:flex;justify-content:space-between;align-items:center">Services {pill}</h2>
 <div class=card>{''.join(html_rows) or '<div class=row>No services set up</div>'}
 <div class=row><div class=dim>Each service is asked every 2 minutes.</div><form method=post action=/admin/services/check>
-<input type=hidden name=csrf value={csrf}><button class=ghost2>Check now</button></form></div></div>"""
+<input type=hidden name=csrf value={csrf}><button class=ghost2>Check now</button></form></div>
+{frigate_restart_html(h, csrf)}</div>"""
+
+
+def frigate_restart_html(h: Hub, csrf: str) -> str:
+    """Restart Frigate by hand, under Camera feeds. The watchdog does it by itself when Frigate freezes."""
+    watch = getattr(h, "frigate_watch", None)
+    if watch is None or not watch.enabled:
+        return ""
+    auto = "Restarts by itself when the cameras freeze." if getattr(h.config.frigate, "auto_restart", True) \
+        else "Automatic restarts are off."
+    return (f"<div class=row><div class=dim>Camera feeds are checked every minute. {auto}</div>"
+            f"<form method=post action=/admin/frigate/restart><input type=hidden name=csrf value={csrf}>"
+            f"<button class=ghost2>Restart Frigate</button></form></div>")
 
 
 # -- needs attention --------------------------------------------------------------------------------------------------
