@@ -209,7 +209,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
             subtitle=episode.get("series_name"), reason="continue",
             episode_id=episode["id"], series_id=episode.get("series_id") or key,
             progress=_progress(position, row.get("duration_s") or episode.get("duration_s")),
-            rank=float(row.get("last") or 0), position_s=int(position),
+            rank=float(row.get("last") or 0), position_s=int(position), episode_line=_episode_line(episode),
         ))
     items.sort(key=lambda item: float(item.get("_rank") or 0), reverse=True)
     for item in items:
@@ -264,7 +264,7 @@ def _next_episodes(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str
                 h, kind="episode", title=nxt.get("title") or "Next episode",
                 subtitle=nxt.get("series_name"), reason="shuffle",
                 episode_id=nxt.get("id"), series_id=series_id,
-                rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0),
+                rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0), episode_line=_episode_line(nxt),
             )
             item["shuffle"] = shuffle
             items.append(item)
@@ -285,9 +285,38 @@ def _next_episodes(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str
             h, kind="episode", title=nxt.get("title") or "Next episode",
             subtitle=nxt.get("series_name"), reason="next",
             episode_id=nxt.get("id"), series_id=series_id,
-            rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0),
+            rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0), episode_line=_episode_line(nxt),
         ))
     return _ranked(items)
+
+
+_SXE = re.compile(r"\bS\d{1,3}\s*[ .x-]?\s*E\d{1,4}\b", re.IGNORECASE)
+
+
+def _episode_line(ep: dict[str, Any]) -> str | None:
+    """ "S2 E5 · The Name" under an episode's card, from the catalog's season and number and the cleaned title with
+    the show's name and any "S02E05" taken out; whichever parts are known (Nov 29 2026: the cards said neither)."""
+    season, number = ep.get("season"), ep.get("number")
+    if not isinstance(season, int) or isinstance(season, bool):
+        season = None
+    if not isinstance(number, int) or isinstance(number, bool):
+        number = None
+    raw = str(ep.get("title") or "")
+    show = _clean_name(str(ep.get("series_name") or ""))
+    # A provider title like "EN - Community - S02E05 - Basic Genealogy": the name is what follows the number. The
+    # name cleaner alone keeps only "Community" there.
+    found = _SXE.search(raw)
+    name = raw[found.end():] if found else _clean_name(raw)
+    if show and name.casefold().lstrip(" -·:|.").startswith(show.casefold()):
+        name = name.lstrip(" -·:|.")[len(show):]
+    name = " ".join(_SXE.sub(" ", name).split()).strip(" -·:|.")
+    if number is not None and re.fullmatch(rf"(episode|ep\.?)\s*0*{number}", name, re.IGNORECASE):
+        name = ""
+    if name.casefold() == show.casefold():
+        name = ""
+    parts = (f"S{season}" if season is not None else "", f"E{number}" if number is not None else "")
+    num = " ".join(p for p in parts if p)
+    return " · ".join(p for p in (num, name) if p) or None
 
 
 def _ranked(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -367,7 +396,7 @@ def _plex_next(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, An
         items.append(_item(
             h, kind="episode", title=nxt["title"], subtitle=nxt["series_name"], reason="next",
             episode_id=nxt["id"], series_id=nxt["series_id"],
-            rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0),
+            rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0), episode_line=_episode_line(nxt),
         ))
     return items
 
@@ -523,7 +552,7 @@ def _item(h: Any, *, kind: str, title: str, subtitle: str | None, reason: str, r
           channel_key: str | None = None, movie_id: str | None = None, series_id: str | None = None,
           episode_id: str | None = None, recording_id: str | None = None,
           poster: str | None = None, backdrop: str | None = None, progress: float | None = None,
-          position_s: int | None = None) -> dict[str, Any]:
+          position_s: int | None = None, episode_line: str | None = None) -> dict[str, Any]:
     shown = _clean_name(title) if kind in ("movie", "episode") else title
     item: dict[str, Any] = {
         "kind": kind, "title": shown, "reason": REASONS[reason], "_rank": rank,
@@ -550,6 +579,9 @@ def _item(h: Any, *, kind: str, title: str, subtitle: str | None, reason: str, r
         item["backdrop_url"] = backdrop_url
     if progress is not None:
         item["progress"] = progress
+    if episode_line and kind == "episode":
+        # Which episode: "S2 E5 · The Name". `title` stays as it was for older apps.
+        item["episode_line"] = episode_line
     if position_s is not None:
         # Where to start: any screen resumes here (the phone, or a TV that only has its own position).
         item["position_s"] = position_s

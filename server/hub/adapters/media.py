@@ -8,6 +8,14 @@ from urllib.parse import quote
 from .base import Adapter, AdapterError
 
 
+
+def episode_line(season: Any, episode: Any, name: Any) -> str | None:
+    """ "S2 E5 · The Name" for an episode; whichever parts Plex knows."""
+    num = " ".join(p for p in (f"S{season}" if isinstance(season, int) else "",
+                               f"E{episode}" if isinstance(episode, int) else "") if p)
+    name = name.strip() if isinstance(name, str) else ""
+    return " · ".join(p for p in (num, name) if p) or None
+
 class Plex(Adapter):
     name = "plex"
     ping_path = "/library/sections"
@@ -39,8 +47,15 @@ class Plex(Adapter):
             "show_id": str(m["grandparentRatingKey"]) if m.get("grandparentRatingKey") else None,
             "season": m.get("parentIndex"),
             "episode": m.get("index"),
+            "episode_title": m.get("title") if kind == "episode" else None,
+            # The line under an episode's card: "S2 E5 · The Name", so Continue watching says which episode it is.
+            "subtitle": (episode_line(m.get("parentIndex"), m.get("index"), m.get("title"))
+                         if kind == "episode" else None),
             "view_offset_s": int(m.get("viewOffset", 0)) // 1000 if m.get("viewOffset") else None,
             "duration_s": int(m["duration"]) // 1000 if m.get("duration") else None,
+            # How far in, 0-1, for the bar on a Continue watching card.
+            "progress": round(min(1.0, int(m["viewOffset"]) / int(m["duration"])), 3)
+            if m.get("viewOffset") and m.get("duration") else None,
         }
 
     async def continue_watching(self) -> list[dict[str, Any]]:

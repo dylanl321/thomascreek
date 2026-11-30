@@ -150,3 +150,35 @@ def test_a_child_gets_a_kids_version_and_tag(plex, people):
     theo = people["phones"]["Theo"]
     got = theo.client.get("/v1/tv/plex/library", headers=theo.h)
     assert got.json()["version"].endswith("k") and got.headers["etag"] == f'"{got.json()["version"]}"'
+
+
+ON_DECK = {"MediaContainer": {"Metadata": [
+    {"ratingKey": "701", "type": "episode", "title": "Magic Xylophone", "grandparentTitle": "Bluey",
+     "grandparentRatingKey": "70", "parentIndex": 1, "index": 1, "contentRating": "TV-Y", "viewOffset": 120000,
+     "duration": 420000},
+    {"ratingKey": "42", "type": "movie", "title": "WALL-E", "year": 2008, "contentRating": "G"},
+]}}
+
+
+def test_continue_watching_says_which_episode_and_which_show(plex, people):
+    """The house app's Continue watching names the episode under the card and can open the show's episodes."""
+    plex.get(f"{PLEX}/library/onDeck").mock(return_value=httpx.Response(200, json=ON_DECK))
+    dylan = people["phones"]["Dylan"]
+    items = {i["id"]: i for i in dylan.client.get("/v1/media/continue", headers=dylan.h).json()["items"]}
+    ep = items["701"]
+    assert ep["subtitle"] == "S1 E1 · Magic Xylophone" and ep["episode_title"] == "Magic Xylophone"
+    assert ep["show"] == "Bluey" and ep["show_id"] == "70" and ep["season"] == 1 and ep["episode"] == 1
+    assert ep["view_offset_s"] == 120 and ep["progress"] == 0.286
+    assert items["42"]["subtitle"] is None and items["42"]["episode_title"] is None
+    # The show's page lists its episodes with the same line.
+    eps = dylan.client.get("/v1/media/70/episodes", headers=dylan.h).json()["items"]
+    assert eps[0]["subtitle"] == "S1 E1 · Magic Xylophone"
+
+
+def test_an_episode_line_uses_whatever_plex_knows():
+    from hub.adapters.media import episode_line
+
+    assert episode_line(2, 5, "The Name") == "S2 E5 · The Name"
+    assert episode_line(None, 5, "The Name") == "E5 · The Name"
+    assert episode_line(3, 1, "  ") == "S3 E1"
+    assert episode_line(None, None, None) is None

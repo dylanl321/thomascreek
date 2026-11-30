@@ -69,6 +69,8 @@ struct UpNextItem: Decodable, Identifiable {
     var episodeId: String?
     var recordingId: String?
     var progress: Double?
+    /// Which episode, "S2 E5 · The Name"; with it the card shows the show's name (`subtitle`) over this line.
+    var episodeLine: String?
     var id: String { (episodeId ?? movieId ?? recordingId ?? channelKey ?? title) + (reason ?? "") }
 }
 

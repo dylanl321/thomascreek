@@ -259,8 +259,10 @@ struct Poster: View {
             .overlay(alignment: .bottom) {
                 if let p = item.progress { ProgressBar(value: p).padding(6) }
             }
-            Text(item.title).font(.caption.weight(.semibold)).lineLimit(1)
-            if let y = item.year { Text(String(y)).font(.caption2).foregroundStyle(Theme.dim) }
+            // An episode: its show's name, then the hub's "S2 E5 · The Name" line.
+            Text(item.subtitle != nil ? (item.show ?? item.title) : item.title).font(.caption.weight(.semibold)).lineLimit(1)
+            if let line = item.subtitle { Text(line).font(.caption2).foregroundStyle(Theme.dim).lineLimit(2) }
+            else if let y = item.year { Text(String(y)).font(.caption2).foregroundStyle(Theme.dim) }
         }
     }
 }
@@ -275,7 +277,14 @@ struct PlayOnSheet: View {
         NavigationStack {
             List {
                 Section {
+                    if let line = item.subtitle { Text(line).font(.subheadline.weight(.semibold)) }
                     if let s = item.summary { Text(s).font(.subheadline).foregroundStyle(Theme.dim) }
+                    // From an episode (Continue watching, search) to its show: every episode, and the rest to download.
+                    if let show = showOf(item) {
+                        NavigationLink { EpisodesView(show: show, from: item.id) } label: {
+                            Label("All episodes of \(show.title)", systemImage: "list.number")
+                        }
+                    }
                     if store.me?.role == .admin || store.me?.role == .adult {
                         Button { sending = SendTarget.from(item) } label: { Label("Send to kids' iPads", systemImage: "ipad.and.arrow.forward") }
                             .sheet(item: $sending) { AddToIPadView(target: $0) }
@@ -308,6 +317,11 @@ struct PlayOnSheet: View {
             .toolbar { Button("Done") { dismiss() } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func showOf(_ item: MediaItem) -> MediaItem? {
+        guard item.kind == "episode", let id = item.showId else { return nil }
+        return MediaItem(id: id, title: item.show ?? item.title, kind: "show", posterUrl: item.posterUrl, rating: item.rating)
     }
 
     private var usual: String? { SettingsStore.shared.optionalString(SettingKey.playOn) }
