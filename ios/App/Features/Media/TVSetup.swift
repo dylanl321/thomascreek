@@ -659,10 +659,19 @@ struct HubTvDetail: Decodable {
         var checked: String?
         var note: String?
     }
+    /// The TV's home screen as the hub words it (hub/tvstate.py): the same line and reason as the admin page.
+    struct Launcher: Decodable {
+        var on: Bool?
+        var possible: Bool?
+        var state: String?
+        var line: String?
+        var why: String?
+    }
     var tv: HubTvRow
     var device: Device?
     var lastCommand: LastCommand?
     var cec: Cec?
+    var launcher: Launcher?
 
     init(from decoder: Decoder) throws {
         tv = try HubTvRow(from: decoder)
@@ -670,8 +679,9 @@ struct HubTvDetail: Decodable {
         device = try? c.decodeIfPresent(Device.self, forKey: .device)
         lastCommand = try? c.decodeIfPresent(LastCommand.self, forKey: .lastCommand)
         cec = try? c.decodeIfPresent(Cec.self, forKey: .cec)
+        launcher = try? c.decodeIfPresent(Launcher.self, forKey: .launcher)
     }
-    private enum Keys: String, CodingKey { case device, lastCommand, cec }
+    private enum Keys: String, CodingKey { case device, lastCommand, cec, launcher }
 }
 
 struct TvActionReply: Decodable { var ok: Bool; var via: String?; var message: String?; var id: String? }
@@ -792,6 +802,7 @@ struct TVDetailView: View {
                 if let d = detail {
                     header(d.tv)
                     if d.tv.canCec == true { tvControls(d) }
+                    homeScreen(d)
                     actions(d.tv)
                     if let note {
                         Label(note, systemImage: "info.circle.fill").font(.subheadline).foregroundStyle(Theme.fg).card()
@@ -862,6 +873,21 @@ struct TVDetailView: View {
             }
         }
         .disabled(tv.status != "approved")
+    }
+
+    /// The home screen, only when there is something to say: the launcher is on, or this TV can never be one.
+    /// The hub writes both sentences; nothing is decided here.
+    @ViewBuilder private func homeScreen(_ d: HubTvDetail) -> some View {
+        if let l = d.launcher, l.on == true || l.possible == false, let line = l.line {
+            VStack(alignment: .leading, spacing: 6) {
+                SectionHeader("Home screen")
+                Label(line, systemImage: l.state == "ok" ? "house.fill" : "exclamationmark.circle")
+                    .font(.subheadline)
+                if let why = l.why {
+                    Text(why).font(.caption).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     /// Power, input and volume over HDMI-CEC. The hub runs them on the box over network debugging.
