@@ -89,8 +89,10 @@ def home_screen(tv: dict[str, Any]) -> dict[str, Any]:
         "listed_at": tv.get("launchable_at"),
     }
     names = [app_name(p, installed) for p in missing]
+    setup = tvlauncher.setup(tv)
+    out["setup"] = setup
     if mode == "tv_own":
-        out.update(state="ok", line="The TV's own home screen", why=None)
+        out.update(state="ok", line="The TV's own home screen", why=None if setup["possible"] else setup["line"])
     elif missing:
         joined = ", ".join(names)
         verb = "isn't" if len(missing) == 1 else "aren't"
@@ -114,6 +116,10 @@ def home_screen(tv: dict[str, Any]) -> dict[str, Any]:
                        "once.")
     else:
         out.update(state="ok", line=f"{len(shows)} apps" if asked else "Every app", why=None)
+    if mode != "tv_own" and out["state"] == "ok" and setup["line"]:
+        # The apps match, but the Home button doesn't hold yet: that is what someone at the TV notices.
+        out.update(state=setup["state"], line="Home button needs a step" if setup["state"] != "ok" else out["line"],
+                   why=setup["line"])
     return out
 
 

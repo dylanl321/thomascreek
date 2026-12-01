@@ -98,8 +98,18 @@ def detail(h: Any, install_id: str, now: float | None = None) -> dict[str, Any]:
         out["last_command"] = None
     out["settings"] = settings_of(tv)
     out["cec"] = tvcec.view(tv)
+    out["launcher"] = _launcher(tv)
     out["actions"] = list(ACTIONS)
     return out
+
+
+def _launcher(tv: dict[str, Any]) -> dict[str, Any]:
+    """The home screen as the admin page words it: one line, and the reason when something is missing."""
+    from . import tvstate
+
+    hs = tvstate.home_screen(tv)
+    return {"on": hs["mode"] != "tv_own", "possible": bool(hs["setup"]["possible"]), "state": hs["state"],
+            "line": hs["line"], "why": hs["why"]}
 
 
 def _seen(h: Any, install_id: str, tv: dict[str, Any] | None = None) -> float:

@@ -552,6 +552,16 @@ def _launcher_card(h: Hub, csrf: str, install_id: str) -> str:
 <div><span class=dim>The TV reports · {e(listed)}</span><b>{e(hs['line'])}</b><div class=icos>{shows}</div></div>
 <div class='why {e(level)}'>{_chip(level, verdict)}<div>{e(why)}{said}</div></div></div>"""
     fix = ""
+    changed = applied.get("changes") or []
+    if changed:
+        # What the hub changed on the box, each with the line that undoes it, so a bad state can be put back by hand.
+        rows = "".join(f"<div class=item><div class=grow>{e(str(c.get('what')))}"
+                       f"<div class=dim>Undo over network debugging: <code>{e(str(c.get('undo')))}</code></div></div></div>"
+                       for c in changed)
+        fix += (f"<details class=card style='margin-top:12px'><summary class=pad><b>What the hub changed on this TV</b> "
+                f"<span class=dim>{len(changed)}</span></summary><div class=list style='padding:0 16px'>{rows}</div>"
+                "<div class='pad dim'>Choosing \"The TV's own home screen\" below puts the home app and the helper back.</div>"
+                "</details>")
     if hs["missing"]:
         rows = "".join(
             f"<div class=item><div class=grow><b>{e(tvstate.app_name(p, installed))}</b> <span class=dim>{e(p)}</span></div>"
@@ -560,7 +570,7 @@ def _launcher_card(h: Hub, csrf: str, install_id: str) -> str:
             f"<button class='light small'>Open in the Play Store on the TV</button></form></div>"
             for p in hs["missing"])
         them = "it" if len(hs["missing"]) == 1 else "them"
-        fix = f"""<div class='card' style='margin-top:12px'><div class=pad><b>Not installed on this TV</b>
+        fix += f"""<div class='card' style='margin-top:12px'><div class=pad><b>Not installed on this TV</b>
 <div class=dim>Install them on the TV, then open Thomas Creek TV once so it lists them,
 or take them off the list.</div></div>
 <div class='list' style='padding:0 16px'>{rows}</div>
