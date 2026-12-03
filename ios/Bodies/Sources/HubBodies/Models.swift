@@ -222,6 +222,22 @@ struct HomeSnapshot: Codable, Hashable {
     var printers: [PrinterSummary]?
     /// Real appliances (fridge, ovens, dishwasher, washer, dryer, vacuum), one per device, for people with "appliances".
     var appliances: [Appliance]?
+    /// What each house feature has behind it ("inventory", "workshop", "youtube", "recipes"). Nil from an older hub.
+    var features: [String: Feature]?
+
+    /// The hub's word on one feature: `hidden` means leave its tile out; `detail` is the tile's line.
+    struct Feature: Codable, Hashable {
+        var state: String           // ready, empty, setup, off
+        var title: String?
+        var detail: String?
+        var count: Int?
+        var hidden: Bool?
+        var keys: [String]?
+        var isSetup: Bool { state == "setup" }
+    }
+    /// A feature's tile shows unless the hub says to hide it (an older hub says nothing: show it as before).
+    func shows(_ id: String) -> Bool { features?[id]?.hidden != true }
+    func feature(_ id: String) -> Feature? { features?[id] }
 
     struct HouseStatus: Codable, Hashable {
         var level: String

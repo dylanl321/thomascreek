@@ -164,6 +164,8 @@ class Hub:
         self.kitchen = Kitchen(self)
         self.bambu_cloud = BambuCloud(self)
         self.workshop = Workshop(self, config.printers, data / "printers")
+        from .features import Features
+        self.features = Features(self)
         self.smart = Smart(self)
         from .remotes import RemoteSetup
 

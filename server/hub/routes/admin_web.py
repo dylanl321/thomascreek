@@ -1068,6 +1068,13 @@ def _needs_you(h: Hub) -> list[dict[str, str]]:
         target = links.get(link, link)
         action = "Approve" if target == "/admin/people" else "Open"
         items.append({"level": level, "title": title, "why": why, "link": target, "action": action})
+    try:  # house-app features hidden from the family until a key is added here (hub/features.py)
+        for f in h.features.setup_list():
+            items.append({"level": "warn", "title": f"{f['title']} is hidden in the app",
+                          "why": f["detail"] or "Needs setting up", "link": "/admin/connections#keys",
+                          "action": "Open"})
+    except Exception as exc:  # noqa: BLE001 - the overview still opens
+        log.warning("admin: features failed: %s", type(exc).__name__)
     items.sort(key=lambda i: 0 if i["level"] == "bad" else 1)
     return items
 
@@ -1312,7 +1319,8 @@ async def status_json(request: Request, h: Hub = Depends(hub)) -> JSONResponse:
         keys = [{k: r.get(k) for k in ("id", "state", "detail", "expires", "at")} for r in h.keychecks.summary() if r["ready"]]
         return JSONResponse({"services": rows, "keys": keys, "version": __version__, "build": os.environ.get("HUB_BUILD"), "ffmpeg": ver,
                              "download_failures": list(getattr(dl, "failures", [])),
-                             "youtube": h.youtube.summary() if getattr(h, "youtube", None) else None})
+                             "youtube": h.youtube.summary() if getattr(h, "youtube", None) else None,
+                             "features_setup": h.features.setup_list() if getattr(h, "features", None) else []})
     return JSONResponse(rows)
 
 

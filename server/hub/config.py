@@ -189,6 +189,8 @@ class YouTubeConfig(BaseModel):
     check_every_s: int = 3 * 3600
     auto_update: bool = True      # pip install -U yt-dlp once a day
     starter: list[YouTubeStarter] = Field(default_factory=_starter)  # suggestions on the wizard's start page
+    seed_starter: bool = True     # once, on a hub with no sources: follow the starter list (youtube.seed_starter)
+    seed_latest: int = 5          # newest videos per starter channel when seeding
 
 
 class IptvLoginConfig(BaseModel):

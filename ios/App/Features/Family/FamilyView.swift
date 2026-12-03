@@ -17,7 +17,10 @@ struct FamilyView: View {
                     if store.me?.can(.tripsView) == true {
                         SectionTile(symbol: "suitcase.rolling.fill", title: "Trips", detail: tripDetail) { router.go(.trips) }
                     }
-                    SectionTile(symbol: "shippingbox.fill", title: "Inventory", detail: "Where is it?") { router.go(.inventory) }
+                    if store.home?.shows("inventory") ?? true {
+                        SectionTile(symbol: "shippingbox.fill", title: "Inventory", detail: store.home?.feature("inventory")?.detail ?? "Where is it?",
+                                    alert: store.home?.feature("inventory")?.isSetup == true) { router.go(.inventory) }
+                    }
                 }
                 .padding(.top, 8)
 
@@ -28,7 +31,9 @@ struct FamilyView: View {
                     if store.me?.can(.appliances) == true {
                         SectionTile(symbol: "oven.fill", title: "Ovens", detail: ovenLine) { router.go(.kitchen(nil)) }
                     }
-                    SectionTile(symbol: "book.fill", title: "Recipes", detail: recipesLine) { router.go(.recipes) }
+                    if store.home?.shows("recipes") ?? true {
+                        SectionTile(symbol: "book.fill", title: "Recipes", detail: store.home?.feature("recipes")?.detail ?? recipesLine) { router.go(.recipes) }
+                    }
                     SectionTile(symbol: "cart.fill", title: "Shopping", detail: "Lists") { router.go(.shopping) }
                     SectionTile(symbol: "leaf.fill", title: "Holidays", detail: "Feasts, menus, prep") { router.go(.feasts) }
                     SectionTile(symbol: "list.bullet.clipboard", title: "Shop for meals", detail: "A feast or the weeks ahead") { router.go(.shopBuilder([])) }
@@ -74,7 +79,9 @@ struct FamilyView: View {
     }
     private var recipesLine: String {
         let n = SettingsStore.shared.favorites(.recipe).count
-        return n > 0 ? "\(n) starred" : "Add, edit, find"
+        if n > 0 { return "\(n) starred" }
+        if let all = store.home?.feature("recipes")?.count, all > 0 { return "\(all) recipes" }
+        return "Add, edit, find"
     }
 
     private var tripDetail: String {

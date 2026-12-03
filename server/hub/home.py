@@ -753,6 +753,8 @@ class HomeModel:
             snap["printers"] = self.hub.workshop.summaries()
         if policy.has(s, "systems"):
             snap["systems"] = self.systems_card()
+        # What each house-app feature has behind it: the app hides or explains an empty one (hub/features.py).
+        snap["features"] = self.hub.features.for_subject(s)
         lap("rest")
         return snap
 
