@@ -101,6 +101,31 @@ def test_github_token_expiry_and_xtream_account(hub):
     assert hub.keychecks.results["iptv:thomas-creek:main"]["state"] == "bad"
 
 
+def test_an_iptv_login_is_asked_twice_before_it_is_called_down(hub, monkeypatch):
+    """One stray 404 from a provider that works left the login marked down for hours (Dec 1 2026)."""
+    from hub import keycheck
+
+    monkeypatch.setattr(keycheck, "XTREAM_RETRY_S", 0)
+    hub.vault.set("iptv.xtream_server", "http://iptv.test")
+    hub.vault.set("iptv.xtream_username", "me")
+    hub.vault.set("iptv.xtream_password", "pw-123456789")
+    good = httpx.Response(200, json={"user_info": {"auth": 1, "status": "Active", "max_connections": "1",
+                                                   "active_cons": "0"}})
+    with respx.mock() as mock:
+        route = mock.get("http://iptv.test/player_api.php").mock(side_effect=[httpx.Response(404), good])
+        asyncio.run(hub.keychecks.run(secret="iptv.xtream_password"))
+    assert route.call_count == 2 and hub.keychecks.results["iptv:thomas-creek:main"]["state"] == "ok"
+    with respx.mock() as mock:
+        route = mock.get("http://iptv.test/player_api.php").mock(return_value=httpx.Response(404))
+        asyncio.run(hub.keychecks.run(secret="iptv.xtream_password"))
+    down = hub.keychecks.results["iptv:thomas-creek:main"]
+    assert route.call_count == 2 and down["state"] == "down" and "404" in down["detail"]
+    with respx.mock() as mock:
+        route = mock.get("http://iptv.test/player_api.php").mock(return_value=httpx.Response(403))
+        asyncio.run(hub.keychecks.run(secret="iptv.xtream_password"))
+    assert route.call_count == 1 and hub.keychecks.results["iptv:thomas-creek:main"]["state"] == "bad"
+
+
 def test_apns_key_checked_against_apple(hub):
     key = ec.generate_private_key(ec.SECP256R1())
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
