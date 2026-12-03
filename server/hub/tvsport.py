@@ -568,3 +568,84 @@ def order(games: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _quiet(task: asyncio.Task[Any]) -> None:
     if not task.cancelled() and task.exception() is not None:
         log.info("sport: refresh failed (%s)", type(task.exception()).__name__)
+
+
+# -- ESPN through the hub ---------------------------------------------------------------------------------------------
+# The TVs' Sport pages read more than games: standings, leaders, team and player pages, news, a game's summary, and
+# leagues the hub doesn't follow. Those come through here (`/v1/tv/sport/espn`), so no screen calls ESPN itself
+# (AGENTS.md rule 2): the hub fetches each address once for the house and keeps it a short while.
+ESPN_HOSTS = frozenset({"site.api.espn.com", "site.web.api.espn.com"})
+ESPN_MAX_BYTES = 4 * 1024 * 1024
+ESPN_KEEP = 300
+ESPN_QUICK_S = 30  # scoreboards and a game's summary move during play
+ESPN_SLOW_S = 600  # standings, leaders, teams, players, news
+
+
+class EspnError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def espn_address(url: str) -> str:
+    """The ESPN address to fetch, or EspnError when it isn't one of ESPN's public API addresses."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        raise EspnError(400, "That isn't an ESPN address") from None
+    if parts.scheme != "https" or (parts.hostname or "").lower() not in ESPN_HOSTS or parts.username \
+            or parts.password or parts.port not in (None, 443) or not parts.path.startswith("/apis/") \
+            or ".." in parts.path:
+        raise EspnError(400, "That isn't an ESPN address")
+    return urlunsplit(("https", (parts.hostname or "").lower(), parts.path, parts.query, ""))
+
+
+class EspnRelay:
+    """ESPN answers kept per address: half a minute for live boards, ten minutes for the rest."""
+
+    def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None):
+        self._transport = transport
+        self._kept: dict[str, tuple[float, bytes]] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    @staticmethod
+    def _ttl(url: str) -> float:
+        return ESPN_QUICK_S if ("/scoreboard" in url or "/summary" in url) else ESPN_SLOW_S
+
+    async def get(self, url: str, now: float | None = None) -> bytes:
+        address = espn_address(url)
+        now = time.time() if now is None else now
+        hit = self._kept.get(address)
+        if hit and now - hit[0] < self._ttl(address):
+            return hit[1]
+        lock = self._locks.setdefault(address, asyncio.Lock())
+        async with lock:
+            hit = self._kept.get(address)
+            if hit and now - hit[0] < self._ttl(address):
+                return hit[1]
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(8, read=12), transport=self._transport,
+                                             headers={"User-Agent": "ThomasCreekHub"}) as client:
+                    resp = await client.get(address)
+                body = resp.content
+            except Exception as exc:  # noqa: BLE001
+                log.info("sport relay: %s", type(exc).__name__)
+                if hit:
+                    return hit[1]  # an older answer beats none
+                raise EspnError(503, "ESPN didn't answer. Try again in a minute.") from None
+            finally:
+                self._locks.pop(address, None)
+            if resp.status_code == 404:
+                raise EspnError(404, "ESPN has nothing at that address")
+            if resp.status_code >= 400 or len(body) > ESPN_MAX_BYTES:
+                log.info("sport relay: ESPN answered %s (%s bytes)", resp.status_code, len(body))
+                if hit:
+                    return hit[1]
+                raise EspnError(503, "ESPN didn't answer. Try again in a minute.")
+            if len(self._kept) >= ESPN_KEEP:
+                for old in sorted(self._kept, key=lambda k: self._kept[k][0])[: ESPN_KEEP // 4]:
+                    self._kept.pop(old, None)
+            self._kept[address] = (now, body)
+            return body

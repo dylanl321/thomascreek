@@ -227,6 +227,31 @@ def _build_pool(h: Any, library: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return []
 
 
+def shelves(h: Any, profile: str) -> list[dict[str, Any]]:
+    """The library rows of a TV's Home (tvhome), kept with the feed. Built from the library once if missing."""
+    raw = _cache(h)
+    found = raw.get("shelves")
+    kept: dict[str, Any] = found if isinstance(found, dict) else {}
+    cached = kept.get(profile)
+    if isinstance(cached, list):
+        return cached
+    built = _build_shelves(_library(h, profile == "kids"))
+    raw = _cache(h)
+    found = raw.get("shelves")
+    raw["shelves"] = {**(found if isinstance(found, dict) else {}), profile: built}
+    h.db.kv_set(KV, raw)
+    return built
+
+
+def _build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from .tvhome import build_shelves
+    try:
+        return build_shelves(library)
+    except Exception as exc:  # noqa: BLE001 - extra rows; the feed must still publish
+        log.warning("home shelves: %s", type(exc).__name__)
+        return []
+
+
 def _rewatch_names(h: Any) -> list[str]:
     from .rewatch import titles
     return titles(h.db)
@@ -333,7 +358,8 @@ def _build(h: Any, lists: dict[str, list[dict[str, Any]]] | None, can_request: b
     kids, links_k = build_feed(kids_library, lists, can_request=can_request, kids=True, allowed=allowed,
                                rewatch=names)
     return {"adult": adult, "kids": kids, "links": {**links_k, **links_a},
-            "pool": {"adult": _build_pool(h, adult_library), "kids": _build_pool(h, kids_library)}}
+            "pool": {"adult": _build_pool(h, adult_library), "kids": _build_pool(h, kids_library)},
+            "shelves": {"adult": _build_shelves(adult_library), "kids": _build_shelves(kids_library)}}
 
 
 def ask(h: Any, subject: Any, body: dict[str, Any]) -> dict[str, Any]:
@@ -487,6 +513,8 @@ def _from_library(h: Any, row: dict[str, Any], kind: str, kids: bool) -> dict[st
         # Not sent: whether a picture is known for this title, and the provider's category (for the language).
         "art_known": bool(row.get("cover") or row.get("backdrop") or row.get("tmdb") or row.get("tmdb_id")),
         "category": row.get("category"),
+        # Not sent either: when the provider added it, for the "New movies" and "New series" rows (tvhome).
+        "added": row.get("added") if isinstance(row.get("added"), (int, float)) else None,
     }
     if kind == "movie":
         item["movie_id"] = ident

@@ -47,10 +47,14 @@ class TvPair:
         model = str(body.get("model") or "").strip()[:80] or None
         version = str(body.get("app_version") or "").strip()[:40] or None
         room, room_name = _room(self.hub, body.get("suggested_room"))
+        # What the app can do (e.g. load its lists through the hub, hub/tvxtream.py); kept with the TV.
+        caps = [str(cap)[:32] for cap in body["caps"][:16]] if isinstance(body.get("caps"), list) else None
         tvs = self.hub.tv_app.tvs()
         existing = tvs.get(install_id)
         if existing and existing.get("status") == "approved":
             if _proves(existing, install_id, body, now):
+                if caps is not None:
+                    existing["caps"] = caps
                 existing.update(public_key=public_key, name=existing.get("name") or name, model=model or existing.get("model"),
                                 app_version=version or existing.get("app_version"), last_seen_at=now, ip=ip)
                 tvs[install_id] = existing
@@ -71,6 +75,8 @@ class TvPair:
             record = dict(existing or {"created_at": now})
             record.update(public_key=public_key, name=box.get("name") or name, model=model, app_version=version,
                           last_seen_at=now, ip=ip, status="pending", profile=box.get("profile") or "adult")
+            if caps is not None:
+                record["caps"] = caps
             if box.get("room") or (room and not record.get("room")):
                 record["room"] = box.get("room") or room
             tvs[install_id] = record
@@ -82,6 +88,8 @@ class TvPair:
         record = dict(existing or {"status": "pending", "profile": "adult", "created_at": now})
         record.update(public_key=public_key, name=name, model=model, app_version=version, last_seen_at=now, ip=ip,
                       status="pending")
+        if caps is not None:
+            record["caps"] = caps
         if room and not record.get("room"):
             record["room"] = room
         tvs[install_id] = record
