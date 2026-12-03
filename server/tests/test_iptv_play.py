@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from hub.iptvcanon import observe
 from hub.iptvplay import note_usage
@@ -11,7 +11,9 @@ from hub.routes.home import shape_event
 from tests.test_tv_api import TV_ID, Clock, Key, _auth, _enroll, _token
 
 CANON = "can_play"
-EXP = str(int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()))
+# A login that is good for another year, whenever the suite runs (a fixed date made five tests fail on that date).
+EXPIRES = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=365)
+EXP = str(int(EXPIRES.timestamp()))
 
 
 def _ready(hub, home_client):
@@ -48,7 +50,7 @@ def test_a_free_login_is_chosen_and_a_failure_moves_on(hub, people, home_client,
     alpha = next(row for row in listed["logins"] if row["login"] == "house")
     assert alpha == {
         "provider": "alpha", "login": "house", "max_connections": 1, "active": 0, "slots_left": 1,
-        "expires": "2026-12-01", "status": "ok",
+        "expires": EXPIRES.date().isoformat(), "status": "ok",
     }
     assert "secret-house" not in dylan.client.get("/v1/tv/accounts", headers=dylan.h).text
     assert people["phones"]["Avery"].client.get("/v1/tv/accounts", headers=people["phones"]["Avery"].h).status_code == 403
@@ -489,3 +491,48 @@ def test_an_unfolded_film_plays_by_its_own_id_and_kids_only_get_kids_films(hub, 
     assert late.status_code in (200, 403)
     if late.status_code == 200:
         assert late.json() == {"ok": False, "message": "That film isn't in the kids' library."}
+
+
+def test_a_kids_tv_only_tunes_a_folded_title_from_the_kids_library(hub, people, home_client):
+    """A folded id is judged like the film it stands for: a kids' TV never opens a grown-up's title by its id."""
+    from tests.test_tv_api import KID_TV
+
+    _ready(hub, home_client)
+    hub.tv_catalog.ingest(vod=[{"stream_id": 700, "name": "Paper Boats", "category_id": "5"},
+                               {"stream_id": 710, "name": "Late Film", "category_id": "6"}],
+                          vod_categories=[{"category_id": "5", "category_name": "Kids"},
+                                          {"category_id": "6", "category_name": "Drama"}])
+    observe(hub.db, [  # the whole list again: The Matrix on two providers the kids' library does not hold
+        {"provider": "alpha", "kind": "movie", "stream_id": "100", "tmdb": "603", "year": 1999,
+         "name": "The Matrix 4K"},
+        {"provider": "beta", "kind": "movie", "stream_id": "55", "tmdb": "603", "year": 1999, "name": "The Matrix HD"},
+        {"provider": "thomas-creek", "kind": "movie", "stream_id": "700", "tmdb": "9001", "year": 2020,
+         "name": "Paper Boats"},
+        {"provider": "thomas-creek", "kind": "movie", "stream_id": "710", "tmdb": "9002", "year": 2021,
+         "name": "Late Film"},
+    ])
+    by_ref = {source["ref"]: item["id"] for item in hub.db.kv_get("tv.catalog.canonical")["items"]
+              for source in item["sources"]}
+    hub.vault.set("iptv.tc.main.password", "secret-main")
+    hub.db.kv_set("iptv.logins", hub.db.kv_get("iptv.logins") + [
+        {"provider": "thomas-creek", "login": "main", "server": "http://tc.test", "username": "main",
+         "password_secret": "iptv.tc.main.password"}])
+    note_usage(hub, "thomas-creek", "main",
+               {"max_connections": "2", "active_cons": "0", "exp_date": EXP, "status": "Active"})
+
+    key = Key()
+    _enroll(home_client, key, KID_TV, "Kids' TV")
+    hub.tv_app.set_tv(KID_TV, status="approved", profile="kids", room="theo_room")
+    kid_tv = _auth(_token(home_client, key, Clock(), install_id=KID_TV)["access_token"])
+
+    def tune(canonical_id):
+        return home_client.post("/v1/tv/tune", headers=kid_tv, json={"canonical_id": canonical_id}).json()
+
+    refused = {"ok": False, "message": "That title isn't in the kids' library."}
+    assert tune(by_ref["vod:alpha:100"]) == refused
+    assert tune(by_ref["vod:thomas-creek:710"]) == refused
+    assert tune("vod:thomas-creek:710") == {"ok": False, "message": "That film isn't in the kids' library."}
+    assert not [row for row in hub.db.kv_get("iptv.sessions") or [] if row.get("tv") == KID_TV]  # no login was taken
+    started = tune(by_ref["vod:thomas-creek:700"])
+    assert started["ok"] is True and started["stream"]["ref"] == "vod:thomas-creek:700"
+    assert tune("can_missing") == {"ok": False, "message": "That title isn't in the catalog."}

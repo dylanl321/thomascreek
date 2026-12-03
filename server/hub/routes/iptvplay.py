@@ -18,6 +18,41 @@ from .tvguide import _media
 router = APIRouter(prefix="/v1/tv", tags=["tv"])
 
 
+def _not_for_kids(h: Any, c: Caller, canonical_id: str) -> str | None:
+    """Why a child, a guest or a kids' TV can't open this title, or None when it may.
+
+    The same rule as a phone's `/v1/tv/phone/play`: the title is in the kids' library and inside the child's own
+    level (`kidratings`). It holds for every id a TV can send: a film (`vod:`), an episode (`ep:`), and a folded
+    id, which is judged by the copies it stands for. A folded id used to pass unchecked (Dec 1 2026)."""
+    from ..iptvplay import _canonical
+    from .tvphone import _level_allows
+
+    cat = h.tv_catalog
+    word = "show" if canonical_id.startswith("ep:") else "film" if canonical_id.startswith("vod:") else "title"
+    no = f"That {word} isn't in the kids' library."
+    if cat is None:
+        return no
+    if canonical_id.startswith(("ep:", "vod:")):
+        refs = [canonical_id]
+    else:
+        item = _canonical(h, canonical_id)
+        if item is None:
+            return None  # not in the catalog at all: the usual answer follows
+        refs = [str(source.get("ref") or "") for source in item.get("sources") or []]
+    for ref in refs:
+        if ref.startswith("ep:"):
+            row = cat.episode(ref)
+        elif ref.startswith("vod:"):
+            row = cat.movie(ref)
+        elif ref.startswith("series:"):
+            row = None  # a whole series is never tuned for a child; its episodes are, one by one
+        else:
+            row = cat.channel(ref)
+        if row and row.get("kids") and _level_allows(h, c, None, row):
+            return None
+    return no
+
+
 @router.get("/accounts")
 async def tv_accounts(c: Caller = Depends(caller), h=Depends(hub)) -> dict[str, Any]:
     need(h, c, "systems")
@@ -38,14 +73,10 @@ async def tv_tune(body: dict[str, Any], c: Caller = Depends(caller), h=Depends(h
     canonical_id = str((body or {}).get("canonical_id") or (body or {}).get("episode_id") or "")
     if not canonical_id:
         return {"ok": False, "message": "That title isn't in the catalog."}
-    if canonical_id.startswith("ep:") and kids:
-        episode = h.tv_catalog.episode(canonical_id) if h.tv_catalog else None
-        if not episode or not episode.get("kids"):
-            return {"ok": False, "message": "That show isn't in the kids' library."}
-    if canonical_id.startswith("vod:") and kids:
-        film = h.tv_catalog.movie(canonical_id) if h.tv_catalog else None
-        if not film or not film.get("kids"):
-            return {"ok": False, "message": "That film isn't in the kids' library."}
+    if kids:
+        refused = await asyncio.to_thread(_not_for_kids, h, c, canonical_id)
+        if refused:
+            return {"ok": False, "message": refused}
     if c.subject.tv and c.subject.tv_id:
         tv_id = c.subject.tv_id
     else:
