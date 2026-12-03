@@ -36,6 +36,7 @@ KV = "admin.key_checks"
 INTERVAL_S = 6 * 3600
 TIMEOUT_S = 20.0
 SOON_S = 14 * 86400
+XTREAM_RETRY_S = 2.0  # before an IPTV login that answered an error once is called down
 STATES = ("ok", "warn", "bad", "down", "skip")
 
 
@@ -351,7 +352,14 @@ def _xtream_check(login: dict[str, Any]) -> Callable[["Hub"], Awaitable[Result]]
         if not server.startswith(("http://", "https://")):
             return result("bad", "the server address should start with http:// or https://")
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as c:
-            r = await c.get(f"{server}/player_api.php", params={"username": login["username"], "password": password})
+            for attempt in (1, 2):
+                r = await c.get(f"{server}/player_api.php",
+                                params={"username": login["username"], "password": password})
+                if r.status_code < 300 or r.status_code in (401, 403) or attempt == 2:
+                    break
+                # These providers answer a stray 404 now and then (Nov 21 2026). One bad answer at start-up left a
+                # working login marked "down" on the admin page for hours (Dec 1 2026), so ask once more.
+                await asyncio.sleep(XTREAM_RETRY_S)
         if r.status_code in (401, 403):
             return result("bad", "the provider refused the login")
         if r.status_code >= 300:

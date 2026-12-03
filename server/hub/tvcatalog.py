@@ -136,6 +136,7 @@ def _text(parent: ET.Element, name: str) -> str | None:
 
 _FOLD_LOCK = threading.Lock()
 KV_EXTRA_RESULT = "tvcatalog.extra_result"
+KV_EXTRA_FAILS = "tvcatalog.extra_fails"  # {provider: reads that failed in a row}
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -613,6 +614,8 @@ class TvCatalog:
             elif str(last.get(pid) or "").startswith("not read"):
                 why = str(last[pid])[len("not read"):].lstrip(": ")
                 problem = f"the last read failed: {why}" if why else "the last read failed (see the hub log for the reason)"
+                if self._extra_fails().get(pid, 0) >= EXTRA_GONE_AFTER:
+                    problem += f"; {self._extra_fails()[pid]} reads in a row, so it is tried once a day at most"
             elif str(last.get(pid) or "").startswith("partly read"):
                 problem = str(last[pid]).split(" (kept the last copy)", 1)[0] + " (kept the last copy)"
             elif not extra:
@@ -824,6 +827,34 @@ class TvCatalog:
         except RuntimeError:
             pass
 
+    def _extra_fails(self) -> dict[str, int]:
+        """How many reads in a row each other provider has failed. Kept in memory: `_extras_due` asks on every call."""
+        got = self.__dict__.get("_extra_fail_counts")
+        if got is None:
+            try:
+                raw = self.db.kv_get(KV_EXTRA_FAILS) or {}
+                got = {str(pid): int(n) for pid, n in raw.items()} if isinstance(raw, dict) else {}
+            except Exception:  # noqa: BLE001
+                got = {}
+            self._extra_fail_counts = got
+        return got
+
+    def _extra_retry_s(self, pid: str) -> float:
+        """A provider that keeps failing is asked less and less often: an hour, two, four, then once a day. One whose
+        address is gone for good was tried every hour for weeks (Dec 2026)."""
+        fails = self._extra_fails().get(pid, 0)
+        return float(min(EXTRA_RETRY_S * 2 ** max(0, min(fails, 10) - 1), EXTRA_RETRY_MAX_S))
+
+    def unreachable(self) -> list[tuple[str, str]]:
+        """(provider, why) for each other provider whose last EXTRA_GONE_AFTER reads all failed, for the admin page."""
+        last = self.__dict__.get("_extra_result") or self.db.kv_get(KV_EXTRA_RESULT) or {}
+        out = []
+        for pid, fails in sorted(self._extra_fails().items()):
+            if fails >= EXTRA_GONE_AFTER and pid in self._extra_logins():
+                why = str(last.get(pid) or "") if isinstance(last, dict) else ""
+                out.append((pid, why[len("not read"):].lstrip(": ") if why.startswith("not read") else ""))
+        return out
+
     def _extras_due(self, now: float) -> None:
         """Read another provider's lists in the background when they are missing or older than the main list's
         refresh time (a provider just added, or a hub that restarted with a fresh main list)."""
@@ -838,7 +869,8 @@ class TvCatalog:
             # again EXTRA_RETRY_S after the last try, whatever came of it.
             tried = self.__dict__.setdefault("_extras_tried", {})
             due = [pid for pid in self._extra_logins()
-                   if now - self._extra_written(pid) >= LIST_TTL_S and now - tried.get(pid, 0.0) >= EXTRA_RETRY_S]
+                   if now - self._extra_written(pid) >= LIST_TTL_S
+                   and now - tried.get(pid, 0.0) >= self._extra_retry_s(pid)]
         except Exception:  # noqa: BLE001
             return
         if not due:
@@ -873,6 +905,7 @@ class TvCatalog:
         fresh = got.get("extras") or {}
         # A provider the child left alone keeps the status of its last read.
         self._extra_result = {**(self.__dict__.get("_extra_result") or {}), **fresh} if only_stale else fresh
+        self.__dict__.pop("_extra_fail_counts", None)  # the child counted this read's failures; read them again
         return self._extra_result
 
     async def refresh_extras_here(self, *, only_stale: bool = False) -> dict[str, str]:
@@ -884,6 +917,7 @@ class TvCatalog:
         names = {"get_live_streams": "channels", "get_vod_streams": "films", "get_series": "series"}
         read_any = False
         now = time.time()
+        fails = dict(self._extra_fails())
         for pid, lg in logins.items():
             if only_stale and now - self._extra_written(pid) < LIST_TTL_S / 2:
                 # The hourly retry of one provider that can't be reached read every other provider again too, and
@@ -909,8 +943,11 @@ class TvCatalog:
                     failed.append(f"{names[action]} {_read_reason(exc)}")
             if len(failed) == len(names):
                 result[pid] = "not read: " + "; ".join(sorted(set(f.split(" ", 1)[1] for f in failed)))
-                log.info("provider %s: lists not read (%s)", pid, result[pid][10:])
+                fails[pid] = fails.get(pid, 0) + 1
+                if fails[pid] <= EXTRA_GONE_AFTER:  # then the admin page says it; not a line a day for ever
+                    log.info("provider %s: lists not read (%s)", pid, result[pid][10:])
                 continue
+            fails.pop(pid, None)
             # The category names, for the playlists report. A provider that won't list them still folds and plays.
             categories: dict[str, list[Any] | None] = {}
             for kind, action in (("live", "get_live_categories"), ("vod", "get_vod_categories"),
@@ -934,6 +971,9 @@ class TvCatalog:
         self._extra_result = result
         try:
             self.db.kv_set(KV_EXTRA_RESULT, result)  # list_status reads it in the hub when a child did the read
+            fails = {pid: n for pid, n in fails.items() if pid in logins}
+            self.db.kv_set(KV_EXTRA_FAILS, fails)
+            self._extra_fail_counts = fails
         except Exception:  # noqa: BLE001
             pass
         if read_any:  # nothing new was read: the fold would only make the same state again
@@ -2075,6 +2115,8 @@ def _with_canon(row: dict[str, Any], canon: dict[str, str]) -> None:
 
 
 EXTRA_RETRY_S = 3600.0  # another provider's lists are read at most this often when its last read failed
+EXTRA_RETRY_MAX_S = 86400.0  # and a provider that keeps failing, once a day
+EXTRA_GONE_AFTER = 3  # failed reads in a row before the admin page asks someone to look at the provider
 EXTRA_WAIT_S = 180.0  # a provider's full film list can take minutes to come back
 
 
