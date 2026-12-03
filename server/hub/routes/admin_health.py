@@ -188,28 +188,38 @@ def frigate_restart_html(h: Hub, csrf: str) -> str:
 # -- needs attention --------------------------------------------------------------------------------------------------
 def attention(h: Hub) -> list[tuple[str, str, str]]:
     """(level, text, link) for things worth fixing: broken or expiring keys, missing keys, services down, phones waiting."""
-    out: list[tuple[str, str, str]] = []
+    return [(i["level"], i["text"], i["link"]) for i in attention_items(h)]
+
+
+def attention_items(h: Hub) -> list[dict[str, str]]:
+    """The same list with a `kind` and a stable `key` for each item, so the "Needs you" push tells each one once."""
+    out: list[dict[str, str]] = []
+
+    def add(kind: str, key: str, level: str, text: str, link: str) -> None:
+        out.append({"kind": kind, "key": key, "level": level, "text": text, "link": link})
+
     for r in h.keychecks.summary():
-        if r["ready"] and r["state"] == "bad":
-            out.append(("bad", f"{r['title']}: {r['detail']}", "#keys"))
-        elif r["ready"] and r["state"] == "warn":
-            out.append(("warn", f"{r['title']}: {r['detail']}", "#keys"))
+        if r["ready"] and r["state"] in ("bad", "warn"):
+            add("key_check", f"key:{r.get('id') or r['title']}:{r['state']}", r["state"],
+                f"{r['title']}: {r['detail']}", "#keys")
     for a in h.adapters:
         names = [n for n in (getattr(a.cfg, "token_secret", None), getattr(a.cfg, "password_secret", None)) if n]
         if a.name in ("frigate", "family_board"):
             continue  # both work without a key
         if a.enabled and names and not any(h.vault.has(n) for n in names):
-            out.append(("warn", f"{a.title} is on but its key isn't saved", "#keys"))
+            add("key_missing", f"key_missing:{a.name}", "warn", f"{a.title} is on but its key isn't saved", "#keys")
     if (h.config.assistant.enabled or h.config.brain.enabled) and not h.vault.has(h.config.brain.key_secret):
-        out.append(("warn", "No Claude API key: the assistant and house brain are off", "#keys"))
+        add("ai_key", "ai_key", "warn", "No Claude API key: the assistant and house brain are off", "#keys")
     if not h.apns.enabled:
-        out.append(("warn", "Push notifications are off: add the Apple push key", "#keys"))
+        add("push_off", "push_off", "warn", "Push notifications are off: add the Apple push key", "#keys")
     for s in service_rows(h):
-        if s.get("error") and not any(s["title"] in t for _, t, _ in out):
-            out.append(("bad", f"{s['title']} is down: {s['error']}", "#services"))
+        if s.get("error") and not any(s["title"] in i["text"] for i in out):
+            add("service", f"service:{s.get('id') or s['title']}", "bad", f"{s['title']} is down: {s['error']}",
+                "#services")
     waiting = h.db.one("SELECT COUNT(*) AS n FROM devices WHERE status='pending'")["n"]  # type: ignore[index]
     if waiting:
-        out.append(("warn", f"{waiting} device{'s' if waiting != 1 else ''} waiting for you to say whose", "/admin/people"))
+        add("devices", "devices_pending", "warn",
+            f"{waiting} device{'s' if waiting != 1 else ''} waiting for you to say whose", "/admin/people")
     return out
 
 

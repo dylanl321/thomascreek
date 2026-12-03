@@ -257,16 +257,36 @@ async def web_approve(body: CodeBody, request: Request, c: Caller = Depends(call
 
 @api.post("/web-link")
 async def web_link(request: Request, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    """A one-minute link that opens the web page already signed in (for Safari on this phone)."""
+    """A one-minute link that opens the web page already signed in (for Safari on this phone).
+    `next` (optional, an /admin page) is where it lands, e.g. the keys from a "Needs you" card."""
     need(h, c, "people")
     await require_confirm(request, h, c, "admin")
-    token, exp = h.tokens.issue_scoped({"aud": LINK_AUD, "dev": c.device["id"], "per": c.subject.person_id,
-                                        "nonce": secrets.token_hex(8)}, 60)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    claims: dict[str, Any] = {"aud": LINK_AUD, "dev": c.device["id"], "per": c.subject.person_id,
+                              "nonce": secrets.token_hex(8)}
+    nxt = safe_next(body.get("next") if isinstance(body, dict) else None)
+    if nxt:
+        claims["next"] = nxt
+    token, exp = h.tokens.issue_scoped(claims, 60)
     h.db.log("admin.web_signin", "ok", person_id=c.subject.person_id, device_id=c.device["id"], detail="link")
     return {"url": f"/admin/login/link?t={token}", "expires_in": 60}
 
 
 _used_links: dict[str, float] = {}
+
+
+def safe_next(v: Any) -> str | None:
+    """Only a page of this hub's own admin site: a path under /admin, never another host."""
+    if not isinstance(v, str) or len(v) > 200:
+        return None
+    if v != "/admin" and not v.startswith(("/admin/", "/admin#", "/admin?")):
+        return None
+    if "//" in v or "\\" in v or any(ord(ch) < 32 for ch in v):
+        return None
+    return v
 
 
 @pages.get("/admin/login/link")
@@ -282,7 +302,7 @@ async def login_link(t: str, request: Request, h: Hub = Depends(hub)) -> Respons
     if claims["nonce"] in _used_links:
         return HTMLResponse(_page("Link already used", "<p>Open the web page again from the app.</p>"), status_code=401)
     _used_links[claims["nonce"]] = now + 120
-    resp = RedirectResponse("/admin", status_code=303)
+    resp = RedirectResponse(safe_next(claims.get("next")) or "/admin", status_code=303)
     _set_session(resp, h, claims["dev"], claims["per"])
     return resp
 
@@ -1054,22 +1074,10 @@ def _chip(level: str, text: str) -> str:
 
 
 def _needs_you(h: Hub) -> list[dict[str, str]]:
-    """Everything that needs someone, worst first: TVs, then keys, services and phones waiting."""
-    from .. import tvstate
+    """Everything that needs someone, worst first: TVs, then keys, services and phones waiting (hub/needsyou.py)."""
+    from .. import needsyou
 
-    items: list[dict[str, str]] = []
-    try:
-        items.extend(tvstate.attention(h))
-    except Exception as exc:  # noqa: BLE001 - the overview still opens
-        log.warning("admin: TV states failed: %s", type(exc).__name__)
-    links = {"#keys": "/admin/connections#keys", "#services": "/admin/connections#services"}
-    for level, text, link in admin_health.attention(h):
-        title, _, why = text.partition(": ")
-        target = links.get(link, link)
-        action = "Approve" if target == "/admin/people" else "Open"
-        items.append({"level": level, "title": title, "why": why, "link": target, "action": action})
-    items.sort(key=lambda i: 0 if i["level"] == "bad" else 1)
-    return items
+    return needsyou.items(h)
 
 
 def _tiles(h: Hub) -> str:

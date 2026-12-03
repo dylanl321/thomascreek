@@ -159,31 +159,31 @@
    ]
   }
  ],
- "generated_at": "2026-11-17T05:57:50.204652+00:00",
+ "generated_at": "2026-12-03T03:19:22.461806+00:00",
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_20546225f1294629bc93",
+   "id": "per_6c9988a3580e4ef2aa3d",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_d8d94646dd504bde8c57",
+   "id": "per_b67acd6d937045d4a9c8",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_e1ba4fc727b64b0d9fb5",
+   "id": "per_7030184d740547119602",
    "name": "Child",
    "role": "child"
   }
  ],
  "plan": {
-  "cards_shown": 1,
+  "cards_shown": 2,
   "generated_at": null,
   "home": "adult",
   "sections": [
@@ -350,6 +350,52 @@
    "tint": "night",
    "title": "Lights still on",
    "why": "It's late and doors or lights aren't set for the night"
+  },
+  {
+   "buttons": [
+    {
+     "kind": "open",
+     "primary": true,
+     "title": "Hub web page",
+     "url": "thomascreek://hubweb"
+    }
+   ],
+   "eyebrow": "Needs you",
+   "id": "needs_you:428a96c0a9",
+   "items": [
+    {
+     "title": "Home Assistant live updates is down",
+     "url": "thomascreek://systems",
+     "value": "Broken"
+    },
+    {
+     "title": "Living room",
+     "url": "thomascreek://tvs/tv_office_0123456789",
+     "value": "Limited control"
+    },
+    {
+     "title": "Home Assistant is on but its key isn't saved",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Check soon"
+    },
+    {
+     "title": "No Claude API key",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Check soon"
+    },
+    {
+     "title": "Push notifications are off",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Check soon"
+    }
+   ],
+   "priority": 62,
+   "ref": "thomascreek://systems",
+   "rule": "needs_you",
+   "symbol": "exclamationmark.triangle.fill",
+   "tint": "bad",
+   "title": "5 things need you, 1 broken",
+   "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
   }
  ],
  "status": {

@@ -5,6 +5,7 @@ import SafariServices
 /// Either type the code the page shows, or open a one-time link right here on the phone. Admin only.
 struct HubWebPageView: View {
     @Environment(HomeStore.self) private var store
+    @Environment(Router.self) private var router
     @State private var code = ""
     @State private var busy = false
     @State private var message: (String, Bool)?
@@ -48,6 +49,12 @@ struct HubWebPageView: View {
         .scrollContentBackground(.hidden).background(Backdrop())
         .navigationTitle("Hub web page")
         .sheet(item: $safari) { SafariView(url: $0.url).ignoresSafeArea() }
+        .task(id: router.hubWebNext) {
+            // A "Needs you" line asked for one page of the hub's site: open it straight away.
+            guard let next = router.hubWebNext else { return }
+            router.hubWebNext = nil
+            await openHere(next: next)
+        }
     }
 
     private func approve() async {
@@ -67,10 +74,11 @@ struct HubWebPageView: View {
         }
     }
 
-    private func openHere() async {
+    private func openHere(next: String? = nil) async {
         busy = true; defer { busy = false }
         do {
-            let l: Link = try await HubClient.shared.post("/v1/admin/web-link", [:], confirm: "Open the hub web page")
+            let body: [String: Any] = next.map { ["next": $0] } ?? [:]
+            let l: Link = try await HubClient.shared.post("/v1/admin/web-link", body, confirm: "Open the hub web page")
             guard let url = await HubClient.shared.resolve(l.url) else { message = ("Couldn't reach the hub.", false); return }
             message = nil
             safari = IdentifiedURL(url: url)

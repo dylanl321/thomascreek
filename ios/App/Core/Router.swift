@@ -62,6 +62,8 @@ final class Router {
     var youtubeAdd: String?
     /// `thomascreek://tv/{code}` from the QR a TV shows while it waits to be approved.
     var tvApprove: String?
+    /// `thomascreek://hubweb?next=/admin/...` (the "Needs you" card): open that hub web page in Safari, signed in.
+    var hubWebNext: String?
 
     /// Ask Thomas Creek, the quick chat and voice panel.
     var showAssistant = false
@@ -291,7 +293,11 @@ final class Router {
         case "inventory": if !kid { show(.family, .inventory) }
         case "pipeline": if !kid { show(.media, .pipeline) }
         case "kidsipads", "sends": kid ? show(.watch) : show(.media, .kidsIPads)
-        case "hubweb": show(.systems, .hubWeb)
+        case "hubweb":
+            // thomascreek://hubweb, /hubweb?next=/admin/connections%23keys (a "Needs you" line opens the page it names)
+            let next = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "next" }?.value
+            hubWebNext = (role == .admin && next?.hasPrefix("/admin") == true) ? next : nil
+            show(.systems, .hubWeb)
         case "vpnpool": show(.systems, .vpnPool)
         case "brain": show(.systems, .houseBrain)
         case "downloads": showOffline = true

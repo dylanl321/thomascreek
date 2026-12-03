@@ -1,0 +1,190 @@
+"""The admin's "Needs you" list, off the web page: a push to admins and a Home card on the iPhone.
+
+The list is the admin Overview's (`tvstate.attention` for TVs, `admin_health.attention_items` for keys,
+services and phones waiting). Every CHECK_S the hub works it out once for the house. The Home card
+(`smart.r_needs_you`) shows that copy, so opening Home costs nothing.
+
+The push tells each problem once:
+
+- An item has to last before it is told: BAD_FOR_S for a broken thing, WARN_FOR_S for a warning. A TV that
+  blinks through a restart or a service that drops for one check doesn't buzz anyone.
+- A told item is remembered while it lasts and for FORGET_S after it last showed, so a TV that sleeps every
+  night and shows the same warning every morning isn't told again. Something new is.
+- Kinds another part of the hub already pushes for are left to it, so nobody gets two: keys that stopped
+  working or expire soon (`keycheck`), services that don't answer (the house brain's health watch), phones
+  waiting to be approved (`routes/auth`), and push itself being off (it can't be pushed).
+- New items found in one pass go out as one push, and every push replaces the last one on the Lock Screen.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .state import Hub
+
+log = logging.getLogger("hub.needsyou")
+
+KV = "needs_you.told"
+CHECK_S = 120.0
+STARTUP_GRACE_S = 10 * 60.0   # after a restart TVs and services are still checking in
+BAD_FOR_S = 5 * 60.0
+WARN_FOR_S = 30 * 60.0
+FORGET_S = 7 * 86400.0
+TOLD_ELSEWHERE = {"key_check", "service", "devices", "push_off"}
+
+# Where each kind opens in the iPhone app. TVs open their own page; the rest the hub web page or Systems.
+APP_REFS = {
+    "key_check": "thomascreek://hubweb?next=/admin/connections%23keys",
+    "key_missing": "thomascreek://hubweb?next=/admin/connections%23keys",
+    "ai_key": "thomascreek://hubweb?next=/admin/connections%23keys",
+    "push_off": "thomascreek://hubweb?next=/admin/connections%23keys",
+    "service": "thomascreek://systems",
+    "devices": "thomascreek://people",
+}
+WEB_LINKS = {"#keys": "/admin/connections#keys", "#services": "/admin/connections#services"}
+
+
+def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
+    """Everything that needs an admin, worst first: TVs, then keys, services and phones waiting.
+
+    Each item: key (stable while the problem lasts), kind, level (bad or warn), title, why, link (admin web
+    page), action (its button there), ref (where the iPhone app opens it), short (a few words for a list)."""
+    from . import tvstate
+    from .routes import admin_health
+
+    out: list[dict[str, str]] = []
+    try:
+        for t in tvstate.attention(h, now):
+            tv_id = t["link"].split("/admin/devices/", 1)[-1].split("?", 1)[0]
+            name, _, label = t["title"].partition(": ")
+            out.append({**t, "kind": "tv", "key": f"tv:{tv_id}:{label}", "ref": f"thomascreek://tvs/{tv_id}",
+                        "short": label[:1].upper() + label[1:] if label else "Needs a look", "name": name})
+    except Exception as exc:  # noqa: BLE001 - the rest of the list still counts
+        log.warning("needs you: TV states failed: %s", type(exc).__name__)
+    for i in admin_health.attention_items(h):
+        title, _, why = i["text"].partition(": ")
+        link = WEB_LINKS.get(i["link"], i["link"])
+        out.append({"kind": i["kind"], "key": i["key"], "level": i["level"], "title": title, "why": why,
+                    "link": link, "action": "Approve" if link == "/admin/people" else "Open",
+                    "ref": APP_REFS.get(i["kind"], "thomascreek://systems"),
+                    "short": "Broken" if i["level"] == "bad" else "Check soon", "name": title})
+    out.sort(key=lambda i: 0 if i["level"] == "bad" else 1)
+    return out
+
+
+def card_id(found: list[dict[str, str]]) -> str:
+    """Changes when the set of problems does, so "Not now" on the card doesn't hide a new one."""
+    digest = hashlib.sha1("|".join(sorted(i["key"] for i in found)).encode()).hexdigest()[:10]
+    return f"needs_you:{digest}"
+
+
+def push_words(new: list[dict[str, str]], total: int) -> tuple[str, str, str]:
+    """(title, body, ref) for one push about the items newly worth telling."""
+    if len(new) == 1:
+        i = new[0]
+        title = i["title"] if i["kind"] != "tv" else f"{i['name']}: {i['short'].lower()}"
+        body = i["why"] or "Open to see what to do."
+        ref = i["ref"]
+    else:
+        bad = sum(1 for i in new if i["level"] == "bad")
+        title = f"{len(new)} things need you" + (f", {bad} broken" if bad else "")
+        body = "; ".join((f"{i['name']}: {i['short'].lower()}" if i["kind"] == "tv" else i["title"]) for i in new[:4])
+        if len(new) > 4:
+            body += f"; and {len(new) - 4} more"
+        ref = "thomascreek://home"
+    if total > len(new):
+        body += f" ({total} on the list in all.)"
+    return title[:120], body[:600], ref
+
+
+class NeedsYou:
+    """Works out the list every CHECK_S, keeps it for the Home card, and pushes what's new to admins."""
+
+    def __init__(self, hub: "Hub"):
+        self.hub = hub
+        self.latest: list[dict[str, str]] = []
+        self.checked_at: float | None = None
+        self.first_seen: dict[str, float] = {}
+        self._task: asyncio.Task[None] | None = None
+
+    def current(self) -> list[dict[str, str]]:
+        """The list as of the last check (worked out now if there hasn't been one)."""
+        if self.checked_at is None:
+            try:
+                self.latest = items(self.hub)
+                self.checked_at = time.time()
+            except Exception as exc:  # noqa: BLE001 - Home opens without the card
+                log.info("needs you: %s", type(exc).__name__)
+                return []
+        return self.latest
+
+    def due(self, found: list[dict[str, str]], now: float) -> list[dict[str, str]]:
+        """The items to push now, and the told list brought up to date. Updates `first_seen` too."""
+        live = {i["key"] for i in found}
+        self.first_seen = {k: t for k, t in self.first_seen.items() if k in live}
+        for k in live:
+            self.first_seen.setdefault(k, now)
+        raw = self.hub.db.kv_get(KV)
+        told: dict[str, dict[str, float]] = {k: dict(v) for k, v in (raw or {}).items() if isinstance(v, dict)}
+        told = {k: v for k, v in told.items() if now - float(v.get("seen") or v.get("t") or 0) < FORGET_S}
+        for k in live & told.keys():
+            told[k]["seen"] = now
+        out = []
+        for i in found:
+            if i["key"] in told or i["kind"] in TOLD_ELSEWHERE:
+                continue
+            if now - self.first_seen[i["key"]] < (BAD_FOR_S if i["level"] == "bad" else WARN_FOR_S):
+                continue
+            out.append(i)
+        self.hub.db.kv_set(KV, told)
+        return out
+
+    def mark_told(self, told_items: list[dict[str, str]], now: float) -> None:
+        told = dict(self.hub.db.kv_get(KV) or {})
+        told.update({i["key"]: {"t": now, "seen": now} for i in told_items})
+        self.hub.db.kv_set(KV, told)
+
+    async def check(self, now: float | None = None) -> list[dict[str, str]]:
+        """One pass: refresh the list, tell admins about anything new. Returns what was pushed."""
+        now = time.time() if now is None else now
+        before = {i["key"] for i in self.latest}
+        found = items(self.hub, now)
+        self.latest, self.checked_at = found, now
+        if {i["key"] for i in found} != before:
+            self.hub.bus.publish({"type": "smart", "data": {}})  # Home redraws the card
+        if now - self.hub.started_at < STARTUP_GRACE_S:
+            return []
+        new = self.due(found, now)
+        if not new:
+            return []
+        title, body, ref = push_words(new, len(found))
+        await self.hub.notify.send(title=title, body=body, cat="systems", level="maintenance", roles=["admin"],
+                                   ref=ref, group_key="needs_you", sort=False)
+        self.mark_told(new, now)
+        log.info("needs you: told admins about %d item(s)", len(new))
+        return new
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+
+    async def _loop(self) -> None:
+        await asyncio.sleep(45)
+        while True:
+            try:
+                await self.check()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - next pass tries again
+                log.info("needs you check: %s", type(exc).__name__)
+            await asyncio.sleep(CHECK_S)
