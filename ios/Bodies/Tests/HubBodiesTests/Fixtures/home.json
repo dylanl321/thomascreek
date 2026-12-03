@@ -140,6 +140,44 @@
    "updated_at": "2026-11-12T01:00:00+00:00"
   }
  ],
+ "features": {
+  "inventory": {
+   "detail": "Needs Homebox turned on and its password added on the hub page",
+   "hidden": false,
+   "keys": [
+    "homebox.password"
+   ],
+   "state": "setup",
+   "title": "Inventory"
+  },
+  "recipes": {
+   "detail": "Needs Mealie on the hub page",
+   "hidden": false,
+   "keys": [
+    "mealie.token"
+   ],
+   "state": "setup",
+   "title": "Recipes"
+  },
+  "workshop": {
+   "detail": "Needs the printer's access code, serial and address on the hub page",
+   "hidden": false,
+   "keys": [
+    "printer.h2s.access_code",
+    "printer.h2s.host",
+    "printer.h2s.serial"
+   ],
+   "state": "setup",
+   "title": "Workshop"
+  },
+  "youtube": {
+   "count": 0,
+   "detail": "Add a channel to start",
+   "hidden": false,
+   "state": "empty",
+   "title": "Kids' YouTube"
+  }
+ },
  "floors": [
   {
    "id": "main",
@@ -159,25 +197,25 @@
    ]
   }
  ],
- "generated_at": "2026-11-17T05:57:50.204652+00:00",
+ "generated_at": "2026-12-03T03:10:40.997985+00:00",
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_20546225f1294629bc93",
+   "id": "per_46cd14d802364b7aaa6d",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_d8d94646dd504bde8c57",
+   "id": "per_76c436f216054f31a9f2",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_e1ba4fc727b64b0d9fb5",
+   "id": "per_b2b7f0bcb8a844a28dbe",
    "name": "Child",
    "role": "child"
   }

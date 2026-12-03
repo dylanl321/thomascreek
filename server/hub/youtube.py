@@ -57,6 +57,7 @@ log = logging.getLogger("hub.youtube")
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"}
 PLAYABLE = {"h264", "hevc"}
+SEEDED_KEY = "youtube.starter_seeded"
 
 
 class YouTubeError(Exception):
@@ -348,6 +349,7 @@ class YouTube:
                         await self.update_ytdlp()
                     else:
                         self.version = (await self._run(["--version"], 30)).strip()
+                await self.seed_starter()
                 await self.refresh()
                 while await self.fetch_next():
                     pass
@@ -551,6 +553,26 @@ class YouTube:
                 "waiting": sum(1 for v in vids if v["status"] in ("queued", "fetching")),
                 "bytes": sum(v["bytes"] or 0 for v in vids if v["status"] == "ready"),
                 "last_error": s.get("last_error"), "latest": s.get("latest"), "quality": s.get("max_height")}
+
+    async def seed_starter(self) -> list[str]:
+        """Once, on a hub with no YouTube at all: follow the starter channels (a few newest videos each, 720p), so
+        Kids' YouTube isn't empty on day one (Dec 2026 review). Never again after that, even if all are removed."""
+        if not self.cfg.seed_starter or self.db.kv_get(SEEDED_KEY) or self.db.one("SELECT id FROM yt_sources LIMIT 1"):
+            return []
+        added: list[str] = []
+        for st in self.cfg.starter:
+            if self.blocked(st.channel_id):
+                continue
+            try:
+                src = await self.add(f"https://www.youtube.com/channel/{st.channel_id}", True, None,  # type: ignore[arg-type]
+                                     latest=self.cfg.seed_latest, quality=720)
+                added.append(src["title"])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("youtube starter %s: %s", st.name, type(exc).__name__)
+        self.db.kv_set(SEEDED_KEY, {"at": time.time(), "added": added})
+        if added:
+            self.db.log("youtube.seed", "ok", params={"added": added})
+        return added
 
     def summary(self) -> dict[str, Any]:
         rows = self.db.all("SELECT status, bytes FROM yt_videos")
