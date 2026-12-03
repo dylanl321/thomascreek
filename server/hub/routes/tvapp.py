@@ -534,7 +534,9 @@ async def tv_config(request: Request, body: dict[str, Any] = Body(...), h: Hub =
     except (TypeError, ValueError):
         raise error(400, "bad_request", "ts must be unix seconds") from None
     try:
-        payload = h.tv_app.config_for(str(body.get("install_id") or ""), ts, str(body.get("signature") or ""), ip)
+        caps = [str(cap)[:32] for cap in (body.get("caps") or [])[:16]] if isinstance(body.get("caps"), list) else []
+        payload = h.tv_app.config_for(str(body.get("install_id") or ""), ts, str(body.get("signature") or ""), ip,
+                                      caps=caps)
     except TvAppError as exc:
         raise _err(exc) from None
     return _cached(request, payload)

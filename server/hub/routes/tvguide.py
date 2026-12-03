@@ -457,6 +457,23 @@ async def sport(day: str | None = None, league: str | None = None, c: Caller = D
     return {"games": body, "leagues": names, "at": now, **extra}
 
 
+@router.get("/sport/espn")
+async def sport_espn(url: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    """One of ESPN's public API addresses (`?url=https://site.api.espn.com/apis/...`), fetched by the hub and kept a
+    short while, for what the Sport pages show besides games: standings, leaders, teams, players, news, a game's
+    summary, and leagues the hub doesn't follow. The TVs never call ESPN themselves (AGENTS.md rule 2)."""
+    _media(h, c)
+    relay = h.__dict__.get("_espn")
+    if not isinstance(relay, tvsport.EspnRelay):
+        relay = h.__dict__["_espn"] = tvsport.EspnRelay()
+    try:
+        body = await relay.get(url)
+    except tvsport.EspnError as exc:
+        raise error(exc.status, "unavailable" if exc.status == 503 else "bad_request" if exc.status == 400
+                    else "not_found", exc.message) from None
+    return Response(body, media_type="application/json", headers={"Cache-Control": "private, max-age=30"})
+
+
 def _sport_channels(h: Hub, games: list[dict[str, Any]], home: Any, kids: bool, now: float) -> list[dict[str, Any]]:
     """`tvsport.match`, off the loop and once a minute for the same games: it reads every guide programme, and each
     TV asking held the hub still for seconds (Nov 21 2026, /v1/ping/stalls). The minute's first caller no longer
