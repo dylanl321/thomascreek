@@ -896,6 +896,11 @@ class HomeModel:
             for h in self.hub.health():
                 if h["enabled"] and h["error"]:
                     issues.append(h["error"])
+            # Broken things on the "Needs you" list too, so the status line never says all good above that card.
+            watch = getattr(self.hub, "needs_you", None)
+            for i in (watch.latest if watch is not None else []):
+                if i["level"] == "bad" and i["kind"] != "tv_test" and i["title"] not in issues:
+                    issues.append(i["title"])
         if issues:
             return {"level": "attention", "line": "; ".join(issues[:3])}
         return {"level": "ok", "line": "Everything looks good"}
