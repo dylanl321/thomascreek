@@ -51,7 +51,7 @@ RULE_TITLES = {
     "my_bedtime": "My bedtime", "my_dinner": "What's for dinner", "my_weather": "Morning weather",
     # House brain jobs (hub/brain/house.py): their cards carry rule "brain_<job>".
     "brain_plain_cards": "House brain notes", "brain_left_on": "Left on, left open", "brain_briefing": "Morning briefing",
-    "brain_catch_up": "While you were out",
+    "brain_catch_up": "While you were out", "needs_you": "Needs you (admins)",
 }
 BRAIN_RULES = ("brain_plain_cards", "brain_left_on", "brain_briefing", "brain_catch_up")
 
@@ -1109,7 +1109,34 @@ def r_brain(sm: Smart, c: Ctx):
     return brain.cards_for(sm, c) if brain else None
 
 
-ADULT_RULES = [r_brain, r_wx_alert, r_oven_on, r_away_unlocked, r_away_lights, r_garage_open, r_package, r_weather_am, r_today, r_rain,
+def r_needs_you(sm: Smart, c: Ctx):
+    """The admin page's "Needs you" list (hub/needsyou.py), for admins only: one card, one line per problem."""
+    if c.s.role != "admin":
+        return None
+    watch = getattr(sm.hub, "needs_you", None)
+    found = watch.current() if watch is not None else []
+    if not found:
+        return None
+    from .needsyou import card_id
+
+    bad = sum(1 for i in found if i["level"] == "bad")
+    first = found[0]
+    if len(found) == 1:
+        title = f"{first['name']}: {first['short'].lower()}" if first["kind"] == "tv" else first["title"]
+        detail = first["why"] or None
+    else:
+        title = f"{len(found)} things need you" + (f", {bad} broken" if bad else "")
+        detail = None
+    items = [{"title": i["name"], "value": i["short"], "url": i["ref"]} for i in found[:6]] if len(found) > 1 else None
+    return card(card_id(found), 62 if bad else 45, "bad" if bad else "warn", "exclamationmark.triangle.fill",
+                "Needs you", title, detail=detail, items=items,
+                buttons=[sm.link("Open", first["ref"], primary=True) if len(found) == 1
+                         else sm.link("Hub web page", "thomascreek://hubweb", primary=True)],
+                why="Things on the hub's admin page that need someone. Each new one is also pushed to admins once.",
+                ref=first["ref"])
+
+
+ADULT_RULES = [r_brain, r_needs_you, r_wx_alert, r_oven_on, r_away_unlocked, r_away_lights, r_garage_open, r_package, r_weather_am, r_today, r_rain,
                r_freeze, r_heat, r_kids_chores, r_dinner, r_habit, r_show, r_bedtime, r_trash, r_lockup, r_new_for_you,
                r_media_ready, r_trip]
 KID_RULES = [r_my_weather, r_my_chores, r_my_dinner, r_my_bedtime, r_new_for_you, r_media_ready, r_trip]

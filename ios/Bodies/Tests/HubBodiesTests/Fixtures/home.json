@@ -197,31 +197,31 @@
    ]
   }
  ],
- "generated_at": "2026-12-03T03:10:40.997985+00:00",
+ "generated_at": "2026-12-03T16:40:38.950253+00:00",
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_46cd14d802364b7aaa6d",
+   "id": "per_8720719f86ed4664bde6",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_76c436f216054f31a9f2",
+   "id": "per_68725c568d504971866f",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_b2b7f0bcb8a844a28dbe",
+   "id": "per_b2edace7783546138563",
    "name": "Child",
    "role": "child"
   }
  ],
  "plan": {
-  "cards_shown": 1,
+  "cards_shown": 2,
   "generated_at": null,
   "home": "adult",
   "sections": [
@@ -388,6 +388,57 @@
    "tint": "night",
    "title": "Lights still on",
    "why": "It's late and doors or lights aren't set for the night"
+  },
+  {
+   "buttons": [
+    {
+     "kind": "open",
+     "primary": true,
+     "title": "Hub web page",
+     "url": "thomascreek://hubweb"
+    }
+   ],
+   "eyebrow": "Needs you",
+   "id": "needs_you:3275ebe02e",
+   "items": [
+    {
+     "title": "Home Assistant live updates is down",
+     "url": "thomascreek://systems",
+     "value": "Broken"
+    },
+    {
+     "title": "Living room",
+     "url": "thomascreek://tvs/tv_office_0123456789",
+     "value": "Limited control"
+    },
+    {
+     "title": "Home Assistant is on but its key isn't saved",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Check soon"
+    },
+    {
+     "title": "No Claude API key",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Check soon"
+    },
+    {
+     "title": "Push notifications are off",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Check soon"
+    },
+    {
+     "title": "Inventory",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Needs setting up"
+    }
+   ],
+   "priority": 62,
+   "ref": "thomascreek://systems",
+   "rule": "needs_you",
+   "symbol": "exclamationmark.triangle.fill",
+   "tint": "bad",
+   "title": "8 things need you, 1 broken",
+   "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
   }
  ],
  "status": {
