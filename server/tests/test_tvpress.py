@@ -383,16 +383,18 @@ def test_channel_steps_and_mute_are_not_offered_where_the_app_would_ignore_them(
 def test_a_film_says_how_old_its_place_is_so_the_bar_keeps_moving(hub, home_client, people):
     office, _bed = _two_tvs(hub, home_client)
     report(hub, TV_ID, BODY, time.time())
+    began = time.time()
     _on_screen(home_client, office, playing={"movie_id": "m1", "title": "A film", "kind": "movie",
                                              "position_s": 600, "duration_s": 5400})
     dylan = people["phones"]["Dylan"]
-    assert _row(dylan, TV_ID)["now_playing"]["position_age_s"] == 0
+    # No older than the time this took: a busy machine may put seconds between the report and the read.
+    assert _row(dylan, TV_ID)["now_playing"]["position_age_s"] <= time.time() - began
     tvs = hub.tv_app.tvs()
     tvs[TV_ID]["state_at"] -= 40  # the TV last said where it was 40 seconds ago and is still connected
     tvs[TV_ID]["last_seen_at"] = time.time()
     hub.tv_app._save_tvs(tvs)
     now = _row(dylan, TV_ID)["now_playing"]
-    assert now["position_s"] == 600 and 39 <= now["position_age_s"] <= 42
+    assert now["position_s"] == 600 and 39 <= now["position_age_s"] <= 41 + time.time() - began
     # A channel has no place to move on from.
     tvs = hub.tv_app.tvs()
     tvs[TV_ID]["playing"] = {"channel_key": "xc:thomas-creek:10", "name": "CNN", "kind": "live"}
