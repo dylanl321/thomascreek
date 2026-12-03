@@ -21,6 +21,7 @@ from .config import Config, data_dir, load_config, master_key_path
 from .db import DB
 from .routes import mcp as mcp_routes
 from .routes import threadfin as threadfin_routes
+from .routes import tvxtream as tvxtream_routes
 from .routes import admin_web, agentpair, alerts, ambient, cloud, people_web, playlists_web, appupdate, art, assistant, auth, brain, cameras, catalog, climate, downloads, dvr, family, feasts, fleet_web, home, home_alerts, household, iptvplay, kitchen, layout, lights, me, media, media_requests, nas, network, people, printers, recipes, remotes, search, smart, titles, trips, tvapp, tvfleet, tvguide, tvcameras, tvpair, tvphone, tvs, weather, youtube
 from .routes.deps import http_error_handler
 from .state import Hub
@@ -314,7 +315,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(mcp_routes.router)  # MCP for outside AI apps, and its OAuth sign-in
     app.include_router(sends_routes.router)  # films and shows sent to the kids' iPads
     for r in (auth.router, alerts.router, home.router, people.router, media_requests.router, media.router, family.router, feasts.router, trips.router, network.router,
-              cameras.router, kitchen.router, nas.router, printers.router, remotes.router, tvapp.router, tvapp.tv_router, tvguide.router, tvphone.router, tvpress.router, phonelogs.router, phoneproviders.router, catalog.router, iptvplay.router, tvfleet.router, tvpair.router, tvs.router, tvs.tv_router, home_alerts.router, tvcameras.router, ambient.router, art.router, dvr.router, titles.router, layout.router, recipes.router, search.router, lights.router, appupdate.router, lights.pages, admin_web.api, admin_web.pages, people_web.pages, playlists_web.pages, fleet_web.pages, downloads.router, cloud.router, agentpair.router, threadfin_routes.router,
+              cameras.router, kitchen.router, nas.router, printers.router, remotes.router, tvapp.router, tvapp.tv_router, tvguide.router, tvphone.router, tvpress.router, phonelogs.router, phoneproviders.router, catalog.router, iptvplay.router, tvfleet.router, tvpair.router, tvs.router, tvs.tv_router, home_alerts.router, tvcameras.router, ambient.router, art.router, dvr.router, titles.router, layout.router, recipes.router, search.router, lights.router, appupdate.router, lights.pages, admin_web.api, admin_web.pages, people_web.pages, playlists_web.pages, fleet_web.pages, downloads.router, cloud.router, agentpair.router, threadfin_routes.router, tvxtream_routes.router,
               assistant.router, brain.router, youtube.router, smart.router, weather.router, climate.router, me.router, household.router, household.pages):
         app.include_router(r)
     # Outermost, so its time covers every other middleware too.
@@ -323,6 +324,9 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
 
 
 FEED_PATHS = ("/v1/threadfin/",)
+# The Android TVs' provider lists and streams through the hub (hub/tvxtream.py), at the paths a stock Xtream client
+# asks for. Their stock client doesn't trust the hub's own certificate, so they come here too.
+XTREAM_PATHS = ("/player_api.php", "/xmltv.php", "/live/", "/movie/", "/series/", "/timeshift/")
 
 
 def feed_only(app: Any) -> Any:
@@ -330,7 +334,7 @@ def feed_only(app: Any) -> Any:
     other path is a 404, so nothing else on the hub is ever served without TLS."""
 
     async def serve(scope: Any, receive: Any, send: Any) -> None:
-        if scope.get("type") == "http" and str(scope.get("path") or "").startswith(FEED_PATHS):
+        if scope.get("type") == "http" and str(scope.get("path") or "").startswith(FEED_PATHS + XTREAM_PATHS):
             await app(scope, receive, send)
             return
         if scope.get("type") == "lifespan":  # the hub's own app already started; this port has nothing to start
@@ -379,6 +383,21 @@ def _start_feed_port(app: Any, h: Hub) -> asyncio.Task[None] | None:
     return asyncio.create_task(run())
 
 
+class _RedactAccess(logging.Filter):
+    """Uvicorn's access line carries the full address. One with a login in it keeps only its first part."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            path = args[2]
+            if path.startswith(XTREAM_PATHS) or "password=" in path or "token=" in path:
+                cut = path.split("?", 1)[0]
+                if cut.startswith(XTREAM_PATHS[2:]):
+                    cut = "/" + cut.strip("/").split("/", 1)[0] + "/…"
+                record.args = (*args[:2], cut + ("?…" if "?" in path else ""), *args[3:])
+        return True
+
+
 def default_hub(config: Config | None = None) -> Hub:
     cfg = config or load_config()
     vault = Vault(data_dir() / "vault.json", load_master_key(master_key_path()))
@@ -408,6 +427,8 @@ def run() -> None:
     # httpx logs every request's full address at INFO, query string included: an IPTV password or an API key
     # passed as ?key= would land in the container log.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # A TV's Xtream login sits in the address of its list and stream requests (hub/tvxtream.py): never in the log.
+    logging.getLogger("uvicorn.access").addFilter(_RedactAccess())
     # Provider list reads run in a child process, so they never hold up a request (catalogjob.py).
     os.environ.setdefault("HUB_CATALOG_CHILD", "1")
     # The sport channel match runs in a helper process that stays up (sidecar.py).

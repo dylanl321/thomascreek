@@ -83,6 +83,11 @@ here behind an endpoint.
   connections, `hub/cloudmedia.py`, `cloud/worker`). The worker joined with a code an admin approved on the hub web
   page, signs every call with a secret the hub keeps only as a hash, gets the address only for a phone pass whose
   login that phone holds, never logs it, and serves the phone a converted stream, never the address.
+  The fourth is the Android TVs' Xtream facade (Dylan, Dec 3 2026: provider passwords off the TVs, `hub/tvxtream.py`,
+  `hub/routes/tvxtream.py`): a TV that sends `caps: ["hub_xtream"]` gets a login the hub derived for that TV, never
+  the provider's. Its lists are read from the provider with the house's login and every trace of that login is
+  replaced with the TV's; a stream takes a login from the lease pool and is redirected to that TV only. Home network,
+  approved TVs, kids' categories only on a kids' TV, and the access log is scrubbed of these paths' logins.
 - A grown-up's own phone (admin or adult, never a TV, a child or a kids' device) may read film and series lists,
   pages and episodes straight from the provider (Dylan, Nov 19 2026: "fine for our highly controlled list of
   devices connected to the home"). It gets the logins from `GET /v1/tv/phone/logins`, keeps them in memory

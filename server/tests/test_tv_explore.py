@@ -75,6 +75,10 @@ ADULT = {
 }
 
 
+# The page order with no rows at all: only the TV's own blocks (tvhome).
+EMPTY = ["tiles", "continue", "chnow", "favch", "mylist", "history"]
+
+
 def _library(hub) -> None:
     hub.tv_app.set_kids_categories(["Kids"])
     hub.tv_catalog.ingest(vod=[
@@ -98,6 +102,10 @@ def test_the_feed_is_the_contract(hub, people):
     body = dylan.client.get("/v1/tv/explore", headers=dylan.h).json()
     heroes = body.pop("heroes", [want["hero"]])
     assert heroes[0] == want["hero"] and len({h["title"] for h in heroes}) == len(heroes)
+    # The page order for the TVs (tvhome): their own blocks and every row, Top 10 high, Shuffle near the end.
+    order = body.pop("layout")
+    assert order[:2] == ["tiles", "continue"] and order.index("acclaimed") > order.index("new")
+    assert {row["id"] for row in want["rows"]} <= set(order)
     assert body == want
     kids = theo.client.get("/v1/tv/explore?profile=adult", headers=theo.h).json()
     titles = [item["title"] for row in kids["rows"] for item in row["items"]]
@@ -160,6 +168,7 @@ def test_no_tmdb_key_uses_the_library(hub, people):
     publish(hub, None, can_request=False)
     dylan = people["phones"]["Dylan"]
     body = dylan.client.get("/v1/tv/explore", headers=dylan.h).json()
+    assert "library" in body.pop("layout")
     card = {
         "kind": "movie", "title": "Kids Movie", "year": 2018, "overview": None, "tagline": None,
         "poster_url": "/v1/art/poster/vod:thomas-creek:101",
@@ -173,7 +182,7 @@ def test_no_tmdb_key_uses_the_library(hub, people):
     hub.db.kv_set("tv.explore", {})
     hub.tv_catalog.ingest()
     assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [],
-                                                                          "curated_by": "rules"}
+                                                                          "curated_by": "rules", "layout": EMPTY}
 
 
 def test_one_tap_asks_and_a_ready_title_reaches_up_next(hub, people):
@@ -262,7 +271,8 @@ def test_plex_index_rows_never_fill_the_library_row(hub, people):
     hub.db.kv_set("tv.plex.index", [{"kind": "movie", "id": "9", "title": "Hidden", "year": 2000, "tmdb": 5}])
     publish(hub, None, can_request=False)
     dylan = people["phones"]["Dylan"]
-    assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [], "curated_by": "rules"}
+    assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [], "curated_by": "rules",
+                                                                          "layout": EMPTY}
 
 
 def test_top10_leads_with_popular_titles_the_house_can_play(hub, people):
