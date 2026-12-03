@@ -11,7 +11,8 @@ from hub.routes.home import shape_event
 from tests.test_tv_api import TV_ID, Clock, Key, _auth, _enroll, _token
 
 CANON = "can_play"
-EXP = str(int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()))
+# Far ahead: a date that has passed turns the login "expired" (this was Dec 1 2026 and failed from that day).
+EXP = str(int(datetime(2036, 12, 1, tzinfo=timezone.utc).timestamp()))
 
 
 def _ready(hub, home_client):
@@ -48,7 +49,7 @@ def test_a_free_login_is_chosen_and_a_failure_moves_on(hub, people, home_client,
     alpha = next(row for row in listed["logins"] if row["login"] == "house")
     assert alpha == {
         "provider": "alpha", "login": "house", "max_connections": 1, "active": 0, "slots_left": 1,
-        "expires": "2026-12-01", "status": "ok",
+        "expires": "2036-12-01", "status": "ok",
     }
     assert "secret-house" not in dylan.client.get("/v1/tv/accounts", headers=dylan.h).text
     assert people["phones"]["Avery"].client.get("/v1/tv/accounts", headers=people["phones"]["Avery"].h).status_code == 403
