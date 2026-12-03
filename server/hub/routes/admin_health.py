@@ -216,6 +216,13 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
         if s.get("error") and not any(s["title"] in i["text"] for i in out):
             add("service", f"service:{s.get('id') or s['title']}", "bad", f"{s['title']} is down: {s['error']}",
                 "#services")
+    try:
+        gone = h.tv_catalog.unreachable() if h.tv_catalog is not None else []
+    except Exception:  # noqa: BLE001 - the page still opens
+        gone = []
+    for pid, why in gone:
+        add("iptv_provider", f"iptv_provider:{pid}", "warn",
+            f"IPTV provider {pid}: its lists can't be read ({why or 'no answer'}). Check its address", "/admin/watching")
     waiting = h.db.one("SELECT COUNT(*) AS n FROM devices WHERE status='pending'")["n"]  # type: ignore[index]
     if waiting:
         add("devices", "devices_pending", "warn",

@@ -188,3 +188,38 @@ def test_quick_garage(hub, home_client, people):
     assert kid.status_code == 403
     unlock = {"action": "lock.set", "target": "lock.front_door", "params": {"locked": False}, "quick": True}
     assert home_client.post("/v1/actions", json=unlock, headers=ph.h).status_code == 428
+
+
+def test_linking_board_people_does_not_hold_a_call_once_someone_is_linked(hub, people):
+    """Dec 2026: a grown-up who isn't on the board stays unlinked, so every fifth minute Today waited on a board read
+    that changed nothing. Once anyone is linked the board is asked behind the call."""
+    import asyncio
+
+    from hub.routes.family import link_board_people
+
+    hub.config.family_board.enabled = True
+    hub.config.family_board.url = "http://fcc.test"
+    asked = []
+
+    async def board_people():
+        asked.append(1)
+        await asyncio.sleep(0.2)
+        return [{"id": "theo-b", "name": "Theo"}, {"id": "avery-b", "name": "Avery"}]
+
+    hub.family_board.people = board_people
+
+    async def run():
+        # Nobody linked yet: the caller waits, so the first Today has its chores.
+        await link_board_people(hub)
+        assert hub.db.person(people["theo"]["id"])["family_board_id"] == "theo-b"
+        # Someone is linked and the others never will be: the next ask does not wait for the board.
+        hub.db.update("people", "id", people["avery"]["id"], {"family_board_id": None})
+        hub.__dict__["_board_link_at"] = 0.0
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await link_board_people(hub)
+        assert loop.time() - started < 0.1
+        await hub.__dict__["_board_link_task"]
+        assert hub.db.person(people["avery"]["id"])["family_board_id"] == "avery-b"
+
+    asyncio.run(run())

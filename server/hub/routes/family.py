@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import hashlib
@@ -25,14 +26,28 @@ def _unavailable(exc: Exception):
 
 
 async def link_board_people(h: Hub) -> None:
-    """Link hub people to the family board by first name, once, for anyone not linked yet."""
-    unlinked = [p for p in h.db.people() if not p.get("family_board_id")]
+    """Link hub people to the family board by first name, once, for anyone not linked yet.
+
+    Once someone is linked, the board is asked behind the call: a grown-up who isn't on the board stays unlinked for
+    good, so every fifth minute one caller (Today, mostly) waited about a second on a board read that changed
+    nothing (Dec 2026). Before anyone is linked the caller still waits, so the first Today has its chores."""
+    people = h.db.people()
+    unlinked = [p for p in people if not p.get("family_board_id")]
     if not unlinked or not h.family_board.enabled:
         return
     last = h.__dict__.get("_board_link_at", 0.0)
     if time.time() - last < 300:
         return
     h.__dict__["_board_link_at"] = time.time()
+    if len(unlinked) < len(people):
+        task = asyncio.ensure_future(_link_board_people(h, unlinked))
+        h.__dict__["_board_link_task"] = task  # kept so the task isn't collected before it ends
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        return
+    await _link_board_people(h, unlinked)
+
+
+async def _link_board_people(h: Hub, unlinked: list[dict[str, Any]]) -> None:
     try:
         board = await h.family_board.people()
     except AdapterError:

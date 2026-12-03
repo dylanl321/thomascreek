@@ -1320,7 +1320,8 @@ async def status_json(request: Request, h: Hub = Depends(hub)) -> JSONResponse:
         keys = [{k: r.get(k) for k in ("id", "state", "detail", "expires", "at")} for r in h.keychecks.summary() if r["ready"]]
         return JSONResponse({"services": rows, "keys": keys, "version": __version__, "build": os.environ.get("HUB_BUILD"), "ffmpeg": ver,
                              "download_failures": list(getattr(dl, "failures", [])),
-                             "youtube": h.youtube.summary() if getattr(h, "youtube", None) else None})
+                             "youtube": h.youtube.summary() if getattr(h, "youtube", None) else None,
+                             "features_setup": h.features.setup_list() if getattr(h, "features", None) else []})
     return JSONResponse(rows)
 
 

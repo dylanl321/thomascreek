@@ -140,6 +140,44 @@
    "updated_at": "2026-11-12T01:00:00+00:00"
   }
  ],
+ "features": {
+  "inventory": {
+   "detail": "Needs Homebox turned on and its password added on the hub page",
+   "hidden": false,
+   "keys": [
+    "homebox.password"
+   ],
+   "state": "setup",
+   "title": "Inventory"
+  },
+  "recipes": {
+   "detail": "Needs Mealie on the hub page",
+   "hidden": false,
+   "keys": [
+    "mealie.token"
+   ],
+   "state": "setup",
+   "title": "Recipes"
+  },
+  "workshop": {
+   "detail": "Needs the printer's access code, serial and address on the hub page",
+   "hidden": false,
+   "keys": [
+    "printer.h2s.access_code",
+    "printer.h2s.host",
+    "printer.h2s.serial"
+   ],
+   "state": "setup",
+   "title": "Workshop"
+  },
+  "youtube": {
+   "count": 0,
+   "detail": "Add a channel to start",
+   "hidden": false,
+   "state": "empty",
+   "title": "Kids' YouTube"
+  }
+ },
  "floors": [
   {
    "id": "main",
@@ -159,25 +197,25 @@
    ]
   }
  ],
- "generated_at": "2026-12-03T03:19:22.461806+00:00",
+ "generated_at": "2026-12-03T16:40:38.950253+00:00",
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_6c9988a3580e4ef2aa3d",
+   "id": "per_8720719f86ed4664bde6",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_b67acd6d937045d4a9c8",
+   "id": "per_68725c568d504971866f",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_7030184d740547119602",
+   "id": "per_b2edace7783546138563",
    "name": "Child",
    "role": "child"
   }
@@ -361,7 +399,7 @@
     }
    ],
    "eyebrow": "Needs you",
-   "id": "needs_you:428a96c0a9",
+   "id": "needs_you:3275ebe02e",
    "items": [
     {
      "title": "Home Assistant live updates is down",
@@ -387,6 +425,11 @@
      "title": "Push notifications are off",
      "url": "thomascreek://hubweb?next=/admin/connections%23keys",
      "value": "Check soon"
+    },
+    {
+     "title": "Inventory",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Needs setting up"
     }
    ],
    "priority": 62,
@@ -394,7 +437,7 @@
    "rule": "needs_you",
    "symbol": "exclamationmark.triangle.fill",
    "tint": "bad",
-   "title": "5 things need you, 1 broken",
+   "title": "8 things need you, 1 broken",
    "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
   }
  ],

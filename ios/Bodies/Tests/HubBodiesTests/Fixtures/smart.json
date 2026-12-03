@@ -50,7 +50,7 @@
     }
    ],
    "eyebrow": "Needs you",
-   "id": "needs_you:428a96c0a9",
+   "id": "needs_you:3275ebe02e",
    "items": [
     {
      "title": "Home Assistant live updates is down",
@@ -76,6 +76,11 @@
      "title": "Push notifications are off",
      "url": "thomascreek://hubweb?next=/admin/connections%23keys",
      "value": "Check soon"
+    },
+    {
+     "title": "Inventory",
+     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
+     "value": "Needs setting up"
     }
    ],
    "priority": 62,
@@ -83,7 +88,7 @@
    "rule": "needs_you",
    "symbol": "exclamationmark.triangle.fill",
    "tint": "bad",
-   "title": "5 things need you, 1 broken",
+   "title": "8 things need you, 1 broken",
    "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
   }
  ],

@@ -35,7 +35,8 @@ STARTUP_GRACE_S = 10 * 60.0   # after a restart TVs and services are still check
 BAD_FOR_S = 5 * 60.0
 WARN_FOR_S = 30 * 60.0
 FORGET_S = 7 * 86400.0
-TOLD_ELSEWHERE = {"key_check", "service", "devices", "push_off"}
+# feature_setup is a to-do from setting up, not a problem: card only.
+TOLD_ELSEWHERE = {"key_check", "service", "devices", "push_off", "feature_setup"}
 
 # Where each kind opens in the iPhone app. TVs open their own page; the rest the hub web page or Systems.
 APP_REFS = {
@@ -44,6 +45,7 @@ APP_REFS = {
     "ai_key": "thomascreek://hubweb?next=/admin/connections%23keys",
     "push_off": "thomascreek://hubweb?next=/admin/connections%23keys",
     "service": "thomascreek://systems",
+    "iptv_provider": "thomascreek://hubweb?next=/admin/watching",
     "devices": "thomascreek://people",
 }
 WEB_LINKS = {"#keys": "/admin/connections#keys", "#services": "/admin/connections#services"}
@@ -73,6 +75,14 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
                     "link": link, "action": "Approve" if link == "/admin/people" else "Open",
                     "ref": APP_REFS.get(i["kind"], "thomascreek://systems"),
                     "short": "Broken" if i["level"] == "bad" else "Check soon", "name": title})
+    try:  # house-app features hidden from the family until a key is added (hub/features.py)
+        for f in h.features.setup_list():
+            title = f"{f['title']} is hidden in the app"
+            out.append({"kind": "feature_setup", "key": f"feature_setup:{f['id']}", "level": "warn", "title": title,
+                        "why": f["detail"] or "Needs setting up", "link": "/admin/connections#keys", "action": "Open",
+                        "ref": APP_REFS["key_missing"], "short": "Needs setting up", "name": f["title"]})
+    except Exception as exc:  # noqa: BLE001 - the rest of the list still counts
+        log.warning("needs you: features failed: %s", type(exc).__name__)
     out.sort(key=lambda i: 0 if i["level"] == "bad" else 1)
     return out
 

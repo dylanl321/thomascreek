@@ -34,6 +34,15 @@ def test_provider_tags_quality_and_notes_come_off_titles():
         assert (got["name"], got["episode"]) == ("Take Charge Of My Heart", "S1E1"), raw
 
 
+def test_arabic_package_tags_come_off_a_title():
+    """Seen on the phone's lists Nov 2026: "EG - ", "AJ - ", "SH - " and "TOD - " stayed on the cards."""
+    for raw in ("EG - The Blue Elephant (2014)", "AJ - The Blue Elephant (2014)", "SH - The Blue Elephant (2014)",
+                "TOD - The Blue Elephant (2014)"):
+        got = tvnames.title(raw)
+        assert (got["name"], got["year"]) == ("The Blue Elephant", 2014), raw
+    assert tvnames.title("Shazam - Fury of the Gods")["name"] == "Shazam - Fury of the Gods"
+
+
 def test_real_titles_that_look_like_tags_are_left_alone():
     for raw in ("FBI - Most Wanted", "24 - Live Another Day", "2012", "9-1-1"):
         assert tvnames.title(raw)["name"] == raw

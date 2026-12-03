@@ -567,3 +567,19 @@ def test_the_lineup_names_each_group_for_the_screens(hub, people):
     rows = {row["name"]: row for row in dylan.client.get("/v1/tv/lineup", headers=dylan.h).json()["channels"]}
     assert rows["ESPN"]["group"] == "|US| SPORTS" and rows["ESPN"]["group_label"] == "Sports"
     assert "group_label" not in rows["Loose"]
+
+
+def test_the_lineup_marks_the_channels_that_have_a_guide(hub, people):
+    # TV #196, #198: guide grids listed thousands of channels without programmes first; this lets them sort.
+    now = datetime.now(timezone.utc)
+    xml = f"""<?xml version="1.0"?><tv>
+      <programme start="{_xt(now - timedelta(minutes=30))}" stop="{_xt(now + timedelta(minutes=30))}" channel="cnn.us">
+        <title>Newsroom</title></programme></tv>""".encode()
+    hub.tv_catalog.ingest(live=[
+        {"stream_id": 10, "name": "CNN", "num": 20, "category_id": "1", "epg_channel_id": "cnn.us"},
+        {"stream_id": 12, "name": "No EPG", "num": 21, "category_id": "1"},
+    ], live_categories=[{"category_id": "1", "category_name": "News"}], xmltv=xml)
+    dylan = people["phones"]["Dylan"]
+    rows = {row["name"]: row for row in dylan.client.get("/v1/tv/lineup", headers=dylan.h).json()["channels"]}
+    assert rows["CNN"]["guide"] is True
+    assert "guide" not in rows["No EPG"]

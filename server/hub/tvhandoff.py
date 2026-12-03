@@ -19,6 +19,7 @@ from . import tvwho
 
 KV_RANK = "tv.handoff.rank"
 ONLINE_S = 120
+STALE_S = 14 * 86400  # the same two weeks as a phone's send list (`tvs.SEND_SEEN_S`)
 _IDENTITY = ("channel_key", "movie_id", "episode_id")
 
 
@@ -26,6 +27,7 @@ def devices(h: Hub, subject: Subject, now: float | None = None) -> list[dict[str
     """TVs this person can stop, in the order they're likely to want next."""
     now = time.time() if now is None else now
     rows = []
+    marks: dict[str, tuple[float, str, str]] = {}
     household = tvwho.people(h)  # once for the list, not once per TV
     for install_id, tv in h.tv_app.tvs().items():
         if tv.get("status") != "approved":
@@ -46,7 +48,36 @@ def devices(h: Hub, subject: Subject, now: float | None = None) -> list[dict[str
         # Who the hub thinks is watching (hub/tvwho.py), for the phone's Now playing card.
         row["watching"] = tvwho.current(h, install_id, now, household)
         rows.append(row)
-    return _order(h, subject.person_id, rows)
+        marks[install_id] = (seen, str(tv.get("name") or "").casefold(), str(tv.get("model") or ""))
+    return _order(h, subject.person_id, _current(rows, marks, subject.tv_id, now))
+
+
+def _current(rows: list[dict[str, Any]], marks: dict[str, tuple[float, str, str]], own: str | None,
+             now: float) -> list[dict[str, Any]]:
+    """Without the records a TV left behind: "Move to" listed the same TV twice and TVs long gone (Nov 21 2026).
+
+    The rule a phone's send list already keeps (`tvs._sendable`): a TV not seen for two weeks is left out, and of
+    the records with one name and model (a TV paired again) only the one seen last stays, with any other seen in
+    the last day (two real TVs that share a name). The caller's own TV always stays, and so does a second record or
+    a test TV that is playing now: it is what "Move to" moves."""
+    def stays(row: dict[str, Any]) -> bool:
+        return bool(row.get("playing")) or row["id"] == own
+
+    def test_tv(row: dict[str, Any]) -> bool:  # an Android emulator or an Apple simulator, as in `tvs._emulator`
+        model = (marks[row["id"]][2] or str(row.get("name") or "")).lower()
+        return model.startswith("sdk_") or model in ("arm64", "x86_64", "i386")
+
+    fresh = [row for row in rows
+             if row["id"] == own or (0 < now - marks[row["id"]][0] < STALE_S and (stays(row) or not test_tv(row)))]
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in fresh:
+        groups.setdefault(marks[row["id"]][1:], []).append(row)
+    keep: set[str] = set()
+    for group in groups.values():
+        group.sort(key=lambda row: marks[row["id"]][0], reverse=True)
+        keep.add(group[0]["id"])
+        keep.update(row["id"] for row in group[1:] if stays(row) or now - marks[row["id"]][0] < 86400)
+    return [row for row in fresh if row["id"] in keep]
 
 
 def source_playing(h: Hub, install_id: str) -> dict[str, Any] | None:

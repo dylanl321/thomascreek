@@ -160,3 +160,32 @@ def test_tv_history_is_kept_per_person_and_per_tv(hub, home_client, people):
     assert cont(dylan.client, dylan.h) == ["Drama Movie"]
     assert cont(home_client, office_auth, f"?person={dylan_id}") == ["Drama Movie"]
     assert cont(home_client, bed_auth) == ["Kids Movie"]
+
+
+def test_devices_leave_out_a_tv_long_gone_a_second_record_and_a_test_tv(hub, home_client, people):
+    """"Move to" listed one TV twice and TVs that left the house (#343): it keeps what a phone's send list keeps."""
+    import time
+
+    _two_tvs(hub, home_client)
+    gone, again, emulator = "tv_gone_0123456789abcd", "tv_again_0123456789abc", "tv_emu_0123456789abcde"
+    _enroll(home_client, Key(), gone, "Basement")
+    _enroll(home_client, Key(), again, "Bedroom")  # the bedroom TV, paired a second time
+    _enroll(home_client, Key(), emulator, "Test TV")
+    for install_id in (gone, again, emulator):
+        hub.tv_app.set_tv(install_id, status="approved")
+    now = time.time()
+    tvs = hub.tv_app.tvs()
+    tvs[gone]["last_seen_at"] = now - 20 * 86400
+    tvs[again]["last_seen_at"] = now - 3 * 86400
+    tvs[emulator]["model"] = "sdk_google_atv64_arm64"
+    hub.tv_app._save_tvs(tvs)
+    dylan = people["phones"]["Dylan"]
+    listed = [row["id"] for row in dylan.client.get("/v1/tv/devices", headers=dylan.h).json()["devices"]]
+    assert sorted(listed) == sorted([TV_ID, BED])
+    # A second record that is playing is listed (it is what "Move to" moves); one gone for weeks is not.
+    tvs = hub.tv_app.tvs()
+    for install_id in (gone, again):
+        tvs[install_id]["playing"] = {"channel_key": "xc:thomas-creek:10", "title": "Newsroom"}
+    hub.tv_app._save_tvs(tvs)
+    listed = [row["id"] for row in dylan.client.get("/v1/tv/devices", headers=dylan.h).json()["devices"]]
+    assert sorted(listed) == sorted([TV_ID, BED, again])

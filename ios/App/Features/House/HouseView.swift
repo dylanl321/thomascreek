@@ -64,8 +64,9 @@ struct HouseView: View {
             if !(h?.devices(kind: .valve).isEmpty ?? true) {
                 SectionTile(symbol: "drop.fill", title: "Outdoor", detail: "Irrigation") { router.go(.outdoor) }
             }
-            if !(h?.printers?.isEmpty ?? true) {
-                SectionTile(symbol: "printer.fill", title: "Workshop", detail: printersLine) { router.go(.workshop) }
+            if !(h?.printers?.isEmpty ?? true), h?.shows("workshop") ?? true {
+                SectionTile(symbol: "printer.fill", title: "Workshop", detail: h?.feature("workshop")?.isSetup == true ? (h?.feature("workshop")?.detail ?? "Not set up") : printersLine,
+                            alert: h?.feature("workshop")?.isSetup == true) { router.go(.workshop) }
             }
             if me?.can(.homeLayout) == true {
                 SectionTile(symbol: "eye.slash", title: "Hidden devices", detail: "Clean up, set up rooms") { router.go(.hiddenDevices) }

@@ -538,3 +538,24 @@ def test_a_kids_tv_only_tunes_a_folded_title_from_the_kids_library(hub, people, 
     started = tune(by_ref["vod:thomas-creek:700"])
     assert started["ok"] is True and started["stream"]["ref"] == "vod:thomas-creek:700"
     assert tune("can_missing") == {"ok": False, "message": "That title isn't in the catalog."}
+
+
+def test_an_unfolded_channel_tunes_by_its_lineup_key(hub, people, home_client):
+    """TV #196: a TV that tunes through the hub could play only channels whose lineup row had a canonical id."""
+    _, tv_headers = _ready(hub, home_client)
+    hub.tv_catalog.ingest(live=[{"stream_id": 900, "name": "Local News", "num": 4, "category_id": "1"}],
+                          live_categories=[{"category_id": "1", "category_name": "News"}])
+    hub.vault.set("iptv.tc.main.password", "secret-main")
+    hub.db.kv_set("iptv.logins", hub.db.kv_get("iptv.logins") + [
+        {"provider": "thomas-creek", "login": "main", "server": "http://tc.test", "username": "main",
+         "password_secret": "iptv.tc.main.password"}])
+    note_usage(hub, "thomas-creek", "main",
+               {"max_connections": "2", "active_cons": "0", "exp_date": EXP, "status": "Active"})
+
+    started = home_client.post("/v1/tv/tune", headers=tv_headers, json={"canonical_id": "xc:thomas-creek:900"}).json()
+    assert started["ok"] is True and started["stream"]["ref"] == "xc:thomas-creek:900"
+    assert "secret-main" not in started["stream"]["url"]
+    opened = home_client.get(started["stream"]["url"], headers=tv_headers, follow_redirects=False)
+    assert opened.status_code == 302 and "/main/" in opened.headers["location"]
+    unknown = home_client.post("/v1/tv/tune", headers=tv_headers, json={"canonical_id": "xc:thomas-creek:404"}).json()
+    assert unknown == {"ok": False, "message": "That title isn't in the catalog."}

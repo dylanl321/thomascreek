@@ -562,3 +562,42 @@ def test_explore_and_the_idle_screen_read_the_snapshot_in_a_worker(hub, people, 
     assert warmed and viewed and loop_threads
     # The feed itself stays on the loop (it may start the curator's task); the heavy reads do not.
     assert all(name.split(":", 1)[1] not in loop_threads for name in warmed + viewed)
+
+
+def test_a_provider_that_keeps_failing_is_asked_less_often_and_the_admin_page_says_so(hub, monkeypatch):
+    """Dec 2026: a provider whose address was gone for good was tried every hour for weeks, and nothing asked anyone to
+    look. It backs off to once a day, and after three failed reads in a row the admin page's list names it."""
+    from hub import tvcatalog
+    from hub.routes import admin_health
+    from hub.tvapp import TvAppError
+
+    cat = hub.tv_catalog
+    logins = {"eagle": {"username": "u", "password": "p", "servers": ["https://b"]}}
+    monkeypatch.setattr(cat, "_extra_logins", lambda: logins)
+    monkeypatch.setattr(cat, "write_playlist_report", lambda: None)
+    monkeypatch.setattr(cat, "fold", lambda *a: None)
+    answers = {"ok": False}
+
+    async def api(pid, servers, params, **kw):
+        if not answers["ok"]:
+            raise TvAppError(502, "bad_provider", "name lookup failed")
+        req = httpx.Request("GET", "https://b/player_api.php")
+        return servers[0], httpx.Response(200, json=[], request=req)
+
+    monkeypatch.setattr(cat, "_api", api)
+    waits = []
+    for _ in range(7):
+        asyncio.run(cat.refresh_extras_here(only_stale=True))
+        waits.append(cat._extra_retry_s("eagle"))
+    hour = tvcatalog.EXTRA_RETRY_S
+    assert waits == [hour, 2 * hour, 4 * hour, 8 * hour, 16 * hour, 24 * hour, 24 * hour]
+    assert hub.db.kv_get(tvcatalog.KV_EXTRA_FAILS) == {"eagle": 7}  # kept over a restart
+    assert cat.unreachable() == [("eagle", "couldn't connect")]
+    asks = [text for _level, text, link in admin_health.attention(hub) if link == "/admin/watching"]
+    assert asks == ["IPTV provider eagle: its lists can't be read (couldn't connect). Check its address"]
+    assert "https://b" not in asks[0]
+    # The first read that works clears it.
+    answers["ok"] = True
+    asyncio.run(cat.refresh_extras_here())
+    assert cat._extra_retry_s("eagle") == hour and cat.unreachable() == []
+    assert not [1 for _level, _text, link in admin_health.attention(hub) if link == "/admin/watching"]
