@@ -38,6 +38,8 @@ def test_new_top_and_genre_rows_from_the_library():
     # The commonest genres get a row each; drama is too broad for one.
     assert {"genre_movies:comedy", "genre_movies:action", "genre_movies:thriller"} <= set(rows)
     assert "genre_series:mystery" in rows and "genre_series:drama" not in rows
+    # A genre row's "Show all" lists its own titles, not the whole Movies or Series page.
+    assert "opens" not in rows["genre_movies:comedy"] and "opens" not in rows["genre_series:mystery"]
     assert rows["genre_movies:comedy"]["title"] == "Comedy movies"
 
 
