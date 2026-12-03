@@ -532,6 +532,8 @@ def test_a_kids_tv_only_tunes_a_folded_title_from_the_kids_library(hub, people, 
     assert tune(by_ref["vod:alpha:100"]) == refused
     assert tune(by_ref["vod:thomas-creek:710"]) == refused
     assert tune("vod:thomas-creek:710") == {"ok": False, "message": "That film isn't in the kids' library."}
+    # A channel's own lineup key is judged the same way, whether or not the catalog has folded it.
+    assert tune("xc:thomas-creek:999") == {"ok": False, "message": "That channel isn't in the kids' library."}
     assert not [row for row in hub.db.kv_get("iptv.sessions") or [] if row.get("tv") == KID_TV]  # no login was taken
     started = tune(by_ref["vod:thomas-creek:700"])
     assert started["ok"] is True and started["stream"]["ref"] == "vod:thomas-creek:700"

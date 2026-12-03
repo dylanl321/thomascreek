@@ -28,11 +28,12 @@ def _not_for_kids(h: Any, c: Caller, canonical_id: str) -> str | None:
     from .tvphone import _level_allows
 
     cat = h.tv_catalog
-    word = "show" if canonical_id.startswith("ep:") else "film" if canonical_id.startswith("vod:") else "title"
+    word = ("show" if canonical_id.startswith("ep:") else "film" if canonical_id.startswith("vod:")
+            else "channel" if canonical_id.startswith("xc:") else "title")
     no = f"That {word} isn't in the kids' library."
     if cat is None:
         return no
-    if canonical_id.startswith(("ep:", "vod:")):
+    if canonical_id.startswith(("ep:", "vod:", "xc:")):  # a title's own key: judged by its own row, folded or not
         refs = [canonical_id]
     else:
         item = _canonical(h, canonical_id)
