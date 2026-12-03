@@ -42,9 +42,14 @@ class ConfigMixin(TvAppParts):
         kind = "xtream" if all(have[n] for n in IPTV_SECRETS[:3]) else "m3u" if have["iptv.m3u_url"] else None
         return {"kind": kind, "epg": have["iptv.epg_url"]}
 
-    def _source(self) -> dict[str, Any]:
+    def _source(self, install_id: str | None = None, caps: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+        """The TV's playlists. A TV that loads its lists through the hub (`caps` has "hub_xtream", hub/tvxtream.py)
+        gets a login of its own per provider and never the provider's; older TVs still get the provider's login."""
         def v(n: str) -> str:
             return str(self.vault.get(n) or "").strip()
+
+        port = int(getattr(getattr(self.hub_config, "hub", None), "feed_port", 0) or 0)
+        through_hub = bool(install_id) and "hub_xtream" in (caps or ()) and port > 0
 
         playlists: list[dict[str, Any]] = []
         # One playlist per provider, so the TV lists every provider's catalog. The TV loads it with
@@ -63,15 +68,28 @@ class ConfigMixin(TvAppParts):
             main = str(login.get("primary") or login["server"])
             server = v("iptv.xtream_server") if secret == "iptv.xtream_password" else main
             servers = [str(s) for s in (login.get("servers") or []) if s]
+            if through_hub:
+                from types import SimpleNamespace
+
+                from .tvxtream import entry as hub_entry
+
+                playlists.append(hub_entry(SimpleNamespace(db=self.db), str(install_id), {**login, "primary": server}, password, port))
+                continue
             entry: dict[str, Any] = {"type": "xtream", "name": str(login.get("name") or provider), "server": server,
                                      "username": login["username"], "password": password}
             if len(servers) > 1:
                 entry["servers"] = servers
             playlists.append(entry)
+        epg = v("iptv.epg_url") or None
+        if through_hub:
+            # A guide address with a login in it is the provider's own guide: the TV reads that from the hub too.
+            if epg and ("password=" in epg.lower() or "username=" in epg.lower()):
+                epg = None
+            return {"playlists": playlists, "epg_url": epg}
         if v("iptv.m3u_url"):
             playlists.append({"type": "m3u", "name": "Thomas Creek" if not playlists else "Thomas Creek M3U",
                               "url": v("iptv.m3u_url")})
-        return {"playlists": playlists, "epg_url": v("iptv.epg_url") or None}
+        return {"playlists": playlists, "epg_url": epg}
 
     def _iptv_logins(self) -> list[dict[str, Any]]:
         """Saved logins in provider order. The legacy single login comes back as provider "thomas-creek"."""
@@ -93,7 +111,8 @@ class ConfigMixin(TvAppParts):
                                            str(r.get("login"))))
 
 
-    def config_for(self, install_id: str, ts: int, signature: str, ip: str | None, now: float | None = None) -> dict[str, Any]:
+    def config_for(self, install_id: str, ts: int, signature: str, ip: str | None, now: float | None = None,
+                   caps: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
         now = time.time() if now is None else now
         tv = self._verified(install_id, ts, signature, f"tvconfig:{install_id}:{int(ts)}".encode(), now,
                             log_action="tvapp.config")
@@ -101,8 +120,10 @@ class ConfigMixin(TvAppParts):
             return {"status": "pending"}
         tvs = self.tvs()
         tvs[install_id].update(last_config_at=now, ip=ip or tv.get("ip"))
+        if caps:
+            tvs[install_id]["caps"] = list(caps)
         self._save_tvs(tvs)
-        src = self._source()
+        src = self._source(install_id, caps)
         out: dict[str, Any] = {
             "status": "approved",
             "version": self.config_version(),
@@ -132,12 +153,12 @@ class ConfigMixin(TvAppParts):
         out["launcher"] = launcher_block(tv)
         return out
 
-    def approved_config(self, install_id: str) -> dict[str, Any]:
+    def approved_config(self, install_id: str, caps: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
         """The config body for a TV that is already approved. Pairing returns this with the token."""
         tv = self.tvs().get(install_id) or {}
         if tv.get("status") != "approved":
             return {"status": "pending"}
-        src = self._source()
+        src = self._source(install_id, caps or tuple(tv.get("caps") or ()))
         out: dict[str, Any] = {
             "status": "approved",
             "version": self.config_version(),
