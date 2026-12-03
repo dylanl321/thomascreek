@@ -74,7 +74,8 @@ def score(value: object) -> float | None:
 
 def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The library rows for one profile, from that profile's already-filtered library (a kids' library only holds
-    what a child may see). Each row has `opens` ("movies" or "series"): the page its "Show all" opens."""
+    what a child may see). New and top rated rows have `opens` ("movies" or "series"): the page their "Show all"
+    opens. A genre row has none, so its "Show all" lists its own titles."""
     from .tvexplore import _foreign, _has_art, _view
     from .tvpicks import genres_of
 
@@ -91,7 +92,7 @@ def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
         shown["reason"] = reason
         return shown
 
-    def shelf(row_id: str, title: str, reason: str, rows: list[dict[str, Any]], opens: str,
+    def shelf(row_id: str, title: str, reason: str, rows: list[dict[str, Any]], opens: str | None,
               least: int = SHELF_MIN) -> dict[str, Any] | None:
         seen: set[str] = set()
         cards = []
@@ -106,7 +107,10 @@ def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 break
         if len(cards) < least:
             return None
-        return {"id": row_id, "title": title, "reason": reason, "opens": opens, "items": cards}
+        out = {"id": row_id, "title": title, "reason": reason, "items": cards}
+        if opens:
+            out["opens"] = opens
+        return out
 
     def newest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # Newest by the provider's "added" time; without one, by year. A picture-less card never leads.
@@ -135,7 +139,8 @@ def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for genre, rows in ranked:
             label = genre.title() if genre != "science fiction" else "Sci-Fi"
             title = f"{label} {'movies' if kind == 'movie' else 'series'}"
-            built = shelf(f"genre_{opens}:{_slug(genre)}", title, f"{label} {noun} in the house", newest(rows), opens)
+            # No `opens`: "Show all" lists this genre's own titles, not the whole Movies or Series page.
+            built = shelf(f"genre_{opens}:{_slug(genre)}", title, f"{label} {noun} in the house", newest(rows), None)
             if built:
                 out.append(built)
     return out
