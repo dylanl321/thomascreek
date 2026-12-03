@@ -35,8 +35,9 @@ STARTUP_GRACE_S = 10 * 60.0   # after a restart TVs and services are still check
 BAD_FOR_S = 5 * 60.0
 WARN_FOR_S = 30 * 60.0
 FORGET_S = 7 * 86400.0
-# feature_setup is a to-do from setting up, not a problem: card only.
-TOLD_ELSEWHERE = {"key_check", "service", "devices", "push_off", "feature_setup"}
+# feature_setup is a to-do from setting up, not a problem, and tv_test is a TV an agent login let in for its own
+# testing (hub/routes/agentpair.py): card only.
+TOLD_ELSEWHERE = {"key_check", "service", "devices", "push_off", "feature_setup", "tv_test"}
 
 # Where each kind opens in the iPhone app. TVs open their own page; the rest the hub web page or Systems.
 APP_REFS = {
@@ -61,10 +62,12 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
 
     out: list[dict[str, str]] = []
     try:
+        tvs = h.tv_app.tvs() or {}
         for t in tvstate.attention(h, now):
             tv_id = t["link"].split("/admin/devices/", 1)[-1].split("?", 1)[0]
             name, _, label = t["title"].partition(": ")
-            out.append({**t, "kind": "tv", "key": f"tv:{tv_id}:{label}", "ref": f"thomascreek://tvs/{tv_id}",
+            test = str((tvs.get(tv_id) or {}).get("approved_by") or "").startswith("agent:")
+            out.append({**t, "kind": "tv_test" if test else "tv", "key": f"tv:{tv_id}:{label}", "ref": f"thomascreek://tvs/{tv_id}",
                         "short": label[:1].upper() + label[1:] if label else "Needs a look", "name": name})
     except Exception as exc:  # noqa: BLE001 - the rest of the list still counts
         log.warning("needs you: TV states failed: %s", type(exc).__name__)
@@ -83,7 +86,7 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
                         "ref": APP_REFS["key_missing"], "short": "Needs setting up", "name": f["title"]})
     except Exception as exc:  # noqa: BLE001 - the rest of the list still counts
         log.warning("needs you: features failed: %s", type(exc).__name__)
-    out.sort(key=lambda i: 0 if i["level"] == "bad" else 1)
+    out.sort(key=lambda i: (i["kind"] == "tv_test", 0 if i["level"] == "bad" else 1))
     return out
 
 
@@ -97,13 +100,14 @@ def push_words(new: list[dict[str, str]], total: int) -> tuple[str, str, str]:
     """(title, body, ref) for one push about the items newly worth telling."""
     if len(new) == 1:
         i = new[0]
-        title = i["title"] if i["kind"] != "tv" else f"{i['name']}: {i['short'].lower()}"
+        title = i["title"] if i["kind"] not in ("tv", "tv_test") else f"{i['name']}: {i['short'].lower()}"
         body = i["why"] or "Open to see what to do."
         ref = i["ref"]
     else:
         bad = sum(1 for i in new if i["level"] == "bad")
         title = f"{len(new)} things need you" + (f", {bad} broken" if bad else "")
-        body = "; ".join((f"{i['name']}: {i['short'].lower()}" if i["kind"] == "tv" else i["title"]) for i in new[:4])
+        body = "; ".join((f"{i['name']}: {i['short'].lower()}" if i["kind"] in ("tv", "tv_test") else i["title"])
+                         for i in new[:4])
         if len(new) > 4:
             body += f"; and {len(new) - 4} more"
         ref = "thomascreek://home"

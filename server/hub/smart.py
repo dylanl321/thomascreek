@@ -1119,15 +1119,21 @@ def r_needs_you(sm: Smart, c: Ctx):
         return None
     from .needsyou import card_id
 
+    shown = 6
+
     bad = sum(1 for i in found if i["level"] == "bad")
     first = found[0]
     if len(found) == 1:
-        title = f"{first['name']}: {first['short'].lower()}" if first["kind"] == "tv" else first["title"]
+        title = f"{first['name']}: {first['short'].lower()}" if first["kind"] in ("tv", "tv_test") else first["title"]
         detail = first["why"] or None
     else:
         title = f"{len(found)} things need you" + (f", {bad} broken" if bad else "")
         detail = None
-    items = [{"title": i["name"], "value": i["short"], "url": i["ref"]} for i in found[:6]] if len(found) > 1 else None
+    items = None
+    if len(found) > 1:
+        items = [{"title": i["name"], "value": i["short"], "url": i["ref"]} for i in found[:shown]]
+    if items is not None and len(found) > shown:
+        items.append({"title": f"And {len(found) - shown} more", "value": "Hub web page", "url": "thomascreek://hubweb"})
     return card(card_id(found), 62 if bad else 45, "bad" if bad else "warn", "exclamationmark.triangle.fill",
                 "Needs you", title, detail=detail, items=items,
                 buttons=[sm.link("Open", first["ref"], primary=True) if len(found) == 1
