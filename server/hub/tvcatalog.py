@@ -1431,6 +1431,10 @@ class TvCatalog:
                 place = tvgroups.country_of(shown["group"])
                 if place:
                     public["group_country"] = place[0]
+            if (doc.get("guide") or {}).get(shown["key"]):
+                # Optional: the channel has guide programmes, so a guide grid can list these first instead of
+                # rows of "No guide" (TV #196, #198: about 1,600 of 17,000 channels have a guide).
+                public["guide"] = True
             _with_canon(public, canon)
             rows.append(public)
             seen.add(shown["key"])
