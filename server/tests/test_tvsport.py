@@ -356,3 +356,40 @@ def test_after_a_quiet_hour_the_first_tv_gets_fresh_scores_with_the_last_channel
     got = tvguide._sport_channels(hub, later, None, False, now + 3600)
     gate.set()
     assert [(g["id"], g["state"], g["watch"]) for g in got] == [("g2", "upcoming", None), ("g1", "final", "espn")]
+
+
+@respx.mock
+def test_other_espn_pages_come_through_the_hub_and_are_kept(hub, people):
+    """Standings, leaders, news and leagues the hub doesn't follow: the TV asks the hub, never ESPN itself."""
+    hub._espn = tvsport.EspnRelay()
+    standings = "https://site.api.espn.com/apis/v2/sports/football/nfl/standings"
+    route = respx.get(standings).mock(return_value=httpx.Response(200, json={"children": [{"name": "AFC"}]}))
+    dylan = people["phones"]["Dylan"]
+    first = dylan.client.get("/v1/tv/sport/espn", params={"url": standings}, headers=dylan.h)
+    assert first.status_code == 200 and first.json() == {"children": [{"name": "AFC"}]}
+    dylan.client.get("/v1/tv/sport/espn", params={"url": standings}, headers=dylan.h)
+    assert route.call_count == 1  # kept for the house
+    # Only ESPN's API: no other host, no credentials, no way out of /apis/.
+    for bad in ("https://evil.example/apis/x", "http://site.api.espn.com/apis/x", "https://site.api.espn.com/other",
+                "https://u:p@site.api.espn.com/apis/x", "https://site.api.espn.com/apis/../x"):
+        got = dylan.client.get("/v1/tv/sport/espn", params={"url": bad}, headers=dylan.h)
+        assert got.status_code == 400, bad
+    assert dylan.client.get("/v1/tv/sport/espn", params={"url": standings}).status_code == 401
+
+
+@respx.mock
+def test_an_espn_failure_says_so_and_keeps_an_older_answer():
+    import asyncio
+
+    relay = tvsport.EspnRelay()
+    news = "https://site.api.espn.com/apis/site/v2/sports/racing/f1/news"
+    respx.get(news).mock(side_effect=[httpx.Response(200, json={"articles": []}), httpx.Response(500)])
+    assert asyncio.run(relay.get(news, now=0)) == b'{"articles":[]}'
+    assert asyncio.run(relay.get(news, now=tvsport.ESPN_SLOW_S + 1)) == b'{"articles":[]}'
+    respx.get(news.replace("f1", "irl")).mock(return_value=httpx.Response(503))
+    try:
+        asyncio.run(relay.get(news.replace("f1", "irl")))
+    except tvsport.EspnError as exc:
+        assert exc.status == 503 and "ESPN" in exc.message
+    else:
+        raise AssertionError("a failed first fetch must say so")

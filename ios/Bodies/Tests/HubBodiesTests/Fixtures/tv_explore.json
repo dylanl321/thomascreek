@@ -19,6 +19,15 @@
   "title_card_url": null,
   "year": null
  },
+ "layout": [
+  "tiles",
+  "continue",
+  "chnow",
+  "favch",
+  "library",
+  "mylist",
+  "history"
+ ],
  "rows": [
   {
    "id": "library",

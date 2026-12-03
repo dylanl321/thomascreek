@@ -659,7 +659,8 @@ def personal_feed(h: Any, profile: str, who: str | None, *, fallback_history: bo
 
 
 def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fallback_history: bool) -> dict[str, Any]:
-    from .tvexplore import pool
+    from .tvexplore import pool, shelves
+    from .tvhome import layout
     from .upnext import _history
 
     kids = profile == "kids"
@@ -699,12 +700,13 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
             if row.get("id") in reasons:
                 row["reason"] = reasons[row["id"]]
     rows.extend(extra.values())
+    rows.extend(_shelves(rows, shelves(h, profile)))
     rows.sort(key=lambda row: ORDER.get(str(row.get("id")), 50))
     if hero is not None:
         hero = dict(hero)
         if hero_reason:
             hero["reason"] = hero_reason
-    out = {"hero": hero, "rows": rows, "curated_by": source}
+    out = {"hero": hero, "rows": rows, "curated_by": source, "layout": layout([str(row.get("id")) for row in rows])}
     steps = hero_steps(hero, heroes)
     if len(steps) > 1:
         out["heroes"] = steps  # the hand-scrollable hero; one hero needs no list (older apps read "hero" only)
@@ -712,6 +714,25 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
 
 
 HERO_STEPS = 6
+
+
+def _shelves(rows: list[dict[str, Any]], built: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The library rows (tvhome) without a title the page already shows, so nothing appears twice; a row left
+    with too few titles is dropped."""
+    from .tvhome import SHELF_MIN
+
+    have = {str(row.get("id")) for row in rows}
+    used = {key_of(card) for row in rows for card in row.get("items") or []}
+    out = []
+    for row in built:
+        if str(row.get("id")) in have:
+            continue
+        items = [card for card in row.get("items") or [] if key_of(card) not in used]
+        if len(items) < SHELF_MIN:
+            continue
+        used |= {key_of(card) for card in items}
+        out.append({**row, "items": items})
+    return out
 
 
 def hero_steps(hero: dict[str, Any] | None, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
