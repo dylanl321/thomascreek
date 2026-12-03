@@ -124,6 +124,24 @@ def test_an_iptv_login_is_asked_twice_before_it_is_called_down(hub, monkeypatch)
         route = mock.get("http://iptv.test/player_api.php").mock(return_value=httpx.Response(403))
         asyncio.run(hub.keychecks.run(secret="iptv.xtream_password"))
     assert route.call_count == 1 and hub.keychecks.results["iptv:thomas-creek:main"]["state"] == "bad"
+    # A login the hub heard a good answer from since the last round is not called down for a 404: the provider
+    # answers 404 while the same login is busy with another call (seen live Dec 3 2026). An old answer doesn't count.
+    import time
+
+    from hub.iptvplay import note_usage
+
+    seen = {"max_connections": "1", "active_cons": "1", "status": "Active", "exp_date": ""}
+    note_usage(hub, "thomas-creek", "main", seen)
+    with respx.mock() as mock:
+        mock.get("http://iptv.test/player_api.php").mock(return_value=httpx.Response(404))
+        asyncio.run(hub.keychecks.run(secret="iptv.xtream_password"))
+    heard = hub.keychecks.results["iptv:thomas-creek:main"]
+    assert heard["state"] == "ok" and heard["detail"] == "1 of 1 streams in use"
+    note_usage(hub, "thomas-creek", "main", seen, now=time.time() - keycheck.INTERVAL_S - 60)
+    with respx.mock() as mock:
+        mock.get("http://iptv.test/player_api.php").mock(return_value=httpx.Response(404))
+        asyncio.run(hub.keychecks.run(secret="iptv.xtream_password"))
+    assert hub.keychecks.results["iptv:thomas-creek:main"]["state"] == "down"
 
 
 def test_apns_key_checked_against_apple(hub):
