@@ -10,10 +10,12 @@ from __future__ import annotations
 import html
 from typing import Any
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
 
-from .. import iptvplay
+from .. import iptvplay, titlelab
 from ..state import Hub
 from .admin_health import ago
 from . import iptvread_html
@@ -184,18 +186,97 @@ where the name used to match copies together isn't the name on the card.</p>{_cl
 <h2>Shown name and matched name</h2>{_examples(report, names)}"""
 
 
+TABS = (("overview", "Overview"), ("find", "One title everywhere"))
+
+
+def _tabs(active: str, q: str = "") -> str:
+    from urllib.parse import quote
+
+    out = []
+    for tab, word in TABS:
+        href = "/admin/playlists" + ("" if tab == "overview" else f"?tab={tab}" + (f"&q={quote(q)}" if q else ""))
+        cls = "btn small" if tab == active else "btn light small"
+        out.append(f"<a class='{cls}' href='{href}'{' aria-current=page' if tab == active else ''}>{word}</a>")
+    return f"<div style='display:flex;gap:6px;flex-wrap:wrap;margin:14px 0'>{''.join(out)}</div>"
+
+
+def _copy_cells(kind: str, copies: list[dict[str, Any]]) -> list[str]:
+    e = html.escape
+
+    def lines(values: list[str]) -> str:
+        return "<br>".join(values)
+
+    if not copies:
+        return ["<span class=s>Not carried</span>"] + [""] * 5
+    written = lines([e(str(c.get("name") or "")) for c in copies])
+    category = lines([e(str(c.get("category") or "–")) for c in copies])
+    quality = lines([e(" ".join(str(x) for x in (c.get("quality"), c.get("language")) if x) or "–") for c in copies])
+    if kind == "live":
+        guide = lines([e(str(c.get("guide_id") or "none")) for c in copies])
+        programmes = lines([(f"{_n(c.get('programmes'))}" if c.get("programmes") else "<span class=s>none</span>")
+                            + (f" <span class=s>· catch-up {c['catchup_days']} d</span>"
+                               if c.get("catchup_days") else "")
+                            for c in copies])
+        return [f"{len(copies)}", written, category, quality, guide, programmes]
+    tmdb = lines([e(str(c.get("tmdb") or "none"))
+                  + (f" <span class=s>{e(str(c['year']))}</span>" if c.get("year") else "") for c in copies])
+    art = lines([e(", ".join(c.get("art") or []) or "none") for c in copies])
+    return [f"{len(copies)}", written, category, quality, tmdb, art]
+
+
+def _find_html(found: dict[str, Any], kind: str) -> str:
+    e = html.escape
+    q = found.get("query") or ""
+    opts = "".join(f"<option value='{k}'{' selected' if k == kind else ''}>{w}</option>"
+                   for k, w in (("", "Everything"), ("movie", "Films"), ("series", "Series"), ("live", "Channels")))
+    form = (f"<form method=get action=/admin/playlists class=fform style='margin:0 0 14px'>"
+            f"<input type=hidden name=tab value=find><label for=labq class=dim>Find a film, series or channel</label>"
+            f"<input id=labq name=q value='{e(q)}' placeholder='Gladiator, ESPN, The Office…' autofocus "
+            f"minlength=2>"
+            f"<select name=kind aria-label=Kind>{opts}</select><button>Find</button></form>")
+    if len(q) < 2:
+        return form + ("<p class=dim>Type at least two letters. Every provider is shown for each title, "
+                       "carrying it or not.</p>")
+    if not found["results"]:
+        return form + f"<p class=dim>Nothing in the folded catalog matches {e(q)}.</p>"
+    out = [form]
+    n = len(found["providers"])
+    for r in found["results"]:
+        live = r["kind"] == "live"
+        head = ["Provider", "Copies", "As they write it", "Category", "Quality, language",
+                "Guide id" if live else "TMDB id", "Programmes now" if live else "Artwork"]
+        rows = [[f"<b>{e(p['name'])}</b>" + (" <span class=tag>Main</span>" if p["main"] else "")]
+                + _copy_cells(r["kind"], p["copies"]) for p in r["providers"]]
+        year = f" ({e(str(r['year']))})" if r.get("year") else ""
+        out.append(f"<h3>{e(str(r['title']))}{year} <span class=dim style='font-weight:400'>{e(r['kind_word'])} · "
+                   f"carried by {r['carried_by']} of {n} providers · {r['copies']} "
+                   f"{'copy' if r['copies'] == 1 else 'copies'} folded into one card</span></h3>" + _table(head, rows))
+    if found.get("more"):
+        out.append(f"<p class=dim>And {found['more']} more. Type more of the name to narrow it.</p>")
+    return "".join(out)
+
+
 @pages.get("/admin/playlists")
 async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
     _home_only(request, h)
     claims = _session(request, h)
     if not claims:
         return HTMLResponse(_login_page(), headers=_headers())
-    building = h.tv_catalog.playlist_report_soon()
-    card = iptvread_html.card(h, _csrf(claims), open_=True)
+    tab = request.query_params.get("tab") or "overview"
+    tab = tab if tab in dict(TABS) else "overview"
+    q = (request.query_params.get("q") or "").strip()[:80]
     m = request.query_params.get("m")
     flash = f"<div class=flash>{html.escape(m)}</div>" if m else ""
+    if tab == "find":
+        kind = request.query_params.get("kind") or ""
+        kind = kind if kind in titlelab.KIND_WORDS else ""
+        found = await asyncio.to_thread(titlelab.find, h, q, kind=kind or None)
+        body = _find_html(found, kind)
+    else:
+        building = h.tv_catalog.playlist_report_soon()
+        card = await asyncio.to_thread(iptvread_html.card, h, _csrf(claims), open_=True)
+        body = f"<div class=card style='margin-top:12px'>{card}</div>{_body(h, building)}"
     return HTMLResponse(_page("Playlists", f"""
 {_nav("/admin/playlists", h)}
 <h1>Playlists</h1><div class=dim>Every provider side by side, and what the hub makes of their names</div>
-{flash}<div class=card style="margin-top:12px">{card}</div>
-{_body(h, building)}"""), headers=_headers())
+{flash}{_tabs(tab, q)}{body}"""), headers=_headers())
