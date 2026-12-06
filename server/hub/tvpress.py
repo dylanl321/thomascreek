@@ -396,11 +396,15 @@ async def _by_app(h: Any, subject: Subject, install_id: str, tv: dict[str, Any],
 
 
 def _send_title(h: Any, subject: Subject, install_id: str, tv: dict[str, Any], body: dict[str, Any]) -> None:
-    """Play a film, an episode or a channel from the phone on this TV. What may play is the old send's rule
-    (`tvs._kids_check`), and a child's phone is held to it on every TV, not only on a kids' TV."""
-    fields = ("channel_key", "movie_id", "episode_id", "series_id", "title")
+    """Play a film, an episode, a channel or an ambiance scene from the phone on this TV. What may play is the old
+    send's rule (`tvs._kids_check`), and a child's phone is held to it on every TV, not only on a kids' TV."""
+    fields = ("channel_key", "movie_id", "episode_id", "series_id", "title", "ambience_id")
     wanted: dict[str, Any] = {k: body[k] for k in fields if k in body}
     kids = tv.get("profile") == "kids" or subject.is_child_like
+    scene = h.ambient.scenes.item(str(wanted["ambience_id"])) if wanted.get("ambience_id") else None
+    if kids and scene is not None and scene.get("category") == "search":
+        # A kids' TV or a child's phone gets the hub's own scenes, never something a grown-up found on YouTube.
+        raise PressError(403, "kids_tv", "That scene isn't on the kids' list.")
     judged = {**tv, "profile": "kids" if kids else tv.get("profile")}
     key = wanted.get("channel_key")
     try:
