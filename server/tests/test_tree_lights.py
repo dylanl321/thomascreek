@@ -239,3 +239,16 @@ def test_split_keeps_the_look_and_drops_extra_segments():
     done = {"seg": [{"id": 0, "start": 0, "stop": 300}, {"id": 1, "start": 300, "stop": 500}]}
     assert split_segments(done, outs) == []
     json.dumps(ch)
+
+
+def test_a_setting_can_be_laid_over_the_config_file(tmp_path, monkeypatch):
+    from hub.config import load_config
+
+    f = tmp_path / "config.yaml"
+    f.write_text("hub:\n  dry_run: false\ntree_lights:\n  name: Tree\n")
+    monkeypatch.setenv("HUB_CONFIG_PATCH", '{"tree_lights": {"enabled": true, "url": "http://tree.test"}}')
+    c = load_config(f)
+    assert c.tree_lights.enabled and c.tree_lights.url == "http://tree.test" and c.tree_lights.name == "Tree"
+    assert c.hub.dry_run is False
+    monkeypatch.setenv("HUB_CONFIG_PATCH", "{not json")
+    assert load_config(f).tree_lights.url is None
