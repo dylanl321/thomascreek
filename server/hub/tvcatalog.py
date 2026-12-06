@@ -43,6 +43,7 @@ log = logging.getLogger("hub.tvcatalog")
 # the kids' fallback when none of the saved kids' categories is in the provider's lists.
 _KIDS_WORDS = re.compile(r"\b(kids?|children|childrens|cartoons?|pixar|junior|nick jr|toddlers?|preschool)\b")
 
+KEEP_LOST_MIN = 50  # a list this long that comes back empty is kept (`_keep_lost_lists`)
 SOURCE = "thomas-creek"
 LIST_TTL_S = 6 * 3600
 GUIDE_TTL_S = 3 * 3600
@@ -560,9 +561,30 @@ class TvCatalog:
                 "series": sorted(set(series_names.values())),
             },
         }
+        self._keep_lost_lists(doc, {"channels": (live, "live"), "movies": (vod, "vod"), "series": (series, "series")})
         self._write(doc)
         self.fold(doc)
         return doc
+
+    def _keep_lost_lists(self, doc: dict[str, Any], sent: dict[str, tuple[list[Any] | None, str]]) -> None:
+        """A provider that answers a list read with an empty list while the last snapshot had a full one has lost it
+        for the moment, not emptied its library: the last list stays. Dec 6 2026: a read answered get_series with
+        [] and every TV's Series page went blank (total 0) until the next read."""
+        if not any(rows is not None and not rows for rows, _ in sent.values()):
+            return
+        last = self.load()
+        for kind, (rows, label) in sent.items():
+            before = last.get(kind) or []
+            if rows is None or rows or len(before) < KEEP_LOST_MIN:
+                continue
+            doc[kind] = list(before)
+            doc["categories"][label] = list((last.get("categories") or {}).get(label) or [])
+            log.warning("tv catalog: the provider sent no %s; the last %d stay", kind, len(before))
+            try:
+                catalogread.step(self.db, SOURCE, "films" if kind == "movies" else kind, "failed",
+                                 why=f"the provider sent none; the last {len(before)} stay")
+            except Exception:  # noqa: BLE001 - only the progress note
+                pass
 
     # -- other providers ---------------------------------------------------------------------------------------------
     # The main provider (the iptv.xtream_* login) fills the guide, the films and the series. Every other provider
