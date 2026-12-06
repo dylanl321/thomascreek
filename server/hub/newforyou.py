@@ -63,15 +63,42 @@ def _episodes(h: Any) -> dict[str, set[str]]:
     return out
 
 
+MEMO_S = 30.0  # one answer per person serves Home's two cards and a burst of Home loads (Dec 6 2026)
+_MEMO: dict[tuple[int, str, bool], tuple[float, str, list[dict[str, Any]]]] = {}
+
+
 def items(h: Any, person_id: str | None, kids: bool, now: float | None = None) -> list[dict[str, Any]]:
-    """What is new for this person, newest first. Empty for a caller without a person (nothing is "for you")."""
+    """What is new for this person, newest first. Empty for a caller without a person (nothing is "for you").
+
+    Kept up to `MEMO_S` per person while their watch history stays the same (starting a title still takes its
+    card away at once): Home asked twice per load ("New for you" and "Ready on Plex"), each walking every known
+    episode, 200 ms to 1.3 s on the live hub, and a phone, a widget and Siri often load Home together."""
     if not person_id:
         return []
     now = time.time() if now is None else now
     history = upnext._history(h, upnext.who_key(person=person_id) or "")
+    mark = _history_mark(history)
+    key = (id(h), person_id, kids)
+    held = _MEMO.get(key)
+    if held is not None and held[1] == mark and 0 <= now - held[0] < MEMO_S:
+        return [dict(i) for i in held[2]]
     out = _new_episodes(h, history, kids, now) + _arrived(h, history, kids, now)
     out.sort(key=lambda i: -float(i["at"]))
+    if len(_MEMO) > 64:
+        _MEMO.clear()
+    _MEMO[key] = (now, mark, [dict(i) for i in out])
     return out
+
+
+def _history_mark(history: dict[str, Any]) -> str:
+    """What changes when this person starts or plays anything: each kind's titles and their last play."""
+    parts = []
+    for kind in ("movies", "series"):
+        rows = history.get(kind) or {}
+        if isinstance(rows, dict):
+            parts.append(f"{kind}:{len(rows)}:" + ",".join(
+                f"{k}={(v or {}).get('last') if isinstance(v, dict) else v}" for k, v in sorted(rows.items())))
+    return "|".join(parts)
 
 
 def _new_episodes(h: Any, history: dict[str, Any], kids: bool, now: float) -> list[dict[str, Any]]:
