@@ -674,7 +674,9 @@ class HomeModel:
         cfg = self.hub.config
         policy = self.hub.policy
         starred = set(self.hub.settings.favorite_ids(s, "room"))
-        devices = [d for eid in self.states if (d := self.device(eid, s)) is not None and d["room_id"]]
+        # Only devices in a room reach Home: an entity with no area is skipped before its actions are decided.
+        devices = [d for eid in list(self.states) if self.entity_area.get(eid)
+                   and (d := self.device(eid, s)) is not None and d["room_id"]]
         lap("devices")
         vis = self.visible_areas(s)
         rooms = []
@@ -727,8 +729,8 @@ class HomeModel:
                  for m in cfg.modes if s.role in m.roles]
         month = policy.now().month
         lap("cameras")
-        plan, smart = self.plan_and_cards(s, open_home=open_home)
-        lap("cards")
+        plan, smart = self.plan_and_cards(s, open_home=open_home, timing=marks)
+        lap("plan")
         snap: dict[str, Any] = {
             "generated_at": iso(time.time()),
             "status": self.status(s, devices),
@@ -825,19 +827,24 @@ class HomeModel:
         cards.sort(key=lambda c: (not c["available"], order.get(c["type"], 9), c["name"]))
         return cards
 
-    def plan_and_cards(self, s: Subject, open_home: bool = False) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    def plan_and_cards(self, s: Subject, open_home: bool = False, timing: dict[str, float] | None = None
+                       ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         """This person's Right-now cards and the house brain's arrangement of their Home (brain/layout.py).
-        Only `open_home` (the app's Home screen asking) may start a model call."""
-        cards = self._smart_cards(s)
+        Only `open_home` (the app's Home screen asking) may start a model call. `timing` (optional) gets `cards`
+        and each slow card rule's milliseconds (`rule.<name>`)."""
+        began = time.perf_counter()
+        cards = self._smart_cards(s, timing)
+        if timing is not None:
+            timing["cards"] = round((time.perf_counter() - began) * 1000, 1)
         brain = getattr(self.hub, "brain", None)
         if brain is None:
             return None, cards
         return brain.layout.plan_for(s, cards, ask=open_home)
 
-    def _smart_cards(self, s: Subject) -> list[dict[str, Any]]:
+    def _smart_cards(self, s: Subject, timing: dict[str, float] | None = None) -> list[dict[str, Any]]:
         # Suggestions must never take Home down with them.
         try:
-            return self.hub.smart.cards(s)
+            return self.hub.smart.cards(s, timing=timing)
         except Exception as exc:  # noqa: BLE001
             log.warning("smart cards failed: %s", exc)
             return []

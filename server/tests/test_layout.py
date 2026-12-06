@@ -279,3 +279,17 @@ async def test_a_failed_call_retries_after_a_minute(hub, layout, people):
     layout.plan_for(s, [], ask=True)
     await settle()
     assert len(fake.requests) == 2 and layout.plan_for(s, [])[0]["source"] == "ai"
+
+
+async def test_the_home_screen_built_off_the_loop_still_starts_its_model_call(hub, layout, people):
+    """Dec 6 2026: /v1/home is built in a worker thread so it doesn't hold every other call; the ask it starts goes
+    to the hub's loop."""
+    fake = layout.use(plan_answer(["rightnow", "status", "favorites"]))
+    hub.brain.loop = asyncio.get_running_loop()
+    s = subject(hub, people["avery"])
+    await asyncio.to_thread(layout.plan_for, s, [], True)
+    for _ in range(20):
+        await settle()
+        if fake.requests:
+            break
+    assert len(fake.requests) == 1

@@ -381,7 +381,9 @@ class Smart:
     def ok(title: str = "Done", primary: bool = True, done: str | None = None) -> dict[str, Any]:
         return {"title": title, "kind": "done", "primary": primary, "done": done}
 
-    def cards(self, s: "Subject", now: datetime | None = None) -> list[dict[str, Any]]:
+    def cards(self, s: "Subject", now: datetime | None = None, timing: dict[str, float] | None = None
+              ) -> list[dict[str, Any]]:
+        """`timing` (optional) gets `rule.<name>` for each rule that took 15 ms or more."""
         if not self.hub.config.smart.enabled or s.role in ("pending",):
             return []
         c = Ctx(self, s, now or self.hub.policy.now())
@@ -395,11 +397,16 @@ class Smart:
             name = rule.__name__.removeprefix("r_")
             if name in off:
                 continue
+            began = time.perf_counter()
             try:
                 got = rule(self, c)
             except Exception as exc:  # noqa: BLE001
                 log.info("rule %s failed: %s", name, exc)
                 continue
+            finally:
+                spent = (time.perf_counter() - began) * 1000
+                if timing is not None and spent >= 15:
+                    timing[f"rule.{name}"] = round(spent, 1)
             for card in (got if isinstance(got, list) else [got]):
                 if not card:
                     continue
