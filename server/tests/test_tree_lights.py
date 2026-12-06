@@ -58,9 +58,10 @@ class FakeWled:
             data = {"/json/cfg": CFG, "/json/eff": EFFECTS, "/json/pal": PALETTES, "/presets.json": self.presets,
                     "/json/si": {"state": self.state, "info": self.info}, "/json/info": self.info}[path]
             return httpx.Response(200, json=copy.deepcopy(data), request=req)
+        body = {k: v for k, v in body.items() if k != "v"}
         self.posts.append(copy.deepcopy(body))
         self.apply(body)
-        return httpx.Response(200, json={"success": True}, request=req)
+        return httpx.Response(200, json=copy.deepcopy(self.state), request=req)
 
     def apply(self, body: dict[str, Any]) -> None:
         for k in ("on", "bri"):
@@ -101,6 +102,22 @@ def tree(hub):
 
 def _seg(fake, i):
     return next(s for s in fake.state["seg"] if s["id"] == i)
+
+
+def test_a_change_costs_one_read_and_one_write(people, tree, hub):
+    ph = people["phones"]["Avery"]
+    ph.client.get("/v1/tree", headers=ph.h)
+    calls = []
+    t = hub.tree_lights
+    inner = t.request
+
+    async def counting(method, path, **kw):
+        calls.append((method, path))
+        return await inner(method, path, **kw)
+
+    t.request = counting
+    ph.client.post("/v1/tree/vibe", headers=ph.h, json={"id": "classic"})
+    assert calls == [("GET", "/json/si"), ("POST", "/json/state")], calls
 
 
 def test_the_body_lists_both_strands_and_the_menu(people, tree):

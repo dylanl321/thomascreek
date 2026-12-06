@@ -115,6 +115,8 @@ struct TreeView: View {
         .background(LightsBackdrop())
         .environment(\.colorScheme, .dark)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        // The tree has its own animation and the sliders sit where the cats walk.
+        .catsStayAway()
         .navigationTitle(model.tree?.name ?? "Christmas tree").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.refresh() }
         .onAppear { model.target = "all"; model.start(); sync() }

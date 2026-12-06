@@ -28,6 +28,7 @@ log = logging.getLogger("hub.tree")
 
 LAYOUT_TTL_S = 600.0
 STATE_TTL_S = 2.0
+PRESETS_TTL_S = 30.0
 
 # -- the menu the app draws -------------------------------------------------------------------------------------
 WARM = [255, 147, 41, 0]
@@ -268,6 +269,7 @@ class TreeLights(Adapter):
         self._layout: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._fx: tuple[float, list[str], list[str]] = (0.0, [], [])
         self._si: tuple[float, dict[str, Any]] = (0.0, {})
+        self._presets: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._lock = asyncio.Lock()
         # The vibe last picked here, until something else changes the look.
         self.vibe: str | None = None
@@ -302,20 +304,43 @@ class TreeLights(Adapter):
         self._si = (time.time(), si)
         return si
 
-    async def presets(self) -> list[dict[str, Any]]:
+    async def ping(self) -> None:
+        """The hub's regular check also keeps the outputs and the effect names warm, so a tap never waits for them."""
+        await super().ping()
+        await self.layout()
+        await self.names()
+
+    async def presets(self, fresh: bool = False) -> list[dict[str, Any]]:
+        at, cached = self._presets
+        if not fresh and at and time.time() - at < PRESETS_TTL_S:
+            return cached
         raw = await self.get_json("/presets.json")
-        out = []
+        out: list[dict[str, Any]] = []
         for k, v in (raw or {}).items():
             if not str(k).isdigit() or int(k) == 0 or not isinstance(v, dict) or not v:
                 continue
             if "playlist" in v:
                 continue
             out.append({"id": int(k), "name": str(v.get("n") or f"Preset {k}")[:40]})
-        return sorted(out, key=lambda p: p["id"])
+        out.sort(key=lambda p: p["id"])
+        self._presets = (time.time(), out)
+        return out
 
     async def _post(self, body: dict[str, Any]) -> None:
-        await self.request("POST", "/json/state", json=body)
-        self._si = (0.0, {})
+        """One write. WLED answers with its new state ("v"), which becomes the cached state, so the body sent back
+        to the app needs no second read."""
+        resp = await self.request("POST", "/json/state", json={**body, "v": True})
+        try:
+            new = resp.json()
+        except ValueError:
+            new = None
+        at, si = self._si
+        if isinstance(new, dict) and "seg" in new and si:
+            self._si = (time.time(), {**si, "state": new})
+        else:
+            self._si = (0.0, {})
+        if {"psave", "pdel"} & body.keys():
+            self._presets = (0.0, [])
 
     # -- the body the app draws -----------------------------------------------------------------------------
     async def view(self, *, can_save: bool) -> dict[str, Any]:
@@ -514,15 +539,16 @@ class TreeLights(Adapter):
             self.vibe = None
 
     async def apply_preset(self, pid: int) -> None:
-        if pid not in {p["id"] for p in await self.presets()}:
+        if pid not in {p["id"] for p in await self.presets(fresh=True)}:
             raise TreeError(404, "no_preset", "That preset isn't there anymore")
         await self._post({"ps": pid})
         self.vibe = None
 
     async def save_preset(self, name: str) -> dict[str, Any]:
         async with self._lock:
-            used = {p["id"] for p in await self.presets()}
-            existing = next((p for p in await self.presets() if p["name"].lower() == name.lower()), None)
+            have = await self.presets(fresh=True)
+            used = {p["id"] for p in have}
+            existing = next((p for p in have if p["name"].lower() == name.lower()), None)
             pid = existing["id"] if existing else next((i for i in range(1, 251) if i not in used), None)
             if pid is None:
                 raise TreeError(409, "full", "The controller has no room for another preset")
@@ -530,7 +556,7 @@ class TreeLights(Adapter):
             return {"id": pid, "name": name}
 
     async def delete_preset(self, pid: int) -> None:
-        if pid not in {p["id"] for p in await self.presets()}:
+        if pid not in {p["id"] for p in await self.presets(fresh=True)}:
             raise TreeError(404, "no_preset", "That preset isn't there anymore")
         await self._post({"pdel": pid})
 
