@@ -102,6 +102,10 @@ PALETTES: list[tuple[str, str, str]] = [
 PALETTE_BY_ID = {p[0]: p for p in PALETTES}
 
 
+# Effects that draw only their palette: a color picked on one of them switches to a steady color.
+PALETTE_ONLY = ("Colorful", "Palette", "Rainbow", "Colorloop", "Aurora")
+
+
 def _look(effect: str, palette: str | None = None, colors: list[list[int]] | None = None, speed: int = 128,
           size: int = 128, down: bool = False) -> dict[str, Any]:
     return {"effect": effect, "palette": palette, "colors": colors, "sx": speed, "ix": size, "down": down}
@@ -116,13 +120,16 @@ VIBES: list[dict[str, Any]] = [
      "looks": {"pebbles": _look("twinkle", "classic_new", speed=100, size=170), "c9": _look("bulbs", speed=0)}},
     {"id": "warm", "name": "Warm white", "symbol": "lightbulb.fill", "detail": "Soft white, like old incandescents",
      "swatch": ["#FF9329"], "looks": {"*": _look("solid", colors=[WARM])}},
-    {"id": "candy_cane", "name": "Candy cane", "symbol": "arrow.up.right", "detail": "Red and white stripes climbing the spiral",
+    {"id": "candy_cane", "name": "Candy cane", "symbol": "arrow.up.right",
+     "detail": "Red and white stripes climbing the spiral",
      "swatch": ["#FF0000", "#FFFFFF"],
      "looks": {"*": _look("stripes", "colors", [[255, 0, 0, 0], [255, 190, 120, 200]], speed=60, size=200)}},
-    {"id": "rising", "name": "Rising glow", "symbol": "arrow.up", "detail": "Red then green fills the tree from the bottom up",
+    {"id": "rising", "name": "Rising glow", "symbol": "arrow.up",
+     "detail": "Red then green fills the tree from the bottom up",
      "swatch": ["#FF0000", "#00C814"],
      "looks": {"*": _look("fill_up", colors=[[255, 0, 0, 0], [0, 200, 20, 0]], speed=90)}},
-    {"id": "snowfall", "name": "Snowfall", "symbol": "snowflake", "detail": "White flakes falling from the top over icy blue",
+    {"id": "snowfall", "name": "Snowfall", "symbol": "snowflake",
+     "detail": "White flakes falling from the top over icy blue",
      "swatch": ["#FFFFFF", "#3CA0FF"],
      "looks": {"pebbles": _look("meteor", colors=[[255, 255, 255, 255], [0, 0, 0, 0]], speed=110, size=140, down=True),
                "c9": _look("solid", colors=[[60, 160, 255, 0]])}},
@@ -135,7 +142,8 @@ VIBES: list[dict[str, Any]] = [
     {"id": "rainbow", "name": "Rainbow climb", "symbol": "rainbow", "detail": "A rainbow winding up the tree",
      "swatch": ["#FF0000", "#FFDD00", "#00DD00", "#0066FF", "#8800FF"],
      "looks": {"*": _look("rainbow", speed=90, size=160)}},
-    {"id": "rockets", "name": "Rockets", "symbol": "fireworks", "detail": "Rockets launch up the pebbles, the big bulbs twinkle",
+    {"id": "rockets", "name": "Rockets", "symbol": "fireworks",
+     "detail": "Rockets launch up the pebbles, the big bulbs twinkle",
      "swatch": ["#FFD000", "#FF3000", "#00A0FF"],
      "looks": {"pebbles": _look("rockets", "party", speed=140, size=160),
                "c9": _look("twinkle_cat", "classic", speed=90, size=120)}},
@@ -377,7 +385,8 @@ class TreeLights(Adapter):
         e = EFFECT_BY_ID[look["effect"]]
         if e[2] not in fx:
             raise TreeError(409, "no_effect", f"The tree's controller doesn't have {e[1]}")
-        seg: dict[str, Any] = {"on": True, "fx": fx.index(e[2]), "sx": look["sx"], "ix": look["ix"], "rev": bool(look["down"])}
+        seg: dict[str, Any] = {"on": True, "fx": fx.index(e[2]), "sx": look["sx"], "ix": look["ix"],
+                               "rev": bool(look["down"])}
         if look.get("palette"):
             p = PALETTE_BY_ID[look["palette"]]
             seg["pal"] = pal.index(p[2]) if p[2] in pal else 0
@@ -451,7 +460,8 @@ class TreeLights(Adapter):
             cols[max(0, min(2, slot))] = rgbw
             change: dict[str, Any] = {"col": cols, "on": True}
             # A color on an effect that only draws a palette would not show: a first color makes it steady.
-            if slot == 0 and fx and seg.get("fx", 0) < len(fx) and fx[seg.get("fx", 0)] in ("Colorful", "Palette", "Rainbow", "Colorloop", "Aurora"):
+            cur_fx = fx[seg.get("fx", 0)] if seg.get("fx", 0) < len(fx) else ""
+            if slot == 0 and cur_fx in PALETTE_ONLY:
                 change["fx"] = 0
             if slot == 0 and seg.get("pal", 0) not in (0, 2, 3, 4, 5):
                 change["pal"] = 0

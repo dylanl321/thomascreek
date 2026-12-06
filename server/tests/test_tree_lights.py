@@ -35,13 +35,15 @@ PALETTES = ["Default", "* Random Cycle", "* Color 1", "* Colors 1&2", "* Color G
             "Orange & Teal", "Tiamat", "April Night", "Orangery", "C9", "Sakura", "Aurora", "Atlantica", "C9 2",
             "C9 New", "Temperature", "Aurora 2", "Retro Clown", "Candy"]
 # What the real tree answered (Dec 6 2026): one 500-LED segment over two buses, pebbles then C9s.
-CFG = {"hw": {"led": {"total": 500, "ins": [{"start": 0, "len": 300, "type": 30}, {"start": 300, "len": 200, "type": 30}]}}}
+CFG = {"hw": {"led": {"total": 500, "ins": [{"start": 0, "len": 300, "type": 30},
+                                           {"start": 300, "len": 200, "type": 30}]}}}
 
 
 class FakeWled:
     def __init__(self):
         self.state: dict[str, Any] = {"on": True, "bri": 128, "seg": [
-            {"id": 0, "start": 0, "stop": 500, "on": True, "bri": 255, "col": [[74, 194, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+            {"id": 0, "start": 0, "stop": 500, "on": True, "bri": 255,
+             "col": [[74, 194, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
              "fx": 80, "sx": 128, "ix": 128, "pal": 53, "rev": False}]}
         self.info: dict[str, Any] = {"live": False, "leds": {"count": 500}}
         self.presets: dict[str, Any] = {"0": {}}
@@ -76,9 +78,9 @@ class FakeWled:
             if change.get("stop") == 0:
                 segs.pop(change["id"], None)
             else:
-                segs.setdefault(change["id"], {"id": change["id"], "on": True, "bri": 255, "fx": 0, "sx": 128,
-                                                "ix": 128, "pal": 0, "col": [[255, 160, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
-                                                "rev": False}).update(copy.deepcopy(change))
+                blank = {"id": change["id"], "on": True, "bri": 255, "fx": 0, "sx": 128, "ix": 128, "pal": 0,
+                         "col": [[255, 160, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], "rev": False}
+                segs.setdefault(change["id"], blank).update(copy.deepcopy(change))
             self.state["seg"] = [segs[k] for k in sorted(segs)]
 
 
