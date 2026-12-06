@@ -1,47 +1,134 @@
 {
-  "room_id": "basement_bedroom",
+  "room_id": "dylans",
   "title": "Basement Bedroom",
   "climate_entity_id": null,
-  "notes": "None of the six modeled devices appear in the Home Assistant config, so each id is null and the page shows Not set up. Fill an id in and that control starts working. The ceiling fan and its light are one device in the model: a fan.set entry spins the blades, and a light.set entry lights the bowl and dims it. climate.basement is the basement thermostat and is not assigned here.",
+  "notes": "The basement bedroom is the Home Assistant room Dylans (Dylan, Dec 6 2026). The ceiling fan and its light are one device in the model: a fan.set entry spins the blades, and a light.set entry lights the bowl and dims it. climate.basement is the basement unit and is not assigned here. A null id is Not set up.",
   "devices": {
     "sconce_left": {
       "control": "light",
       "note": "Left sconce. Bedtime is 30 percent.",
-      "entities": [{"id": null, "action": "light.set"}]
+      "entities": [
+        {
+          "id": "light.dylans_bedroom_up_light_left",
+          "action": "light.set"
+        }
+      ]
     },
     "sconce_right": {
       "control": "light",
       "note": "Right sconce. Bedtime is 30 percent.",
-      "entities": [{"id": null, "action": "light.set"}]
+      "entities": [
+        {
+          "id": "light.dylans_bedroom_up_light_right",
+          "action": "light.set"
+        }
+      ]
     },
     "recessed_lights": {
       "control": "light",
-      "entities": [{"id": null, "action": "light.set"}]
+      "entities": [
+        {
+          "id": "light.dylans_overhead",
+          "action": "light.set"
+        }
+      ]
     },
     "ceiling_fan": {
       "control": "light",
       "note": "One control in the model. Add the fan id, the light id, or both.",
       "entities": [
-        {"id": null, "action": "fan.set", "note": "Ceiling fan."},
-        {"id": null, "action": "light.set", "note": "Fan light kit, if it is its own light."}
+        {
+          "id": null,
+          "action": "fan.set",
+          "note": "Ceiling fan."
+        },
+        {
+          "id": null,
+          "action": "light.set",
+          "note": "Fan light kit, if it is its own light."
+        }
       ]
     },
     "skylight_glow": {
       "control": "light",
-      "note": "Skylight tube glow. No entity.",
-      "entities": [{"id": null, "action": "light.set"}]
+      "note": "Skylight light (Dylan's Room Skylight).",
+      "entities": [
+        {
+          "id": "light.dylans_room_skylight",
+          "action": "light.set"
+        }
+      ]
     },
     "dresser_lamp": {
       "control": "light",
-      "entities": [{"id": null, "action": "light.set"}]
+      "entities": [
+        {
+          "id": null,
+          "action": "light.set"
+        }
+      ]
     },
     "tv": {
       "control": "media",
       "note": "The TV on the wall over the dresser. A media player: power is a toggle. Set the id when the hub entity is known.",
-      "entities": [{"id": null, "action": "media.command", "command": "power", "note": "Bedroom TV media player."}]
+      "entities": [
+        {
+          "id": null,
+          "action": "media.command",
+          "command": "power",
+          "note": "Bedroom TV media player."
+        }
+      ]
     }
   },
   "also": [
-    {"id": "light.basement_bedroom_closet", "name": "Closet light", "action": "light.set", "note": "In the basement bedroom, not drawn in the cutaway."}
+    {
+      "id": "light.dylans_lamp",
+      "name": "Lamp",
+      "action": "light.set"
+    },
+    {
+      "id": "light.dylans_corner_lamp",
+      "name": "Corner lamp",
+      "action": "light.set"
+    },
+    {
+      "id": "light.dylans_left_bed",
+      "name": "Left bed light",
+      "action": "light.set"
+    },
+    {
+      "id": "light.dylans_right_bed",
+      "name": "Right bed light",
+      "action": "light.set"
+    },
+    {
+      "id": "light.dylans_dylans_bed",
+      "name": "Bed LED strip",
+      "action": "light.set"
+    },
+    {
+      "id": "light.dylans_fan",
+      "name": "Fan",
+      "action": "light.set",
+      "note": "A dimmer named Dylans Fan."
+    },
+    {
+      "id": "light.dylans_future",
+      "name": "Future",
+      "action": "light.set",
+      "note": "Named Dylans Future in Home Assistant."
+    },
+    {
+      "id": "switch.dylans_behind_tv",
+      "name": "Behind TV",
+      "action": "switch.set"
+    },
+    {
+      "id": "switch.dylans_closet",
+      "name": "Closet light",
+      "action": "switch.set",
+      "note": "In the room, not drawn in the cutaway. light.dylans_closet and light.basement_bedroom_closet are older, unavailable copies."
+    }
   ]
 }
