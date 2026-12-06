@@ -91,6 +91,21 @@ class ShowPlayerConfig(ServiceConfig):
     )
 
 
+class TreeOutput(BaseModel):
+    """One output of the tree's WLED controller, in the controller's own order (its LED buses)."""
+    id: str
+    name: str
+
+
+class TreeLightsConfig(ServiceConfig):
+    """The Christmas tree's WLED controller. `url` is its LAN address (set on the NAS, never in the repository).
+    Every output's strand starts at the bottom of the tree and spirals up, so LED order is bottom to top."""
+    name: str = "Christmas tree"
+    outputs: list[TreeOutput] = Field(default_factory=lambda: [
+        TreeOutput(id="pebbles", name="Pebbles"), TreeOutput(id="c9", name="Big C9 bulbs")])
+    timeout_s: float = 4.0
+
+
 class TrekConfig(ServiceConfig):
     """TREK trip planner. `url` is how the hub reaches it on the LAN; `web_url` is
     the address a phone opens for "Plan in TREK" (the proxied site, if there is one)."""
@@ -518,6 +533,7 @@ class Config(BaseModel):
     trek: TrekConfig = Field(default_factory=lambda: TrekConfig(enabled=False, token_secret="trek.api_key"))
     show_player: ShowPlayerConfig = Field(default_factory=lambda: ShowPlayerConfig(enabled=False, token_secret="show_player.app_token"))
     firewalla: FirewallaConfig = Field(default_factory=FirewallaConfig)
+    tree_lights: TreeLightsConfig = Field(default_factory=lambda: TreeLightsConfig(enabled=False))
     apns: ApnsConfig = Field(default_factory=ApnsConfig)
     onepassword: OnePasswordConfig = Field(default_factory=OnePasswordConfig)
     vpn: VpnConfig = Field(default_factory=VpnConfig)

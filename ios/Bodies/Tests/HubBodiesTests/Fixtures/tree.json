@@ -1,0 +1,508 @@
+{
+ "brightness": 50,
+ "can_save": true,
+ "colors": [
+  {
+   "hex": "#FF9329",
+   "id": "warm",
+   "name": "Warm white"
+  },
+  {
+   "hex": "#FFFFF7",
+   "id": "white",
+   "name": "Bright white"
+  },
+  {
+   "hex": "#FF0000",
+   "id": "red",
+   "name": "Red"
+  },
+  {
+   "hex": "#00C814",
+   "id": "green",
+   "name": "Green"
+  },
+  {
+   "hex": "#0028FF",
+   "id": "blue",
+   "name": "Blue"
+  },
+  {
+   "hex": "#FF7800",
+   "id": "gold",
+   "name": "Gold"
+  },
+  {
+   "hex": "#FF3C00",
+   "id": "orange",
+   "name": "Orange"
+  },
+  {
+   "hex": "#7800FF",
+   "id": "purple",
+   "name": "Purple"
+  },
+  {
+   "hex": "#FF145A",
+   "id": "pink",
+   "name": "Pink"
+  },
+  {
+   "hex": "#3CA0FF",
+   "id": "ice",
+   "name": "Icy blue"
+  }
+ ],
+ "effects": [
+  {
+   "climbs": false,
+   "group": "Still",
+   "id": "solid",
+   "name": "Steady"
+  },
+  {
+   "climbs": true,
+   "group": "Still",
+   "id": "bulbs",
+   "name": "Bulb colors"
+  },
+  {
+   "climbs": true,
+   "group": "Still",
+   "id": "bands",
+   "name": "Palette bands"
+  },
+  {
+   "climbs": false,
+   "group": "Twinkle",
+   "id": "twinkle",
+   "name": "Twinkle"
+  },
+  {
+   "climbs": false,
+   "group": "Twinkle",
+   "id": "twinkle_cat",
+   "name": "Soft twinkle"
+  },
+  {
+   "climbs": false,
+   "group": "Twinkle",
+   "id": "color_twinkle",
+   "name": "Color twinkle"
+  },
+  {
+   "climbs": false,
+   "group": "Twinkle",
+   "id": "twinkle_up",
+   "name": "Twinkle on"
+  },
+  {
+   "climbs": false,
+   "group": "Twinkle",
+   "id": "sparkle",
+   "name": "Sparkle"
+  },
+  {
+   "climbs": false,
+   "group": "Twinkle",
+   "id": "glitter",
+   "name": "Glitter"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "fill_up",
+   "name": "Fill up"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "sweep",
+   "name": "Rising sweep"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "stripes",
+   "name": "Spiral stripes"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "rainbow",
+   "name": "Rainbow climb"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "meteor",
+   "name": "Shooting star"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "rockets",
+   "name": "Rockets"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "drip",
+   "name": "Drip"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "firefly",
+   "name": "Firefly"
+  },
+  {
+   "climbs": true,
+   "group": "Climb the tree",
+   "id": "chase",
+   "name": "Chase"
+  },
+  {
+   "climbs": false,
+   "group": "Glow",
+   "id": "breathe",
+   "name": "Breathe"
+  },
+  {
+   "climbs": false,
+   "group": "Glow",
+   "id": "candle",
+   "name": "Candlelight"
+  },
+  {
+   "climbs": true,
+   "group": "Glow",
+   "id": "fire",
+   "name": "Fire"
+  },
+  {
+   "climbs": false,
+   "group": "Glow",
+   "id": "aurora",
+   "name": "Northern lights"
+  },
+  {
+   "climbs": true,
+   "group": "Glow",
+   "id": "waves",
+   "name": "Color waves"
+  },
+  {
+   "climbs": true,
+   "group": "Glow",
+   "id": "ocean",
+   "name": "Ocean"
+  },
+  {
+   "climbs": false,
+   "group": "Glow",
+   "id": "cycle",
+   "name": "Color cycle"
+  },
+  {
+   "climbs": false,
+   "group": "Party",
+   "id": "fireworks",
+   "name": "Fireworks"
+  },
+  {
+   "climbs": false,
+   "group": "Party",
+   "id": "ripple",
+   "name": "Ripple"
+  },
+  {
+   "climbs": true,
+   "group": "Party",
+   "id": "juggle",
+   "name": "Juggle"
+  },
+  {
+   "climbs": true,
+   "group": "Party",
+   "id": "popcorn",
+   "name": "Popcorn"
+  }
+ ],
+ "live": false,
+ "name": "Christmas tree",
+ "note": null,
+ "on": true,
+ "online": true,
+ "outputs": [
+  {
+   "brightness": 100,
+   "colors": [
+    "#4AC200",
+    "#000000",
+    "#000000"
+   ],
+   "down": false,
+   "effect": "twinkle",
+   "effect_name": "Twinkle",
+   "id": "pebbles",
+   "leds": 300,
+   "name": "Pebbles",
+   "on": true,
+   "palette": "classic_new",
+   "palette_name": "Classic bright",
+   "size": 50,
+   "speed": 50
+  },
+  {
+   "brightness": 100,
+   "colors": [
+    "#4AC200",
+    "#000000",
+    "#000000"
+   ],
+   "down": false,
+   "effect": "twinkle",
+   "effect_name": "Twinkle",
+   "id": "c9",
+   "leds": 200,
+   "name": "Big C9 bulbs",
+   "on": true,
+   "palette": "classic_new",
+   "palette_name": "Classic bright",
+   "size": 50,
+   "speed": 50
+  }
+ ],
+ "palettes": [
+  {
+   "id": "colors",
+   "name": "My colors"
+  },
+  {
+   "id": "classic",
+   "name": "Classic C9"
+  },
+  {
+   "id": "classic_new",
+   "name": "Classic bright"
+  },
+  {
+   "id": "christmas",
+   "name": "Christmas"
+  },
+  {
+   "id": "party",
+   "name": "Party"
+  },
+  {
+   "id": "rainbow",
+   "name": "Rainbow"
+  },
+  {
+   "id": "candy",
+   "name": "Candy"
+  },
+  {
+   "id": "fire",
+   "name": "Fire"
+  },
+  {
+   "id": "icefire",
+   "name": "Ice and fire"
+  },
+  {
+   "id": "ocean",
+   "name": "Ocean"
+  },
+  {
+   "id": "forest",
+   "name": "Forest"
+  },
+  {
+   "id": "aurora",
+   "name": "Aurora"
+  },
+  {
+   "id": "sunset",
+   "name": "Sunset"
+  },
+  {
+   "id": "pastel",
+   "name": "Pastel"
+  }
+ ],
+ "presets": [
+  {
+   "id": 1,
+   "name": "Cozy night"
+  }
+ ],
+ "quick": [
+  {
+   "id": "on",
+   "name": "On",
+   "symbol": "power"
+  },
+  {
+   "id": "off",
+   "name": "Off",
+   "symbol": "power.dotted"
+  },
+  {
+   "id": "warm",
+   "name": "Warm white",
+   "symbol": "lightbulb.fill"
+  },
+  {
+   "id": "classic",
+   "name": "Classic",
+   "symbol": "sparkles"
+  },
+  {
+   "id": "twinkle",
+   "name": "Twinkle",
+   "symbol": "sparkle"
+  },
+  {
+   "id": "dim",
+   "name": "Dim",
+   "symbol": "sun.min.fill"
+  },
+  {
+   "id": "bright",
+   "name": "Bright",
+   "symbol": "sun.max.fill"
+  }
+ ],
+ "summary": "Twinkle",
+ "vibe": null,
+ "vibes": [
+  {
+   "detail": "Old-fashioned bulb colors, holding still",
+   "id": "classic",
+   "name": "Classic",
+   "swatch": [
+    "#FF0000",
+    "#EEBB00",
+    "#00EE00",
+    "#0077CC"
+   ],
+   "symbol": "sparkles"
+  },
+  {
+   "detail": "Pebbles twinkle, the big bulbs stay steady",
+   "id": "twinkle",
+   "name": "Twinkle",
+   "swatch": [
+    "#B80400",
+    "#902C02",
+    "#046002",
+    "#070758"
+   ],
+   "symbol": "sparkle"
+  },
+  {
+   "detail": "Soft white, like old incandescents",
+   "id": "warm",
+   "name": "Warm white",
+   "swatch": [
+    "#FF9329"
+   ],
+   "symbol": "lightbulb.fill"
+  },
+  {
+   "detail": "Red and white stripes climbing the spiral",
+   "id": "candy_cane",
+   "name": "Candy cane",
+   "swatch": [
+    "#FF0000",
+    "#FFFFFF"
+   ],
+   "symbol": "arrow.up.right"
+  },
+  {
+   "detail": "Red then green fills the tree from the bottom up",
+   "id": "rising",
+   "name": "Rising glow",
+   "swatch": [
+    "#FF0000",
+    "#00C814"
+   ],
+   "symbol": "arrow.up"
+  },
+  {
+   "detail": "White flakes falling from the top over icy blue",
+   "id": "snowfall",
+   "name": "Snowfall",
+   "swatch": [
+    "#FFFFFF",
+    "#3CA0FF"
+   ],
+   "symbol": "snowflake"
+  },
+  {
+   "detail": "Flickering candle glow",
+   "id": "fireside",
+   "name": "Fireside",
+   "swatch": [
+    "#FF6E14",
+    "#FF9329"
+   ],
+   "symbol": "flame.fill"
+  },
+  {
+   "detail": "White and icy blue twinkles",
+   "id": "frosty",
+   "name": "Frosty",
+   "swatch": [
+    "#FFFFFF",
+    "#3CA0FF"
+   ],
+   "symbol": "thermometer.snowflake"
+  },
+  {
+   "detail": "A rainbow winding up the tree",
+   "id": "rainbow",
+   "name": "Rainbow climb",
+   "swatch": [
+    "#FF0000",
+    "#FFDD00",
+    "#00DD00",
+    "#0066FF",
+    "#8800FF"
+   ],
+   "symbol": "rainbow"
+  },
+  {
+   "detail": "Rockets launch up the pebbles, the big bulbs twinkle",
+   "id": "rockets",
+   "name": "Rockets",
+   "swatch": [
+    "#FFD000",
+    "#FF3000",
+    "#00A0FF"
+   ],
+   "symbol": "fireworks"
+  },
+  {
+   "detail": "Slow green and purple curtains",
+   "id": "aurora",
+   "name": "Northern lights",
+   "swatch": [
+    "#00FF80",
+    "#6000FF"
+   ],
+   "symbol": "wind"
+  },
+  {
+   "detail": "A dim, slow warm breath",
+   "id": "bedtime",
+   "name": "Bedtime",
+   "swatch": [
+    "#FF9329"
+   ],
+   "symbol": "moon.stars.fill"
+  }
+ ]
+}

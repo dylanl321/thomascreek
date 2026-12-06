@@ -26,6 +26,7 @@ final class BodyTests: XCTestCase {
         "tv_phone_next": { try self.decoder.decode(PlayNextReply.self, from: $0) },
         "tv_phone_queue": { try self.decoder.decode(PlayQueue.self, from: $0) },
         "tv_phone_segments": { try self.decoder.decode(PlaySegments.self, from: $0) },
+        "tree": { try self.decoder.decode(TreeLights.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {

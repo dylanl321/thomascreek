@@ -61,6 +61,9 @@ struct HouseView: View {
             if me?.can(.holidayLooks) == true || me?.can(.holidayFull) == true {
                 SectionTile(symbol: "sparkles", title: "Holiday lights", detail: AppSettings.cachedStatus?.headline ?? "Show", asset: "tc.lights") { router.go(.holiday) }
             }
+            if let tree = h?.feature("tree"), tree.hidden != true {
+                SectionTile(symbol: "tree.fill", title: tree.title ?? "Christmas tree", detail: tree.detail ?? "Lights") { router.go(.tree) }
+            }
             if !(h?.devices(kind: .valve).isEmpty ?? true) {
                 SectionTile(symbol: "drop.fill", title: "Outdoor", detail: "Irrigation") { router.go(.outdoor) }
             }
