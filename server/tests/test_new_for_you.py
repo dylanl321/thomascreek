@@ -88,3 +88,24 @@ def test_an_arrived_request_plays_and_goes_once_started_and_kids_only_get_theirs
     hub.db.kv_set("newforyou.arrived", {"adult:vod:thomas-creek:100": t0 - 4 * 86400})
     avery = subj(hub, people["avery"], people["phones"]["Avery"])
     assert _cards(hub, avery, t0) == []
+
+
+def test_home_works_out_whats_new_once_for_both_cards_and_a_burst_of_loads(hub, people, monkeypatch):
+    """Dec 6 2026: "New for you" and "Ready on Plex" each walked every known episode, 200 ms to 1.3 s a Home load."""
+    from hub import newforyou
+
+    _catalog(hub)
+    pid = people["dylan"]["id"]
+    dylan = subj(hub, people["dylan"], people["phones"]["Dylan"])
+    t0 = datetime.now(timezone.utc).timestamp()
+    remember(hub.db, "adult", {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:901",
+                               "title": "Next", "position_s": 1190}, now=t0, person=pid)
+    walks = []
+    real = newforyou._new_episodes
+    monkeypatch.setattr(newforyou, "_new_episodes", lambda *a: walks.append(1) or real(*a))
+    newforyou._MEMO.clear()
+    for _ in range(3):
+        hub.smart.cards(dylan, datetime.fromtimestamp(t0 + 100, hub.policy.tz))
+    assert len(walks) == 1
+    hub.smart.cards(dylan, datetime.fromtimestamp(t0 + 200, hub.policy.tz))  # older than MEMO_S: worked out again
+    assert len(walks) == 2
