@@ -431,10 +431,10 @@ class TvCatalog:
         self._kid_memo = (mark, names)
         return names
 
-    def categories_matching(self, pattern: re.Pattern[str]) -> set[str]:
-        """The snapshot's category names (lower-cased) this pattern finds, once per snapshot; for
-        `skip_categories`."""
-        return {name for name in (self._title_categories() or self._category_names()) if pattern.search(name)}
+    def categories_matching(self, pattern: re.Pattern[str] | Callable[[str], object]) -> set[str]:
+        """The snapshot's category names (lower-cased) this pattern (or test) finds; for `skip_categories`."""
+        test = pattern.search if isinstance(pattern, re.Pattern) else pattern
+        return {name for name in (self._title_categories() or self._category_names()) if test(name)}
 
     def _title_categories(self) -> set[str]:
         """Film and series category names (lower-cased) from the catalog index, without parsing the snapshot;

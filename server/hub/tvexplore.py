@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 
+from . import adultcontent
 from .db import new_id
 
 log = logging.getLogger("hub.explore")
@@ -472,6 +473,8 @@ def _library(h: Any, kids: bool) -> list[dict[str, Any]]:
         for row in doc.get(bucket) or []:
             if not isinstance(row, dict) or not row.get("id") or not row.get("name"):
                 continue
+            if adultcontent.row(row):
+                continue  # porn never fills a row, for anyone (Dec 6 2026)
             kid = bool(catalog._is_kids(row.get("category"))) if catalog is not None else False
             rating = _text(row.get("rating"))
             if kids and not kid and rating not in allowed:
@@ -482,6 +485,8 @@ def _library(h: Any, kids: bool) -> list[dict[str, Any]]:
             continue
         items.append(row)
     for row in _plex_shelf(h):
+        if adultcontent.row(row):
+            continue
         if kids and row.get("rating") not in allowed and not row.get("kids"):
             continue
         items.append(row)
@@ -492,6 +497,8 @@ def _library(h: Any, kids: bool) -> list[dict[str, Any]]:
                 row["match_only"] = True  # the clean name of a provider title already listed
             items.append(row)
     for row in _plex_index(h):
+        if adultcontent.row(row):
+            continue
         if kids and row.get("rating") not in allowed:
             continue
         items.append(row)
@@ -703,9 +710,14 @@ def _build_canonical_rows(h: Any) -> list[dict[str, Any]]:
     rows = []
     from .tvcatalog import SOURCE
 
+    adult = adult_refs(getattr(h, "tv_catalog", None))
     for item in search(h.db, last_built=True)["items"]:
         if item.get("kind") not in ("movie", "series"):
             continue
+        if adultcontent.title(item.get("title")) or any(
+                str(source.get("ref")) in adult or adultcontent.title(source.get("name"))
+                for source in item.get("sources") or []):
+            continue  # a folded title any provider files as porn
         # Every provider's copy has a page now (#207). The main provider's copy opens first; a title only
         # another provider carries opens that provider's page.
         sources = [s for s in item.get("sources") or [] if s.get("ref")]
@@ -726,6 +738,26 @@ def _build_canonical_rows(h: Any) -> list[dict[str, Any]]:
             row["series_id"] = chosen.get("ref")
         rows.append(row)
     return rows
+
+
+def adult_refs(catalog: Any) -> set[str]:
+    """The ids of every film and series a provider files as explicit adult content (hub/adultcontent.py): the main
+    list's and each other provider's. The folded catalog's sources carry no category, so it is looked up here."""
+    if catalog is None:
+        return set()
+    docs = [catalog.load() if hasattr(catalog, "load") else {}]
+    if hasattr(catalog, "extra") and hasattr(catalog, "_extra_logins"):
+        try:
+            docs += [catalog.extra(pid) for pid in catalog._extra_logins()]
+        except Exception as exc:  # noqa: BLE001
+            log.info("explore: other providers' lists not read for the adult filter: %s", exc)
+    out: set[str] = set()
+    for doc in docs:
+        for bucket in ("movies", "series"):
+            for row in (doc or {}).get(bucket) or []:
+                if isinstance(row, dict) and row.get("id") and adultcontent.row(row):
+                    out.add(str(row["id"]))
+    return out
 
 
 def _recordings(h: Any) -> list[dict[str, Any]]:

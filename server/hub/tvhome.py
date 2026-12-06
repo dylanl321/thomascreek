@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from . import adultcontent
+
 SHELF_LIMIT = 20
 SHELF_MIN = 3
 TOP_MIN = 8
@@ -82,7 +84,7 @@ def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
     usable = [row for row in library
               if not row.get("match_only") and (row.get("availability") or "play") == "play" and row.get("title")
               and not row.get("recording_id") and not _foreign(row) and _has_art(row)
-              and not event(str(row.get("title")), row.get("category"))]
+              and not event(str(row.get("title")), row.get("category")) and not adultcontent.row(row)]
     by_kind: dict[str, list[dict[str, Any]]] = {"movie": [], "series": []}
     for row in usable:
         by_kind["series" if row.get("kind") == "series" else "movie"].append(row)

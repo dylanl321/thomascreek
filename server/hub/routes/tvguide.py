@@ -25,7 +25,7 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
-from .. import tvask, tvcontrol, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import adultcontent, tvask, tvcontrol, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
 from .deps import Caller, caller, error, hub, need
@@ -643,6 +643,10 @@ async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str 
             "offset": max(0, offset),
             "sort": _sort(sort)}
     cat = h.tv_catalog
+    if not kids and not category and not _ASKS_ADULT.search((q or "").lower()):
+        # "All films" (the New movies row's Show all) leaves out the provider's porn section; choosing that
+        # category, or a search that asks for it, still lists it for a grown-up (Dec 6 2026).
+        args["skip_categories"] = sorted(cat.categories_matching(adultcontent.category))
     stamp = cat.snapshot_stamp()
     tag = None
     if stamp is not None:
@@ -728,7 +732,8 @@ async def library_search(q: str, response: Response, person: str | None = None, 
         timing["wait"] = round((time.perf_counter() - queued) * 1000, 1)
         # The grown-up section leaves before the top 20 is cut, or its titles crowd out the real matches and
         # `_grown_up_search` leaves nothing (Nov 19 2026: "friends" found no films). Kids never see it anyway.
-        hide = None if kids or _ASKS_ADULT.search(q.lower()) else h.tv_catalog.categories_matching(_ADULT)
+        asks = kids or _ASKS_ADULT.search(q.lower())
+        hide = None if asks else h.tv_catalog.categories_matching(adultcontent.category)
         return h.tv_catalog.search(q, kids_only=kids, timing=timing, skip_categories=hide)
 
     found = await asyncio.to_thread(run)
@@ -740,15 +745,12 @@ async def library_search(q: str, response: Response, person: str | None = None, 
     return _narrow(h, c, found, person) if kids else _grown_up_search(found, q)
 
 
-_ADULT = re.compile(r"\b(?:for adults|adults? only|adult (?:vod|movies|films|channels|xxx)|xxx|18\s*\+|porn\w*"
-                    r"|erotic\w*)(?!\w)")
 _ASKS_ADULT = re.compile(r"\b(?:adults?|xxx|18\s*\+|porn\w*|erotic\w*)(?!\w)")
 
 
 def _adult_label(card: dict[str, Any]) -> bool:
     """A card from the provider's grown-up section ("For Adults", "XXX", "18+"), by its category or group."""
-    text = " ".join(str(card.get(k) or "") for k in ("category", "group", "category_label", "group_label")).lower()
-    return bool(_ADULT.search(text))
+    return adultcontent.row(card)
 
 
 def _grown_up_search(found: dict[str, Any], q: str) -> dict[str, Any]:
