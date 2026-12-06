@@ -209,14 +209,8 @@ class Reader:
         if conn is None:
             raise sqlite3.OperationalError("no catalog index")
         order = SORTS.get(sort, SORTS["name"])
-        whole = not (needle or category or kids is not None or skip_categories or skip)
-        if whole:  # the whole list: the copies were picked when the index was built
-            names = [r[0] for r in conn.execute(
-                "SELECT DISTINCT category FROM titles WHERE kind=? AND category IS NOT NULL", [kind])]
-            total = conn.execute("SELECT count(*) FROM titles WHERE kind=? AND lead=1", [kind]).fetchone()[0]
-            page = conn.execute(f"SELECT row FROM titles WHERE kind=? AND lead=1 ORDER BY {order} "  # noqa: S608
-                                "LIMIT ? OFFSET ?", [kind, max(0, limit), max(0, offset)]).fetchall()
-            return [json.loads(r[0]) for r in page], int(total), sorted(names)
+        if not (needle or category or kids is not None or skip):
+            return self._whole_without(conn, kind, order, sorted(skip_categories or ()), limit, offset)
         if kids is not None and not kids:
             return [], 0, []
         # A category, a search or a child's list. One pass over the narrow `tscan` table finds the matches; the
@@ -255,6 +249,34 @@ class Reader:
         rows = dict(conn.execute("SELECT ord, row FROM titles WHERE kind=? AND ord IN "
                                  "(SELECT value FROM json_each(?))", [kind, json.dumps(ords)]).fetchall())
         return [json.loads(rows[o]) for o in ords if o in rows], len(picked), sorted(cats)
+
+    def _whole_without(self, conn: sqlite3.Connection, kind: str, order: str, hidden: list[str], limit: int,
+                       offset: int) -> tuple[list[dict[str, Any]], int, list[str]]:
+        """The whole list less a few categories (the grown-up "All films" without the provider's porn section).
+        It walks the copies picked when the index was built, like the whole list, instead of fetching every title
+        into Python to pick them again: that took 6 to 29 s on the live hub with five providers (Dec 6 2026). A
+        title whose first copy is in a left-out category is left out with it, as Explore does."""
+        stamp = self.stamp()
+        memo = self.__dict__.setdefault("_whole_memo", {})
+        key = (stamp, kind, tuple(hidden))
+        held = memo.get(key)
+        if held is None:
+            hide = set(hidden)
+            names = sorted(str(r[0]) for r in conn.execute(
+                "SELECT DISTINCT category FROM titles WHERE kind=? AND category IS NOT NULL", [kind])
+                if str(r[0]).casefold() not in hide)
+            total = conn.execute("SELECT count(*) FROM titles WHERE kind=? AND lead=1", [kind]).fetchone()[0]
+            if hidden:
+                total -= conn.execute("SELECT count(*) FROM titles WHERE kind=? AND lead=1 AND category_cf IN "
+                                      "(SELECT value FROM json_each(?))", [kind, json.dumps(hidden)]).fetchone()[0]
+            if len(memo) > 16:
+                memo.clear()
+            held = memo[key] = (int(total), names)
+        page = conn.execute(f"SELECT row FROM titles WHERE kind=? AND lead=1 AND (category_cf IS NULL OR "  # noqa: S608
+                            "category_cf NOT IN (SELECT value FROM json_each(?))) "
+                            f"ORDER BY {order} LIMIT ? OFFSET ?",
+                            [kind, json.dumps(hidden), max(0, limit), max(0, offset)]).fetchall()
+        return [json.loads(r[0]) for r in page], held[0], list(held[1])
 
     def programmes(self, needle: str, *, limit: int = 400) -> list[tuple[str, dict[str, Any]]]:
         """(channel key, programme) matching the words, in lineup then guide order."""
