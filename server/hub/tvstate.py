@@ -5,7 +5,8 @@ A TV reaches the hub three ways, and today's trouble was that the page mixed the
 - **App**: the Thomas Creek TV app's heartbeat (every 30 s while open) and token refresh.
 - **Device report**: the app's background report with CPU, memory and its app list (every 15 min, Android only).
 - **Network debugging**: the hub's own adb link to the box, which sets the home screen and installs builds
-  (Android only, and only for boxes the hub was given).
+  (Android only, and only for boxes the hub was given). On an Apple TV this row is Home Assistant's Apple TV remote
+  instead (power, apps, keys); tvOS has no background reports and installs builds itself from TestFlight.
 
 A TV is "off" only when the app and the device report are both quiet. The home screen (launcher) is compared
 with what the TV last said it can open, so "you asked for six apps, the TV shows one" comes with the reason.
@@ -136,8 +137,8 @@ def signals(h: Any, tv: dict[str, Any], report: dict[str, Any], apple: bool, now
     else:
         app = _signal("off", f"Quiet since {ago(last_app, now)}" if last_app else "Never checked in")
     if apple:
-        na = _signal("na", "Not on Apple TV")
-        return {"app": app, "report": na, "link": na}
+        return {"app": app, "report": _signal("na", "Apple TV doesn't let apps report while closed"),
+                "link": _ha_link(h, tv)}
     seen = float(report.get("seen") or 0)
     if seen and now - seen < REPORT_ONLINE_S:
         rep = _signal("ok", f"Reported {ago(seen, now)}")
@@ -157,6 +158,18 @@ def signals(h: Any, tv: dict[str, Any], report: dict[str, Any], apple: bool, now
             "no_adb": _signal("off", "This hub has no adb, so it can't reach any TV this way"),
         }.get(st, _signal("warn", "Network debugging is off or the TV is asleep"))
     return {"app": app, "report": rep, "link": link}
+
+
+def _ha_link(h: Any, tv: dict[str, Any]) -> dict[str, str]:
+    """An Apple TV's way in without the app: Home Assistant's Apple TV remote (power, apps, keys)."""
+    eid = tv.get("media_entity")
+    if not eid:
+        return _signal("warn", "Not in Home Assistant yet. Add it on the iPhone under TVs and boxes (type the code the "
+                               "Apple TV shows) so the hub can turn it on and off and open apps.")
+    st = (getattr(getattr(h, "home", None), "states", None) or {}).get(eid)
+    if not isinstance(st, dict) or st.get("state") in (None, "unavailable"):
+        return _signal("warn", "Home Assistant can't reach it right now. It may be unplugged or off the network.")
+    return _signal("ok", "Home Assistant: on and off, apps and remote keys")
 
 
 def _playing(tv: dict[str, Any]) -> str | None:

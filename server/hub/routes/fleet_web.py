@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..state import Hub
 from .. import tvlauncher, tvstate, tvs as tvsettings
+from ..tvapp import TvAppError
 from ..tvbuilds import builds
 from ..tvfleet import (SHELL_TEMPLATES, FleetError, command, history, kill_list, policy, rollout, set_kill_list, set_policy,
                        shell, start_rollout)
@@ -122,6 +123,21 @@ async def devices_command(install_id: str, request: Request, h: Hub = Depends(hu
     except FleetError as exc:
         return _go(f"/admin/devices/{install_id}", exc.message, "remote")
     return _go(f"/admin/devices/{install_id}", "Asked the TV.", "remote")
+
+
+@pages.post("/admin/devices/{install_id}/name")
+async def devices_name(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    """A person's name for the TV: every list shows it, and the hub never replaces it (hub/tvboxnames.py)."""
+    claims, form = await _form_session(request, h)
+    name = " ".join(str(form.get("name") or "").split())[:80]
+    if not name:
+        return _go(f"/admin/devices/{install_id}", "Type a name first.")
+    try:
+        h.tv_app.set_tv(install_id, name=name)
+    except TvAppError as exc:
+        return _go(f"/admin/devices/{install_id}", exc.message)
+    h.db.log("tvapp.set_tv", "ok", target=install_id, params={"name": name, "by": claims.get("name")}, source="web")
+    return _go(f"/admin/devices/{install_id}", f"Renamed to {name}.")
 
 
 @pages.post("/admin/devices/{install_id}/launcher")
@@ -299,6 +315,22 @@ async def device_page(install_id: str, request: Request, h: Hub = Depends(hub)) 
 
 
 SIG_LABEL = (("app", "App"), ("report", "Device report"), ("link", "Network debugging"))
+APPLE_SIG_LABEL = (("app", "App"), ("report", "Device report"), ("link", "Home Assistant"))
+EXPLAIN = {
+    "app": "The Thomas Creek TV app checks in every 30 seconds while it's open.",
+    "report": "Sent by the app every 15 minutes, even when it's closed: health, and the apps the TV can open.",
+    "link": "The hub's own link to the box. It sets the home screen and installs builds without anyone at the TV.",
+}
+# What an Apple TV can and can't do, said plainly (tvOS has no network debugging and no background reports).
+APPLE_EXPLAIN = {
+    "app": "The Thomas Creek TV app checks in every 30 seconds while it's open, and takes play, stop and messages "
+           "from the phone then.",
+    "report": "tvOS stops apps soon after they close and never lets one list the other apps, so an Apple TV has no "
+              "background report. The App row above is what the hub hears.",
+    "link": "Apple TV has no network debugging. Home Assistant's Apple TV remote is the hub's way in instead: it "
+            "turns the TV on and off, opens apps and presses keys, even when Thomas Creek is closed. New builds "
+            "come from TestFlight, which updates the app by itself.",
+}
 
 
 def _chip(level: str, text: str) -> str:
@@ -411,7 +443,7 @@ def _device_html(h: Hub, claims: dict[str, Any], install_id: str, msg: str | Non
     elif tab == "remote":
         body = _remote_html(h, csrf, install_id, r)
     else:
-        body = _status_html(h, install_id, r)
+        body = _status_html(h, install_id, r, csrf)
     sub = " · ".join(html.escape(str(x)) for x in (r["model"], r["platform"], r["version"]) if x)
     return _page(f"{r['name']} · TVs", f"""
 {_nav("/admin/devices", h)}
@@ -424,23 +456,20 @@ def _device_html(h: Hub, claims: dict[str, Any], install_id: str, msg: str | Non
 """)
 
 
-def _status_html(h: Hub, install_id: str, r: dict[str, Any]) -> str:
+def _status_html(h: Hub, install_id: str, r: dict[str, Any], csrf: str = "") -> str:
     why = ""
     if r["why"]:
         level = "bad" if r["state"] == "bad" else "warn" if r["state"] == "warn" else ""
         link = (f" <a href='/admin/devices/{html.escape(install_id)}?tab=home'>Open the home screen</a>"
                 if r["label"] == "Home screen differs" else "")
         why = f"<div class='callout {level}'><b>{html.escape(r['label'])}.</b> {html.escape(r['why'])}{link}</div>"
-    explain = {
-        "app": "The Thomas Creek TV app checks in every 30 seconds while it's open.",
-        "report": "Sent by the app every 15 minutes, even when it's closed: health, and the apps the TV can open.",
-        "link": "The hub's own link to the box. It sets the home screen and installs builds without anyone at the TV.",
-    }
+    explain = APPLE_EXPLAIN if r["apple"] else EXPLAIN
+    labels = APPLE_SIG_LABEL if r["apple"] else SIG_LABEL
     rows = "".join(
         f"<div class=item><span class='sig {html.escape(r['signals'][k]['state'])}'><i></i></span>"
         f"<div class=grow><div class=t>{label}</div><div class=s>{explain[k]}</div></div>"
         f"<div class=s style='max-width:45%;text-align:right'>{html.escape(r['signals'][k]['text'])}</div></div>"
-        for k, label in SIG_LABEL)
+        for k, label in labels)
     charts = []
     for metric, label in (("cpu", "CPU"), ("ram", "Memory"), ("storage", "Storage"), ("temperature", "Temperature"), ("ping", "Ping")):
         try:
@@ -471,7 +500,10 @@ def _status_html(h: Hub, install_id: str, r: dict[str, Any]) -> str:
 <dt>Profile</dt><dd>{'Kids' if r['profile'] == 'kids' else 'Grown-ups'}</dd>
 <dt>Room</dt><dd>{html.escape(str(r['room'] or '—'))}</dd>
 <dt>App version</dt><dd><code>{html.escape(str(r['version'] or '?'))}</code>{late}</dd>
-<dt>Control</dt><dd>{html.escape(r['capability'])}</dd></dl></div>"""
+<dt>Control</dt><dd>{html.escape(r['capability'])}</dd></dl>
+<form method=post action='/admin/devices/{html.escape(install_id)}/name' class=inline style='margin-top:10px'>
+<input type=hidden name=csrf value={csrf}><input name=name value='{html.escape(r['name'], quote=True)}' maxlength=80
+ aria-label='Name'> <button class=light>Rename</button></form></div>"""
 
 
 def _remote_html(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:

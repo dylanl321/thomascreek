@@ -126,7 +126,9 @@ class EnrolMixin(TvAppParts):
             if len(tvs) >= MAX_TVS:
                 raise TvAppError(429, "too_many", "Too many TVs are registered. Remove old ones on the hub.")
             tv = {"public_key": pk, "status": "pending", "profile": "adult", "created_at": time.time()}
-        tv.update(name=(name or "TV")[:80], model=(model or "")[:80] or None, app_version=(app_version or "")[:40] or None,
+        from .tvboxnames import keeps
+
+        tv.update(name=keeps(tv, name), model=(model or "")[:80] or None, app_version=(app_version or "")[:40] or None,
                   ip=ip, last_seen_at=time.time())
         link = self.install_link(code) if code else None
         box = self.boxes().get(ip)
@@ -168,7 +170,8 @@ class EnrolMixin(TvAppParts):
         return out
 
     def set_tv(self, install_id: str, *, status: str | None = None, profile: str | None = None,
-               name: str | None = None, room: Any = _UNSET, media_entity: Any = _UNSET) -> dict[str, Any]:
+               name: str | None = None, room: Any = _UNSET, media_entity: Any = _UNSET,
+               named: bool = True) -> dict[str, Any]:
         tvs = self.tvs()
         tv = tvs.get(install_id)
         if tv is None:
@@ -184,8 +187,14 @@ class EnrolMixin(TvAppParts):
             if profile not in PROFILES:
                 raise TvAppError(400, "bad_profile", "Profile is adult or kids")
             tv["profile"] = profile
-        if name:
-            tv["name"] = name[:80]
+        if name and name[:80] != tv.get("name"):
+            # A name a person gave is kept when the TV joins again; one the hub filled in is not
+            # (hub/tvboxnames.py). A model name ("Apple TV") never counts as given, so the hub may still fill it.
+            from .tvboxnames import generic
+
+            if named or not tv.get("name_set"):
+                tv["name"] = name[:80]
+                tv["name_set"] = bool(named) and not generic(name, tv.get("model"))
         if room is not _UNSET:
             tv["room"] = self._room(room)
         if media_entity is not _UNSET:

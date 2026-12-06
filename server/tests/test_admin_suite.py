@@ -125,10 +125,31 @@ def test_an_apple_tv_has_no_android_signals_or_home_tab(hub, people, home_client
     hub.tv_app._save_tvs(tvs)
     row = tvstate.one(hub, TV_ID)
     assert row["apple"] and row["home"] is None and row["state"] == "ok"
-    assert row["signals"]["report"]["state"] == "na" and row["signals"]["link"]["state"] == "na"
+    assert row["signals"]["report"]["state"] == "na"
+    # Its way in without the app is Home Assistant's Apple TV remote; not linked yet says how, and doesn't nag
+    assert row["signals"]["link"]["state"] == "warn" and "TVs and boxes" in row["signals"]["link"]["text"]
     _sign_in(home_client, people)
     page = home_client.get(f"/admin/devices/{TV_ID}?tab=home").text
     assert "Home screen</a>" not in page and "Why it's in this state" in page
+    assert "Network debugging" not in page and "Home Assistant" in page and "TestFlight" in page
+    tvs = hub.tv_app.tvs()
+    tvs[TV_ID]["media_entity"] = "media_player.office_apple_tv"
+    hub.tv_app._save_tvs(tvs)
+    hub.home.states["media_player.office_apple_tv"] = {"entity_id": "media_player.office_apple_tv", "state": "off",
+                                                       "attributes": {}}
+    assert tvstate.one(hub, TV_ID)["signals"]["link"]["state"] == "ok"
+
+
+def test_the_web_page_renames_a_tv_and_the_name_sticks(hub, people, home_client):
+    _tv(hub, home_client, "Apple TV")
+    csrf = _sign_in(home_client, people)
+    page = home_client.get(f"/admin/devices/{TV_ID}").text
+    assert f"/admin/devices/{TV_ID}/name" in page
+    done = home_client.post(f"/admin/devices/{TV_ID}/name", data={"csrf": csrf, "name": "  Office   Apple TV "},
+                            follow_redirects=False)
+    assert done.status_code == 303 and "Renamed" in done.headers["location"]
+    tv = hub.tv_app.tvs()[TV_ID]
+    assert tv["name"] == "Office Apple TV" and tv["name_set"] is True
 
 
 def test_every_area_opens_and_forms_return_to_it(hub, people, home_client):
