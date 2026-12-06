@@ -362,3 +362,29 @@ def test_a_search_reads_the_wide_rows_for_its_page_only(tmp_path):
     wide = [sql for sql in seen if "FROM titles" in sql]
     assert len(wide) == 1 and "ord IN" in wide[0]  # the page's rows, by their place
     assert sum("FROM tscan" in sql for sql in seen) == 1  # one pass finds the matches
+
+
+def test_all_films_without_a_category_walks_the_picked_copies_not_every_title(tmp_path):
+    # Dec 6 2026: leaving the porn section out of "All films" sent the whole list through the filtered path, which
+    # fetched every title into Python to pick copies again: 6 to 29 s on the live hub.
+    path = tmp_path / "catalog.db"
+    doc = _doc()
+    catalogdb.build(path, doc, "s1")
+    reader = catalogdb.Reader(path)
+    seen: list[str] = []
+    reader._conn().set_trace_callback(seen.append)
+    for sort in ("name", "year", "added"):
+        rows, total, names = reader.titles("movies", needle="", category=None, kids=None, limit=500, offset=0,
+                                           sort=sort, skip_categories={"comedy"})
+        assert rows and all((row.get("category") or "").casefold() != "comedy" for row in rows)
+        assert "Comedy" not in names
+        # Same page and total as the filtered path, which picks copies itself.
+        full, full_total, full_names = reader.titles("movies", needle="", category=None, kids=None, limit=500,
+                                                     offset=0, sort=sort, skip={"none"}, skip_categories={"comedy"})
+        assert total == full_total == len(rows) and names == full_names
+        assert [row["id"] for row in rows] == [row["id"] for row in full]
+    plain = [sql for sql in seen if "FROM tscan" in sql]
+    assert len(plain) == 3  # only the comparison calls scanned
+    whole, whole_total, _ = reader.titles("movies", needle="", category=None, kids=None, limit=500, offset=0,
+                                          sort="name")
+    assert whole_total > total and any((row.get("category") or "").casefold() == "comedy" for row in whole)
