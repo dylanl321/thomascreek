@@ -40,6 +40,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_phone_next": ("/v1/tv/phone/next", {"episode_id": "ep:thomas-creek:900"}),
     "tv_phone_queue": ("/v1/tv/phone/queue", {}),
     "tv_phone_segments": ("/v1/tv/phone/segments", {"episode_id": "ep:thomas-creek:900", "duration_s": "1200"}),
+    # The Christmas tree screen (a fake WLED controller shaped like the real one).
+    "tree": ("/v1/tree", {}),
 }
 
 
@@ -68,6 +70,20 @@ def scrub(body: Any) -> Any:
 FIXED_NOW = (2026, 11, 17, 22, 0)
 
 
+def _fake_tree(hub) -> None:
+    from tests.test_tree_lights import FakeWled
+
+    hub.config.tree_lights.enabled = True
+    hub.config.tree_lights.url = "http://tree.test"
+    fake = FakeWled()
+    fake.presets["1"] = {"n": "Cozy night", "on": True}
+
+    async def request(method, path, **kw):
+        return fake.answer(method, path, kw.get("json"))
+
+    hub.tree_lights.request = request
+
+
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     from datetime import datetime
 
@@ -78,6 +94,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     at = datetime(*FIXED_NOW, tzinfo=hub.policy.tz)
     monkeypatch.setattr(hub.policy, "now", lambda: at)
     _catalog(hub)
+    _fake_tree(hub)
     _, tv = _tv(hub, home_client)
     home_client.post("/v1/tv/state", headers=tv, json={"foreground": True, "playing": {
         "channel_key": "xc:thomas-creek:10", "title": "Newsroom"}})

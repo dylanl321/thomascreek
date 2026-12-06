@@ -170,6 +170,7 @@ struct DestinationView: View {
         case .workshop: WorkshopView()
         case .printLibrary: PrintLibraryView()
         case .holiday: HolidayView()
+        case .tree: TreeView()
         case .holidayControllers: ControllersView()
         case .house3D: House3DScreen()
         case .remote(let id): RemoteRoute(deviceID: id)

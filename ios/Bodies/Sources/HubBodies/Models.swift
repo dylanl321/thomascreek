@@ -1070,3 +1070,78 @@ struct KidRatings: Codable, Hashable {
         var label: String
     }
 }
+
+// MARK: - Christmas tree
+
+/// `GET /v1/tree` and the answer to every change under `/v1/tree/*`: the tree's WLED controller now, each strand
+/// (output), and the menu the hub picked (quick buttons, vibes, colors, effects, palettes, saved presets).
+struct TreeLights: Codable, Hashable {
+    var name: String
+    var online: Bool?
+    var on: Bool
+    var brightness: Int?
+    var summary: String?
+    var vibe: String?
+    var live: Bool?
+    var note: String?
+    var outputs: [Output]
+    var quick: [Item]
+    var vibes: [Vibe]
+    var colors: [Swatch]
+    var effects: [Effect]
+    var palettes: [Item]
+    var presets: [Preset]
+    var canSave: Bool?
+    /// Practice mode on the hub: nothing was changed.
+    var dryRun: Bool?
+    var message: String?
+
+    struct Output: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var leds: Int?
+        var on: Bool
+        var brightness: Int?
+        var effect: String?
+        var effectName: String?
+        var palette: String?
+        var paletteName: String?
+        var colors: [String]?
+        var speed: Int?
+        var size: Int?
+        var down: Bool?
+    }
+
+    struct Item: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var symbol: String?
+    }
+
+    struct Vibe: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var symbol: String?
+        var detail: String?
+        var swatch: [String]?
+    }
+
+    struct Swatch: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var hex: String?
+    }
+
+    struct Effect: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var group: String?
+        /// Runs bottom to top, so it can be turned to fall from the top instead.
+        var climbs: Bool?
+    }
+
+    struct Preset: Codable, Hashable, Identifiable {
+        var id: Int
+        var name: String
+    }
+}

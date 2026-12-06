@@ -176,6 +176,13 @@ struct KidHomeView: View {
     }
 
     @ViewBuilder private var kidHoliday: some View {
+        if let tree = store.home?.feature("tree"), tree.hidden != true {
+            Button { router.go(.tree) } label: {
+                Label("Light up the Christmas tree", systemImage: "tree.fill").font(Theme.kidFont(18, .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 56)
+            }
+            .buttonStyle(.borderedProminent).tint(Color(red: 0.1, green: 0.5, blue: 0.25))
+        }
         if store.holidaySeason {
             Button { router.go(.holiday) } label: {
                 Label("Pick tonight's light show", systemImage: "sparkles").font(Theme.kidFont(18, .semibold))
@@ -204,6 +211,9 @@ struct KidHomeView: View {
             BigPictureButton(emoji: "🎁", title: "Prizes", colors: [.orange, .yellow]) { router.show(.chores) }
             BigPictureButton(emoji: "🙋", title: "Ask a grown-up", colors: [.teal, .green]) { asking = true }
             BigPictureButton(emoji: "🌤️", title: "Weather", colors: [.cyan, .blue]) { router.go(.weather) }
+            if let tree = store.home?.feature("tree"), tree.hidden != true {
+                BigPictureButton(emoji: "🎄", title: "Tree lights", colors: [.green, Color(red: 0.05, green: 0.35, blue: 0.15)]) { router.go(.tree) }
+            }
             if store.holidaySeason {
                 BigPictureButton(emoji: "✨", title: "Light show", colors: [.purple, Color(red: 0.23, green: 0.16, blue: 0.56)]) { router.go(.holiday) }
             }

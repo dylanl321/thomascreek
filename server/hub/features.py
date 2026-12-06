@@ -60,6 +60,7 @@ class Features:
             "workshop": self._workshop(admin),
             "youtube": self._youtube(s),
             "recipes": self._recipes_state(admin),
+            "tree": self._tree(s),
         }
         for f in out.values():
             f["hidden"] = f["state"] == "off" or (f["state"] == "setup" and not admin)
@@ -129,6 +130,16 @@ class Features:
         if n is not None:
             f["count"] = n
         return f
+
+
+    def _tree(self, s: Any) -> dict[str, Any]:
+        t = self.hub.tree_lights
+        title = t.cfg.name
+        if not t.enabled or s.role not in ("admin", "adult", "child", "tablet"):
+            return {"state": "off", "title": title}
+        if t.last_error:
+            return {"state": "ready", "title": title, "detail": "Not answering right now"}
+        return {"state": "ready", "title": title, "detail": t.summary or "Lights, vibes and colors"}
 
 
 class _Admin:

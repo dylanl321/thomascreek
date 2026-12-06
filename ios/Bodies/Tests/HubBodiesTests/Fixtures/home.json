@@ -159,6 +159,12 @@
    "state": "setup",
    "title": "Recipes"
   },
+  "tree": {
+   "detail": "Lights, vibes and colors",
+   "hidden": false,
+   "state": "ready",
+   "title": "Christmas tree"
+  },
   "workshop": {
    "detail": "Needs the printer's access code, serial and address on the hub page",
    "hidden": false,
@@ -197,25 +203,25 @@
    ]
   }
  ],
- "generated_at": "2026-12-03T16:40:38.950253+00:00",
+ "generated_at": "2026-12-06T20:21:57.790735+00:00",
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_8720719f86ed4664bde6",
+   "id": "per_1ae9a80d680d4f17b00c",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_68725c568d504971866f",
+   "id": "per_e3fa8d32f4a8489bb744",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_b2edace7783546138563",
+   "id": "per_255b8c6922514a8386f6",
    "name": "Child",
    "role": "child"
   }
@@ -552,6 +558,14 @@
     "last_ok": null,
     "ok": false,
     "title": "Holiday lights"
+   },
+   {
+    "enabled": true,
+    "error": null,
+    "id": "tree_lights",
+    "last_ok": null,
+    "ok": false,
+    "title": "Christmas tree"
    },
    {
     "box": null,

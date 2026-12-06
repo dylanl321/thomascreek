@@ -43,6 +43,7 @@ from .push import APNs
 from .onepassword import OnePasswordSync
 from .kitchen import Kitchen
 from .bambu import Workshop
+from .treelights import TreeLights
 from .bambu_cloud import BambuCloud
 from .timers import Timers
 from .tvfleet import sweep
@@ -87,6 +88,7 @@ class Hub:
         self.family_board = FamilyBoard(config.family_board, vault)
         self.trek = Trek(config.trek, vault)
         self.show_player = ShowPlayer(config.show_player, vault)
+        self.tree_lights = TreeLights(config.tree_lights, vault)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
         self.onepassword = OnePasswordSync(config.onepassword, vault)
@@ -218,7 +220,7 @@ class Hub:
     @property
     def adapters(self) -> list[Any]:
         return [self.ha, self.frigate, self.plex, self.jellyseerr, self.sonarr, self.radarr, self.truenas, self.mealie,
-                self.homebox, self.family_board, self.trek, self.show_player, self.firewalla]
+                self.homebox, self.family_board, self.trek, self.show_player, self.tree_lights, self.firewalla]
 
     def health(self) -> list[dict[str, Any]]:
         return [a.health() for a in self.adapters] + self.workshop.health()

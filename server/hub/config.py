@@ -10,6 +10,7 @@ home_assistant.token`).
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,21 @@ class ShowPlayerConfig(ServiceConfig):
             "tablet": ["status", "look", "brightness", "next", "play", "api/live", "house", "static", *PAGE_ASSETS],
         }
     )
+
+
+class TreeOutput(BaseModel):
+    """One output of the tree's WLED controller, in the controller's own order (its LED buses)."""
+    id: str
+    name: str
+
+
+class TreeLightsConfig(ServiceConfig):
+    """The Christmas tree's WLED controller. `url` is its LAN address (set on the NAS, never in the repository).
+    Every output's strand starts at the bottom of the tree and spirals up, so LED order is bottom to top."""
+    name: str = "Christmas tree"
+    outputs: list[TreeOutput] = Field(default_factory=lambda: [
+        TreeOutput(id="pebbles", name="Pebbles"), TreeOutput(id="c9", name="Big C9 bulbs")])
+    timeout_s: float = 4.0
 
 
 class TrekConfig(ServiceConfig):
@@ -518,6 +534,7 @@ class Config(BaseModel):
     trek: TrekConfig = Field(default_factory=lambda: TrekConfig(enabled=False, token_secret="trek.api_key"))
     show_player: ShowPlayerConfig = Field(default_factory=lambda: ShowPlayerConfig(enabled=False, token_secret="show_player.app_token"))
     firewalla: FirewallaConfig = Field(default_factory=FirewallaConfig)
+    tree_lights: TreeLightsConfig = Field(default_factory=lambda: TreeLightsConfig(enabled=False))
     apns: ApnsConfig = Field(default_factory=ApnsConfig)
     onepassword: OnePasswordConfig = Field(default_factory=OnePasswordConfig)
     vpn: VpnConfig = Field(default_factory=VpnConfig)
@@ -556,7 +573,22 @@ def load_config(path: Path | None = None) -> Config:
     if path is None:
         override = os.environ.get("HUB_CONFIG_FILE")
         path = Path(override) if override else data_dir() / "config.yaml"
-    if not path.exists():
-        return Config()
-    raw = yaml.safe_load(path.read_text()) or {}
+    raw = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
+    patch = os.environ.get("HUB_CONFIG_PATCH")
+    if patch:
+        # A JSON object laid over the file, for a setting added from the NAS app's environment (the file lives on
+        # the NAS dataset and isn't always at hand). Bad JSON is ignored rather than stopping the hub.
+        try:
+            extra = json.loads(patch)
+        except ValueError:
+            extra = None
+        if isinstance(extra, dict):
+            raw = _merge(raw, extra)
     return Config.model_validate(raw)
+
+
+def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
