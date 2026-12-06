@@ -134,3 +134,20 @@ def test_the_title_map_is_rebuilt_at_most_every_few_minutes(hub, monkeypatch):
     monkeypatch.setitem(iptvcanon._TITLED_AT, id(hub.db), iptvcanon._TITLED_AT[id(hub.db)] - 301)
     iptvcanon.peek(hub.db)  # a few minutes on, it is rebuilt (here at once; on the hub in the background)
     assert iptvcanon.peek(hub.db) is not first
+
+
+def test_a_big_house_reads_the_state_size_once_while_its_first_title_map_builds(hub, monkeypatch):
+    """Right after a start nothing is titled yet; each search read `length(value)` again until the background build
+    finished (490 ms per search on the live hub, Dec 6 2026). Once found big, it stays big."""
+    observe(hub.db, [{"provider": "thomas-creek", "kind": "series", "stream_id": "9", "name": "The Office"}])
+    iptvcanon._INDEX.pop(id(hub.db), None)
+    iptvcanon._TITLED.pop(id(hub.db), None)
+    sizes = []
+    monkeypatch.setattr(iptvcanon, "_size", lambda db: sizes.append(1) or iptvcanon.SMALL_STATE)
+    monkeypatch.setattr(iptvcanon.threading, "Thread", lambda target, args, **_: type(
+        "T", (), {"start": lambda self: None})())  # the background build hasn't finished yet
+    for _ in range(4):
+        assert iptvcanon.peek(hub.db) is None
+    assert sizes == [1]
+    iptvcanon._BUILDING.discard(id(hub.db))
+    iptvcanon._BIG.pop(id(hub.db), None)
