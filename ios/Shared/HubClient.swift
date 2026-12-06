@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 import CryptoKit
 
@@ -268,6 +269,12 @@ actor HubClient {
         let sig: String
         do { sig = try DeviceKeys.confirm(nonce: n, body: body, reason: reason) }
         catch DeviceKeys.KeyError.cancelled { throw HubError.cancelled }
+        catch DeviceKeys.KeyError.invalidated {
+            // Face ID changed and iOS destroyed the key: make a new one, have the hub take it, then go on.
+            let ctx = try await renewSecureKey(base, bearer: bearer, reason: reason)
+            do { sig = try DeviceKeys.confirm(nonce: n, body: body, reason: reason, context: ctx) }
+            catch DeviceKeys.KeyError.cancelled { throw HubError.cancelled }
+        }
         let req = request(base, method, path, query: query, body: body, bearer: bearer, confirmHeader: "\(n).\(sig)",
                           requestID: requestID)
         let data: Data, resp: URLResponse
@@ -283,6 +290,41 @@ actor HubClient {
             throw HubError.server(code, (j?["message"] as? String) ?? "The hub answered \(code).")
         }
         return data
+    }
+
+    /// One Face ID scan, a new Secure Enclave key, and the hub told about it (POST /v1/devices/me/secure-key, home
+    /// only). Returns the scanned context so the action that needed it signs without a second prompt.
+    private func renewSecureKey(_ base: URL, bearer: String?, reason: String) async throws -> LAContext {
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = "Cancel"
+        ctx.localizedReason = reason
+        do {
+            _ = try await ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                             localizedReason: "Face ID changed on this phone. Scan once to renew its key.")
+        } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
+            throw HubError.cancelled
+        } catch {
+            throw HubError.server(0, "Couldn't check Face ID: \(error.localizedDescription)")
+        }
+        let pub: String
+        do { pub = try DeviceKeys.renewSecureKey() }
+        catch { throw HubError.server(0, error.localizedDescription) }
+        let body = try JSONSerialization.data(withJSONObject: ["secure_public_key": pub])
+        let nonce = try await confirmNonce()
+        let sig: String
+        do { sig = try DeviceKeys.confirm(nonce: nonce, body: body, reason: reason, context: ctx) }
+        catch DeviceKeys.KeyError.cancelled { throw HubError.cancelled }
+        let req = request(base, "POST", "/v1/devices/me/secure-key", query: [:], body: body, bearer: bearer,
+                          confirmHeader: "\(nonce).\(sig)")
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await session.data(for: req) }
+        catch { throw HubError.noAnswer }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            let m = Self.errorBody(data)?["message"] as? String
+            throw HubError.server(code, m ?? "The hub didn't take this phone's new Face ID key (\(code)).")
+        }
+        return ctx
     }
 
     private func request(_ base: URL, _ method: String, _ path: String, query: [String: String], body: Data?,

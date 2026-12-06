@@ -13,8 +13,11 @@ enum DeviceKeys {
 
     enum KeyError: LocalizedError {
         case create(String), missing, sign(String), cancelled
+        /// iOS refuses the Face ID key for good (Face ID was reset or a face added): make a new one.
+        case invalidated
         var errorDescription: String? {
             switch self {
+            case .invalidated: "Face ID changed on this phone, so its key needs renewing at home."
             case .create(let m): "Couldn't create this phone's key: \(m)"
             case .missing: "This phone isn't set up with the hub yet."
             case .sign(let m): "Couldn't sign: \(m)"
@@ -34,25 +37,40 @@ enum DeviceKeys {
     }
 
     /// Signs "<nonce>.<sha256 hex of body>" with the Face ID key. Shows the Face ID sheet with `reason`.
-    static func confirm(nonce: String, body: Data?, reason: String) throws -> String {
+    /// Throws `.invalidated` when iOS no longer lets the key sign (see `renewSecureKey`).
+    static func confirm(nonce: String, body: Data?, reason: String, context: LAContext? = nil) throws -> String {
         let digest = SHA256.hash(data: body ?? Data()).map { String(format: "%02x", $0) }.joined()
-        let ctx = LAContext()
-        ctx.localizedReason = reason
-        ctx.localizedCancelTitle = "Cancel"
-        let key = try secureKey(create: false, context: ctx)
-        return try sign(Data("\(nonce).\(digest)".utf8), with: key)
+        let ctx = context ?? LAContext()
+        if context == nil {
+            ctx.localizedReason = reason
+            ctx.localizedCancelTitle = "Cancel"
+        }
+        let key: SecKey
+        do { key = try secureKey(create: false, context: ctx) }
+        catch KeyError.missing { throw KeyError.invalidated }
+        return try sign(Data("\(nonce).\(digest)".utf8), with: key, secure: true)
+    }
+
+    /// The Face ID key is made with `.biometryCurrentSet`: any change to the enrolled faces makes the Secure
+    /// Enclave refuse it for good (CryptoTokenKit error -3, "policy invalid"). Apple's advice is to delete it and
+    /// make a new one; the hub accepts the new public key from home (POST /v1/devices/me/secure-key).
+    static func renewSecureKey() throws -> String {
+        deleteKey(secureTag)
+        return try securePublicKey()
     }
 
     static var hasSecureKey: Bool { (try? secureKey(create: false)) != nil }
 
     /// Forget both keys (the hub revoked this phone, or Dylan re-enrolls it).
     static func reset() {
-        for tag in [deviceTag, secureTag] {
-            var q: [String: Any] = [kSecClass as String: kSecClassKey,
-                                    kSecAttrApplicationTag as String: Data(tag.utf8)]
-            if !AppSettings.groupID.isEmpty { q[kSecAttrAccessGroup as String] = AppSettings.groupID }
-            SecItemDelete(q as CFDictionary)
-        }
+        for tag in [deviceTag, secureTag] { deleteKey(tag) }
+    }
+
+    private static func deleteKey(_ tag: String) {
+        var q: [String: Any] = [kSecClass as String: kSecClassKey,
+                                kSecAttrApplicationTag as String: Data(tag.utf8)]
+        if !AppSettings.groupID.isEmpty { q[kSecAttrAccessGroup as String] = AppSettings.groupID }
+        SecItemDelete(q as CFDictionary)
     }
 
     // MARK: internals
@@ -110,6 +128,13 @@ enum DeviceKeys {
         return key
     }
 
+    /// CryptoTokenKit (TKError) codes meaning the key itself is unusable: -3 corruptedData (the Secure Enclave's
+    /// "policy invalid" after a Face ID change), -6 objectNotFound, -7 tokenNotFound. -4 (cancelled) and -5
+    /// (Face ID didn't match) are not: those keep the key.
+    static func isInvalidated(_ e: NSError) -> Bool {
+        e.domain == "CryptoTokenKit" && [-3, -6, -7].contains(e.code)
+    }
+
     private static func publicKey(for key: SecKey) throws -> String {
         var err: Unmanaged<CFError>?
         guard let pub = SecKeyCopyPublicKey(key),
@@ -119,13 +144,14 @@ enum DeviceKeys {
         return data.base64EncodedString()
     }
 
-    private static func sign(_ data: Data, with key: SecKey) throws -> String {
+    private static func sign(_ data: Data, with key: SecKey, secure: Bool = false) throws -> String {
         var err: Unmanaged<CFError>?
         guard let sig = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, data as CFData, &err) as Data? else {
             let e = err?.takeRetainedValue()
             if let e, CFErrorGetCode(e) == Int(errSecUserCanceled) || (e as Error as NSError).code == LAError.userCancel.rawValue {
                 throw KeyError.cancelled
             }
+            if secure, let e, isInvalidated(e as Error as NSError) { throw KeyError.invalidated }
             throw KeyError.sign(e?.localizedDescription ?? "unknown")
         }
         return sig.base64EncodedString()
