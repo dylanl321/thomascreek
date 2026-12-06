@@ -383,13 +383,20 @@ class Planner:
         now = time.time()
         if pid in self._inflight or now - self._last_call.get(pid, 0) < float(self.cfg.layout_cooldown_min) * 60:
             return
+        loop: asyncio.AbstractEventLoop | None
         try:
             loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
+            here = True
+        except RuntimeError:  # the Home snapshot, built in a worker thread: hand the ask to the hub's loop
+            loop, here = getattr(self.brain, "loop", None), False
+            if loop is None or loop.is_closed():
+                return
         self._inflight.add(pid)
         self._last_call[pid] = now
-        loop.create_task(self._ask(pid, sit, key))
+        if here:
+            loop.create_task(self._ask(pid, sit, key))
+        else:
+            asyncio.run_coroutine_threadsafe(self._ask(pid, sit, key), loop)
 
     async def _ask(self, pid: str, sit: dict[str, Any], key: str) -> dict[str, Any] | None:
         try:

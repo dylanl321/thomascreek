@@ -31,7 +31,8 @@ async def home(response: Response, plan: str | None = None, c: Caller = Depends(
     Widgets, Siri and the assistant get the last plan without starting a model call. `Server-Timing` names
     each part's milliseconds."""
     timing: dict[str, float] = {}
-    snap = h.home.snapshot(c.subject, open_home=plan == "open", timing=timing)
+    # Off the event loop: built here it held every other call for 1 to 2 s on the live hub (Dec 6 2026).
+    snap = await asyncio.to_thread(h.home.snapshot, c.subject, open_home=plan == "open", timing=timing)
     response.headers["Server-Timing"] = ", ".join(f"{name};dur={ms}" for name, ms in timing.items())
     return snap
 

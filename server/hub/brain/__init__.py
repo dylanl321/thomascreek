@@ -61,6 +61,7 @@ class Brain:
         self._ha_down_since: float | None = None
         self._ha_down_told = False
         self._task: asyncio.Task | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None  # set by start()
         self._running: set[str] = set()
         self._load_cards()
         from .layout import Planner
@@ -104,6 +105,8 @@ class Brain:
 
     # -- lifecycle ----------------------------------------------------------
     def start(self) -> None:
+        # Kept for work started from a worker thread (the Home snapshot is built off the loop since Dec 6 2026).
+        self.loop = asyncio.get_running_loop()
         if self._task is None:
             self._task = asyncio.create_task(self._loop())
 
