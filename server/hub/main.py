@@ -44,6 +44,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         host_task = None
         certs_task = None
         thumbs_task = None
+        names_task = None
         report_task = None
         feed_task = None
         if start_background:
@@ -82,6 +83,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
                 from . import playerthumbs
 
                 thumbs_task = asyncio.create_task(playerthumbs.loop(h, h.tv_app.dir / "thumbs"))
+                names_task = asyncio.create_task(h.tv_names.loop())
             if h.config.hub.bonjour:
                 from .bonjour import advertise
 
@@ -102,6 +104,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             certs_task.cancel()
         if thumbs_task is not None:
             thumbs_task.cancel()
+        if names_task is not None:
+            names_task.cancel()
         if report_task is not None:
             report_task.cancel()
         if feed_task is not None:

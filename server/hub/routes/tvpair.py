@@ -33,9 +33,13 @@ def _err(exc: TvAppError):
 async def request_pair(request: Request, body: dict[str, Any], h: Hub = Depends(hub)) -> dict[str, Any]:
     ip = _home(request, h)
     try:
-        return h.tv_pair.request(ip, body)
+        out = h.tv_pair.request(ip, body)
     except TvAppError as exc:
         raise _err(exc) from None
+    names = getattr(h, "tv_names", None)
+    if names is not None and names.wanted():
+        names.kick()  # an Apple TV joins as "Apple TV": look for its real name on the network
+    return out
 
 
 @router.get("")

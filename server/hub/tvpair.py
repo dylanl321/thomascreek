@@ -19,6 +19,7 @@ from .crypto import CryptoError, normalize_public_key, verify_signature
 from .db import new_id
 from .home import iso
 from .tvapp import TvAppError
+from .tvboxnames import generic, keeps
 
 KV = "tv.pair"
 TTL_S = 15 * 60
@@ -55,7 +56,7 @@ class TvPair:
             if _proves(existing, install_id, body, now):
                 if caps is not None:
                     existing["caps"] = caps
-                existing.update(public_key=public_key, name=existing.get("name") or name, model=model or existing.get("model"),
+                existing.update(public_key=public_key, name=keeps(existing, name), model=model or existing.get("model"),
                                 app_version=version or existing.get("app_version"), last_seen_at=now, ip=ip)
                 tvs[install_id] = existing
                 self.hub.tv_app._save_tvs(tvs)
@@ -63,7 +64,7 @@ class TvPair:
             # Not proven: ask a parent once. The approved TV keeps working with its own key meanwhile.
             self.hub.db.log("tv.pair", "held", target=install_id, detail="approved TV asked again without its key",
                             source="tv")
-            return self._ask(install_id, name, model, room, room_name, now,
+            return self._ask(install_id, keeps(existing, name), model, room, room_name, now,
                              rekey={"public_key": public_key, "app_version": version, "ip": ip,
                                     "profile": existing.get("profile") or "adult"})
         if existing is None and len(tvs) >= 40:
@@ -86,6 +87,7 @@ class TvPair:
                                                               "status": "approved"}})
             return self._approved(install_id)
         record = dict(existing or {"status": "pending", "profile": "adult", "created_at": now})
+        name = keeps(record, name)
         record.update(public_key=public_key, name=name, model=model, app_version=version, last_seen_at=now, ip=ip,
                       status="pending")
         if caps is not None:
@@ -127,6 +129,17 @@ class TvPair:
         box = (self.hub.tv_app.boxes() or {}).get(ip)
         return box if isinstance(box, dict) and box.get("setup") else None
 
+    def rename_pending(self, install_id: str, name: str) -> None:
+        """The hub found this TV's real name: the waiting row on the iPhone shows it too."""
+        pending = self._live(time.time())
+        hit = False
+        for row in pending:
+            if row.get("install_id") == install_id and row.get("status") not in ("approved", "denied"):
+                row["name"] = name
+                hit = True
+        if hit:
+            self._save(pending)
+
     def poll(self, pair_id: str, now: float | None = None) -> dict[str, Any]:
         now = time.time() if now is None else now
         row = self._one(pair_id, now)
@@ -163,7 +176,10 @@ class TvPair:
         if profile not in ("adult", "kids"):
             raise TvAppError(400, "bad_profile", "Profile is adult or kids")
         room_id, _room_name = _room(self.hub, str(body.get("room") or row.get("suggested_room") or ""))
-        name = str(body.get("name") or row.get("name") or "TV").strip()[:80]
+        typed = str(body.get("name") or "").strip()[:80]
+        tv_now = self.hub.tv_app.tvs().get(str(row["install_id"])) or {}
+        # The hub may have found the TV's real name since the row was made; a typed name wins over both.
+        name = typed or keeps(tv_now, row.get("name")) or "TV"
         if rekey is not None:
             # A known TV asked again with a new key: the parent's tap moves the TV to that key
             tvs = self.hub.tv_app.tvs()
@@ -175,7 +191,8 @@ class TvPair:
             tvs[str(row["install_id"])] = tv
             self.hub.tv_app._save_tvs(tvs)
         try:
-            self.hub.tv_app.set_tv(str(row["install_id"]), status="approved", profile=profile, name=name,
+            named = bool(typed) and not generic(typed, tv_now.get("model"))
+            self.hub.tv_app.set_tv(str(row["install_id"]), status="approved", profile=profile, name=name, named=named,
                                    **({"room": room_id} if room_id else {}))
         except TvAppError:
             return {"ok": False, "status": "expired"}
