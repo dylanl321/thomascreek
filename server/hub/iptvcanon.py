@@ -516,6 +516,7 @@ def _refresh(db: Any) -> None:
 SMALL_STATE = 2_000_000
 SMALL_ITEMS = 5_000  # a titled index this big marks the house as big: later rebuilds run in the background
 _BUILDING: set[int] = set()
+_BIG: dict[int, Any] = {}  # dbs whose saved state was found big once (the db is kept so a reused id never matches)
 _BUILD_LOCK = threading.Lock()
 
 
@@ -536,8 +537,12 @@ def peek(db: Any) -> Index | None:
     last = titled[1] if titled is not None and titled[0] is db else None
     # A house known to be big skips the size check: `length(value)` reads the whole several-MB state, and the
     # state is written often enough that this ran on most searches (0.6 to 0.9 s, Nov 19 2026).
-    big = last is not None and len(last.items) >= SMALL_ITEMS
+    # So does one whose state was already found big: until the first title map is ready (a minute or so after a
+    # start) every search read the size again, 490 ms each on the live hub (Dec 6 2026).
+    big = (last is not None and len(last.items) >= SMALL_ITEMS) or _BIG.get(id(db)) is db
     size = SMALL_STATE if big else (_size(db) if hasattr(db, "one") else 0)
+    if size >= SMALL_STATE:
+        _BIG[id(db)] = db
     if size < SMALL_STATE:
         found = index(db)
         found.by_title("movie", "")
