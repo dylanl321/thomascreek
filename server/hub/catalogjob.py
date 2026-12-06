@@ -36,14 +36,15 @@ def enabled() -> bool:
     return os.environ.get(ENV) == "1"
 
 
-async def run(job: str) -> dict[str, Any]:
-    """Run `hub catalog <job>` and return its result. Raises TvAppError with the child's reason on failure."""
+async def run(job: str, provider: str | None = None) -> dict[str, Any]:
+    """Run `hub catalog <job> [provider]` and return its result. Raises TvAppError with the child's reason on
+    failure. `provider` is a provider id (never a login or an address), for `extras-one`."""
     from .tvapp import TvAppError
 
     started = time.monotonic()
     env = {**os.environ, ENV: "0"}  # the child does the work itself
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "hub", "catalog", job,
+        sys.executable, "-m", "hub", "catalog", job, *([provider] if provider else []),
         stdout=asyncio.subprocess.PIPE, stderr=None, env=env)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=TIMEOUT_S)
@@ -71,8 +72,9 @@ async def run(job: str) -> dict[str, Any]:
     return result
 
 
-def child_main(job: str) -> int:
-    """`hub catalog refresh|extras|report`: read the provider lists in this process and print one JSON result line."""
+def child_main(job: str, provider: str | None = None) -> int:
+    """`hub catalog refresh|main|extras|extras-due|extras-one <provider>|report`: read the provider lists in this
+    process and print one JSON result line."""
     from .config import data_dir, load_config
     from .db import DB
     from .tvapp import TvAppError
@@ -98,6 +100,12 @@ def child_main(job: str) -> int:
         if job == "refresh":
             asyncio.run(catalog.refresh_here(settle=False))
             extras = catalog.__dict__.get("_extra_result") or {}
+        elif job == "main":
+            asyncio.run(catalog.refresh_here(settle=False, extras=False))
+            extras = {}
+        elif job == "extras-one" and provider:
+            extras = asyncio.run(catalog.refresh_extras_here(only=provider))
+            extras = {provider: extras[provider]} if provider in extras else {}
         elif job in ("extras", "extras-due"):
             extras = asyncio.run(catalog.refresh_extras_here(only_stale=job == "extras-due"))
         elif job == "report":  # count the stored lists again; nothing is downloaded

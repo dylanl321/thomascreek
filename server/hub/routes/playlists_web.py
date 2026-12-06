@@ -16,7 +16,8 @@ from fastapi.responses import HTMLResponse, Response
 from .. import iptvplay
 from ..state import Hub
 from .admin_health import ago
-from .admin_web import _headers, _home_only, _login_page, _nav, _page, _session
+from . import iptvread_html
+from .admin_web import _csrf, _headers, _home_only, _login_page, _nav, _page, _session
 from .deps import hub
 
 pages = APIRouter(tags=["admin-web"], include_in_schema=False)
@@ -190,7 +191,11 @@ async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
     if not claims:
         return HTMLResponse(_login_page(), headers=_headers())
     building = h.tv_catalog.playlist_report_soon()
+    card = iptvread_html.card(h, _csrf(claims), open_=True)
+    m = request.query_params.get("m")
+    flash = f"<div class=flash>{html.escape(m)}</div>" if m else ""
     return HTMLResponse(_page("Playlists", f"""
 {_nav("/admin/playlists", h)}
 <h1>Playlists</h1><div class=dim>Every provider side by side, and what the hub makes of their names</div>
+{flash}<div class=card style="margin-top:12px">{card}</div>
 {_body(h, building)}"""), headers=_headers())

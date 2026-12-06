@@ -36,13 +36,13 @@ from ..iptvcanon import fold_stats as catalog_fold_stats
 from ..iptvplay import accounts as iptv_accounts
 from ..iptvplay import add_login
 from ..iptvplay import logins as iptv_logins
-from .. import iptvaddr, iptvplay
+from .. import catalogread, iptvaddr, iptvplay
 from ..bambu_cloud import token_expiry
 from ..crypto import CryptoError
 from ..mcp_oauth import OAuthError
 from ..onepassword import NAME_RE
 from ..state import Hub
-from . import admin_health
+from . import admin_health, iptvread_html
 from .deps import Caller, caller, caller_ip, error, hub, need, require_confirm
 from ..faults import note
 
@@ -818,7 +818,7 @@ def _sections_html(h: Hub, csrf: str, area: str | None = None) -> str:
         if sec.get("service") == "printers":
             fields += _bambu_html(h, csrf)
         if sec.get("iptv"):
-            fields = _iptv_providers_html(h, csrf) + fields
+            fields = iptvread_html.card(h, csrf) + _iptv_providers_html(h, csrf) + fields
         opt = " <span class=dim>(optional)</span>" if sec.get("optional") else ""
         out.append(f"<h3>{e(sec['title'])}{opt}</h3><div class=card>{fields}</div>")
     # VPN: the Firewalla client files.
@@ -1386,7 +1386,7 @@ async def _form_session(request: Request, h: Hub) -> tuple[dict[str, Any], Any]:
     from urllib.parse import urlparse
 
     ref = urlparse(request.headers.get("referer") or "").path
-    _RETURN.set(ref if ref in AREA_PATHS else "/admin")
+    _RETURN.set(ref if ref in AREA_PATHS or ref == "/admin/playlists" else "/admin")
     if not secrets.compare_digest(str(form.get("csrf", "")), _csrf(claims)):
         raise error(403, "forbidden", "Reload the page and try again")
     return claims, form
@@ -1512,6 +1512,37 @@ async def merge_iptv_provider(request: Request, h: Hub = Depends(hub)) -> Respon
     return _back(f"Moved {moved} {'login' if moved == 1 else 'logins'}." if moved else "Nothing to move.")
 
 
+@pages.post("/admin/iptv/read")
+async def read_iptv_now(request: Request, h: Hub = Depends(hub)) -> Response:
+    """Refresh now: read every provider (`what=all`), or one, in the background. The card follows it live."""
+    claims, form = await _form_session(request, h)
+    what = str(form.get("what") or "all")[:60]
+    catalog = getattr(h, "tv_catalog", None)
+    if catalog is None:
+        return _back("The TV catalog isn't running on this hub.")
+    started, msg = catalog.read_now(what)
+    h.db.log("admin.iptv_read", "ok" if started else "refused", person_id=claims.get("per"),
+             device_id=claims.get("dev"), target=what, source="web")
+    if started:
+        # The addresses too, so the card says at once which ones answer (DNS included).
+        try:
+            asyncio.get_running_loop().create_task(iptvaddr.check_all(h, only_with_backups=False))
+        except RuntimeError:
+            pass
+    return _back(msg)
+
+
+@pages.get("/admin/iptv/read")
+async def read_iptv_card(request: Request, h: Hub = Depends(hub)) -> Response:
+    """The Lists and guide card alone, for the page to follow a running read."""
+    _home_only(request, h)
+    claims = _session(request, h)
+    if not claims:
+        raise error(401, "unauthorized", "Sign in again")
+    body = await asyncio.to_thread(iptvread_html.card, h, _csrf(claims), open_=request.query_params.get("open") == "1")
+    return HTMLResponse(body, headers=_headers())
+
+
 @pages.post("/admin/iptv/provider/remove")
 async def remove_iptv_provider(request: Request, h: Hub = Depends(hub)) -> Response:
     claims, form = await _form_session(request, h)
@@ -1519,6 +1550,7 @@ async def remove_iptv_provider(request: Request, h: Hub = Depends(hub)) -> Respo
     msg = iptvplay.remove_provider(h, provider)
     if not msg:
         return _back("That provider can't be removed here.")
+    catalogread.forget(h.db, {p["id"] for p in iptvplay.providers(h)})
     _iptv_changed(h, claims, "admin.iptv_provider_remove", provider, [])
     return _back(msg)
 
