@@ -6,48 +6,100 @@
   "devices": {
     "under_cabinet_lights": {
       "control": "light",
-      "entities": [{"id": "light.kitchen_under_cabinet", "action": "light.set"}]
+      "entities": [
+        {
+          "id": "light.kitchen_under_cabinet",
+          "action": "light.set"
+        },
+        {
+          "id": "light.kitchen_under_counter",
+          "action": "light.set",
+          "note": "Toe-kick strip."
+        }
+      ]
     },
     "recessed_lights": {
       "control": "light",
       "entities": [
-        {"id": "light.kitchen_island_overhead", "action": "light.set"},
-        {"id": "light.kitchen_surround_overhead", "action": "light.set"},
-        {"id": "light.kitchen_sink_overhead", "action": "light.set"}
+        {
+          "id": "light.kitchen_island_overhead",
+          "action": "light.set"
+        },
+        {
+          "id": "light.kitchen_surround_overhead",
+          "action": "light.set"
+        },
+        {
+          "id": "light.kitchen_sink_overhead",
+          "action": "light.set"
+        }
       ]
     },
     "dining_pendant": {
       "control": "light",
-      "entities": [{"id": "light.kitchen_table_overhead", "action": "light.set"}]
+      "entities": [
+        {
+          "id": "light.kitchen_table_overhead",
+          "action": "light.set"
+        }
+      ]
     },
     "table_lamp_booth": {
       "control": "light",
-      "entities": [{"id": "light.kitchen_counter_lamp", "action": "light.set"}]
+      "entities": [
+        {
+          "id": "light.kitchen_counter_lamp",
+          "action": "light.set"
+        }
+      ]
     },
     "range_hood_light": {
       "control": "select",
       "note": "Hood light level. select.set only accepts Off, Dim, or High, because those are the options the device publishes.",
-      "entities": [{
-        "id": "select.fcb97e702032_hood_light_level",
-        "action": "select.set",
-        "options": ["Off", "Dim", "High"],
-        "on_option": "High",
-        "off_option": "Off"
-      }]
+      "entities": [
+        {
+          "id": "select.fcb97e702032_hood_light_level",
+          "action": "select.set",
+          "options": [
+            "Off",
+            "Dim",
+            "High"
+          ],
+          "on_option": "High",
+          "off_option": "Off"
+        }
+      ]
     },
     "laundry_light": {
       "control": "light",
-      "entities": [{"id": "light.kitchen_laundry_entry_overhead", "action": "light.set"}]
+      "entities": [
+        {
+          "id": "light.kitchen_laundry_entry_overhead",
+          "action": "light.set"
+        }
+      ]
     },
     "washer": {
       "control": "status",
       "note": "Read only. Set the id to the washer entity the hub reports. The drum spins while it is running.",
-      "entities": [{"id": null, "action": "status", "note": "Washer."}]
+      "entities": [
+        {
+          "id": null,
+          "action": "status",
+          "note": "Washer."
+        }
+      ]
     },
     "dryer": {
       "control": "status",
       "note": "Read only. Set the id to the dryer entity the hub reports. The drum spins while it is running.",
-      "entities": [{"id": null, "action": "status", "note": "Dryer."}]
+      "entities": [
+        {
+          "id": null,
+          "action": "status",
+          "note": "Dryer."
+        }
+      ]
     }
   },
   "related_scenes": {
