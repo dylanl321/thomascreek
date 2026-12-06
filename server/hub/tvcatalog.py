@@ -32,7 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from .artwork import programme_key
-from . import catalogdb, gentlejson, iptvaddr, kidratings, tvgroups, tvnames
+from . import catalogdb, catalogread, gentlejson, iptvaddr, kidratings, tvgroups, tvnames
 from .home import iso
 from .tvapp import TvAppError
 from .tvlineup import LineupError, clean_logo, public_channel
@@ -720,8 +720,8 @@ class TvCatalog:
                 iptvaddr.note(self.db, pid, server, False, "timed out")
                 last = "The TV provider timed out"
                 continue
-            except httpx.HTTPError:
-                iptvaddr.note(self.db, pid, server, False, "couldn't be reached")
+            except httpx.HTTPError as exc:
+                iptvaddr.note(self.db, pid, server, False, iptvaddr.reason(exc))
                 continue
             if response.status_code in (301, 302, 303, 307, 308) or response.status_code >= 500:
                 iptvaddr.note(self.db, pid, server, False, f"answered {response.status_code}")
@@ -890,30 +890,94 @@ class TvCatalog:
         except RuntimeError:
             pass
 
-    async def refresh_extras(self, *, only_stale: bool = False) -> dict[str, str]:
-        """Read every other provider's lists (`only_stale`: only those not read in the last LIST_TTL_S / 2). One
-        provider failing keeps its last list and doesn't stop the rest. Under `hub serve` the reading runs in a
-        child process (catalogjob.py) so it never stalls a request."""
+    async def refresh_extras(self, *, only_stale: bool = False, only: str | None = None,
+                             why: str = "auto") -> dict[str, str]:
+        """Read every other provider's lists (`only_stale`: only those not read in the last LIST_TTL_S / 2; `only`:
+        just that one). One provider failing keeps its last list and doesn't stop the rest. Under `hub serve` the
+        reading runs in a child process (catalogjob.py) so it never stalls a request."""
         from . import catalogjob
 
-        self._note_read("extras-due" if only_stale else "extras")
-        if not catalogjob.enabled():
-            return await self.refresh_extras_here(only_stale=only_stale)
+        job = "extras-one" if only else ("extras-due" if only_stale else "extras")
+        self._note_read(job)
         if not self._extra_logins():
             return {}
-        got = await catalogjob.run("extras-due" if only_stale else "extras")
+        self._extras_busy = getattr(self, "_extras_busy", 0) + 1
+        catalogread.begin_run(self.db, only or "extras", why)
+        try:
+            if not catalogjob.enabled():
+                got_here = await self.refresh_extras_here(only_stale=only_stale, only=only)
+                catalogread.end_run(self.db)
+                return got_here
+            got = await catalogjob.run(job, only)
+        except TvAppError as exc:
+            catalogread.end_run(self.db, "failed", exc.message)
+            raise
+        except BaseException:
+            catalogread.end_run(self.db, "failed", "the read stopped")
+            raise
+        finally:
+            self._extras_busy -= 1
+        catalogread.end_run(self.db)
         fresh = got.get("extras") or {}
         # A provider the child left alone keeps the status of its last read.
-        self._extra_result = {**(self.__dict__.get("_extra_result") or {}), **fresh} if only_stale else fresh
+        self._extra_result = ({**(self.__dict__.get("_extra_result") or {}), **fresh} if only_stale or only
+                              else fresh)
         self.__dict__.pop("_extra_fail_counts", None)  # the child counted this read's failures; read them again
         return self._extra_result
 
-    async def refresh_extras_here(self, *, only_stale: bool = False) -> dict[str, str]:
+    def busy(self) -> bool:
+        """Whether a provider read is running in this hub now (a refresh, another provider's lists, or one asked
+        for on the admin page)."""
+        manual = self.__dict__.get("_manual_task")
+        return bool(self._lock.locked() or self.__dict__.get("_refresh_running") or self.__dict__.get("_extras_running")
+                    or getattr(self, "_extras_busy", 0) or self.__dict__.get("_refresh_busy")
+                    or (manual is not None and not manual.done()))
+
+    def read_now(self, what: str = "all") -> tuple[bool, str]:
+        """Start a provider read from the admin page: `all` (the main provider, its guide, then every other one),
+        `extras` (every other provider) or one provider's id. Runs in the background; the page follows the
+        progress. (started, a sentence for the page)."""
+        if self.busy():
+            return False, "A read is already running. Its progress is shown below."
+        extras = self._extra_logins()
+        if what == SOURCE or (what == "all" and self.configured()):
+            if not self.configured():
+                return False, "The main provider isn't set up yet."
+            job = self.refresh(why="manual", extras=what == "all")
+            said = ("Reading every provider now: the main lists and guide first, then the others."
+                    if what == "all" else "Reading the main provider's lists and guide now.")
+        elif what in ("all", "extras"):
+            if not extras:
+                return False, "No provider is set up with an address, a username and a saved password yet."
+            job = self.refresh_extras(why="manual")
+            said = "Reading every other provider's lists now."
+        elif what in extras:
+            job = self.refresh_extras(only=what, why="manual")
+            said = "Reading that provider's lists now."
+        else:
+            return False, "That provider has no address, username or saved password to read with."
+
+        async def run() -> None:
+            try:
+                await job
+            except Exception as exc:  # noqa: BLE001 - the progress says what failed; the last lists keep serving
+                log.info("tv catalog: read from the admin page failed (%s)", type(exc).__name__)
+
+        try:
+            self._manual_task = asyncio.get_running_loop().create_task(run())
+        except RuntimeError:
+            job.close()
+            return False, "The hub couldn't start the read. Try again."
+        return True, said
+
+    async def refresh_extras_here(self, *, only_stale: bool = False, only: str | None = None) -> dict[str, str]:
         """Read each other provider's three lists one at a time. A list that fails keeps its last copy, and the
         result says which list failed and why in a few words (never an address or a login), so the providers sheet
         can show it (Nov 19 2026: one provider never folded and nothing said why)."""
         result: dict[str, str] = {}
-        logins = self._extra_logins()
+        logins = every = self._extra_logins()
+        if only is not None:
+            logins = {pid: lg for pid, lg in logins.items() if pid == only}
         names = {"get_live_streams": "channels", "get_vod_streams": "films", "get_series": "series"}
         read_any = False
         now = time.time()
@@ -931,18 +995,31 @@ class TvCatalog:
             servers = list(lg["servers"])
             got: list[list[Any] | None] = []
             failed: list[str] = []
+            catalogread.begin(self.db, pid)
             for action in names:
+                catalogread.step(self.db, pid, names[action])
                 try:
                     used, r = await self._api(pid, servers, {**params, "action": action}, wait_s=EXTRA_WAIT_S)
                     # Stay on the address that just answered for the rest of this read.
                     servers = [used] + [s for s in servers if s != used]
                     part = await asyncio.to_thread(_list_body, r)
                     got.append(part)
+                    catalogread.step(self.db, pid, names[action], "ok", len(part))
                 except (httpx.HTTPError, TvAppError, ValueError) as exc:
                     got.append(None)
-                    failed.append(f"{names[action]} {_read_reason(exc)}")
+                    reason = _read_reason(exc, iptvaddr.why_down(self.db, pid, servers))
+                    failed.append(f"{names[action]} {reason}")
+                    catalogread.step(self.db, pid, names[action], "failed", why=reason)
+                    if len(failed) == 1 and not got[0] and reason in ("couldn't connect", "doesn't resolve (DNS)"):
+                        # No address answered the first list: the next two would wait just as long for the same answer.
+                        for rest in list(names)[len(got):]:
+                            got.append(None)
+                            failed.append(f"{names[rest]} {reason}")
+                            catalogread.step(self.db, pid, names[rest], "failed", why=reason)
+                        break
             if len(failed) == len(names):
                 result[pid] = "not read: " + "; ".join(sorted(set(f.split(" ", 1)[1] for f in failed)))
+                catalogread.finish(self.db, pid, "failed", result[pid][len("not read: "):])
                 fails[pid] = fails.get(pid, 0) + 1
                 if fails[pid] <= EXTRA_GONE_AFTER:  # then the admin page says it; not a line a day for ever
                     log.info("provider %s: lists not read (%s)", pid, result[pid][10:])
@@ -950,6 +1027,7 @@ class TvCatalog:
             fails.pop(pid, None)
             # The category names, for the playlists report. A provider that won't list them still folds and plays.
             categories: dict[str, list[Any] | None] = {}
+            catalogread.step(self.db, pid, "categories")
             for kind, action in (("live", "get_live_categories"), ("vod", "get_vod_categories"),
                                  ("series", "get_series_categories")):
                 try:
@@ -957,21 +1035,31 @@ class TvCatalog:
                     categories[kind] = await asyncio.to_thread(_list_body, r)
                 except Exception:  # noqa: BLE001 - names for a report; never a reason to lose the lists just read
                     categories[kind] = None
+            catalogread.step(self.db, pid, "categories", "ok",
+                             sum(len(v) for v in categories.values() if isinstance(v, list)))
+            catalogread.step(self.db, pid, "saving")
             try:
                 doc = await asyncio.to_thread(self.ingest_extra, pid, live=got[0], vod=got[1], series=got[2],
                                               keep=self.extra(pid) if failed or None in categories.values() else None,
                                               categories=categories)
             except (OSError, ValueError) as exc:
                 result[pid] = f"not read: couldn't be saved ({type(exc).__name__})"
+                catalogread.finish(self.db, pid, "failed", f"couldn't be saved ({type(exc).__name__})")
                 continue
             counts = f"{len(doc['channels'])} channels, {len(doc['movies'])} films, {len(doc['series'])} series"
             result[pid] = f"partly read: {'; '.join(failed)} (kept the last copy); {counts}" if failed else counts
+            catalogread.step(self.db, pid, "saving", "ok")
+            catalogread.finish(self.db, pid, "partly" if failed else "done", "; ".join(failed) or None, counts={
+                "channels": len(doc["channels"]), "films": len(doc["movies"]), "series": len(doc["series"])})
             read_any = True
             log.info("provider %s: %s", pid, result[pid])
+        if only is not None:  # one provider read: the others keep the status of their last read
+            prior = self.__dict__.get("_extra_result") or self.db.kv_get(KV_EXTRA_RESULT) or {}
+            result = {**(prior if isinstance(prior, dict) else {}), **result}
         self._extra_result = result
         try:
             self.db.kv_set(KV_EXTRA_RESULT, result)  # list_status reads it in the hub when a child did the read
-            fails = {pid: n for pid, n in fails.items() if pid in logins}
+            fails = {pid: n for pid, n in fails.items() if pid in every}
             self.db.kv_set(KV_EXTRA_FAILS, fails)
             self._extra_fail_counts = fails
         except Exception:  # noqa: BLE001
@@ -1180,21 +1268,35 @@ class TvCatalog:
             raise
         return self.load()
 
-    async def refresh(self) -> dict[str, Any]:
-        """Read the main provider's lists and guide, then every other provider's, then settle unsure matches.
-        Under `hub serve` the reading runs in a child process (catalogjob.py); the hub answers from the last
-        snapshot meanwhile and parses the new one off the loop when the child is done."""
+    async def refresh(self, *, why: str = "auto", extras: bool = True) -> dict[str, Any]:
+        """Read the main provider's lists and guide, then every other provider's (unless `extras` is off), then
+        settle unsure matches. Under `hub serve` the reading runs in a child process (catalogjob.py); the hub
+        answers from the last snapshot meanwhile and parses the new one off the loop when the child is done."""
         from . import catalogjob
 
-        self._note_read("refresh")
-        if not catalogjob.enabled():
-            doc = await self.refresh_here()
-        else:
-            async with self._lock:
-                got = await catalogjob.run("refresh")
-            self._extra_result = got.get("extras") or {}
-            doc = await asyncio.to_thread(self.load)
-            await self._settle()
+        self._note_read("refresh" if extras else "main")
+        catalogread.begin_run(self.db, "all" if extras else SOURCE, why)
+        self._refresh_busy = True
+        try:
+            if not catalogjob.enabled():
+                doc = await (self.refresh_here() if extras else self.refresh_here(extras=False))
+            else:
+                async with self._lock:
+                    got = await catalogjob.run("refresh" if extras else "main")
+                if extras:
+                    self._extra_result = got.get("extras") or {}
+                    self.__dict__.pop("_extra_fail_counts", None)
+                doc = await asyncio.to_thread(self.load)
+                await self._settle()
+        except TvAppError as exc:
+            catalogread.end_run(self.db, "failed", exc.message)
+            raise
+        except BaseException:
+            catalogread.end_run(self.db, "failed", "the read stopped")
+            raise
+        finally:
+            self._refresh_busy = False
+        catalogread.end_run(self.db)
         hook = self.__dict__.get("on_refreshed")
         if hook is not None:
             # The answers built from the snapshot (names, lineup, basic, sport) are built again behind the refresh,
@@ -1212,9 +1314,32 @@ class TvCatalog:
             except Exception as exc:  # noqa: BLE001
                 log.info("catalog match: %s", type(exc).__name__)
 
-    async def refresh_here(self, *, settle: bool = True) -> dict[str, Any]:
+    async def refresh_here(self, *, settle: bool = True, extras: bool = True) -> dict[str, Any]:
+        """Read the main provider's lists and guide (then every other provider's, unless `extras` is off), writing
+        each step to the read progress the admin page shows."""
+        catalogread.begin(self.db, SOURCE)
+        try:
+            doc = await self._refresh_main()
+        except TvAppError as exc:
+            catalogread.finish(self.db, SOURCE, "failed", exc.message)
+            raise
+        except Exception as exc:
+            catalogread.finish(self.db, SOURCE, "failed", f"stopped ({type(exc).__name__})")
+            raise
+        catalogread.finish(self.db, SOURCE, "done", counts={
+            "channels": len(doc.get("channels") or []), "films": len(doc.get("movies") or []),
+            "series": len(doc.get("series") or []), "guide": len(doc.get("guide") or {})})
+        if extras:
+            await self.refresh_extras_here()
+        if settle:
+            await self._settle()
+        return doc
+
+    async def _refresh_main(self) -> dict[str, Any]:
+        mark = catalogread.step
         async with self._lock:
             servers, user, password = self._main_login()
+            mark(self.db, SOURCE, "channels")
             params = {"username": user, "password": password}
             # The first address that answers the first list read is used for the whole refresh; one that doesn't
             # is marked down (a blocked domain) and the next backup address is tried.
@@ -1241,14 +1366,23 @@ class TvCatalog:
                 except json.JSONDecodeError:
                     raise TvAppError(502, "bad_provider", "The TV provider sent something that isn't a list") from None
                 live_categories = await pull("get_live_categories")
+                mark(self.db, SOURCE, "channels", "ok", _count(live))
+                mark(self.db, SOURCE, "films")
                 vod = await pull("get_vod_streams")
                 vod_categories = await pull("get_vod_categories")
+                mark(self.db, SOURCE, "films", "ok", _count(vod))
+                mark(self.db, SOURCE, "series")
                 series = await pull("get_series")
                 series_categories = await pull("get_series_categories")
+                mark(self.db, SOURCE, "series", "ok", _count(series))
+                mark(self.db, SOURCE, "guide")
                 guide_url = str(self.vault.get("iptv.epg_url") or "").strip() or f"{server}/xmltv.php"
                 xmltv = await self._download_guide(client, guide_url, None if self.vault.get("iptv.epg_url") else params)
+                if not xmltv:
+                    mark(self.db, SOURCE, "guide", "failed", why="not downloaded; the last guide stays")
             if not all(isinstance(part, list) for part in (live, live_categories, vod, vod_categories, series, series_categories)):
                 raise TvAppError(502, "bad_provider", "The TV provider didn't send its lists")
+            mark(self.db, SOURCE, "saving")
             try:
                 # Parsing the guide, writing the snapshot and folding every provider's titles take from seconds to
                 # minutes with a large provider. On the hub's loop that stopped it answering anyone (Nov 19), so
@@ -1260,9 +1394,9 @@ class TvCatalog:
             finally:
                 if isinstance(xmltv, Path):
                     xmltv.unlink(missing_ok=True)
-        await self.refresh_extras_here()
-        if settle:
-            await self._settle()
+            if xmltv:
+                mark(self.db, SOURCE, "guide", "ok", len(doc.get("guide") or {}))
+            mark(self.db, SOURCE, "saving", "ok")
         return doc
 
     async def fetch_series(self, series_id: str) -> dict[str, Any]:
@@ -2139,18 +2273,25 @@ def _list_body(response: httpx.Response) -> list[Any]:
     return body
 
 
-def _read_reason(exc: Exception) -> str:
-    """A few words for why one list read failed. Never an address, a login or a query string."""
+def _count(part: object) -> int | None:
+    return len(part) if isinstance(part, list) else None
+
+
+def _read_reason(exc: Exception, address_why: str | None = None) -> str:
+    """A few words for why one list read failed. Never an address, a login or a query string. `address_why` is
+    what the address check noted when every address failed (a name that doesn't resolve says so)."""
     if isinstance(exc, httpx.TimeoutException):
         return "timed out"
     if isinstance(exc, httpx.HTTPError):
-        return "couldn't connect"
+        return "doesn't resolve (DNS)" if iptvaddr.is_dns(exc) else "couldn't connect"
     if isinstance(exc, TvAppError):
         text = exc.message.casefold()
         if "timed out" in text:
             return "timed out"
         if "redirect" in text:
             return "was redirected"
+        if address_why == iptvaddr.DNS_WHY:
+            return "doesn't resolve (DNS)"
         return "couldn't connect"
     if isinstance(exc, ValueError) and str(exc) in ("the provider refused the login",
                                                      "answered something that isn't a list") \

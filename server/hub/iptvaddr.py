@@ -152,6 +152,39 @@ def note(db: Any, pid: str, url: str, ok: bool, why: str = "", now: float | None
     db.kv_set(KV_HEALTH, health)
 
 
+DNS_WHY = "the name doesn't resolve (DNS)"
+_DNS_WORDS = ("name or service not known", "nodename nor servname", "temporary failure in name resolution",
+              "no address associated", "getaddrinfo failed", "name resolution", "no such host")
+
+
+def is_dns(exc: BaseException) -> bool:
+    """True when a connection failed because the provider's host name has no address (a domain blocked by DNS or
+    gone), not because the server didn't answer. The words come from the resolver; they never hold the address."""
+    seen: BaseException | None = exc
+    for _ in range(4):
+        if seen is None:
+            break
+        text = str(seen).casefold()
+        if any(w in text for w in _DNS_WORDS):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
+def reason(exc: BaseException) -> str:
+    """Why an address couldn't be reached, in a few words for the admin page."""
+    return DNS_WHY if is_dns(exc) else "couldn't be reached"
+
+
+def why_down(db: Any, pid: str, servers: list[str], now: float | None = None) -> str | None:
+    """The noted reason, when every one of these addresses is down for the same reason; else None."""
+    now = time.time() if now is None else now
+    notes = _health(db).get(pid) or {}
+    whys = {str((notes.get(clean(u)) or notes.get(u) or {}).get("why") or "") for u in servers}
+    downs = [float((notes.get(clean(u)) or notes.get(u) or {}).get("down_until") or 0) > now for u in servers]
+    return next(iter(whys)) if servers and all(downs) and len(whys) == 1 else None
+
+
 def status(db: Any, pid: str, primary: str, now: float | None = None) -> list[dict[str, Any]]:
     """Each address with its last check, for the admin page. `in_use` marks the one the hub uses now."""
     now = time.time() if now is None else now
@@ -177,8 +210,8 @@ async def check(url: str, username: str, password: str, transport: Any = None,
             r = await c.get(f"{clean(url)}/player_api.php", params={"username": username, "password": password})
     except httpx.TimeoutException:
         return False, "didn't answer in time"
-    except httpx.HTTPError:
-        return False, "couldn't be reached"
+    except httpx.HTTPError as exc:
+        return False, reason(exc)
     if r.status_code in (301, 302, 303, 307, 308):
         return False, "sent the hub somewhere else (often a block page)"
     if r.status_code in (401, 403):
