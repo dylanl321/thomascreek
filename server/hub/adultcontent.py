@@ -26,6 +26,11 @@ _TITLE = re.compile(
     r"^\s*[\[(|]\s*(?:xxx+|18\s*\+|\+\s*18|adults?|porn)\s*[\])|]"     # "[XXX] ...", "(18+) ...", "|ADULT| ..."
     r"|^\s*(?:xxx+|18\+|adults?)\s*(?:\||-(?=\s))|^\s*(?:18\+|adults?)\s*:"  # "XXX - ...", "18+ | ...", "ADULT: ..."
     r"|[\[(|]\s*(?:xxx+|18\s*\+|porn)\s*[\])|]\s*$"                     # "... [XXX]", "... (18+)"
+    r"|^\s*\[\s*x\s*\]\s*\["                                              # "[X][Studio] ..." (Dec 6 2026)
+    r"|\s(?:xxx+)\s*$"                                                    # "... XXX"
+    r"|^\s*\[\s*(?:private|pure\s*pleasures|pure\s*passion|pink\s*o\s*t?\s*girls|burning\s*angel|hustler|bang\s*bros"
+    r"|brazzers|vivid|evil\s*angel|jules\s*jordan|reality\s*kings|naughty\s*america|digital\s*playground"
+    r"|wicked|penthouse|playboy|blacked|tushy|vixen|marc\s*dorcel|dorcel)\s*\]"  # "[Studio] ..."
     r"|\bporn\w*|\bhentai\b|\bbrazzers\b|\bbangbros\b|\breality\s*kings\b|\bnaughty\s*america\b"
     r"|\bblacked(?:raw)?\b|\btushy\b|\bpornhub\b|\bmilfs?\b|\bgangbang\w*",
     re.I)

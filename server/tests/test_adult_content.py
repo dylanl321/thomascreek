@@ -14,7 +14,8 @@ def test_adult_categories_and_marks():
     for name in ("Action", "Adult Swim", "Young Adult", "Kids", "Movies 2018", "Family", "Adult Animation", None, ""):
         assert not adultcontent.category(name), name
     for name in ("[XXX] Hot Night", "XXX - Hot Night", "18+ | Night", "Night (18+)", "Brazzers Exxtra",
-                 "|ADULT| Something"):
+                 "|ADULT| Something",
+                 "[X][Private] Something 4", "[PurePleasures] Something 3", "[BangBros] Elf Special", "Night Out XXX"):
         assert adultcontent.title(name), name
     # Ordinary titles with a word in common stay.
     for name in ("xXx", "xXx: Return of Xander Cage", "Sex Education", "Adult Beginners", "The Adults",
