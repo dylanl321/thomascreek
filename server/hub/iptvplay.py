@@ -368,7 +368,9 @@ def tune(h: Any, canonical_id: str, tv_id: str, *, avoid: set[str] | None = None
     _release_tv(h, tv_id)
     chosen = _pick(h, item, avoid or set(), now)
     if chosen is None:
-        return {"ok": False, "message": "Every login is busy. Try again in a moment."}
+        why, message = why_not(h, item, avoid or set(), now)
+        log.info("iptv: no login for a tune (%s, %d copies)", why, len(item.get("sources") or []))
+        return {"ok": False, "message": message, "reason": why}
     session = new_id("ses")
     row = {
         "session": session, "tv": tv_id, "provider": chosen["provider"], "login": chosen["login"],
@@ -649,7 +651,9 @@ async def fail_checked(h: Any, session: str, tv_id: str, now: float | None = Non
     current = next((row for row in _sessions(h) if row.get("session") == session and row.get("tv") == tv_id), None)
     login = _login_of(h, current) if current else None
     used = str((current or {}).get("server") or "")
-    if current is not None and login is not None and used and len(login.get("servers") or []) > 1:
+    # A provider with one address is checked too: when it doesn't answer at all (Dec 6 2026, a name that stopped
+    # resolving) it is marked down, so the next pick skips its logins and the answer says why.
+    if current is not None and login is not None and used:
         secret = login.get("password_secret") or ""
         password = str(h.vault.get(secret) or "") if secret and h.vault.has(secret) else ""
         transport = getattr(getattr(h, "tv_catalog", None), "_transport", None)
@@ -828,6 +832,7 @@ def logins(h: Any) -> list[dict[str, Any]]:
         row["primary"] = row["server"]
         row["servers"] = iptvaddr.ordered(db, row["provider"], row["server"]) if db is not None else [row["server"]]
         row["server"] = row["servers"][0] if row["servers"] else row["server"]
+        row["down"] = bool(db is not None and iptvaddr.all_down(db, row["provider"], row["primary"]))
     return list(found.values())
 
 
@@ -870,6 +875,51 @@ def _pick_from(h: Any, sources: list[dict[str, Any]], avoid: set[str], now: floa
     return best
 
 
+def why_not(h: Any, item: dict[str, Any], avoid: set[str], now: float) -> tuple[str, str]:
+    """Why `_pick` found no login for `item`, as (reason, words a TV or phone can show).
+
+    "busy" only when a login that carries it is really in use (Dec 6 2026: a play that didn't start was retried
+    on the other logins, and when none was left the TV said "Every login is busy" with all four free).
+    Reasons: busy, failed (it didn't start on the logins that carry it lately), down (its provider doesn't
+    answer), expired, none (no login carries it)."""
+    usage = _usage(h)
+    sessions = _sessions(h)
+    pool = logins(h)
+    names = {lg["provider"]: str(lg.get("name") or lg["provider"]) for lg in pool}
+    names.update(provider_names(h))
+    seen: dict[str, set[str]] = {}
+    for source in item.get("sources") or []:
+        for login in pool:
+            if login["provider"] != source.get("provider"):
+                continue
+            if f"{login['provider']}|{login['login']}|{source.get('ref')}" in avoid:
+                state = "failed"
+            else:
+                ours = sum(1 for row in sessions
+                           if row.get("provider") == login["provider"] and row.get("login") == login["login"])
+                state = _view(login, usage.get(_key(login)) or {}, ours, now)["status"]
+            seen.setdefault(state, set()).add(names.get(login["provider"], login["provider"]))
+
+    def where(state: str) -> str:
+        return " and ".join(sorted(seen[state]))
+
+    if "full" in seen:
+        holders = sorted({"a phone" if str(row.get("tv") or "").startswith("phone:")
+                          else "Plex Live TV" if str(row.get("tv") or "").startswith("threadfin:") else "a TV"
+                          for row in sessions if names.get(str(row.get("provider"))) in seen["full"]})
+        held = f" ({', '.join(holders)})" if holders else ""
+        return "busy", f"Every {where('full')} login that carries this is in use{held}. Try again when it stops."
+    if "failed" in seen:
+        return "failed", (f"This didn't start on {where('failed')}. Try another channel or title; "
+                          "this one is tried again in 10 minutes.")
+    if "down" in seen:
+        return "down", f"{where('down')} isn't answering right now, so this can't play. Try another channel or title."
+    if "expired" in seen or "disabled" in seen:
+        names_off = " and ".join(sorted(seen.get("expired", set()) | seen.get("disabled", set())))
+        return "expired", f"The {names_off} login that carries this has expired or was turned off."
+    return "none", "None of the house's IPTV logins carries this."
+
+
 def _view(login: dict[str, Any], info: dict[str, Any], ours: int, now: float) -> dict[str, Any]:
     maximum = _int(info.get("max_connections"), 1)
     active = _int(info.get("active_cons"), 0)
@@ -882,6 +932,8 @@ def _view(login: dict[str, Any], info: dict[str, Any], ours: int, now: float) ->
     disabled = raw not in ("active", "1", "")
     if expired:
         status = "expired"
+    elif login.get("down"):
+        status = "down"  # the provider doesn't answer on any address: nothing it carries can play
     elif disabled:
         status = "disabled"
     elif used >= maximum:

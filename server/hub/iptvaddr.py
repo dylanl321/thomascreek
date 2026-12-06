@@ -114,6 +114,16 @@ def ordered(db: Any, pid: str, primary: str, now: float | None = None) -> list[s
     return up + down
 
 
+def all_down(db: Any, pid: str, primary: str, now: float | None = None) -> bool:
+    """Every address of this provider was found not answering in the last DOWN_S (a name that doesn't resolve,
+    a block page). Its logins can't play anything, so the pool doesn't hand them out (Dec 6 2026: a provider whose
+    name stopped resolving still counted as free, and a TV's play failed on it and was then called "busy")."""
+    now = time.time() if now is None else now
+    every = addresses(db, pid, primary)
+    notes = _health(db).get(pid) or {}
+    return bool(every) and all(float((notes.get(u) or {}).get("down_until") or 0) > now for u in every)
+
+
 def best(db: Any, pid: str, primary: str, now: float | None = None) -> str:
     found = ordered(db, pid, primary, now)
     return found[0] if found else clean(primary)
@@ -230,7 +240,8 @@ async def check_all(h: Any, *, only_with_backups: bool = True) -> dict[str, list
 
 
 class AddressWatch:
-    """Checks every provider with backup addresses every WATCH_S, so playback moves before anyone sees a failure."""
+    """Checks every provider's addresses every WATCH_S, so playback moves to a backup address, or off a provider
+    that doesn't answer at all, before anyone sees a failure."""
 
     def __init__(self, h: Any) -> None:
         self.h = h
@@ -249,7 +260,7 @@ class AddressWatch:
         await asyncio.sleep(60)
         while True:
             try:
-                await check_all(self.h)
+                await check_all(self.h, only_with_backups=False)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
