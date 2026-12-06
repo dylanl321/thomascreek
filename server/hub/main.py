@@ -45,6 +45,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         certs_task = None
         thumbs_task = None
         grade_task = None
+        names_task = None
         report_task = None
         feed_task = None
         if start_background:
@@ -86,6 +87,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
                 from . import provgrade
 
                 grade_task = asyncio.create_task(provgrade.loop(h))
+                names_task = asyncio.create_task(h.tv_names.loop())
             if h.config.hub.bonjour:
                 from .bonjour import advertise
 
@@ -108,6 +110,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             thumbs_task.cancel()
         if grade_task is not None:
             grade_task.cancel()
+        if names_task is not None:
+            names_task.cancel()
         if report_task is not None:
             report_task.cancel()
         if feed_task is not None:

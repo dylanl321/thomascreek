@@ -173,6 +173,9 @@ class Hub:
         from .remotes import RemoteSetup
 
         self.remotes = RemoteSetup(self)
+        from .tvboxnames import TvNames
+
+        self.tv_names = TvNames(self)  # real names for TVs that join as "Apple TV" (hub/tvboxnames.py)
         from .tvinstall import Installer
 
         self.tv_installer = Installer(self)

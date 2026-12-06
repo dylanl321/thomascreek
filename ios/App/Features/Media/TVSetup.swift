@@ -791,6 +791,8 @@ struct TVDetailView: View {
     @State private var loadFailed = false    // `problem` came from loading, so a good refresh clears it
     @State private var cecChecked = false    // one CEC check per visit, so the note is current
     @State private var others: [HubTvRow] = []  // the house's other approved TVs, to copy settings from
+    @State private var renaming = false
+    @State private var newName = ""
 
     var body: some View {
         ScrollView {
@@ -821,11 +823,26 @@ struct TVDetailView: View {
         .background(Backdrop())
         .navigationTitle(detail?.tv.name ?? "TV").navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if detail != nil {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button {
+                        newName = detail?.tv.name ?? ""
+                        renaming = true
+                    } label: { Label("Rename", systemImage: "pencil") }
+                }
+            }
             if store.me?.role == .admin {
                 ToolbarItem(placement: .primaryAction) {
                     Button { router.go(.tvFleet) } label: { Label("All TVs", systemImage: "square.stack.3d.down.right") }
                 }
             }
+        }
+        .alert("Rename this TV", isPresented: $renaming) {
+            TextField("Living room Apple TV", text: $newName)
+            Button("Save") { Task { await rename() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The name every list in the house shows for it.")
         }
         .refreshable { await load() }
         .task {
@@ -1016,7 +1033,23 @@ struct TVDetailView: View {
         }
     }
 
-    private func run(_ action: String, _ extra: [String: String] = [:], key: String? = nil) async {
+    /// `PATCH /v1/tvs/{id}/settings` with a name: kept on the hub, and the hub never replaces a name a person gave.
+    private func rename() async {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != detail?.tv.name else { return }
+        do {
+            let body = try JSONSerialization.data(withJSONObject: ["name": String(name.prefix(80))])
+            _ = try await HubClient.shared.raw("PATCH", "/v1/tvs/\(tvID)/settings", body: body)
+            note = "Renamed to \(name)."
+            problem = nil
+            await load()
+        } catch {
+            problem = "Couldn't rename: \(error.localizedDescription)"
+            loadFailed = false
+        }
+    }
+
+        private func run(_ action: String, _ extra: [String: String] = [:], key: String? = nil) async {
         busy = key ?? action
         defer { busy = nil }
         do {

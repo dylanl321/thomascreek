@@ -1717,6 +1717,13 @@ Admins and adults (`remotes.setup`). One shape for the iPhone app and the assist
 
 `PATCH /v1/tvs/{id}/settings` `{name?, room?, profile?, settings?}`. `settings` holds only the keys to change; `null` removes one so the TV uses its own default. The answer is `{ok, settings, settings_rev}`. Keys:
 
+TV names (`hub/tvboxnames.py`, Dec 2026): since tvOS 16 an Apple TV app reads its own name only as "Apple TV", so the
+hub takes the name each box announces on the home network (`_companion-link._tcp`, matched by address) or the one Home
+Assistant has for the same MAC, and links that Home Assistant media player as the TV's `media_entity` when exactly one
+matches. Only a generic name ("TV", "Apple TV", the model) is replaced. A name a person gives (here, the approval card's
+`name`, or the admin page's Rename) sets `name_set` and is kept when the TV joins again. Runs after a pairing request
+and every 10 minutes.
+
 | Key | Value |
 |---|---|
 | `home_rows` | row ids in order, at most 30 (`continue`, `live_now`, …) |
