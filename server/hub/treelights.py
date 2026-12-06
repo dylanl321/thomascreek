@@ -491,6 +491,9 @@ class TreeLights(Adapter):
             change["ix"] = from_pct(size)
         if down is not None:
             change["rev"] = bool(down)
+        elif effect is not None:
+            # A new effect starts climbing on every strand it goes to (a vibe like Snowfall may have left one falling).
+            change["rev"] = False
         if not change:
             raise TreeError(400, "nothing", "Nothing to change")
         outs = await self.layout()

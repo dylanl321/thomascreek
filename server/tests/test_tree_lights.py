@@ -132,6 +132,12 @@ def test_a_vibe_splits_the_tree_into_strands_and_snow_falls_from_the_top(people,
     ph.client.post("/v1/tree/vibe", headers=ph.h, json={"id": "candy_cane"})
     assert all(EFFECTS[s["fx"]] == "Running" and s["rev"] is False for s in tree.state["seg"])
     assert len(tree.state["seg"]) == 2, "the split happens once"
+    # After Snowfall, a new effect on both strands climbs on both.
+    ph.client.post("/v1/tree/vibe", headers=ph.h, json={"id": "snowfall"})
+    ph.client.post("/v1/tree/effect", headers=ph.h, json={"effect": "fill_up"})
+    assert all(EFFECTS[s["fx"]] == "Wipe" and s["rev"] is False for s in tree.state["seg"])
+    ph.client.post("/v1/tree/effect", headers=ph.h, json={"down": True})
+    assert all(s["rev"] is True for s in tree.state["seg"])
 
 
 def test_one_strand_at_a_time(people, tree):
