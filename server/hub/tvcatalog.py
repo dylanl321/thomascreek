@@ -12,6 +12,7 @@ episodes `ep:thomas-creek:<id>`.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import gzip
 import io
 import json
@@ -1890,6 +1891,18 @@ class TvCatalog:
                     if len(programmes) >= 20:
                         break
         lap("channels")
+        # The film and series scans run beside the guide scan: each is its own SQLite read, outside the interpreter
+        # lock, and one after the other they made a search 1.3 to 1.8 s on the live hub (Dec 6 2026).
+        hide = skip_categories
+
+        def titles(kind: str) -> tuple[list[dict[str, Any]], float]:
+            began = time.perf_counter()
+            fn = self.series if kind == "series" else self.movies
+            rows = fn(q=q, category=None, kids_only=kids_only, limit=20, skip_categories=hide)[kind]
+            return rows, round((time.perf_counter() - began) * 1000, 1)
+
+        pool = _search_pool()
+        shows_job, films_job = pool.submit(titles, "series"), pool.submit(titles, "movies")
         if indexed:
             try:
                 hits = self.index.programmes(needle)
@@ -1908,11 +1921,9 @@ class TvCatalog:
         lap("guide")
         self._flush_notes(notes)
         lap("notes")
-        hide = skip_categories
-        shows = self.series(q=q, category=None, kids_only=kids_only, limit=20, skip_categories=hide)["series"]
-        lap("series")
-        films = self.movies(q=q, category=None, kids_only=kids_only, limit=20, skip_categories=hide)["movies"]
-        lap("movies")
+        shows, marks["series"] = shows_job.result()
+        films, marks["movies"] = films_job.result()
+        lap("titles")  # waited for the scans after the guide's
         from .iptvcanon import peek
 
         found = peek(self.db)
@@ -1923,6 +1934,17 @@ class TvCatalog:
         shows, films = _one_each(shows), _one_each(films)
         channels = _one_channel_each(channels)
         return {"q": q.strip(), "channels": channels[:20], "programmes": programmes[:20], "series": shows, "movies": films}
+
+
+_SEARCH_POOL: concurrent.futures.ThreadPoolExecutor | None = None
+
+
+def _search_pool() -> concurrent.futures.ThreadPoolExecutor:
+    """Threads for a search's film and series scans; a few searches at once share them."""
+    global _SEARCH_POOL
+    if _SEARCH_POOL is None:
+        _SEARCH_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=6, thread_name_prefix="search")
+    return _SEARCH_POOL
 
 
 def _one_channel_each(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
