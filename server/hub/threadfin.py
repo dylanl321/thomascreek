@@ -377,7 +377,8 @@ def budget(h: Any, now: float | None = None) -> dict[str, Any]:
     """How many provider streams the house has, how many are open and how many are free, per provider and in all.
 
     `total` counts every login that can play now (not expired, not turned off, its provider answering);
-    `in_use` is the larger of the provider's own fresh count and the hub's leases; `threadfin` is the streams this feed holds now.
+    `in_use` is the larger of the provider's own fresh count and the hub's leases;
+    `threadfin` is the streams this feed holds now.
     `suggested_tuners` is what Threadfin could open at once right now: the free ones plus its own."""
     from .iptvplay import accounts, logins, provider_names
 
