@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from .. import testkeys
-from ..crypto import CryptoError, normalize_public_key, verify_signature
+from ..crypto import CryptoError, confirm_message, normalize_public_key, verify_signature
 from ..db import new_id
 from ..home import iso
 from ..state import Hub
@@ -222,6 +222,52 @@ def _person_out(p: dict[str, Any] | None) -> dict[str, Any] | None:
         out["access_until"] = iso(p.get("expires_at"))
         out["area"] = (p.get("areas") or [None])[0]
     return out
+
+
+class SecureKeyBody(BaseModel):
+    secure_public_key: str = Field(max_length=200)
+
+
+@router.post("/devices/me/secure-key")
+async def renew_secure_key(body: SecureKeyBody, request: Request, c: Caller = Depends(caller),
+                           h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Replace this phone's Face ID key after iOS destroyed the old one.
+
+    The key is made with `.biometryCurrentSet`, so any change to the enrolled faces (a reset, an added
+    appearance) makes iOS refuse it for good (CryptoTokenKit error -3). The phone then makes a new key and
+    sends it here, signed by the new key behind a fresh Face ID scan (`X-TC-Confirm`). Accepted only from
+    the home network or the home VPN for an approved phone; it is logged and every admin is told
+    (Dylan, Dec 6 2026).
+    """
+    device = h.db.device(str(c.device.get("id") or ""))
+    if device is None or device.get("status") != "active" or c.viewer is not None:
+        raise error(403, "forbidden", "Only an approved phone can renew its own Face ID key")
+    if not h.can_open_web(c.ip):
+        raise error(403, "not_home", "Face ID changed on this phone. Renew it at home on Wi-Fi or the home VPN.")
+    try:
+        spk = normalize_public_key(body.secure_public_key)
+    except CryptoError as exc:
+        raise error(400, "bad_key", str(exc)) from None
+    header = request.headers.get("x-tc-confirm") or ""
+    nonce, _, sig = header.partition(".")
+    raw = await request.body()
+    if not nonce or not sig or not consume_nonce(h, device["id"], nonce) \
+            or not verify_signature(spk, confirm_message(nonce, raw), sig):
+        raise error(428, "confirm_required", "Confirm the new key with Face ID", nonce=issue_nonce(h, device["id"]))
+    if device.get("secure_public_key") == spk:
+        return {"ok": True, "changed": False}
+    h.db.update("devices", "id", device["id"], {"secure_public_key": spk})
+    h.db.log("device.secure_key", "ok", person_id=c.subject.person_id, device_id=device["id"], target=device["id"],
+             detail="Face ID key renewed at home", params={"name": device.get("name")}, source="app")
+    who = c.subject.name or "Someone"
+    await h.notify.send(
+        roles=("admin",), level="fyi", cat="devices",
+        title=f"{who}'s {device.get('model') or 'phone'} has a new Face ID key",
+        body=f"Face ID changed on “{device.get('name')}”, so it renewed its key at home. "
+             "If that wasn't them, remove the device on People.",
+        ref=f"thomascreek://people/devices/{device['id']}", group_key=f"device-key:{device['id']}",
+    )
+    return {"ok": True, "changed": True}
 
 
 @router.get("/me")
