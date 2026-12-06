@@ -398,3 +398,27 @@ def test_a_film_says_how_old_its_place_is_so_the_bar_keeps_moving(hub, home_clie
     tvs[TV_ID]["playing"] = {"channel_key": "xc:thomas-creek:10", "name": "CNN", "kind": "live"}
     hub.tv_app._save_tvs(tvs)
     assert "position_age_s" not in _row(dylan, TV_ID)["now_playing"]
+
+
+def test_a_phone_sends_an_ambiance_scene_and_a_child_only_the_hubs_own(hub, home_client, people):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from tests.test_ambient_scenes import _fill
+
+    hub.config.ambient.save = False
+    _fill(hub, datetime(2026, 12, 6, 18, tzinfo=ZoneInfo("America/New_York")))
+    office, _bed = _two_tvs(hub, home_client)
+    _on_screen(home_client, office)
+    dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
+    sent = _press(dylan, TV_ID, key="send", ambience_id="cabinJazz02")
+    assert sent.status_code == 200, sent.text
+    queued = hub.tv_app.pending_commands(TV_ID)[-1]
+    assert queued["kind"] == "ambience" and queued["ambience_id"] == "cabinJazz02"
+    hub.ambient.scenes._remember_seen([{"id": "grownUpFind", "title": "Found on YouTube"}])
+    own = Key()
+    _enroll(home_client, own, KID_TV, "Theo's TV")
+    hub.tv_app.set_tv(KID_TV, status="approved", room="theo_room", media_entity="media_player.theo_tv")
+    _on_screen(home_client, own, KID_TV)
+    assert _press(theo, KID_TV, key="send", ambience_id="cabinJazz02").status_code == 200
+    assert _press(theo, KID_TV, key="send", ambience_id="grownUpFind").status_code == 403

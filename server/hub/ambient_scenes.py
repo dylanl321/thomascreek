@@ -36,6 +36,9 @@ log = logging.getLogger("hub.ambient")
 
 KV = "tv.ambient.scenes"
 KV_CLIPS = "tv.ambient.clips"
+KV_FAVS = "tv.ambient.favorites"   # {owner: [scene, ...]}; owner is "person:<id>" or "tv:<install id>"
+MAX_FAVS = 60
+MAX_SEEN = 300                     # search results remembered, so a TV can play or favorite one
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 MIN_SCENE_S = 15 * 60          # a suggestion shorter than this isn't an ambiance scene
 PER_CATEGORY = 8
@@ -151,19 +154,89 @@ class Scenes:
     def _store_clips(self, clips: dict[str, Any]) -> None:
         self.hub.db.kv_set(KV_CLIPS, clips)
 
+    def _favs(self) -> dict[str, list[dict[str, Any]]]:
+        raw = self.hub.db.kv_get(KV_FAVS) or {}
+        return {k: [v for v in rows if isinstance(v, dict)] for k, rows in raw.items() if isinstance(rows, list)} \
+            if isinstance(raw, dict) else {}
+
+    # -- favorites --------------------------------------------------------------
+    def favorites(self, owner: str | None) -> list[dict[str, Any]]:
+        """One person's (or one TV's) favorite scenes, newest first, as scenes the apps draw."""
+        if not owner:
+            return []
+        hidden = set(self._saved().get("hidden") or [])
+        clips = self._clips()
+        return [{**self._out({**v, "category": "favorites"}, clips), "favorite": True}
+                for v in self._favs().get(owner, []) if v.get("id") not in hidden]
+
+    def favorite_ids(self, owner: str | None) -> set[str]:
+        return {str(v.get("id")) for v in self._favs().get(owner or "", [])} if owner else set()
+
+    def house_favorites(self) -> list[dict[str, Any]]:
+        """Everyone's favorites, newest first, one row per scene: what the AI plans from."""
+        rows = sorted((v for vs in self._favs().values() for v in vs), key=lambda v: -float(v.get("at") or 0))
+        seen: set[str] = set()
+        out = []
+        for v in rows:
+            if v.get("id") not in seen:
+                seen.add(str(v.get("id")))
+                out.append(v)
+        return out
+
+    async def set_favorite(self, owner: str, vid: str, on: bool, child: bool = False) -> dict[str, Any]:
+        """Star or unstar a scene. A star saves its clip, so a favorite always loops here."""
+        if not VIDEO_ID.fullmatch(vid or ""):
+            raise SceneError(404, "gone", "That isn't a scene.")
+        favs = self._favs()
+        rows = [v for v in favs.get(owner, []) if v.get("id") != vid]
+        if on:
+            found = self.find(vid)
+            if found is None:
+                if child:
+                    raise SceneError(404, "gone", "That scene isn't in the list.")
+                found = {"id": vid, **(await self._lookup(vid))}
+            if _NOT_FOR_US.search(str(found.get("title") or "")):
+                raise SceneError(403, "not_allowed", "That one can't be a family scene.")
+            info = {k: found[k] for k in ("id", "title", "channel", "duration_s", "picture") if found.get(k)}
+            rows.insert(0, {**info, "at": time.time()})
+            self.want(vid)
+        favs[owner] = rows[:MAX_FAVS]
+        self.hub.db.kv_set(KV_FAVS, favs)
+        self.hub.bus.publish({"type": "ambient", "data": {"favorites": owner}})
+        item = self.item(vid) or {"id": vid}
+        return {**item, "favorite": on}
     # -- the catalog ----------------------------------------------------------
-    def page(self, device: str | None, child: bool, can_edit: bool, now: datetime) -> dict[str, Any]:
-        """Every category with its scenes, the season's pick first, and the idle settings for this TV."""
+    def page(self, device: str | None, child: bool, can_edit: bool, now: datetime,
+             owner: str | None = None) -> dict[str, Any]:
+        """The Ambiance section: this person's favorites, the hub's shelves for the moment (AI, or the plain
+        table without it), then every fixed category with the season's first, and the idle settings for this TV.
+
+        Every shelf has `kind` ("favorites", "ai" or "category"); an AI shelf has a one-line `why`.
+        """
         self.maybe_refresh()
         saved, clips = self._saved(), self._clips()
+        stars = self.favorite_ids(owner)
+        categories: list[dict[str, Any]] = []
+        favs = self.favorites(owner)
+        if favs:
+            categories.append({"id": "favorites", "title": "Your favorites", "kind": "favorites", "items": favs})
+        for shelf in self.ai_shelves(child):
+            hidden = set(saved.get("hidden") or [])
+            items = [self._out(v, clips) for v in shelf["items"] if v.get("id") not in hidden]
+            if items:
+                categories.append({"id": shelf["id"], "title": shelf["title"], "kind": "ai",
+                                   "why": shelf.get("why") or "", "items": items})
         featured_cat = season_category(now)
         order = [featured_cat] + [c["id"] for c in CATEGORIES if c["id"] != featured_cat]
-        categories = []
         for cid in order:
             items = [self._out(v, clips) for v in self._scenes(cid, saved, child)]
             if items:
-                categories.append({"id": cid, "title": _CATS[cid]["title"], "items": items})
-        featured = self._featured(categories)
+                categories.append({"id": cid, "title": _CATS[cid]["title"], "kind": "category", "items": items})
+        for shelf in categories:
+            for item in shelf["items"]:
+                if item["id"] in stars:
+                    item["favorite"] = True
+        featured = self._featured([c for c in categories if c["kind"] != "favorites"])
         out: dict[str, Any] = {
             "featured": featured,
             "reason": _reason(now),
@@ -171,6 +244,8 @@ class Scenes:
             "idle": self.idle(device),
             "can_edit": can_edit,
             "saving_on": self.saving_on(),
+            "can_search": bool(getattr(self.hub.youtube, "enabled", False)),
+            "planned_by": (saved.get("ai") or {}).get("by") or "plain",
         }
         if can_edit and self.current:
             out["saving"] = dict(self.current)
@@ -212,6 +287,17 @@ class Scenes:
             for v in (block or {}).get("items") or []:
                 if isinstance(v, dict) and v.get("id") == vid:
                     return {**v, "category": cid}
+        for shelf in (saved.get("ai") or {}).get("shelves") or []:
+            for v in shelf.get("items") or []:
+                if isinstance(v, dict) and v.get("id") == vid:
+                    return {**v, "category": shelf.get("id")}
+        for rows in self._favs().values():
+            for v in rows:
+                if v.get("id") == vid:
+                    return {**v, "category": "favorites"}
+        hit = (saved.get("seen") or {}).get(vid)
+        if isinstance(hit, dict):
+            return {**hit, "category": "search"}
         return None
 
     def _out(self, v: dict[str, Any], clips: dict[str, Any]) -> dict[str, Any]:
@@ -368,17 +454,49 @@ class Scenes:
         return ready[0]
 
     # -- search ---------------------------------------------------------------
-    async def search(self, q: str) -> list[dict[str, Any]]:
+    async def search(self, q: str, child: bool = False, long_only: bool = False) -> list[dict[str, Any]]:
+        """YouTube for a grown-up (a pasted link finds that one video); for a child, only the hub's own list."""
         q = " ".join((q or "").split())[:100]
         if not q:
             return []
+        if child:
+            return self.search_catalog(q)
         direct = video_id(q)
         if direct:
             found = self.find(direct)
             info = found or {"id": direct, **(await self._lookup(direct))}
+            if _NOT_FOR_US.search(str(info.get("title") or "")):
+                return []
+            self._remember_seen([{**info, "id": direct}])
             return [self._out({**info, "id": direct}, self._clips())]
-        rows = await self._search(q, 12, min_s=0)
+        rows = await self._search(q, 12, min_s=MIN_SCENE_S if long_only else 0)
+        self._remember_seen(rows)
         return [self._out(v, self._clips()) for v in rows]
+
+    def search_catalog(self, q: str) -> list[dict[str, Any]]:
+        words = [w for w in re.split(r"\W+", q.lower()) if w]
+        saved, clips = self._saved(), self._clips()
+        pool = [v for s in self.ai_shelves(child=True) for v in s["items"]]
+        pool += [v for c in CATEGORIES for v in self._scenes(c["id"], saved, child=True)]
+        out, seen = [], set()
+        for v in pool:
+            text = f"{v.get('title') or ''} {v.get('channel') or ''}".lower()
+            if v["id"] not in seen and all(w in text for w in words):
+                seen.add(v["id"])
+                out.append(self._out(v, clips))
+        return out[:24]
+
+    def _remember_seen(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        saved = self._saved()
+        seen = dict(saved.get("seen") or {})
+        for v in rows:
+            info = {k: v[k] for k in ("id", "title", "channel", "duration_s", "picture") if v.get(k)}
+            seen.pop(v["id"], None)
+            seen[v["id"]] = {**info, "at": time.time()}
+        saved["seen"] = dict(list(seen.items())[-MAX_SEEN:])
+        self._store(saved)
 
     async def _search(self, q: str, limit: int, min_s: int = MIN_SCENE_S) -> list[dict[str, Any]]:
         yt = self.hub.youtube
@@ -414,7 +532,7 @@ class Scenes:
         """Fill stale categories in the background, so a page load never waits on YouTube."""
         if self._refreshing or not getattr(self.hub.youtube, "enabled", False):
             return
-        if not self._stale():
+        if not self._stale() and not self._ai_stale(self.hub.ambient._now(None)):
             return
         try:
             loop = asyncio.get_running_loop()
@@ -452,7 +570,79 @@ class Scenes:
             saved["suggested"] = sugg
             self._store(saved)
             filled += 1
+        try:
+            filled += await self.refresh_ai(now)
+        except Exception as exc:  # noqa: BLE001
+            log.info("ambient shelves: %s", exc)
         self.auto_save(now)
+        return filled
+
+    # -- the hub's shelves for the moment (hub/ambient_ai.py) -----------------
+    def ai_shelves(self, child: bool) -> list[dict[str, Any]]:
+        out = []
+        for shelf in (self._saved().get("ai") or {}).get("shelves") or []:
+            if not isinstance(shelf, dict) or (child and not shelf.get("kid_ok", True)):
+                continue
+            items = [v for v in shelf.get("items") or [] if isinstance(v, dict)]
+            if child:
+                items = [v for v in items if not _NOT_FOR_US.search(str(v.get("title") or ""))]
+            if items:
+                out.append({**shelf, "items": [{**v, "category": shelf["id"]} for v in items]})
+        return out
+
+    def _ai_stale(self, moment: datetime) -> bool:
+        from .ambient_ai import PLAN_EVERY_S, plan_key
+
+        block = self._saved().get("ai") or {}
+        if block.get("key") != plan_key(moment, self.house_favorites()):
+            return True
+        if time.time() - float(block.get("planned_at") or 0) > PLAN_EVERY_S:
+            return True
+        return time.time() - float(block.get("at") or 0) > int(self.cfg.suggest_every_h) * 3600
+
+    async def refresh_ai(self, now: datetime | None = None, force: bool = False) -> int:
+        """Plan this week's shelves (AI, plain fallback) and fill each from YouTube. Returns shelves filled."""
+        from . import ambient_ai
+        from .ambient import season_of
+
+        moment = self.hub.ambient._now(now)
+        if not force and not self._ai_stale(moment):
+            return 0
+        favs = self.house_favorites()
+        key = ambient_ai.plan_key(moment, favs)
+        block = dict(self._saved().get("ai") or {})
+        old_plan = time.time() - float(block.get("planned_at") or 0) > ambient_ai.PLAN_EVERY_S
+        if force or block.get("key") != key or old_plan:
+            season = season_of(moment)
+            fixed = [c["title"] for c in CATEGORIES]
+            plan = await ambient_ai.ai_plan(self.hub, moment, favs, season, fixed, _NOT_FOR_US) \
+                or ambient_ai.plain_plan(moment, favs, season)
+            mine = [{**plan["for_you"], "kid_ok": True, "for_you": True}] if plan.get("for_you") else []
+            wanted = mine + plan["shelves"]
+            old = {s.get("id"): s for s in block.get("shelves") or []}
+            shelves = []
+            for s in wanted:
+                sid = ambient_ai.slug(s["title"])
+                keep = old.get(sid) if (old.get(sid) or {}).get("query") == s["query"] else None
+                shelves.append({**s, "id": sid, "items": (keep or {}).get("items") or [],
+                                "at": (keep or {}).get("at") or 0})
+            block = {"key": key, "planned_at": time.time(), "by": plan["by"], "shelves": shelves, "at": 0}
+        filled = 0
+        for shelf in block.get("shelves") or []:
+            if time.time() - float(shelf.get("at") or 0) < int(self.cfg.suggest_every_h) * 3600 and shelf.get("items"):
+                continue
+            try:
+                rows = await self._search(shelf["query"], PER_CATEGORY)
+            except Exception as exc:  # noqa: BLE001
+                log.info("ambient shelf %s: %s", shelf.get("id"), exc)
+                continue
+            shelf["items"] = rows or shelf.get("items") or []
+            shelf["at"] = time.time()
+            filled += 1
+        block["at"] = time.time()
+        saved = self._saved()
+        saved["ai"] = block
+        self._store(saved)
         return filled
 
     # -- saved clips ----------------------------------------------------------
@@ -482,6 +672,12 @@ class Scenes:
             self.want(v["id"])
         for v in (saved.get("added") or {}).values():
             if isinstance(v, dict):
+                self.want(v["id"])
+        for v in self.house_favorites():
+            self.want(str(v.get("id")))
+        shelves = self.ai_shelves(child=True)
+        if shelves:
+            for v in shelves[0]["items"][:AUTO_SAVE]:
                 self.want(v["id"])
 
     def _file(self, vid: str) -> Path | None:
@@ -524,7 +720,7 @@ class Scenes:
         self._store_clips(clips)
         while True:
             try:
-                if self._stale():
+                if self._stale() or self._ai_stale(self.hub.ambient._now(None)):
                     await self.refresh()
                 else:
                     self.auto_save()
@@ -608,7 +804,7 @@ class Scenes:
         if used <= cap:
             return 0
         saved = self._saved()
-        keep = set((saved.get("added") or {}).keys())
+        keep = set((saved.get("added") or {}).keys()) | {str(v.get("id")) for v in self.house_favorites()}
         keep.add(str((saved.get("idle") or {}).get("choice")))
         ready.sort(key=lambda r: (r[0] in keep, r[1].get("played_at") or 0, r[1].get("ready_at") or 0))
         gone = 0
