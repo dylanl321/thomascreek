@@ -15,7 +15,7 @@ import asyncio
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import iptvplay, streamtest, titlelab
+from .. import iptvplay, pipeline, provgrade, streamtest, titlelab
 from ..state import Hub
 from .admin_health import ago
 from . import iptvread_html
@@ -186,7 +186,8 @@ where the name used to match copies together isn't the name on the card.</p>{_cl
 <h2>Shown name and matched name</h2>{_examples(report, names)}"""
 
 
-TABS = (("overview", "Overview"), ("find", "One title everywhere"), ("test", "Stream test"))
+TABS = (("overview", "Overview"), ("pipeline", "How lists are processed"), ("find", "One title everywhere"),
+        ("test", "Stream test"), ("grades", "Provider grades"))
 
 
 def _tabs(active: str, q: str = "") -> str:
@@ -317,6 +318,80 @@ var d=document.createElement('div');d.innerHTML=x;var n=d.querySelector('#stream
 el.innerHTML=n.innerHTML;if(n.getAttribute('data-running')!=='1')clearInterval(t)}).catch(function(){})},2500)})()</script>"""
 
 
+_STEPS = (("read", "Read"), ("cleaned", "Names cleaned"), ("matched", "Matched"), ("folded", "Folded into cards"),
+          ("shown", "Shown with"))
+
+
+def _pipeline_html(h: Hub) -> str:
+    e = html.escape
+    report = h.tv_catalog.playlist_report()
+    if not report:
+        return _body(h, False)
+    names = {p["id"]: p["name"] for p in iptvplay.providers(h)}
+    out = ["<p class=dim>Every provider's rows go through the same steps. Each box is the count after that step, "
+           "from the last read and the last fold; under it, what changed it. The Overview tab has the tags and "
+           "categories behind the cleaning.</p>"]
+    for p in pipeline.view(h.db, report):
+        rows = []
+        for k in p["kinds"]:
+            cells = [f"<b>{k['word']}</b>"]
+            for key, _word in _STEPS:
+                cells.append(f"<div style='font-size:18px;font-weight:600'>{_n(k[key])}</div>"
+                             f"<div class=s>{e(k[key + '_note'])}</div>")
+            rows.append(cells)
+        tag = " <span class=tag>Main</span>" if p["main"] else ""
+        out.append(f"<h3>{e(names.get(p['id'], p['id']))}{tag} <span class=dim style='font-weight:400'>read "
+                   f"{ago(p.get('fetched_at'))}</span></h3>" + _table([""] + [w for _k, w in _STEPS], rows))
+    examples = _examples(report, names)
+    out.append(f"<h3>Shown name and matched name</h3>{examples}")
+    return "".join(out)
+
+
+def _share_pct(v: Any) -> str:
+    return f"{round(v * 100)}%" if v is not None else ""
+
+
+def _grades_html(h: Hub, csrf: str) -> str:
+    e = html.escape
+    busy = provgrade.sampling() or bool(streamtest.running())
+    off = " disabled" if busy else ""
+    head = (f"<div class=row style='border:0'><div class=dim>Grades come from real plays in the last 7 days: every "
+            f"stream test adds to them, and each night at 4 AM, when nobody is watching, the hub plays a few titles "
+            f"that several providers carry ({provgrade.SAMPLE_LIVE} channels, {provgrade.SAMPLE_FILMS} films). A "
+            f"login in use is never taken.{' A sample check is running now.' if busy else ''}</div>"
+            f"<form method=post action=/admin/playlists/sample class=inline><input type=hidden name=csrf value={csrf}>"
+            f"<button{off}>Run a sample check now</button></form></div>")
+    rows = []
+    for g in provgrade.grades(h):
+        letter = g.get("grade") or "–"
+        cls = {"A": "pill-ok", "B": "pill-ok", "C": "pill-warn", "D": "pill-warn", "F": "pill-miss"}.get(letter, "dim")
+        why = e(str(g.get("why") or (f"score {g['score']}" if g.get("score") is not None else "")))
+        if not g["reachable"] and g.get("address_why"):
+            why = f"no address answering: {e(str(g['address_why']))}"
+        start = f"{g['median_start_ms'] / 1000:.1f} s" if g.get("median_start_ms") is not None else ""
+        tag = " <span class=tag>Main</span>" if g["main"] else ""
+        rows.append([f"<b>{e(g['name'])}</b>{tag}<div class=s>last test {ago(g.get('last_at'))}</div>",
+                     f"<span class={cls} style='font-size:15px'>{letter}</span><div class=s>{why}</div>",
+                     f"{g['played']} of {g['plays']}", start, _share_pct(g.get("hd_share")),
+                     str(g.get("mislabelled") or 0), _share_pct(g.get("steady_share"))])
+    return head + _table(["Provider", "Grade", "Played", "Median start", "1080p or better", "Mislabelled",
+                          "Live without a stall"], rows)
+
+
+@pages.post("/admin/playlists/sample")
+async def start_sample_check(request: Request, h: Hub = Depends(hub)) -> Response:
+    from urllib.parse import quote
+
+    claims, _form = await _form_session(request, h)
+    if provgrade.sampling() or streamtest.running():
+        msg = "A test is already running."
+    else:
+        asyncio.get_running_loop().create_task(provgrade.sample_check(h))
+        msg = "Sample check started. It takes a few minutes; the grades update as each title is played."
+    h.db.log("admin.stream_sample", "ok", person_id=claims.get("per"), device_id=claims.get("dev"), source="web")
+    return RedirectResponse(f"/admin/playlists?tab=grades&m={quote(msg)}", status_code=303)
+
+
 @pages.post("/admin/playlists/test")
 async def start_stream_test(request: Request, h: Hub = Depends(hub)) -> Response:
     from urllib.parse import quote
@@ -360,6 +435,10 @@ async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
         kind = kind if kind in titlelab.KIND_WORDS else ""
         found = await asyncio.to_thread(titlelab.find, h, q, kind=kind or None)
         body = _find_html(found, kind, _csrf(claims))
+    elif tab == "pipeline":
+        body = await asyncio.to_thread(_pipeline_html, h)
+    elif tab == "grades":
+        body = await asyncio.to_thread(_grades_html, h, _csrf(claims))
     elif tab == "test":
         import json
 

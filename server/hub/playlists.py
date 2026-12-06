@@ -21,7 +21,7 @@ from typing import Any, Iterable
 
 from . import iptvnorm, tvgroups, tvnames
 
-VERSION = 1
+VERSION = 2  # 2: `tagged` per kind (Dec 6 2026, the pipeline view)
 MAIN = "thomas-creek"
 MAX_TAGS = 80
 MAX_CATEGORIES = 400
@@ -87,7 +87,7 @@ def _provider(pid: str, doc: dict[str, Any], tags: dict[str, dict[str, dict[str,
         live = kind == "live"
         have: Counter[str] = Counter()
         cats: Counter[str] = Counter()
-        left = differ = dividers = events = 0
+        left = differ = dividers = events = tagged = 0
         keys: set[str] = set()
         for row in rows:
             name = str(row["name"])
@@ -113,6 +113,7 @@ def _provider(pid: str, doc: dict[str, Any], tags: dict[str, dict[str, dict[str,
             shown = shown_name(name, kind)
             tag = lead_tag(name, live=live)
             if tag:
+                tagged += 1
                 # A grown-up section's tag is listed like any other, without one of its titles as the example.
                 entry = tags[kind].setdefault(tag, {"tag": tag, "rows": Counter(), "left": Counter(),
                                                     "example": "" if tag in _ADULT_TAGS else name[:80]})
@@ -127,7 +128,7 @@ def _provider(pid: str, doc: dict[str, Any], tags: dict[str, dict[str, dict[str,
                     if len(examples) < MAX_EXAMPLES and differ % 97 == 1:
                         examples.append({"provider": pid, "kind": kind, "raw": name[:80], "shown": shown[:80],
                                          "folded": folded.display[:80]})
-        block: dict[str, Any] = {"rows": len(rows) - dividers, "tag_left": left, "with": dict(have)}
+        block: dict[str, Any] = {"rows": len(rows) - dividers, "tagged": tagged, "tag_left": left, "with": dict(have)}
         if live:
             block["dividers"] = dividers
             block["events"] = events
