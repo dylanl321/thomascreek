@@ -76,6 +76,9 @@ class Ambient:
         from .ambient_scenes import Scenes
 
         self.scenes = Scenes(hub)
+        from .ambient_schedule import AmbientSchedules
+
+        self.schedules = AmbientSchedules(hub)
 
     def view(self, device: str | None = None, now: datetime | None = None) -> dict[str, Any]:
         moment = self._now(now)

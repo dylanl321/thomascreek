@@ -55,7 +55,9 @@ def test_categories_fill_from_youtube_and_the_season_comes_first(hub, people):
     hub.config.ambient.save = False   # no clips: everything opens in the YouTube app
     december = datetime(2026, 12, 18, 20, tzinfo=TZ)
     calls = _fill(hub, december)
-    assert len(calls) == len(CATEGORIES) and all("sp=EgIQAQ" in url for url in calls)
+    # Every category, plus the hub's shelves for the moment (the plain plan without a Claude key: Christmas
+    # and New Year's in mid-December).
+    assert len(calls) == len(CATEGORIES) + 6 and all("sp=EgIQAQ" in url for url in calls)
     assert season_category(december) == "holiday-cabin"
     assert season_category(datetime(2026, 7, 4, tzinfo=TZ)) == "forest"
     assert season_category(datetime(2026, 10, 30, tzinfo=TZ)) == "halloween"
@@ -106,7 +108,10 @@ def test_parents_add_and_remove_and_children_cannot(hub, people, monkeypatch):
     cafe = next(c for c in page["categories"] if c["id"] == "cafe")
     assert cafe["items"][0]["title"] == "Coffee Shop Jazz Rainy Night"
     assert "sexyCabin05" not in str(page)
-    assert theo.client.get("/v1/ambient/search", headers=theo.h, params={"q": "jazz"}).status_code == 403
+    # A child searches only the hub's own lists, never YouTube.
+    found = theo.client.get("/v1/ambient/search", headers=theo.h, params={"q": "jazz"}).json()
+    assert found["catalog_only"] is True
+    assert "Coffee Shop Jazz Rainy Night" in [i["title"] for i in found["items"]]
 
     gone = dylan.client.delete("/v1/ambient/scenes/cabinJazz01", headers=dylan.h)
     assert gone.status_code == 200
