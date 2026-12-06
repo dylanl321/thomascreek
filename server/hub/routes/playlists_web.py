@@ -10,14 +10,16 @@ from __future__ import annotations
 import html
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, Response
+import asyncio
 
-from .. import iptvplay
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+
+from .. import iptvplay, pipeline, provgrade, streamtest, titlelab
 from ..state import Hub
 from .admin_health import ago
 from . import iptvread_html
-from .admin_web import _csrf, _headers, _home_only, _login_page, _nav, _page, _session
+from .admin_web import _csrf, _form_session, _headers, _home_only, _login_page, _nav, _page, _session
 from .deps import hub
 
 pages = APIRouter(tags=["admin-web"], include_in_schema=False)
@@ -184,18 +186,269 @@ where the name used to match copies together isn't the name on the card.</p>{_cl
 <h2>Shown name and matched name</h2>{_examples(report, names)}"""
 
 
+TABS = (("overview", "Overview"), ("pipeline", "How lists are processed"), ("find", "One title everywhere"),
+        ("test", "Stream test"), ("grades", "Provider grades"))
+
+
+def _tabs(active: str, q: str = "") -> str:
+    from urllib.parse import quote
+
+    out = []
+    for tab, word in TABS:
+        href = "/admin/playlists" + ("" if tab == "overview" else f"?tab={tab}" + (f"&q={quote(q)}" if q else ""))
+        cls = "btn small" if tab == active else "btn light small"
+        out.append(f"<a class='{cls}' href='{href}'{' aria-current=page' if tab == active else ''}>{word}</a>")
+    return f"<div style='display:flex;gap:6px;flex-wrap:wrap;margin:14px 0'>{''.join(out)}</div>"
+
+
+def _copy_cells(kind: str, copies: list[dict[str, Any]]) -> list[str]:
+    e = html.escape
+
+    def lines(values: list[str]) -> str:
+        return "<br>".join(values)
+
+    if not copies:
+        return ["<span class=s>Not carried</span>"] + [""] * 5
+    written = lines([e(str(c.get("name") or "")) for c in copies])
+    category = lines([e(str(c.get("category") or "–")) for c in copies])
+    quality = lines([e(" ".join(str(x) for x in (c.get("quality"), c.get("language")) if x) or "–") for c in copies])
+    if kind == "live":
+        guide = lines([e(str(c.get("guide_id") or "none")) for c in copies])
+        programmes = lines([(f"{_n(c.get('programmes'))}" if c.get("programmes") else "<span class=s>none</span>")
+                            + (f" <span class=s>· catch-up {c['catchup_days']} d</span>"
+                               if c.get("catchup_days") else "")
+                            for c in copies])
+        return [f"{len(copies)}", written, category, quality, guide, programmes]
+    tmdb = lines([e(str(c.get("tmdb") or "none"))
+                  + (f" <span class=s>{e(str(c['year']))}</span>" if c.get("year") else "") for c in copies])
+    art = lines([e(", ".join(c.get("art") or []) or "none") for c in copies])
+    return [f"{len(copies)}", written, category, quality, tmdb, art]
+
+
+def _find_html(found: dict[str, Any], kind: str, csrf: str) -> str:
+    e = html.escape
+    q = found.get("query") or ""
+    opts = "".join(f"<option value='{k}'{' selected' if k == kind else ''}>{w}</option>"
+                   for k, w in (("", "Everything"), ("movie", "Films"), ("series", "Series"), ("live", "Channels")))
+    form = (f"<form method=get action=/admin/playlists class=fform style='margin:0 0 14px'>"
+            f"<input type=hidden name=tab value=find><label for=labq class=dim>Find a film, series or channel</label>"
+            f"<input id=labq name=q value='{e(q)}' placeholder='Gladiator, ESPN, The Office…' autofocus "
+            f"minlength=2>"
+            f"<select name=kind aria-label=Kind>{opts}</select><button>Find</button></form>")
+    if len(q) < 2:
+        return form + ("<p class=dim>Type at least two letters. Every provider is shown for each title, "
+                       "carrying it or not.</p>")
+    if not found["results"]:
+        return form + f"<p class=dim>Nothing in the folded catalog matches {e(q)}.</p>"
+    out = [form]
+    n = len(found["providers"])
+    for r in found["results"]:
+        live = r["kind"] == "live"
+        head = ["Provider", "Copies", "As they write it", "Category", "Quality, language",
+                "Guide id" if live else "TMDB id", "Programmes now" if live else "Artwork"]
+        rows = [[f"<b>{e(p['name'])}</b>" + (" <span class=tag>Main</span>" if p["main"] else "")]
+                + _copy_cells(r["kind"], p["copies"]) for p in r["providers"]]
+        year = f" ({e(str(r['year']))})" if r.get("year") else ""
+        test = (f"<form method=post action=/admin/playlists/test class=inline style='margin-left:8px'>"
+                f"<input type=hidden name=csrf value={csrf}><input type=hidden name=id value='{e(r['id'])}'>"
+                f"<button class=ghost2>Test on every provider</button></form>")
+        out.append(f"<h3>{e(str(r['title']))}{year} <span class=dim style='font-weight:400'>{e(r['kind_word'])} · "
+                   f"carried by {r['carried_by']} of {n} providers · {r['copies']} "
+                   f"{'copy' if r['copies'] == 1 else 'copies'} folded into one card</span>{test}</h3>"
+                   + _table(head, rows))
+    if found.get("more"):
+        out.append(f"<p class=dim>And {found['more']} more. Type more of the name to narrow it.</p>")
+    return "".join(out)
+
+
+def _ms(value: Any) -> str:
+    return f"{_int(value) / 1000:.1f} s" if value is not None else ""
+
+
+def _test_html(h: Hub, item_id: str) -> str:
+    """The results of the last stream test of one title, wrapped in a div the page refreshes while it runs."""
+    e = html.escape
+    got = streamtest.last(h, item_id) if item_id else None
+    running = streamtest.running() == item_id and bool(item_id)
+    if not item_id:
+        return ("<div class=card style='padding:16px'><p class=dim style='margin:0'>Find a title under One title "
+                "everywhere and press Test on every provider. The hub plays each provider's copy for 10 seconds "
+                "(15 for a channel) on a free login, one at a time, and measures it. A login someone is using is "
+                "never taken.</p></div>")
+    if not got:
+        return "<div class=card style='padding:16px'><p class=dim style='margin:0'>No test of this title yet.</p></div>"
+    rows = []
+    for r in got.get("results") or []:
+        state = r.get("state")
+        if state == "waiting":
+            verdict = "<span class=s>waiting</span>"
+        elif state == "playing":
+            verdict = "<span class=pill-warn>playing…</span>"
+        elif r.get("ok"):
+            slow = _int(r.get("first_ms")) > 3000 or (r.get("stalls") or 0) > 1 or (r.get("speed") or 9) < 0.95
+            verdict = "<span class=pill-warn>Plays, slowly</span>" if slow else "<span class=pill-ok>Plays</span>"
+        elif state == "busy":
+            verdict = f"<span class=s>{e(str(r.get('why') or 'busy'))}</span>"
+        else:
+            verdict = f"<span class=pill-miss>{e(str(r.get('why') or 'failed'))}</span>"
+        pic = " ".join(str(x) for x in (
+            f"{r['width']}x{r['height']}" if r.get("height") else "", r.get("codec") or "",
+            f"{r['fps']} fps" if r.get("fps") else "", r.get("audio") or "") if x)
+        label = f"<div class=s>{e(str(r['label']))}</div>" if r.get("label") else ""
+        login = f"login {e(str(r['login']))}" if r.get("login") else ""
+        rate = f"{_int(r.get('kbps')) / 1000:.1f} Mb/s" if r.get("kbps") else ""
+        speed = f"{r['speed']}x" if r.get("speed") else ""
+        stalls = "" if r.get("stalls") is None else str(r["stalls"])
+        rows.append([f"<b>{e(str(r.get('provider_name') or r.get('provider')))}</b><div class=s>{login}</div>",
+                     f"{e(str(r.get('name') or ''))}{label}", _ms(r.get("opened_ms")), _ms(r.get("first_ms")),
+                     e(pic), rate, speed, stalls, verdict])
+    when = "Testing now…" if running else f"Tested {ago(got.get('at'))}"
+    head = ["Provider", "Copy", "Opened", "First picture", "Picture", "Bitrate", "Read speed",
+            "Stalls" if got.get("kind") == "live" else "", "Result"]
+    return (f"<div id=streamtest data-running={1 if running else 0}><p class=dim>{e(str(got.get('title') or ''))} · "
+            f"{when}. Opened: the provider answered and the stream could be read. First picture: what a person "
+            f"waits for. Read speed under 1x means a live channel falls behind.</p>{_table(head, rows)}</div>")
+
+
+_POLL = """<script>(function(){var el=document.getElementById('streamtest');
+if(!el||el.getAttribute('data-running')!=='1')return;
+var t=setInterval(function(){fetch('/admin/playlists/test?id='+encodeURIComponent(%s),{credentials:'same-origin'})
+.then(function(r){if(!r.ok){clearInterval(t);return null}return r.text()}).then(function(x){if(!x)return;
+var d=document.createElement('div');d.innerHTML=x;var n=d.querySelector('#streamtest');if(!n)return;
+el.innerHTML=n.innerHTML;if(n.getAttribute('data-running')!=='1')clearInterval(t)}).catch(function(){})},2500)})()</script>"""
+
+
+_STEPS = (("read", "Read"), ("cleaned", "Names cleaned"), ("matched", "Matched"), ("folded", "Folded into cards"),
+          ("shown", "Shown with"))
+
+
+def _pipeline_html(h: Hub) -> str:
+    e = html.escape
+    report = h.tv_catalog.playlist_report()
+    if not report:
+        return _body(h, False)
+    names = {p["id"]: p["name"] for p in iptvplay.providers(h)}
+    out = ["<p class=dim>Every provider's rows go through the same steps. Each box is the count after that step, "
+           "from the last read and the last fold; under it, what changed it. The Overview tab has the tags and "
+           "categories behind the cleaning.</p>"]
+    for p in pipeline.view(h.db, report):
+        rows = []
+        for k in p["kinds"]:
+            cells = [f"<b>{k['word']}</b>"]
+            for key, _word in _STEPS:
+                cells.append(f"<div style='font-size:18px;font-weight:600'>{_n(k[key])}</div>"
+                             f"<div class=s>{e(k[key + '_note'])}</div>")
+            rows.append(cells)
+        tag = " <span class=tag>Main</span>" if p["main"] else ""
+        out.append(f"<h3>{e(names.get(p['id'], p['id']))}{tag} <span class=dim style='font-weight:400'>read "
+                   f"{ago(p.get('fetched_at'))}</span></h3>" + _table([""] + [w for _k, w in _STEPS], rows))
+    examples = _examples(report, names)
+    out.append(f"<h3>Shown name and matched name</h3>{examples}")
+    return "".join(out)
+
+
+def _share_pct(v: Any) -> str:
+    return f"{round(v * 100)}%" if v is not None else ""
+
+
+def _grades_html(h: Hub, csrf: str) -> str:
+    e = html.escape
+    busy = provgrade.sampling() or bool(streamtest.running())
+    off = " disabled" if busy else ""
+    head = (f"<div class=row style='border:0'><div class=dim>Grades come from real plays in the last 7 days: every "
+            f"stream test adds to them, and each night at 4 AM, when nobody is watching, the hub plays a few titles "
+            f"that several providers carry ({provgrade.SAMPLE_LIVE} channels, {provgrade.SAMPLE_FILMS} films). A "
+            f"login in use is never taken.{' A sample check is running now.' if busy else ''}</div>"
+            f"<form method=post action=/admin/playlists/sample class=inline><input type=hidden name=csrf value={csrf}>"
+            f"<button{off}>Run a sample check now</button></form></div>")
+    rows = []
+    for g in provgrade.grades(h):
+        letter = g.get("grade") or "–"
+        cls = {"A": "pill-ok", "B": "pill-ok", "C": "pill-warn", "D": "pill-warn", "F": "pill-miss"}.get(letter, "dim")
+        why = e(str(g.get("why") or (f"score {g['score']}" if g.get("score") is not None else "")))
+        if not g["reachable"] and g.get("address_why"):
+            why = f"no address answering: {e(str(g['address_why']))}"
+        start = f"{g['median_start_ms'] / 1000:.1f} s" if g.get("median_start_ms") is not None else ""
+        tag = " <span class=tag>Main</span>" if g["main"] else ""
+        rows.append([f"<b>{e(g['name'])}</b>{tag}<div class=s>last test {ago(g.get('last_at'))}</div>",
+                     f"<span class={cls} style='font-size:15px'>{letter}</span><div class=s>{why}</div>",
+                     f"{g['played']} of {g['plays']}", start, _share_pct(g.get("hd_share")),
+                     str(g.get("mislabelled") or 0), _share_pct(g.get("steady_share"))])
+    return head + _table(["Provider", "Grade", "Played", "Median start", "1080p or better", "Mislabelled",
+                          "Live without a stall"], rows)
+
+
+@pages.post("/admin/playlists/sample")
+async def start_sample_check(request: Request, h: Hub = Depends(hub)) -> Response:
+    from urllib.parse import quote
+
+    claims, _form = await _form_session(request, h)
+    if provgrade.sampling() or streamtest.running():
+        msg = "A test is already running."
+    else:
+        asyncio.get_running_loop().create_task(provgrade.sample_check(h))
+        msg = "Sample check started. It takes a few minutes; the grades update as each title is played."
+    h.db.log("admin.stream_sample", "ok", person_id=claims.get("per"), device_id=claims.get("dev"), source="web")
+    return RedirectResponse(f"/admin/playlists?tab=grades&m={quote(msg)}", status_code=303)
+
+
+@pages.post("/admin/playlists/test")
+async def start_stream_test(request: Request, h: Hub = Depends(hub)) -> Response:
+    from urllib.parse import quote
+
+    claims, form = await _form_session(request, h)
+    item_id = str(form.get("id") or "")[:120]
+    if streamtest.running():
+        msg = "A stream test is already running. Its results show here as they come."
+        item_id = streamtest.running() or item_id
+    else:
+        asyncio.get_running_loop().create_task(streamtest.run(h, item_id))
+        await asyncio.sleep(0.05)  # the first result row is written before the page opens
+        msg = "Testing each provider's copy now, one at a time."
+    h.db.log("admin.stream_test", "ok", person_id=claims.get("per"), device_id=claims.get("dev"),
+             target=item_id, source="web")
+    return RedirectResponse(f"/admin/playlists?tab=test&id={quote(item_id)}&m={quote(msg)}", status_code=303)
+
+
+@pages.get("/admin/playlists/test")
+async def stream_test_results(request: Request, h: Hub = Depends(hub)) -> Response:
+    _home_only(request, h)
+    if not _session(request, h):
+        return HTMLResponse("", status_code=401, headers=_headers())
+    body = await asyncio.to_thread(_test_html, h, (request.query_params.get("id") or "")[:120])
+    return HTMLResponse(body, headers=_headers())
+
+
 @pages.get("/admin/playlists")
 async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
     _home_only(request, h)
     claims = _session(request, h)
     if not claims:
         return HTMLResponse(_login_page(), headers=_headers())
-    building = h.tv_catalog.playlist_report_soon()
-    card = iptvread_html.card(h, _csrf(claims), open_=True)
+    tab = request.query_params.get("tab") or "overview"
+    tab = tab if tab in dict(TABS) else "overview"
+    q = (request.query_params.get("q") or "").strip()[:80]
     m = request.query_params.get("m")
     flash = f"<div class=flash>{html.escape(m)}</div>" if m else ""
+    if tab == "find":
+        kind = request.query_params.get("kind") or ""
+        kind = kind if kind in titlelab.KIND_WORDS else ""
+        found = await asyncio.to_thread(titlelab.find, h, q, kind=kind or None)
+        body = _find_html(found, kind, _csrf(claims))
+    elif tab == "pipeline":
+        body = await asyncio.to_thread(_pipeline_html, h)
+    elif tab == "grades":
+        body = await asyncio.to_thread(_grades_html, h, _csrf(claims))
+    elif tab == "test":
+        import json
+
+        item_id = (request.query_params.get("id") or streamtest.running() or "")[:120]
+        body = await asyncio.to_thread(_test_html, h, item_id) + _POLL % json.dumps(item_id).replace("<", "\\u003c")
+    else:
+        building = h.tv_catalog.playlist_report_soon()
+        card = await asyncio.to_thread(iptvread_html.card, h, _csrf(claims), open_=True)
+        body = f"<div class=card style='margin-top:12px'>{card}</div>{_body(h, building)}"
     return HTMLResponse(_page("Playlists", f"""
 {_nav("/admin/playlists", h)}
 <h1>Playlists</h1><div class=dim>Every provider side by side, and what the hub makes of their names</div>
-{flash}<div class=card style="margin-top:12px">{card}</div>
-{_body(h, building)}"""), headers=_headers())
+{flash}{_tabs(tab, q)}{body}"""), headers=_headers())

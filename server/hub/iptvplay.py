@@ -390,22 +390,24 @@ def tune(h: Any, canonical_id: str, tv_id: str, *, avoid: set[str] | None = None
 
 @_pooled
 def lease(h: Any, ref: str, holder: str, *, avoid: set[str] | None = None,
-          now: float | None = None) -> dict[str, Any] | None:
+          now: float | None = None, exact: bool = False) -> dict[str, Any] | None:
     """Reserve one login for `holder` (a TV's install id, or `phone:<device id>`) to play `ref`.
 
     One login carries one stream, so every player in the house takes its login from this one pool: a TV through
     /v1/tv/tune, a phone through /v1/tv/phone/play (straight from the provider or relayed by the hub). The lease
     lives while the holder shows it is playing (a TV's heartbeat with something playing, a phone's /hold or the
     relayed bytes themselves) and is freed IDLE_S after that stops, or at once on stop. A holder has one lease:
-    a new one replaces it. None when every login that carries this title is busy."""
+    a new one replaces it. None when every login that carries this title is busy. `exact`: this copy only, never
+    another provider's copy of the same title (the admin page's stream test measures one provider at a time)."""
     now = time.time() if now is None else now
     clock = time.perf_counter()
     _release_idle(h, now)
     clock = _step("idle", clock)
     _kind, provider, _stream = _split_ref(ref)
-    item = _holding(h, ref)
+    item = None if exact else _holding(h, ref)
     clock = _step("fold", clock)
-    item = item or _episode(h, ref) or {"id": ref, "sources": [{"provider": provider, "ref": ref, "quality": None}]}
+    item = item or (None if exact else _episode(h, ref)) or {
+        "id": ref, "sources": [{"provider": provider, "ref": ref, "quality": None}]}
     clock = _step("item", clock)
     mine = {_key(row) for row in _sessions(h) if row.get("tv") == holder}
     _release_tv(h, holder)
@@ -577,7 +579,7 @@ def note_title(h: Any, holder: str, title: str | None, kids: bool = False) -> No
 
 
 # The hub's own jobs that lease a login, named for the busy answer.
-HUB_HOLDERS = {"hub:thumbs": "The hub (making previews)"}
+HUB_HOLDERS = {"hub:thumbs": "The hub (making previews)", "hub:streamtest": "The hub (a stream test)"}
 
 
 def holders(h: Any, ref: str, *, titles: bool = True) -> list[dict[str, Any]]:
