@@ -57,6 +57,7 @@ EFFECTS: list[tuple[str, str, str, str, bool]] = [
     ("twinkle_cat", "Soft twinkle", "Twinklecat", "Twinkle", False),
     ("color_twinkle", "Color twinkle", "Colortwinkles", "Twinkle", False),
     ("twinkle_up", "Twinkle on", "Twinkleup", "Twinkle", False),
+    ("fairy", "Fairy lights", "Fairy", "Twinkle", False),
     ("sparkle", "Sparkle", "Sparkle", "Twinkle", False),
     ("glitter", "Glitter", "Glitter", "Twinkle", False),
     ("fill_up", "Fill up", "Wipe", "Climb the tree", True),
@@ -75,6 +76,7 @@ EFFECTS: list[tuple[str, str, str, str, bool]] = [
     ("waves", "Color waves", "Colorwaves", "Glow", True),
     ("ocean", "Ocean", "Pacifica", "Glow", True),
     ("cycle", "Color cycle", "Colorloop", "Glow", False),
+    ("drift", "Color drift", "Pride 2015", "Glow", True),
     ("fireworks", "Fireworks", "Fireworks", "Party", False),
     ("ripple", "Ripple", "Ripple", "Party", False),
     ("juggle", "Juggle", "Juggle", "Party", True),
@@ -115,6 +117,16 @@ def _look(effect: str, palette: str | None = None, colors: list[list[int]] | Non
 VIBES: list[dict[str, Any]] = [
     {"id": "classic", "name": "Classic", "symbol": "sparkles", "detail": "Old-fashioned bulb colors, holding still",
      "swatch": ["#FF0000", "#EEBB00", "#00EE00", "#0077CC"], "looks": {"*": _look("bulbs", speed=0)}},
+    # Dylan's own two looks (Dec 6 2026): his "Fairy" preset and the slow drift he had on the tree, both in the
+    # C9 2 palette at a quarter brightness.
+    {"id": "classic_fairy", "name": "Classic fairy", "symbol": "sparkles.rectangle.stack",
+     "detail": "Old bulb colors with a slow fairy-light shimmer",
+     "swatch": ["#B80400", "#902C02", "#046002", "#070758"],
+     "brightness": 25, "looks": {"*": _look("fairy", "christmas", [WARM], speed=28, size=128)}},
+    {"id": "classic_glow", "name": "Classic glow", "symbol": "light.recessed",
+     "detail": "Old bulb colors drifting slowly around the tree",
+     "swatch": ["#B80400", "#902C02", "#046002", "#070758"],
+     "brightness": 25, "looks": {"*": _look("drift", "christmas", [WARM], speed=7, size=128)}},
     {"id": "twinkle", "name": "Twinkle", "symbol": "sparkle", "detail": "Pebbles twinkle, the big bulbs stay steady",
      "swatch": ["#B80400", "#902C02", "#046002", "#070758"],
      "looks": {"pebbles": _look("twinkle", "classic_new", speed=100, size=170), "c9": _look("bulbs", speed=0)}},
@@ -491,6 +503,9 @@ class TreeLights(Adapter):
             change["ix"] = from_pct(size)
         if down is not None:
             change["rev"] = bool(down)
+        elif effect is not None:
+            # A new effect starts climbing on every strand it goes to (a vibe like Snowfall may have left one falling).
+            change["rev"] = False
         if not change:
             raise TreeError(400, "nothing", "Nothing to change")
         outs = await self.layout()

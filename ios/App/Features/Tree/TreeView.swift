@@ -109,13 +109,15 @@ struct TreeView: View {
                     ProgressView().tint(.white).frame(maxWidth: .infinity, minHeight: 300)
                 }
             }
-            .padding(.horizontal, 16).padding(.bottom, 24)
+            // Room under the last row for the floating mic button.
+            .padding(.horizontal, 16).padding(.bottom, 110)
         }
         .background(LightsBackdrop())
         .environment(\.colorScheme, .dark)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .navigationTitle(model.tree?.name ?? "Christmas tree").navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.refresh() }
-        .onAppear { model.start(); sync() }
+        .onAppear { model.target = "all"; model.start(); sync() }
         .onDisappear { model.stop() }
         .onChange(of: model.tree) { _, _ in sync() }
         .onChange(of: model.target) { _, _ in sync() }

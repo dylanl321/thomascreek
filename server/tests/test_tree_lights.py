@@ -132,6 +132,19 @@ def test_a_vibe_splits_the_tree_into_strands_and_snow_falls_from_the_top(people,
     ph.client.post("/v1/tree/vibe", headers=ph.h, json={"id": "candy_cane"})
     assert all(EFFECTS[s["fx"]] == "Running" and s["rev"] is False for s in tree.state["seg"])
     assert len(tree.state["seg"]) == 2, "the split happens once"
+    # Dylan's two classics: his Fairy preset and the slow C9 drift, at a quarter brightness.
+    ph.client.post("/v1/tree/vibe", headers=ph.h, json={"id": "classic_glow"})
+    assert all(EFFECTS[s["fx"]] == "Pride 2015" and PALETTES[s["pal"]] == "C9 2" and s["sx"] == 7
+               for s in tree.state["seg"]) and tree.state["bri"] == 64
+    ph.client.post("/v1/tree/vibe", headers=ph.h, json={"id": "classic_fairy"})
+    assert all(EFFECTS[s["fx"]] == "Fairy" and s["sx"] == 28 and s["col"][0] == [255, 147, 41, 0]
+               for s in tree.state["seg"])
+    # After Snowfall, a new effect on both strands climbs on both.
+    ph.client.post("/v1/tree/vibe", headers=ph.h, json={"id": "snowfall"})
+    ph.client.post("/v1/tree/effect", headers=ph.h, json={"effect": "fill_up"})
+    assert all(EFFECTS[s["fx"]] == "Wipe" and s["rev"] is False for s in tree.state["seg"])
+    ph.client.post("/v1/tree/effect", headers=ph.h, json={"down": True})
+    assert all(s["rev"] is True for s in tree.state["seg"])
 
 
 def test_one_strand_at_a_time(people, tree):
