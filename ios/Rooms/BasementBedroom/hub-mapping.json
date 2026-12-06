@@ -35,17 +35,12 @@
     },
     "ceiling_fan": {
       "control": "light",
-      "note": "One control in the model. Add the fan id, the light id, or both.",
+      "note": "Dylans Fan is the fan itself on a dimmer (Dylan, Dec 6 2026): brightness is its speed, and the blades spin while it is on.",
       "entities": [
         {
-          "id": null,
-          "action": "fan.set",
-          "note": "Ceiling fan."
-        },
-        {
-          "id": null,
+          "id": "light.dylans_fan",
           "action": "light.set",
-          "note": "Fan light kit, if it is its own light."
+          "note": "Ceiling fan (dimmer)."
         }
       ]
     },
@@ -63,7 +58,7 @@
       "control": "light",
       "entities": [
         {
-          "id": null,
+          "id": "light.dylans_lamp",
           "action": "light.set"
         }
       ]
@@ -83,14 +78,10 @@
   },
   "also": [
     {
-      "id": "light.dylans_lamp",
-      "name": "Lamp",
-      "action": "light.set"
-    },
-    {
       "id": "light.dylans_corner_lamp",
       "name": "Corner lamp",
-      "action": "light.set"
+      "action": "light.set",
+      "note": "Right front corner of the room."
     },
     {
       "id": "light.dylans_left_bed",
@@ -106,12 +97,6 @@
       "id": "light.dylans_dylans_bed",
       "name": "Bed LED strip",
       "action": "light.set"
-    },
-    {
-      "id": "light.dylans_fan",
-      "name": "Fan",
-      "action": "light.set",
-      "note": "A dimmer named Dylans Fan."
     },
     {
       "id": "light.dylans_future",

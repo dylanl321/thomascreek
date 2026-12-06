@@ -65,10 +65,10 @@
     },
     "riser_step_lights": {
       "control": "light",
-      "note": "No step-light entity in the basement scenes.",
+      "note": "Basement Seating (Dylan, Dec 6 2026).",
       "entities": [
         {
-          "id": null,
+          "id": "light.basement_seating",
           "action": "light.set"
         }
       ]
@@ -121,11 +121,6 @@
     }
   },
   "also": [
-    {
-      "id": "light.basement_seating",
-      "name": "Seating light",
-      "action": "light.set"
-    },
     {
       "id": "light.basement_main_room_back_lamp",
       "name": "Back lamp",
