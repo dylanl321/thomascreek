@@ -117,22 +117,37 @@ def _add(bucket: dict[str, Any], playing: dict[str, Any], now: float) -> dict[st
     }
 
 
-def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = None) -> dict[str, Any]:
+def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = None,
+          timing: dict[str, float] | None = None) -> dict[str, Any]:
     """Rows for one profile. Kids only see kids' titles. Empty groups are left out.
 
     `who` is a person's or a TV's bucket (see who_key). It is used when it has any history; a person or TV
-    with none yet gets the profile's rows, so a new TV is not empty."""
+    with none yet gets the profile's rows, so a new TV is not empty. `timing` (optional) is filled with the
+    milliseconds each row took, for the route's Server-Timing."""
     now = time.time() if now is None else now
     kids = profile == "kids"
+    marks = timing if timing is not None else {}
+    clock = time.perf_counter()
+
+    def lap(name: str) -> None:
+        nonlocal clock
+        at = time.perf_counter()
+        marks[name] = round((at - clock) * 1000, 1)
+        clock = at
+
     history = (_history(h, who) if who else {}) or _history(h, profile)
+    lap("history")
     seen: set[str] = set()
-    rows = [
-        _row("continue", _continue(h, history, kids), seen),
-        _row("next", _next_episodes(h, history, kids), seen),
-        _row("recordings", _recordings(h, kids, now) + _ready(h, kids), seen),
-        _row("onnow", _starting(h, history, kids, now), seen),
-        _row("trending", _trending(h, history, kids, now), seen),
-    ]
+    rows = [_row("continue", _continue(h, history, kids), seen)]
+    lap("continue")
+    rows.append(_row("next", _next_episodes(h, history, kids), seen))
+    lap("next")
+    rows.append(_row("recordings", _recordings(h, kids, now) + _ready(h, kids), seen))
+    lap("recordings")
+    rows.append(_row("onnow", _starting(h, history, kids, now), seen))
+    lap("onnow")
+    rows.append(_row("trending", _trending(h, history, kids, now), seen))
+    lap("trending")
     return {"rows": [row for row in rows if row]}
 
 

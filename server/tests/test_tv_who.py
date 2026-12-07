@@ -178,7 +178,11 @@ def test_older_tv_builds_keep_working(hub, home_client, people):
     """No picker, no person: state, upnext and config answer as before."""
     headers = _tv(hub, home_client)
     assert home_client.post("/v1/tv/state", headers=headers, json={"foreground": True}).status_code == 200
-    assert home_client.get("/v1/tv/upnext", headers=headers).status_code == 200
+    up = home_client.get("/v1/tv/upnext", headers=headers)
+    assert up.status_code == 200
+    # Dec 7 2026: Up next took up to 1.1 s on the live hub with nothing saying where; each part is named now.
+    steps = {part.split(";")[0] for part in up.headers["Server-Timing"].split(", ")}
+    assert {"plex", "history", "continue", "next", "recordings", "onnow", "trending"} <= steps
     phones = people["phones"]
     assert phones["Dylan"].client.get(f"/v1/tvs/{TV_ID}", headers=phones["Dylan"].h).json()["watching"]["person_id"] is None
 
