@@ -314,12 +314,13 @@ async def explore_art(kind: str, media: str, tmdb_id: str, c: Caller = Depends(c
 
 
 @router.get("/upnext")
-async def up_next(profile: str | None = None, person: str | None = None, c: Caller = Depends(caller),
-                  h: Hub = Depends(hub)) -> dict[str, Any]:
+async def up_next(response: Response, profile: str | None = None, person: str | None = None,
+                  c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """What to play next, ranked from what this person watches.
 
     A phone gets its own person's rows. A TV names who is watching with `person`; with nobody named it gets
-    its own history. Either falls back to the profile's rows until there is history of its own."""
+    its own history. Either falls back to the profile's rows until there is history of its own. `Server-Timing`
+    names how long Plex and each row took."""
     kids = _media(h, c)
     if profile == "kids":
         kids = True
@@ -333,8 +334,14 @@ async def up_next(profile: str | None = None, person: str | None = None, c: Call
         watching, narrowed = watcher(h, c, person)
         kids = kids or narrowed
         who = who_key(person=watching)
+    timing: dict[str, float] = {}
+    began = time.perf_counter()
     await warm_plex(h, who, "kids" if kids else "adult")
-    return await asyncio.to_thread(shelf, h, "kids" if kids else "adult", who=who)  # reads the catalog: off the loop
+    timing["plex"] = round((time.perf_counter() - began) * 1000, 1)
+    # reads the catalog: off the loop
+    body = await asyncio.to_thread(shelf, h, "kids" if kids else "adult", who=who, timing=timing)
+    response.headers["Server-Timing"] = ", ".join(f"{name};dur={ms}" for name, ms in timing.items())
+    return body
 
 
 @router.post("/playback_events")
