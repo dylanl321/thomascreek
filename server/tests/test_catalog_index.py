@@ -388,3 +388,34 @@ def test_all_films_without_a_category_walks_the_picked_copies_not_every_title(tm
     whole, whole_total, _ = reader.titles("movies", needle="", category=None, kids=None, limit=500, offset=0,
                                           sort="name")
     assert whole_total > total and any((row.get("category") or "").casefold() == "comedy" for row in whole)
+
+
+def test_search_looks_words_up_in_the_word_index_and_finds_the_same_as_reading_every_row(tmp_path, monkeypatch):
+    # Dec 6 2026: reading every programme's and title's words took 1.2 s and 0.9 s of each search on the live hub.
+    path = tmp_path / "catalog.db"
+    doc = _doc()
+    doc["movies"].append({"id": "vod:thomas-creek:q", "name": 'Say "Hi" – Ünïcode Straße', "category": "Drama"})
+    doc["guide"]["xc:0"].append({"title": 'News "Live"', "subtitle": "Ünïcode Straße", "start_ts": 1, "end_ts": 2})
+    catalogdb.build(path, doc, "s1")
+    reader = catalogdb.Reader(path)
+    needles = ["star", "office 1", "o", "oc", "oce", "zzz", 'say "hi"', '"', "ünï", "strasse", "hour", "ocean hour",
+               "r h", "e 1"]
+    fast = {}
+    seen: list[str] = []
+    reader._conn().set_trace_callback(seen.append)
+    for needle in needles:
+        for kind in ("movies", "series"):
+            fast[kind, needle] = reader.titles(kind, needle=needle, category=None, kids=None, limit=500, offset=0,
+                                               sort="name")
+        fast["guide", needle] = reader.programmes(needle)
+    reader._conn().set_trace_callback(None)
+    assert any("tfts MATCH" in sql for sql in seen) and any("pfts MATCH" in sql for sql in seen)
+    monkeypatch.setattr(catalogdb, "fts_query", lambda needle: None)  # read every row, as before
+    for needle in needles:
+        for kind in ("movies", "series"):
+            slow = reader.titles(kind, needle=needle, category=None, kids=None, limit=500, offset=0, sort="name")
+            assert fast[kind, needle] == slow, (kind, needle)
+        assert fast["guide", needle] == reader.programmes(needle), needle
+    assert fast["movies", 'say "hi"'][1] == 1 and fast["guide", "strasse"]
+    assert fast["guide", "ocean hour"] and all("ocean hour" in item["title"].casefold()
+                                               for _key, item in fast["guide", "ocean hour"])

@@ -33,7 +33,8 @@ log = logging.getLogger("hub.catalogdb")
 
 VERSION = 5  # 2: programme words in their own narrow table (ptext), so a search scans words, not JSON;
 # 3: `twin`, so a list shows one card per title (Nov 23 2026); 4: a bracketed run of years leaves the twin key;
-# 5: `tscan`, what a search or a filtered list needs to pick its page, without the JSON rows (Nov 24 2026)
+# 5: `tscan`, what a search or a filtered list needs to pick its page, without the JSON rows (Nov 24 2026);
+# 6: `tfts` and `pfts`, three-letter word indexes, so a search looks words up instead of reading every row (Dec 7 2026)
 KINDS = ("movies", "series")
 SORTS = {
     "name": "sort_key, ord",
@@ -57,7 +58,26 @@ CREATE TABLE progs (chan_ord INTEGER NOT NULL, item_ord INTEGER NOT NULL, channe
   text_cf TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (chan_ord, item_ord));
 CREATE TABLE ptext (chan_ord INTEGER NOT NULL, item_ord INTEGER NOT NULL, text_cf TEXT NOT NULL,
   PRIMARY KEY (chan_ord, item_ord)) WITHOUT ROWID;
+CREATE VIRTUAL TABLE tfts USING fts5(name_cf, content='', tokenize='trigram case_sensitive 1', detail=none);
+CREATE VIRTUAL TABLE pfts USING fts5(text_cf, content='', tokenize='trigram case_sensitive 1', detail=none);
 """
+
+
+# A word index key: a title is `ord * 2 + kind`, a programme `chan_ord << 20 | item_ord`, so the index's own order is
+# the provider's order and no mapping table is needed. A channel never has a million programmes; one that did would
+# only be left out of the index, and a search finds it by reading the rows.
+_KIND_BIT = {"movies": 0, "series": 1}
+_ITEM_BITS = 20
+
+
+def fts_query(needle: str) -> str | None:
+    """The word-index query for a search: every three-letter piece of the words, each one quoted. None when the
+    words are shorter than three letters, so the caller reads the rows as before. The index only narrows the rows
+    down; each one is checked for the whole words afterwards."""
+    pieces = sorted({needle[i:i + 3] for i in range(len(needle) - 2)})
+    if not pieces:
+        return None
+    return " AND ".join('"' + piece.replace('"', '""') + '"' for piece in pieces)
 
 
 def _year(value: object) -> int:
@@ -126,6 +146,8 @@ def build(path: Path, doc: dict[str, Any], stamp: str) -> None:
             conn.executemany("INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
             conn.executemany("INSERT INTO tscan VALUES (?,?,?,?,?,?,?,?,?,?)",
                              [(r[0], r[1], r[2], r[6], r[7], r[9], r[3], r[4], r[5], ids[r[1]]) for r in rows])
+            conn.executemany("INSERT INTO tfts (rowid, name_cf) VALUES (?,?)",
+                             [(r[1] * 2 + _KIND_BIT[kind], r[2]) for r in rows])
         progs = []
         guide = doc.get("guide") or {}
         for chan_ord, channel in enumerate(doc.get("channels") or []):
@@ -137,6 +159,8 @@ def build(path: Path, doc: dict[str, Any], stamp: str) -> None:
                 progs.append((chan_ord, item_ord, key, text, json.dumps(item)))
         conn.executemany("INSERT INTO progs VALUES (?,?,?,?,?)", progs)
         conn.executemany("INSERT INTO ptext VALUES (?,?,?)", [(p[0], p[1], p[3]) for p in progs])
+        conn.executemany("INSERT INTO pfts (rowid, text_cf) VALUES (?,?)",
+                         [(p[0] << _ITEM_BITS | p[1], p[3]) for p in progs if p[1] < 1 << _ITEM_BITS])
         conn.executemany("INSERT INTO meta VALUES (?,?)", [("stamp", stamp), ("version", str(VERSION))])
         conn.commit()
     finally:
@@ -218,6 +242,11 @@ class Reader:
         # along, took 1.1 s per search on the live hub, Nov 24 2026.)
         where, args = ["kind=?"], [kind]
         if needle:
+            words = fts_query(needle)
+            if words is not None:  # the word index picks the few rows to check (a full read took 0.5 to 1 s)
+                where.append("ord IN (SELECT rowid >> 1 FROM tfts WHERE tfts MATCH ? "
+                             f"AND rowid & 1 = {_KIND_BIT.get(kind, 0)})")
+                args.append(words)
             where.append("instr(name_cf, ?) > 0")
             args.append(needle)
         if category:
@@ -283,7 +312,18 @@ class Reader:
         conn = self._conn()
         if conn is None:
             raise sqlite3.OperationalError("no catalog index")
-        # The words are scanned in their own narrow table; only the matches' JSON rows are read.
+        words = fts_query(needle)
+        if words is not None:
+            # The word index finds the programmes to check, in lineup then guide order; reading every programme's
+            # words took 1.2 s of each search on the live hub (Dec 6 2026). Only the matches' JSON rows are read.
+            rows = conn.execute(f"SELECT p.channel, p.row FROM (SELECT t.chan_ord, t.item_ord FROM pfts f "
+                                f"JOIN ptext t ON t.chan_ord = f.rowid >> {_ITEM_BITS} "
+                                f"AND t.item_ord = f.rowid & {(1 << _ITEM_BITS) - 1} "
+                                "WHERE pfts MATCH ? AND instr(t.text_cf, ?) > 0 ORDER BY f.rowid LIMIT ?) hit "
+                                "JOIN progs p USING (chan_ord, item_ord) ORDER BY p.chan_ord, p.item_ord",
+                                [words, needle, limit]).fetchall()
+            return [(r[0], json.loads(r[1])) for r in rows]
+        # One or two letters: the words are scanned in their own narrow table.
         rows = conn.execute("SELECT p.channel, p.row FROM (SELECT chan_ord, item_ord FROM ptext "
                             "WHERE instr(text_cf, ?) > 0 ORDER BY chan_ord, item_ord LIMIT ?) hit "
                             "JOIN progs p USING (chan_ord, item_ord) ORDER BY p.chan_ord, p.item_ord",
