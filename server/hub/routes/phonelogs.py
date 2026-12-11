@@ -160,3 +160,17 @@ async def update_report(body: UpdateReport, c: Caller = Depends(caller), h: Hub 
              device_id=c.device["id"], target=str(body.version_code or ""),
              params={"stage": body.stage, "reason": scrub(body.reason)})
     return {"ok": True}
+
+
+@router.get("/v1/diagnostics/tv-week/{install_id}")
+async def tv_week(install_id: str, days: int = 7, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """A TV's past days: when the app was on, what played, and every exit, failed play and update (hub/tvweek.py)."""
+    import asyncio
+
+    from .. import tvweek
+
+    if c.subject.role != "admin":
+        raise error(403, "forbidden", "Only an admin can read a TV's history")
+    if install_id not in h.tv_app.tvs():
+        raise error(404, "not_found", "That TV isn't in the house")
+    return await asyncio.to_thread(tvweek.week, h, install_id, None, max(1, min(int(days), 30)))

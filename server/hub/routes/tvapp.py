@@ -611,6 +611,8 @@ class HealthIn(BaseModel):
     launcher_home_missed: int | None = None
     # What the TV has set up for the launcher itself: {home, guard, usage, overlay, repair, restricted, fire_tv, sdk}
     launcher_setup: dict[str, Any] | None = None
+    # Android's exit history for the app: [{at, reason, description?, pss_mb?, foreground?}] (hub/tvweek.py)
+    exits: list[dict[str, Any]] | None = None
 
 
 class StateIn(BaseModel):
