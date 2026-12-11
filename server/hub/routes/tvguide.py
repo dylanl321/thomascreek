@@ -325,7 +325,21 @@ async def find_to_watch(body: FindBody, response: Response, c: Caller = Depends(
     await _ready(h)
     skip = [k for k in body.skip if isinstance(k, str) and 0 < len(k) <= 200][:60]
     timing: dict[str, int] = {}
-    answer = await tvfind.find(h, answers, kids=narrowed, child=child, who=who, skip=skip, timing=timing)
+    allow, allow_key = None, ""
+    if narrowed:  # the same level `_narrow` applies below, used first so the picks are chosen among allowed titles
+        from .. import kidcerts, kidratings
+
+        allowed = child_ratings(h, c, body.person or watching)
+        if allowed is None:
+            allowed = kidratings.for_person(h, None)
+        certs = kidcerts.store(h)
+        allow_key = ",".join(sorted(allowed))
+
+        def allow(card: dict[str, Any]) -> bool:
+            return kidratings.allows_item(allowed, card, certs)
+
+    answer = await tvfind.find(h, answers, kids=narrowed, child=child, who=who, skip=skip, timing=timing,
+                               allow=allow, allow_key=allow_key)
     response.headers["Server-Timing"] = ", ".join(f"find.{name};dur={ms}" for name, ms in timing.items())
     answer = dict(answer)
     if narrowed:

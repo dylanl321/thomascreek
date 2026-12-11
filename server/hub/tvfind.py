@@ -22,7 +22,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger("hub.tvfind")
 
@@ -35,7 +35,7 @@ CANDIDATES = 40
 MODEL_TIMEOUT_S = 8.0
 # Fewer than this from the model and the best plain picks fill the row, so an answer is never one lonely card.
 FILL_TO = 6
-POOL_TTL_S = 120.0
+POOL_TTL_S = 600.0
 NEWS_TIMEOUT_S = 120.0
 ANSWER_TTL_S = 600.0
 
@@ -107,6 +107,7 @@ Up to 40 items, most talked about first. Titles as they are officially written."
 _answers: dict[str, tuple[float, dict[str, Any]]] = {}
 _pools: dict[bool, tuple[float, Any]] = {}
 _news_task: asyncio.Task[Any] | None = None
+_pool_task: asyncio.Task[Any] | None = None
 
 
 def questions(*, kids: bool, child: bool) -> list[dict[str, Any]]:
@@ -135,6 +136,8 @@ def page(h: Any, *, kids: bool, child: bool) -> dict[str, Any]:
     ai = _ready(h) and not child
     if ai:
         kick_news(h)
+    # The library pool is built while the person answers, so the answer doesn't wait for it.
+    kick_pool(h, [True] if kids else [False, True])
     return {
         "title": "Find something to watch",
         "questions": questions(kids=kids, child=child),
@@ -163,17 +166,22 @@ def kids_for(answers: dict[str, str], kids: bool) -> bool:
 
 
 async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
-               skip: list[str] | None = None, timing: dict[str, int] | None = None) -> dict[str, Any]:
+               skip: list[str] | None = None, timing: dict[str, int] | None = None,
+               allow: Callable[[dict[str, Any]], bool] | None = None, allow_key: str = "") -> dict[str, Any]:
     """{reply, items, by: ai|rules, sources, news_at}. Never raises for a model problem; plain scoring stands in.
-    `timing` (optional) gets the milliseconds of each part (pool, rank, model), for the route's Server-Timing."""
+    `timing` (optional) gets the milliseconds of each part (pool, rank, model), for the route's Server-Timing.
+    `allow` (optional) keeps only the cards a child's rating level allows, before ranking, so the model and the
+    fill choose among titles the watcher may see; `allow_key` names that level for the memo."""
     timing = timing if timing is not None else {}
     skip_set = set(skip or [])
-    memo_key = f"{who}|{kids}|{child}|{sorted(answers.items())}|{sorted(skip_set)}"
+    memo_key = f"{who}|{kids}|{child}|{allow_key}|{sorted(answers.items())}|{sorted(skip_set)}"
     hit = _answers.get(memo_key)
     if hit and time.time() - hit[0] < ANSWER_TTL_S:
         return hit[1]
     t0 = time.monotonic()
     cards, fresh = await _pool_cached(h, kids)
+    if allow is not None:
+        cards = [c for c in cards if allow(c)]
     t1 = time.monotonic()
     news = _news(h)
     scored = rank(cards, answers, fresh, _news_index(news), skip_set)
@@ -208,6 +216,28 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
 # ---- candidates and plain scoring ----------------------------------------------------------------------------
 
 
+def kick_pool(h: Any, kinds: list[bool]) -> None:
+    """Build the pools in the background when they are old; one build at a time. Never waits for it."""
+    global _pool_task
+    if _pool_task is not None and not _pool_task.done():
+        return
+    stale = [k for k in kinds if not (_pools.get(k) and time.time() - _pools[k][0] < POOL_TTL_S)]
+    if not stale:
+        return
+
+    async def build() -> None:
+        for k in stale:
+            try:
+                await _pool_cached(h, k)
+            except Exception as exc:  # noqa: BLE001  the answer builds it again and says what went wrong
+                log.warning("find pool build failed: %s", type(exc).__name__)
+
+    try:
+        _pool_task = asyncio.get_running_loop().create_task(build())
+    except RuntimeError:
+        pass
+
+
 async def _pool_cached(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """The pool for a couple of minutes: building it walks the whole library, the same for every answer."""
     hit = _pools.get(kids)
@@ -224,6 +254,8 @@ def _pool(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str,
     from .tvexplore import _cache
 
     cards = _cards(h, kids)
+    for card in cards:  # once per pool, not once per answer: cleaning a provider name is the slow part of ranking
+        card["_norm"] = norm(str(card.get("title") or ""))
     fresh: dict[str, dict[str, Any]] = {}
     feed = _cache(h).get("kids" if kids else "adult") or {}
     for row in feed.get("rows") or []:
@@ -257,7 +289,7 @@ def key_of(card: dict[str, Any]) -> str:
     for k in ("movie_id", "series_id", "plex_id", "recording_id"):
         if card.get(k):
             return f"{k}:{card[k]}"
-    return f"title:{norm(str(card.get('title') or ''))}"
+    return f"title:{card.get('_norm') or norm(str(card.get('title') or ''))}"
 
 
 def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, dict[str, Any]],
@@ -284,7 +316,7 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             continue
         if time_id == "short" and card.get("kind") == "movie" and not duration:
             continue  # a film of unknown length is no answer to "under 30 minutes"
-        name = norm(str(card.get("title") or ""))
+        name = card.get("_norm") or norm(str(card.get("title") or ""))
         sig = dict(fresh.get(name) or {})
         heard = news.get(name)
         near = not heard or not heard.get("year") or not card.get("year") or \
@@ -337,7 +369,7 @@ def _why(card: dict[str, Any], sig: dict[str, Any], mood_hit: bool, mood: str | 
 
 
 def _shown(card: dict[str, Any], why: str) -> dict[str, Any]:
-    out = {k: v for k, v in card.items() if k != "duration_s"}
+    out = {k: v for k, v in card.items() if k != "duration_s" and not k.startswith("_")}
     out["reason"] = why
     out["key"] = key_of(card)  # sent back in `skip` for "Show me others"
     return out
