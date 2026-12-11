@@ -43,8 +43,11 @@ enum Destination: Hashable {
 final class Router {
     static let shared = Router()
 
-    var tab: AppTab = .home
-    var paths: [AppTab: [Destination]] = [:]
+    var tab: AppTab = .home { didSet { AppMetrics.shared.screen("tab." + tab.rawValue) } }
+    var paths: [AppTab: [Destination]] = [:] {
+        // The screen that came up, by its kind only (`camera`, never which one).
+        didSet { if let top = paths[tab]?.last { AppMetrics.shared.screen(String(describing: top)) } }
+    }
     var showInbox = false
     /// "Move to" from the Now playing Live Activity: the TV to move from (thomascreek://tvs/<id>/move).
     var moveFrom: MoveRequest?

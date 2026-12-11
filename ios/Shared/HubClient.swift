@@ -36,6 +36,9 @@ actor HubClient {
     /// answers as that person, refusing anything that would change the house. Memory only, so it never
     /// survives the app closing.
     nonisolated(unsafe) static var viewAs: String?
+    /// Told about every call's route, time in ms and status (0 = no answer). The app's metrics keep the failed and
+    /// slow ones (App/Core/AppMetrics.swift); extensions leave it nil.
+    nonisolated(unsafe) static var onCall: (@Sendable (String, Double, Int) -> Void)?
 
     private var lastGood: URL?
     /// When the home address was last checked while the app was using the published one.
@@ -219,8 +222,12 @@ actor HubClient {
             // Slow calls (the assistant thinks for a while) use the long-lived session: the regular one
             // gives up after 10 s of silence whatever the request's own timeout says.
             let probe = ConnectProbe()
+            let sent = Date()
             do { (data, resp) = try await (timeout == nil ? session : Self.streamSession).data(for: req, delegate: probe) }
             catch {
+                if !(Task.isCancelled || (error as? URLError)?.code == .cancelled), path != "/v1/metrics" {
+                    Self.onCall?(path, Date().timeIntervalSince(sent) * 1000, 0)
+                }
                 // A screen that went away cancels its request. That's not home being down, so it must not
                 // turn on the offline strip or fall back to a saved copy.
                 if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw HubError.cancelled }
@@ -235,6 +242,7 @@ actor HubClient {
                 NotificationCenter.default.post(name: .hubReachable, object: nil)
             }
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if path != "/v1/metrics", timeout == nil { Self.onCall?(path, Date().timeIntervalSince(sent) * 1000, code) }
             switch code {
             case 200..<300:
                 return data
