@@ -183,3 +183,25 @@ def test_router_research_without_web_search_says_so(hub):
 
     t = asyncio.run(Router(hub, Plain()).research(system="s", prompt="p"))
     assert t.data is None and t.error == "no web search"
+
+
+async def test_the_level_filter_runs_before_ranking_and_names_never_leak(hub):
+    """A child's level is applied to the pool, so the picks (and the fill) are chosen among allowed titles only;
+    the pool's cleaned names stay on the hub."""
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    timing: dict[str, int] = {}
+    everything = await tvfind.find(hub, {}, kids=False, child=False, who=None, timing=timing)
+    assert {"pool", "rank"} <= set(timing)
+    assert not any(k.startswith("_") for item in everything["items"] for k in item)
+    only = await tvfind.find(hub, {}, kids=False, child=False, who=None, allow=lambda c: c.get("title") == "Kids Movie",
+                             allow_key="test")
+    assert [i["title"] for i in only["items"]] == ["Kids Movie"]
+    # Opening Find builds the pools in the background.
+    tvfind.forget_answers()
+    tvfind.page(hub, kids=False, child=False)
+    assert tvfind._pool_task is not None
+    await tvfind._pool_task
+    assert set(tvfind._pools) == {False, True}
