@@ -18,11 +18,12 @@ struct ThomasCreekApp: App {
                 .tint(Theme.accent)
                 .onChange(of: phase, initial: true) { _, p in
                     if p == .active {
+                        AppMetrics.shared.becameActive()   // usage, errors and crashes to the hub (POST /v1/metrics)
                         store.becameActive()
                         PresenceMonitor.shared.start()   // where the phone is now, for who's home
                         Task { await NotificationTidy.sweep(); await DoorbellLive.shared.tidy() }
                     }
-                    else if p == .background { store.wentToBackground() }
+                    else if p == .background { store.wentToBackground(); AppMetrics.shared.wentToBackground() }
                 }
                 .onOpenURL { router.open($0) }
                 // Spotlight: a tapped result is its deep link; "Search in app" brings the words along.

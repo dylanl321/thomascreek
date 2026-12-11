@@ -384,10 +384,12 @@ ICONS = {
                   '<circle cx="12" cy="12" r="3"/>'),
     "/admin/updates": '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/>',
     "/admin/security": '<path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/>',
+    "/admin/metrics": '<path d="M4 20V10m6 10V4m6 16v-7m4 7H3"/>',
 }
 AREAS = (("/admin", "Overview"), ("/admin/devices", "TVs"), ("/admin/people", "People"),
          ("/admin/watching", "Watching"),
          ("/admin/connections", "Connections"), ("/admin/ai", "AI"), ("/admin/updates", "App updates"),
+         ("/admin/metrics", "App metrics"),
          ("/admin/security", "Hub and security"))
 AREA_PATHS = {path for path, _ in AREAS}
 CSS = CSS + SUITE_CSS

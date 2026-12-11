@@ -47,6 +47,7 @@ APP_REFS = {
     "service": "thomascreek://systems",
     "iptv_provider": "thomascreek://hubweb?next=/admin/watching",
     "devices": "thomascreek://people",
+    "app_crash": "thomascreek://hubweb?next=/admin/metrics",
 }
 WEB_LINKS = {"#keys": "/admin/connections#keys", "#services": "/admin/connections#services"}
 

@@ -101,6 +101,10 @@ class Hub:
         self.downloads = Downloads(self, (Path(db._path).parent if db._path != ":memory:" else Path("/tmp")) / "downloads")
         data = Path(db._path).parent if db._path != ":memory:" else Path("/tmp")
         self.youtube = YouTube(self, data / "youtube")
+        from .metrics import Metrics
+
+        # The apps' usage, errors, crashes and timings, in a file of its own beside hub.db (hub/metrics.py).
+        self.metrics = Metrics(self, (data / "metrics.db") if db._path != ":memory:" else Path(":memory:"))
         self.sends = Sends(self)
         self.notify = Notifier(self)
         from .tvapp import TvApp
@@ -427,6 +431,8 @@ class Hub:
         from .recentlog import install
 
         install()
+        logging.getLogger().addHandler(self.metrics.log_handler())
+        self.metrics.start()
         self.keychecks.start()
         from .iptvaddr import AddressWatch
 
@@ -724,6 +730,7 @@ class Hub:
             self._frigate.cancel()
         await self.frigate_watch.stop()
         await self.needs_you.stop()
+        await self.metrics.stop()
         for a in self.adapters:
             await a.close()
         await self.apns.close()

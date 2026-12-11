@@ -1770,3 +1770,28 @@ Every CEC action first reads the box (`settings get global hdmi_control_*`, `dum
 A TV that needs the hub's one-time adb Allow answers `409` `needs_allow` "Living room needs one Allow for the hub: press Allow on the TV, then try again." Offline TVs answer `409` `offline` for actions that need the app.
 
 `GET /v1/tvs/{id}/screenshot` returns the last PNG (`404` before the first one).
+
+## App metrics (`hub/metrics.py`, `hub/routes/metrics.py`)
+
+Every Thomas Creek app sends what it did and what went wrong; the hub keeps it (events 30 days, crashes and
+freezes 90 days, daily totals 400 days) in `metrics.db` beside `hub.db`, and admins read it on `/admin/metrics`.
+
+`POST /v1/metrics` (any signed-in app; who sent it comes from the sign-in)
+
+```json
+{"app": "tv-android | tv-apple | phone-android | phone-ios | house-ios",
+ "version": "tc.40", "build": "640", "os": "Android 12", "model": "Hisense", "session": "random per start",
+ "events": [{"t": 1765500000000, "kind": "play", "name": "live", "ms": 850, "ok": true,
+             "code": "timeout", "msg": "short words", "stack": "crash and freeze only", "attrs": {"source": "hub"}}]}
+```
+
+-> `{"ok": true, "kept": 5, "dropped": 0}`. At most 500 events a batch. Kinds: `start` (ms until the first screen),
+`screen`, `action`, `play` (ms until the first picture; `ok: false` + `code` when it failed), `timing`, `error`,
+`crash` (sent on the next start, with `stack`), `anr` (Android's "not responding", read on the next start),
+`exit` (why Android ended the app). `name` is letters, digits and `_.:/ -{}()`, up to 80. `attrs` keeps up to 20
+numbers, booleans and short words. Anything that looks like an address, login, token or e-mail is cut. An app keeps
+a batch the hub refused or didn't answer and sends it again later (keep at most a few thousand events).
+
+`GET /v1/diagnostics/metrics?days=7` (admins): `tiles`, `apps`, `trend` (30 days), `problems` (grouped by `sig`),
+`slow`, `hub_slow`, `screens`, `devices`, `digest` (`plain`, `ai`, `at`).
+`GET /v1/diagnostics/metrics/events?kind=&app=&sig=&device=&q=&limit=` (admins): events with stacks, newest first.
