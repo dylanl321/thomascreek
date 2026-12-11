@@ -101,9 +101,12 @@ final class AppMetrics: NSObject {
 
     /// `/v1/tvs/tv_ab12/state` -> `/v1/tvs/{id}/state`: ids and codes never leave the phone.
     nonisolated static func shape(_ path: String) -> String {
-        let parts = path.split(separator: "?")[0].split(separator: "/").map { seg -> String in
+        let bare = path.split(separator: "?", omittingEmptySubsequences: false).first ?? ""
+        let parts = bare.split(separator: "/").map { seg -> String in
             let s = String(seg)
-            let idLike = s.count > 16 || s.contains(where: \.isNumber) || s.contains(".") || s.contains("_")
+            // `v1`, `v2`: the API version is part of the route, not an id.
+            let version = (2...3).contains(s.count) && s.first == "v" && s.dropFirst().allSatisfy(\.isNumber)
+            let idLike = !version && (s.count > 16 || s.contains(where: \.isNumber) || s.contains(".") || s.contains("_"))
             return idLike ? "{id}" : s
         }
         return String(("/" + parts.joined(separator: "/")).prefix(70))
