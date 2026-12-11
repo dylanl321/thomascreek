@@ -151,13 +151,13 @@ def test_hub_warnings_and_route_times_become_hub_events(hub, home_client):
         logging.getLogger("hub.test").warning("provider at 10.1.2.3:8080 refused")
     finally:
         logging.getLogger("hub.test").removeHandler(handler)
-    home_client.get("/v1/hello")
+    home_client.get("/v1/ping")
     hub.metrics.snapshot_timings()
     hub.metrics.flush()
     rows = hub.metrics.events(app="hub")
     err = next(r for r in rows if r["kind"] == "error")
     assert err["name"] == "hub.test" and "10.1.2.3" not in err["msg"]
-    assert any(r["kind"] == "timing" and r["name"] == "GET /v1/hello" for r in rows)
+    assert any(r["kind"] == "timing" and r["name"] == "GET /v1/ping" for r in rows)
 
 
 def test_the_admin_page_shows_trends_and_one_problem(hub, people, home_client):
