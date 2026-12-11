@@ -25,7 +25,7 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
-from .. import adultcontent, tvask, tvcontrol, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import adultcontent, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
 from .deps import Caller, caller, error, hub, need
@@ -287,6 +287,47 @@ async def pick_for_me(person: str | None = None, skip: str | None = None, c: Cal
     skipped = [k for k in (skip or "").split(",") if k][:50]
     picked = tvask.pick(h, kids=kids, who=who, skip=skipped)
     return _polished(_narrow(h, c, picked, person or c.subject.person_id) if kids else picked)
+
+
+class FindBody(BaseModel):
+    answers: dict[str, str] = Field(default_factory=dict)
+    person: str | None = Field(default=None, max_length=64)
+    skip: list[str] = Field(default_factory=list, max_length=60)
+
+
+def _finder(h: Hub, c: Caller, person: str | None) -> tuple[bool, bool, str | None, str | None]:
+    """(kids, child, who, watching): a TV keeps its own rule; a phone may watch as one of the children."""
+    if getattr(c.subject, "tv", False):
+        kids = _media(h, c) or tvexplore._profile(h, c.subject) == "kids"
+        return kids, kids, who_key(person=c.subject.person_id, tv=c.subject.tv_id), c.subject.person_id
+    watching, kids = watcher(h, c, person)
+    return kids, kids, who_key(person=watching), watching
+
+
+@router.get("/find")
+async def find_questions(person: str | None = None, c: Caller = Depends(caller),
+                         h: Hub = Depends(hub)) -> dict[str, Any]:
+    """"Find something to watch": the questions every screen asks, in order, with the words to show while the hub
+    thinks. A child (or a kids' TV) is not asked who is watching. Opening it refreshes the week's news when old."""
+    kids, child, _who, _watching = _finder(h, c, person)
+    return tvfind.page(h, kids=kids, child=child)
+
+
+@router.post("/find")
+async def find_to_watch(body: FindBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The answers ({question id: option id}) in, titles out: {reply, items, by, sources, news_at, more}. Items are
+    cards like Explore's, each with its one-line `reason` and a `key` for `skip` ("Show me others"). Only titles the
+    watcher may play; the kids' library when a child watches or a grown-up answers family or kids."""
+    kids, child, who, watching = _finder(h, c, body.person)
+    answers = tvfind.clean_answers(body.answers)
+    narrowed = tvfind.kids_for(answers, kids)
+    await _ready(h)
+    skip = [k for k in body.skip if isinstance(k, str) and 0 < len(k) <= 200][:60]
+    answer = await tvfind.find(h, answers, kids=narrowed, child=child, who=who, skip=skip)
+    answer = dict(answer)
+    if narrowed:
+        answer = _narrow(h, c, answer, body.person or watching)
+    return _polished(answer)
 
 
 @router.post("/explore/request")

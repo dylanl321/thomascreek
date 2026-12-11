@@ -1,0 +1,534 @@
+"""Find something to watch: a few quick questions, then titles the house can play now, chosen with fresh news.
+
+Dylan, Dec 11 2026: "Add a find what to watch which asks some questions and uses ai to determine making sure it uses
+up to date sources." The hub asks the questions (`questions`), so every TV and phone shows the same ones; the screens
+draw them and send the answers back (`find`).
+
+Where the freshness comes from:
+- TMDB's trending, now-playing and top-rated lists, which the Explore feed reads every six hours (tvexplore), already
+  matched to the house's own copies.
+- "The week's news": what films and shows people are talking about this week, written by the model after a web search
+  (`refresh_news`, kept for `find_news_hours`, refreshed in the background when a screen opens the questions).
+
+Only titles the caller may play are ever candidates: the kids' library for a child, a kids' TV, or when a grown-up
+answers "the whole family" or "the kids"; porn never (tvexplore._library). The model only picks among those numbers
+and writes the one-line why; without it (no key, off, over the cap, a child asking) plain scoring answers. A child's
+own answers are never sent to the model, like Ask (tvask).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+log = logging.getLogger("hub.tvfind")
+
+JOB = "tv_find"
+NEWS_JOB = "tv_find_news"
+NEWS_KV = "tv.find.news"
+LIMIT = 8
+CANDIDATES = 60
+MODEL_TIMEOUT_S = 15.0
+NEWS_TIMEOUT_S = 120.0
+ANSWER_TTL_S = 600.0
+
+# The words a screen shows while the model thinks, in order. The hub says them so every screen says the same.
+STEPS = ("Reading this week's news", "Looking through your library", "Choosing for you")
+STEPS_PLAIN = ("Looking through your library", "Choosing for you")
+
+ANY = {"id": "any", "label": "Surprise me"}
+
+# Each mood: its label, and the genre words that fit it (matched against the catalog's genre text).
+MOODS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "laugh": ("A good laugh", ("comedy", "sitcom")),
+    "thrill": ("Edge of my seat", ("thriller", "action", "crime", "mystery", "suspense")),
+    "feelgood": ("Feel-good", ("family", "comedy", "romance", "music", "animation")),
+    "cozy": ("Something cozy", ("family", "animation", "romance", "comedy", "christmas", "holiday")),
+    "mind": ("Mind-bending", ("science fiction", "sci-fi", "mystery", "fantasy", "thriller")),
+    "action": ("Big action", ("action", "adventure", "war", "western")),
+    "learn": ("Learn something", ("documentary", "history", "nature", "biography")),
+    "scary": ("Scary", ("horror", "thriller")),
+    "romance": ("Romance", ("romance",)),
+    "adventure": ("An adventure", ("adventure", "fantasy", "animation", "family")),
+}
+ADULT_MOODS = ("laugh", "thrill", "feelgood", "mind", "action", "learn", "scary", "romance")
+KIDS_MOODS = ("laugh", "adventure", "cozy", "learn", "action")
+
+TIMES: dict[str, tuple[str, int | None]] = {
+    "short": ("Under 30 minutes", 35 * 60),
+    "hour": ("About an hour", 75 * 60),
+    "film": ("A whole film", 150 * 60),
+    "evening": ("All evening", None),
+}
+
+SYSTEM = """You help a family find something to watch tonight from their own library.
+
+You get their answers to a few quick questions, today's date, and numbered candidates. Every candidate is playable \
+and allowed for whoever is watching. Some carry fresh signals: "trending" (TMDB's list this week, with its place), \
+"news" (what the web is saying about it this week) or "acclaimed".
+
+Answer with:
+- picks: up to 8 objects {n, why}, best fit first. n is a candidate number; why is one short line (under 70 \
+characters) saying why it fits them now. Prefer fresh signals when they asked for new or trending titles; never \
+invent facts beyond what a candidate says.
+- reply: one warm line (under 90 characters) introducing the picks. No exclamation marks.
+
+Use only numbers you were given. Fewer picks is fine when few fit."""
+
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "picks": {"type": "array", "items": {
+            "type": "object", "properties": {"n": {"type": "integer"}, "why": {"type": "string"}},
+            "required": ["n", "why"], "additionalProperties": False}},
+        "reply": {"type": "string"},
+    },
+    "required": ["picks", "reply"], "additionalProperties": False,
+}
+
+NEWS_SYSTEM = """You keep a family's TV hub up to date on what people are watching this week.
+
+Search the web for films and TV series that are new, trending or being talked about right now (new releases in \
+cinemas and on streaming, finales, awards buzz, holiday favorites people are watching this week). Use sources from \
+the last two weeks.
+
+Answer with JSON only, no other words:
+{"items": [{"title": "...", "year": 2026, "kind": "movie" or "series", "news": "one short line on why people are \
+watching it this week"}]}
+Up to 40 items, most talked about first. Titles as they are officially written."""
+
+_answers: dict[str, tuple[float, dict[str, Any]]] = {}
+_news_task: asyncio.Task[Any] | None = None
+
+
+def questions(*, kids: bool, child: bool) -> list[dict[str, Any]]:
+    """The questions, in order. A child's screen is not asked who is watching and gets the kids' moods."""
+    out: list[dict[str, Any]] = []
+    if not child:
+        out.append({"id": "who", "text": "Who's watching?", "options": [
+            {"id": "me", "label": "Just me"}, {"id": "grownups", "label": "Grown-ups"},
+            {"id": "family", "label": "The whole family"}, {"id": "kids", "label": "The kids"}]})
+    moods = KIDS_MOODS if (kids or child) else ADULT_MOODS
+    out.append({"id": "mood", "text": "What are you in the mood for?",
+                "options": [{"id": m, "label": MOODS[m][0]} for m in moods] + [ANY]})
+    out.append({"id": "time", "text": "How much time have you got?",
+                "options": [{"id": t, "label": label} for t, (label, _) in TIMES.items()] + [ANY]})
+    out.append({"id": "kind", "text": "A film or a show?", "options": [
+        {"id": "movie", "label": "A film"}, {"id": "series", "label": "A show"}, {"id": "any", "label": "Either"}]})
+    out.append({"id": "fresh", "text": "Something new or an old favorite?", "options": [
+        {"id": "new", "label": "Brand new"}, {"id": "trending", "label": "What everyone's watching"},
+        {"id": "classic", "label": "A classic"}, {"id": "any", "label": "Don't mind"}]})
+    return out
+
+
+def page(h: Any, *, kids: bool, child: bool) -> dict[str, Any]:
+    """`GET /v1/tv/find`: the questions, the progress words and how fresh the news is. Old news starts a refresh."""
+    news = _news(h)
+    ai = _ready(h) and not child
+    if ai:
+        kick_news(h)
+    return {
+        "title": "Find something to watch",
+        "questions": questions(kids=kids, child=child),
+        "steps": list(STEPS if ai else STEPS_PLAIN),
+        "ai": ai,
+        "news_at": _iso(news.get("at")) if news.get("at") else None,
+        "sources": _sources(h, news),
+    }
+
+
+def clean_answers(raw: Any) -> dict[str, str]:
+    """Only known questions and options; anything else is dropped, never trusted."""
+    allowed = {q["id"]: {o["id"] for o in q["options"]} for q in questions(kids=False, child=False)}
+    allowed["mood"] = set(MOODS) | {"any"}
+    out: dict[str, str] = {}
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            if key in allowed and isinstance(value, str) and value in allowed[key]:
+                out[key] = value
+    return out
+
+
+def kids_for(answers: dict[str, str], kids: bool) -> bool:
+    """Kids' library: a child or a kids' screen always; a grown-up when they answer family or kids."""
+    return kids or answers.get("who") in ("family", "kids")
+
+
+async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
+               skip: list[str] | None = None) -> dict[str, Any]:
+    """{reply, items, by: ai|rules, sources, news_at}. Never raises for a model problem; plain scoring stands in."""
+    skip_set = set(skip or [])
+    memo_key = f"{who}|{kids}|{child}|{sorted(answers.items())}|{sorted(skip_set)}"
+    hit = _answers.get(memo_key)
+    if hit and time.time() - hit[0] < ANSWER_TTL_S:
+        return hit[1]
+    cards, fresh = await asyncio.to_thread(_pool, h, kids)
+    news = _news(h)
+    scored = rank(cards, answers, fresh, _news_index(news), skip_set)
+    answer: dict[str, Any] | None = None
+    if scored and _ready(h) and not child:
+        answer = await _ask_model(h, answers, scored[:CANDIDATES], who=who)
+    if answer is None:
+        picked = scored[:LIMIT]
+        answer = {"reply": _plain_reply(answers, picked), "items": [_shown(c, why) for c, why, _s in picked],
+                  "by": "rules"}
+    answer["sources"] = _sources(h, news)
+    answer["news_at"] = _iso(news.get("at")) if news.get("at") else None
+    answer["more"] = len(scored) > len(answer["items"])
+    if len(_answers) > 200:
+        _answers.clear()
+    _answers[memo_key] = (time.time(), answer)
+    return answer
+
+
+# ---- candidates and plain scoring ----------------------------------------------------------------------------
+
+
+def _pool(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """The caller's playable library as cards, and the fresh signals from the Explore feed, by normalized title."""
+    from .tvask import _cards
+    from .tvexplore import _cache
+
+    cards = _cards(h, kids)
+    fresh: dict[str, dict[str, Any]] = {}
+    feed = _cache(h).get("kids" if kids else "adult") or {}
+    for row in feed.get("rows") or []:
+        rid = str(row.get("id") or "")
+        if rid not in ("top10", "new", "popular", "acclaimed"):
+            continue
+        for place, card in enumerate(row.get("items") or []):
+            if (card.get("availability") or "play") != "play" or not card.get("title"):
+                continue
+            key = norm(str(card["title"]))
+            sig = fresh.setdefault(key, {})
+            if rid == "acclaimed":
+                sig["acclaimed"] = True
+            elif "trending" not in sig:
+                sig["trending"] = place + 1
+                sig["row"] = rid
+    return cards, fresh
+
+
+def norm(title: str) -> str:
+    from .tvexplore import _clean_name, _norm
+
+    return _norm(_clean_name(title))
+
+
+def _genre_text(card: dict[str, Any]) -> str:
+    return " ".join(str(g) for g in card.get("genres") or []).casefold()
+
+
+def key_of(card: dict[str, Any]) -> str:
+    for k in ("movie_id", "series_id", "plex_id", "recording_id"):
+        if card.get(k):
+            return f"{k}:{card[k]}"
+    return f"title:{norm(str(card.get('title') or ''))}"
+
+
+def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, dict[str, Any]],
+         news: dict[str, dict[str, Any]], skip: set[str]) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
+    """Cards that fit the answers, best first, each with a plain why and its signals for the model."""
+    this_year = datetime.now(timezone.utc).year
+    kind = answers.get("kind")
+    mood = answers.get("mood")
+    genres = MOODS[mood][1] if mood in MOODS else ()
+    time_id = answers.get("time")
+    max_s = TIMES[time_id][1] if time_id in TIMES else None
+    want = answers.get("fresh")
+    out = []
+    seen: set[str] = set()
+    for card in cards:
+        if kind in ("movie", "series") and card.get("kind") != kind:
+            continue
+        key = key_of(card)
+        if key in skip or key in seen:
+            continue
+        seen.add(key)
+        duration = int(card.get("duration_s") or 0)
+        if max_s and card.get("kind") == "movie" and duration and duration > max_s:
+            continue
+        if time_id == "short" and card.get("kind") == "movie" and not duration:
+            continue  # a film of unknown length is no answer to "under 30 minutes"
+        name = norm(str(card.get("title") or ""))
+        sig = dict(fresh.get(name) or {})
+        heard = news.get(name)
+        near = not heard or not heard.get("year") or not card.get("year") or \
+            abs(int(heard["year"]) - int(card["year"])) <= 1
+        if heard and near:
+            sig["news"] = heard.get("news") or "In the news this week"
+        year = int(card.get("year") or 0)
+        text = _genre_text(card)
+        mood_hit = bool(genres) and any(g in text for g in genres)
+        if mood == "scary" and not mood_hit:
+            continue
+        score = 0.0
+        if genres:
+            score += 6 if mood_hit else -4
+        if want == "new":
+            score += 6 if year >= this_year - 1 else (2 if year >= this_year - 3 else -3)
+        elif want == "trending":
+            score += 8 if (sig.get("trending") or sig.get("news")) else -2
+        elif want == "classic":
+            score += 5 if (sig.get("acclaimed") or (year and year <= this_year - 15)) else -2
+        if sig.get("trending"):
+            score += 3 - min(int(sig["trending"]), 20) / 10
+        if sig.get("news"):
+            score += 3
+        if sig.get("acclaimed"):
+            score += 1
+        if time_id == "evening" and card.get("kind") == "series":
+            score += 2
+        if time_id in ("short", "hour") and card.get("kind") == "series":
+            score += 1
+        if card.get("backdrop_url"):
+            score += 0.5
+        if year:
+            score += max(0, year - (this_year - 30)) / 60
+        out.append((score, card, _why(card, sig, mood_hit, mood), sig))
+    out.sort(key=lambda row: (-row[0], str(row[1].get("title")).casefold()))
+    return [(card, why, sig) for _s, card, why, sig in out]
+
+
+def _why(card: dict[str, Any], sig: dict[str, Any], mood_hit: bool, mood: str | None) -> str:
+    if sig.get("news"):
+        return str(sig["news"])[:90]
+    if sig.get("trending"):
+        return f"#{sig['trending']} on this week's trending list" if sig.get("row") == "top10" else "Trending this week"
+    if sig.get("acclaimed"):
+        return "An acclaimed favorite"
+    if mood_hit and mood in MOODS:
+        return MOODS[mood][0]
+    return "In your library"
+
+
+def _shown(card: dict[str, Any], why: str) -> dict[str, Any]:
+    out = {k: v for k, v in card.items() if k != "duration_s"}
+    out["reason"] = why
+    out["key"] = key_of(card)  # sent back in `skip` for "Show me others"
+    return out
+
+
+def _plain_reply(answers: dict[str, str], picked: list[Any]) -> str:
+    if not picked:
+        return "Nothing in the library fits all of that. Try Surprise me on one of the questions."
+    mood = MOODS.get(answers.get("mood") or "", ("", ()))[0]
+    leads = {"new": "New ones", "trending": "What everyone's watching", "classic": "Classics"}
+    lead = leads.get(answers.get("fresh") or "")
+    if lead and mood:
+        return f"{lead} for {mood.casefold()}."
+    if lead or mood:
+        return f"{lead or mood}: {len(picked)} to choose from."
+    return f"{len(picked)} picks from your library."
+
+
+# ---- the model ---------------------------------------------------------------------------------------------
+
+
+def _ready(h: Any) -> bool:
+    brain = getattr(h, "brain", None)
+    if brain is None:
+        return False
+    try:
+        enabled = bool(getattr(h.config.brain, "find_enabled", True))
+        return bool(enabled and brain.on and brain.has_key() and not brain.capped())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _brief(card: dict[str, Any], sig: dict[str, Any], n: int) -> dict[str, Any]:
+    out: dict[str, Any] = {"n": n, "title": card.get("title"), "kind": card.get("kind")}
+    for key in ("year", "rating"):
+        if card.get(key):
+            out[key] = card[key]
+    if card.get("genres"):
+        out["genres"] = list(card["genres"])[:4]
+    if card.get("duration_s"):
+        out["minutes"] = int(card["duration_s"]) // 60
+    if card.get("overview"):
+        out["about"] = str(card["overview"])[:160]
+    if sig.get("trending"):
+        out["trending"] = int(sig["trending"])
+    if sig.get("news"):
+        out["news"] = str(sig["news"])[:140]
+    if sig.get("acclaimed"):
+        out["acclaimed"] = True
+    return out
+
+
+def _answers_in_words(answers: dict[str, str]) -> dict[str, str]:
+    words: dict[str, str] = {}
+    for q in questions(kids=False, child=False) + [{"id": "mood", "options": [
+            {"id": m, "label": MOODS[m][0]} for m in MOODS]}]:
+        chosen = answers.get(q["id"])
+        for o in q["options"]:
+            if o["id"] == chosen and chosen != "any":
+                words[q["id"]] = o["label"]
+    return words
+
+
+async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str, Any], str, dict[str, Any]]], *,
+                     who: str | None) -> dict[str, Any] | None:
+    brain = h.brain
+    payload = {"answers": _answers_in_words(answers),
+               "today": time.strftime("%A %d %B %Y, %H:%M", time.localtime(h.policy.now().timestamp())),
+               "candidates": [_brief(c, sig, i) for i, (c, _why, sig) in enumerate(pool)]}
+    tier = str(getattr(h.config.brain, "find_tier", "cheap") or "cheap")
+    try:
+        thought = await asyncio.wait_for(
+            brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier=tier, escalate=False,
+                               max_tokens=900), MODEL_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001  timeouts and anything else: plain picks stand in
+        log.warning("find model run failed: %s", type(exc).__name__)
+        return None
+    data = thought.data if isinstance(thought.data, dict) else {}
+    items: list[dict[str, Any]] = []
+    used: set[int] = set()
+    for pick in data.get("picks") or []:
+        if not isinstance(pick, dict):
+            continue
+        n = pick.get("n")
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(pool) or n in used:
+            continue
+        used.add(n)
+        card, plain, _sig = pool[n]
+        why = " ".join(str(pick.get("why") or "").split())[:90] or plain
+        items.append(_shown(card, why))
+        if len(items) >= LIMIT:
+            break
+    reply = " ".join(str(data.get("reply") or "").split())[:140]
+    try:
+        brain.log_run(job=JOB, trigger=f"find:{who or 'house'}", input_summary=str(payload["answers"])[:200],
+                      input_hash=None, model=thought.model or "template", tier=thought.tier,
+                      tokens_in=thought.tokens_in, tokens_out=thought.tokens_out, tokens_cached=thought.cached,
+                      cost_usd=thought.cost_usd, latency_ms=thought.latency_ms,
+                      decision={"picks": len(items), **({"fallback": thought.error} if thought.error else {})},
+                      action="find", outcome="answered" if items else "fallback")
+    except Exception:  # noqa: BLE001  the log is not worth the answer
+        pass
+    if not items or not reply:
+        return None
+    return {"reply": reply, "items": items, "by": "ai"}
+
+
+# ---- the week's news, from the web ----------------------------------------------------------------------------
+
+
+def _news(h: Any) -> dict[str, Any]:
+    raw = h.db.kv_get(NEWS_KV) or {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _news_index(news: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for item in news.get("items") or []:
+        if isinstance(item, dict) and item.get("title"):
+            out.setdefault(norm(str(item["title"])), item)
+    return out
+
+
+def _sources(h: Any, news: dict[str, Any]) -> list[str]:
+    from .tvexplore import _cache
+
+    out = []
+    feed = _cache(h).get("adult") or {}
+    if any(str(r.get("id")) in ("top10", "popular", "new") for r in feed.get("rows") or []):
+        out.append("TMDB trending this week")
+    if news.get("items"):
+        out.append(f"Web news from {_day(news.get('at'))}")
+    out.append("Your library")
+    return out
+
+
+def _day(at: Any) -> str:
+    try:
+        return time.strftime("%b %-d", time.localtime(float(at)))
+    except (TypeError, ValueError):
+        return "this week"
+
+
+def _iso(at: Any) -> str | None:
+    try:
+        return datetime.fromtimestamp(float(at), timezone.utc).isoformat(timespec="seconds")
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def news_stale(h: Any, now: float | None = None) -> bool:
+    hours = float(getattr(h.config.brain, "find_news_hours", 12) or 12)
+    at = _news(h).get("tried") or _news(h).get("at") or 0
+    return (now or time.time()) - float(at) > hours * 3600
+
+
+def kick_news(h: Any) -> None:
+    """Start a news refresh in the background when it is old; one at a time. Never waits for it."""
+    global _news_task
+    if not news_stale(h) or (_news_task is not None and not _news_task.done()):
+        return
+    try:
+        _news_task = asyncio.get_running_loop().create_task(refresh_news(h))
+    except RuntimeError:
+        pass
+
+
+def _clean_news(data: Any) -> list[dict[str, Any]]:
+    out = []
+    for item in (data or {}).get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        title = " ".join(str(item.get("title") or "").split())[:120]
+        if not title:
+            continue
+        year = item.get("year")
+        year = int(year) if isinstance(year, int) and not isinstance(year, bool) and 1900 < year < 2100 else None
+        kind = "series" if str(item.get("kind") or "").startswith("s") else "movie"
+        out.append({"title": title, "year": year, "kind": kind,
+                    "news": " ".join(str(item.get("news") or "").split())[:140] or None})
+        if len(out) >= 40:
+            break
+    return out
+
+
+async def refresh_news(h: Any) -> bool:
+    """Ask the model to search the web for this week's talked-about titles and keep them. A miss keeps the old list."""
+    if not _ready(h):
+        return False
+    raw = _news(h)
+    raw["tried"] = time.time()
+    h.db.kv_set(NEWS_KV, raw)
+    brain = h.brain
+    today = time.strftime("%A %d %B %Y", time.localtime(h.policy.now().timestamp()))
+    tier = str(getattr(h.config.brain, "find_news_tier", "cheap") or "cheap")
+    try:
+        thought = await asyncio.wait_for(
+            brain.router.research(system=NEWS_SYSTEM, prompt=f"Today is {today}. What are people watching this week?",
+                                  tier=tier, max_uses=4), NEWS_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("find news refresh failed: %s", type(exc).__name__)
+        return False
+    items = _clean_news(thought.data)
+    try:
+        brain.log_run(job=NEWS_JOB, trigger="find:news", input_summary=today, input_hash=None,
+                      model=thought.model or "template", tier=thought.tier, tokens_in=thought.tokens_in,
+                      tokens_out=thought.tokens_out, tokens_cached=thought.cached, cost_usd=thought.cost_usd,
+                      latency_ms=thought.latency_ms,
+                      decision={"items": len(items), **({"fallback": thought.error} if thought.error else {})},
+                      action="news", outcome="kept" if items else "fallback")
+    except Exception:  # noqa: BLE001
+        pass
+    if not items:
+        return False
+    h.db.kv_set(NEWS_KV, {"at": time.time(), "tried": time.time(), "items": items})
+    _answers.clear()
+    log.info("find news: %d titles", len(items))
+    return True
+
+
+def forget_answers() -> None:
+    _answers.clear()
+
+
+__all__ = ["questions", "page", "find", "rank", "refresh_news", "kick_news", "clean_answers", "kids_for", "STEPS"]

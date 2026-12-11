@@ -1,0 +1,180 @@
+"""Find something to watch (Dec 11 2026): the hub's questions, the answers in, playable titles out, grounded in the
+Explore feed's TMDB lists and the week's web news, and never wider than what the watcher may see."""
+
+from __future__ import annotations
+
+import time
+
+from tests.test_tv_api import _library
+
+
+
+def _titles(body):
+    return {card["title"] for card in body["items"]}
+
+
+def test_questions_are_the_hubs_and_a_child_gets_kids_ones(hub, people):
+    _library(hub)
+    dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
+    r = dylan.client.get("/v1/tv/find", headers=dylan.h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    ids = [q["id"] for q in body["questions"]]
+    assert ids == ["who", "mood", "time", "kind", "fresh"]
+    assert body["steps"] and body["title"]
+    assert all(q["options"] and all(o["id"] and o["label"] for o in q["options"]) for q in body["questions"])
+    kid = theo.client.get("/v1/tv/find", headers=theo.h).json()
+    assert "who" not in [q["id"] for q in kid["questions"]]
+    moods = {o["id"] for q in kid["questions"] if q["id"] == "mood" for o in q["options"]}
+    assert "scary" not in moods and "romance" not in moods
+    assert kid["ai"] is False
+
+
+def test_answers_find_playable_titles_without_the_brain(hub, people):
+    _library(hub)
+    dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
+    r = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": {"kind": "movie"}})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["by"] == "rules" and body["reply"]
+    assert _titles(body) == {"Drama Movie", "Kids Movie"}
+    assert all(card["reason"] and card["key"] for card in body["items"])
+    assert "Your library" in body["sources"]
+
+    shows = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": {"kind": "series"}}).json()
+    assert _titles(shows) == {"Cartoon Show", "Drama Show"}
+
+    # "Show me others" steps past what was shown.
+    first = shows["items"][0]["key"]
+    others = dylan.client.post("/v1/tv/find", headers=dylan.h,
+                               json={"answers": {"kind": "series"}, "skip": [first]}).json()
+    assert first not in {c["key"] for c in others["items"]}
+
+    # A grown-up who answers "the kids" gets the kids' library only.
+    family = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": {"who": "kids"}}).json()
+    assert "Drama Movie" not in _titles(family) and "Drama Show" not in _titles(family)
+
+    # A child never reaches past it, whatever they answer; unknown answers are dropped.
+    kid = theo.client.post("/v1/tv/find", headers=theo.h,
+                           json={"answers": {"who": "grownups", "kind": "nonsense", "mood": "x"}}).json()
+    assert "Drama Movie" not in _titles(kid) and "Drama Show" not in _titles(kid)
+    assert dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": "no"}).status_code == 422
+
+
+def test_fresh_signals_rank_first_and_reach_the_model(hub, people, monkeypatch):
+    from hub import tvexplore, tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
+    # The Explore feed says Drama Show is #1 this week; the web says people talk about Drama Movie.
+    raw = tvexplore._cache(hub)
+    raw["adult"] = {"hero": None, "rows": [{"id": "top10", "title": "Top 10", "items": [
+        {"title": "Drama Show", "kind": "series", "availability": "play", "series_id": "x"}]}]}
+    hub.db.kv_set(tvexplore.KV, raw)
+    hub.db.kv_set(tvfind.NEWS_KV, {"at": time.time(), "tried": time.time(), "items": [
+        {"title": "Drama Movie", "year": None, "kind": "movie", "news": "Everyone is talking about the ending"}]})
+
+    plain = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": {"fresh": "trending"}}).json()
+    top = [c["title"] for c in plain["items"]][:2]
+    assert set(top) == {"Drama Show", "Drama Movie"}
+    reasons = {c["title"]: c["reason"] for c in plain["items"]}
+    assert reasons["Drama Movie"] == "Everyone is talking about the ending"
+    assert "TMDB trending this week" in plain["sources"] and any(s.startswith("Web news") for s in plain["sources"])
+    assert plain["news_at"]
+
+    class Thought:
+        data = {"picks": [{"n": 1, "why": "Big finale this week"}, {"n": 99, "why": "made up"},
+                          {"n": 1, "why": "again"}], "reply": "Two everyone's watching"}
+        model, tier, tokens_in, tokens_out, cached, cost_usd, latency_ms, error = "m", "cheap", 1, 1, 0, 0.0, 1, None
+
+    seen = {}
+
+    class Router:
+        async def think(self, **kw):
+            seen.update(kw)
+            return Thought()
+
+        async def research(self, **kw):
+            seen["researched"] = True
+            return Thought()
+
+    class Brain:
+        on, router = True, Router()
+
+        def has_key(self):
+            return True
+
+        def capped(self):
+            return False
+
+        def log_run(self, **kw):
+            seen.setdefault("logged", []).append(kw["job"])
+
+    monkeypatch.setattr(hub, "brain", Brain(), raising=False)
+    tvfind.forget_answers()
+    body = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": {"fresh": "trending"}}).json()
+    assert body["by"] == "ai" and body["reply"] == "Two everyone's watching"
+    assert len(body["items"]) == 1 and body["items"][0]["reason"] == "Big finale this week"
+    cands = seen["payload"]["candidates"]
+    assert any(c.get("trending") == 1 for c in cands) and any(c.get("news") for c in cands)
+    assert all("movie_id" not in c and "series_id" not in c for c in cands)
+    assert seen["payload"]["answers"] == {"fresh": "What everyone's watching"}
+    assert tvfind.JOB in seen["logged"]
+
+    # A child's answers never go to the model.
+    seen.clear()
+    kid = theo.client.post("/v1/tv/find", headers=theo.h, json={"answers": {}}).json()
+    assert kid["by"] == "rules" and "payload" not in seen
+
+
+async def test_news_refresh_keeps_a_clean_list_and_a_miss_keeps_the_old(hub, monkeypatch):
+    from hub import tvfind
+
+    class Thought:
+        def __init__(self, data):
+            self.data = data
+        model, tier, tokens_in, tokens_out, cached, cost_usd, latency_ms, error = "m", "cheap", 1, 1, 0, 0.0, 1, None
+
+    answers = [{"items": [{"title": " Big  Film ", "year": 2026, "kind": "movie", "news": "Out Friday"},
+                          {"title": "", "kind": "series"}, "junk",
+                          {"title": "A Show", "year": True, "kind": "series"}]},
+               None]
+
+    class Router:
+        async def research(self, **kw):
+            return Thought(answers.pop(0))
+
+    class Brain:
+        on, router = True, Router()
+
+        def has_key(self):
+            return True
+
+        def capped(self):
+            return False
+
+        def log_run(self, **kw):
+            pass
+
+    monkeypatch.setattr(hub, "brain", Brain(), raising=False)
+    assert await tvfind.refresh_news(hub) is True
+    kept = hub.db.kv_get(tvfind.NEWS_KV)
+    assert [i["title"] for i in kept["items"]] == ["Big Film", "A Show"]
+    assert kept["items"][1]["year"] is None and kept["items"][1]["kind"] == "series"
+    assert not tvfind.news_stale(hub)
+    assert await tvfind.refresh_news(hub) is False
+    assert [i["title"] for i in hub.db.kv_get(tvfind.NEWS_KV)["items"]] == ["Big Film", "A Show"]
+
+
+def test_router_research_without_web_search_says_so(hub):
+    import asyncio
+
+    from hub.brain.models import Router
+
+    class Plain:
+        async def complete(self, **kw):
+            raise AssertionError("not asked")
+
+    t = asyncio.run(Router(hub, Plain()).research(system="s", prompt="p"))
+    assert t.data is None and t.error == "no web search"

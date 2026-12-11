@@ -289,6 +289,10 @@ class BrainConfig(BaseModel):
     explore_enabled: bool = True       # word and pick each person's TV Explore rows (tvpicks.py); off = plain rows
     explore_tier: str = "cheap"        # cheap (Haiku) or smart (Sonnet)
     explore_cooldown_min: float = 60   # at most one Explore model call per person or TV in this long
+    find_enabled: bool = True          # "Find something to watch" asks the model (tvfind.py); off = plain matching
+    find_tier: str = "cheap"           # the per-answer pick: cheap (Haiku) or smart (Sonnet)
+    find_news_hours: float = 12        # how old the web's "what people are watching this week" may get
+    find_news_tier: str = "cheap"      # the web search that writes it
     jobs: dict[str, BrainJobConfig] = Field(default_factory=dict)
 
 
