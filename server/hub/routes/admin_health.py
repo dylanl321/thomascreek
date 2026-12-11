@@ -227,6 +227,9 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
     if waiting:
         add("devices", "devices_pending", "warn",
             f"{waiting} device{'s' if waiting != 1 else ''} waiting for you to say whose", "/admin/people")
+    from .. import metrics
+
+    out.extend(metrics.attention(h))  # an app crashed or froze today (told once per problem)
     return out
 
 
