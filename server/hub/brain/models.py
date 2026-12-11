@@ -98,6 +98,42 @@ class AnthropicProvider:
         )
 
 
+WEB_SEARCH = "web_search_20260318"
+WEB_SEARCH_USD = 0.01  # per search (USD 10 per 1,000)
+
+
+class AnthropicResearch:
+    """One answer the model writes after searching the web (the server-side web search tool): for jobs that must
+    know what happened this week, not what the model learned in training. The answer is asked for as JSON in the
+    text; structured outputs are left off because web search answers carry citations."""
+
+    async def research(self, provider: "AnthropicProvider", *, model: str, system: str, prompt: str,
+                       max_tokens: int, effort: str, max_uses: int) -> tuple[Completion, int]:
+        client = provider._anthropic()
+        messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+        tools = [{"type": WEB_SEARCH, "name": "web_search", "max_uses": max_uses}]
+        total = Completion(text="", model=model)
+        searches = 0
+        for _ in range(3):  # a long search can pause the turn; it carries on from where it stopped
+            resp = await client.messages.create(
+                model=model, max_tokens=max_tokens, system=system, messages=messages, tools=tools,
+                output_config={"effort": effort},
+            )
+            u = getattr(resp, "usage", None)
+            total.model = getattr(resp, "model", None) or model
+            total.tokens_in += getattr(u, "input_tokens", 0) or 0
+            total.tokens_out += getattr(u, "output_tokens", 0) or 0
+            total.cached += getattr(u, "cache_read_input_tokens", 0) or 0
+            total.cache_write += getattr(u, "cache_creation_input_tokens", 0) or 0
+            stu = getattr(u, "server_tool_use", None)
+            searches += int(getattr(stu, "web_search_requests", 0) or 0)
+            total.text = "".join(getattr(b, "text", "") or "" for b in resp.content if getattr(b, "type", "") == "text")
+            if getattr(resp, "stop_reason", None) != "pause_turn":
+                break
+            messages = messages + [{"role": "assistant", "content": resp.content}]
+        return total, searches
+
+
 @dataclass
 class Thought:
     """What one job got back from the model(s), with everything the run log needs."""
@@ -184,4 +220,37 @@ class Router:
             if not data.get("unsure") or i == len(tiers) - 1:
                 break
             t.escalated = True
+        return t
+
+    async def research(self, *, system: str, prompt: str, tier: str = "cheap", max_uses: int = 4,
+                       max_tokens: int = 4000) -> Thought:
+        """Search the web, then answer as JSON. A provider without web search (tests, another vendor) answers
+        with an error, and the job keeps what it had."""
+        t = Thought(data=None)
+        provider: Any = self.provider
+        start = time.monotonic()
+        try:
+            if isinstance(provider, AnthropicProvider):
+                c, searches = await AnthropicResearch().research(
+                    provider, model=self.model_for(tier), system=system, prompt=prompt, max_tokens=max_tokens,
+                    effort=self.cfg.effort, max_uses=max_uses)
+            elif hasattr(provider, "research"):
+                c, searches = await provider.research(model=self.model_for(tier), system=system, prompt=prompt,
+                                                      max_tokens=max_tokens, effort=self.cfg.effort,
+                                                      max_uses=max_uses)
+            else:
+                t.error = "no web search"
+                return t
+        except NoKey as exc:
+            t.error = str(exc)
+            return t
+        except Exception as exc:  # noqa: BLE001  anthropic errors, network
+            log.info("brain web search failed (%s): %s", tier, type(exc).__name__)
+            t.error = type(exc).__name__
+            return t
+        t.add(c, tier, int((time.monotonic() - start) * 1000))
+        t.cost_usd = round(t.cost_usd + searches * WEB_SEARCH_USD, 6)
+        t.data = parse_json(c.text)
+        if t.data is None:
+            t.error = "model gave no JSON"
         return t
