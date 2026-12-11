@@ -284,13 +284,23 @@ async def save_scene(video_id: str, c: Caller = Depends(caller), h: Hub = Depend
 
 @router.put("/idle")
 async def set_idle(body: dict[str, Any] = Body(...), c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Idle screen: {"enabled"?, "after_min"?, "sound"?, "choice"?: "season"|"shuffle"|video id, "device"?, "reset"?}."""
+    """Idle screen: {"enabled"?, "after_min"?, "sound"?, "choice"?: "season"|"shuffle"|video id, "screensaver"?,
+    "device"?, "reset"?}. `screensaver`: an Android TV also uses ambiance as its own screen saver (tvscreensaver)."""
     _see(h, c)
     _parent(c)
+    body = body if isinstance(body, dict) else {}
     try:
-        return h.ambient.scenes.set_idle(body if isinstance(body, dict) else {})
+        settings = h.ambient.scenes.set_idle(body)
     except SceneError as exc:
         raise _scene_error(exc) from None
+    from .. import tvscreensaver
+
+    device = body.get("device")
+    if isinstance(device, str) and device.strip() in h.tv_app.tvs():
+        tvscreensaver.start(h, device.strip())
+    elif not device:
+        tvscreensaver.start_all(h)
+    return settings
 
 
 @router.get("/videos/{name}")

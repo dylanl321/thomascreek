@@ -636,6 +636,9 @@ async def tv_state(body: StateIn, c: Caller = Depends(caller), h: Hub = Depends(
 
         if not tvlauncher.after_install(h, install_id, version_before) and body.health is not None:
             tvlauncher.guard_off(h, install_id, body.health.launcher_guard)
+        from .. import tvscreensaver
+
+        tvscreensaver.after_install(h, install_id, version_before)
         data["watching"] = tvwho.current(h, install_id)
         if body.playing is not None:
             # Only a TV that is playing keeps its login; one that stopped frees it after iptvplay.IDLE_S.

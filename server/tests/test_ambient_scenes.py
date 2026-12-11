@@ -73,7 +73,7 @@ def test_categories_fill_from_youtube_and_the_season_comes_first(hub, people):
     assert item["duration_s"] == 10800 and item["channel"] == "Cozy Channel"
     assert page["featured"]["id"] == "cabinJazz01"
     assert [c["id"] for c in page["categories"]] == ["holiday-cabin", "fireplace"]   # empty searches stay out
-    assert page["idle"] == {"enabled": True, "after_min": 10, "sound": False, "choice": "season"}
+    assert page["idle"] == {"enabled": True, "after_min": 10, "sound": False, "choice": "season", "screensaver": True}
 
     # A second refresh inside the window asks YouTube nothing.
     again: list[str] = []
@@ -162,10 +162,10 @@ def test_a_saved_clip_loops_on_the_idle_screen(hub, people, tmp_path):
     assert dylan.client.put("/v1/ambient/idle", headers=dylan.h, json={"after_min": 0}).status_code == 400
     assert dylan.client.put("/v1/ambient/idle", headers=dylan.h, json={"choice": "nope"}).status_code == 400
     house = dylan.client.put("/v1/ambient/idle", headers=dylan.h, json={"after_min": 5, "sound": True})
-    assert house.json() == {"enabled": True, "after_min": 5, "sound": True, "choice": "season"}
+    assert house.json() == {"enabled": True, "after_min": 5, "sound": True, "choice": "season", "screensaver": True}
     den = dylan.client.put("/v1/ambient/idle", headers=dylan.h,
                            json={"device": "den", "choice": "cabinJazz02", "after_min": 20}).json()
-    assert den == {"enabled": True, "after_min": 20, "sound": True, "choice": "cabinJazz02"}
+    assert den == {"enabled": True, "after_min": 20, "sound": True, "choice": "cabinJazz02", "screensaver": True}
     assert hub.ambient.view("den", december)["video"]["id"] == "cabinJazz02"
     assert hub.ambient.view(None, december)["video"]["id"] == "cabinJazz01"
     dylan.client.put("/v1/ambient/idle", headers=dylan.h, json={"enabled": False})
