@@ -314,7 +314,8 @@ async def find_questions(person: str | None = None, c: Caller = Depends(caller),
 
 
 @router.post("/find")
-async def find_to_watch(body: FindBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+async def find_to_watch(body: FindBody, response: Response, c: Caller = Depends(caller),
+                        h: Hub = Depends(hub)) -> dict[str, Any]:
     """The answers ({question id: option id}) in, titles out: {reply, items, by, sources, news_at, more}. Items are
     cards like Explore's, each with its one-line `reason` and a `key` for `skip` ("Show me others"). Only titles the
     watcher may play; the kids' library when a child watches or a grown-up answers family or kids."""
@@ -323,7 +324,9 @@ async def find_to_watch(body: FindBody, c: Caller = Depends(caller), h: Hub = De
     narrowed = tvfind.kids_for(answers, kids)
     await _ready(h)
     skip = [k for k in body.skip if isinstance(k, str) and 0 < len(k) <= 200][:60]
-    answer = await tvfind.find(h, answers, kids=narrowed, child=child, who=who, skip=skip)
+    timing: dict[str, int] = {}
+    answer = await tvfind.find(h, answers, kids=narrowed, child=child, who=who, skip=skip, timing=timing)
+    response.headers["Server-Timing"] = ", ".join(f"find.{name};dur={ms}" for name, ms in timing.items())
     answer = dict(answer)
     if narrowed:
         answer = _narrow(h, c, answer, body.person or watching)

@@ -30,8 +30,12 @@ JOB = "tv_find"
 NEWS_JOB = "tv_find_news"
 NEWS_KV = "tv.find.news"
 LIMIT = 8
-CANDIDATES = 60
-MODEL_TIMEOUT_S = 15.0
+CANDIDATES = 40
+# The model answers in a few seconds; past this the plain picks answer so nobody waits on a slow model.
+MODEL_TIMEOUT_S = 8.0
+# Fewer than this from the model and the best plain picks fill the row, so an answer is never one lonely card.
+FILL_TO = 6
+POOL_TTL_S = 120.0
 NEWS_TIMEOUT_S = 120.0
 ANSWER_TTL_S = 600.0
 
@@ -71,12 +75,12 @@ and allowed for whoever is watching. Some carry fresh signals: "trending" (TMDB'
 "news" (what the web is saying about it this week) or "acclaimed".
 
 Answer with:
-- picks: up to 8 objects {n, why}, best fit first. n is a candidate number; why is one short line (under 70 \
-characters) saying why it fits them now. Prefer fresh signals when they asked for new or trending titles; never \
-invent facts beyond what a candidate says.
+- picks: 6 to 8 objects {n, why} when that many fit, best fit first. n is a candidate number; why is one short \
+line (under 70 characters) saying why it fits them now. Prefer fresh signals when they asked for new or trending \
+titles; never invent facts beyond what a candidate says.
 - reply: one warm line (under 90 characters) introducing the picks. No exclamation marks.
 
-Use only numbers you were given. Fewer picks is fine when few fit."""
+Use only numbers you were given. Fewer picks only when few candidates fit at all."""
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -101,6 +105,7 @@ watching it this week"}]}
 Up to 40 items, most talked about first. Titles as they are officially written."""
 
 _answers: dict[str, tuple[float, dict[str, Any]]] = {}
+_pools: dict[bool, tuple[float, Any]] = {}
 _news_task: asyncio.Task[Any] | None = None
 
 
@@ -158,19 +163,35 @@ def kids_for(answers: dict[str, str], kids: bool) -> bool:
 
 
 async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
-               skip: list[str] | None = None) -> dict[str, Any]:
-    """{reply, items, by: ai|rules, sources, news_at}. Never raises for a model problem; plain scoring stands in."""
+               skip: list[str] | None = None, timing: dict[str, int] | None = None) -> dict[str, Any]:
+    """{reply, items, by: ai|rules, sources, news_at}. Never raises for a model problem; plain scoring stands in.
+    `timing` (optional) gets the milliseconds of each part (pool, rank, model), for the route's Server-Timing."""
+    timing = timing if timing is not None else {}
     skip_set = set(skip or [])
     memo_key = f"{who}|{kids}|{child}|{sorted(answers.items())}|{sorted(skip_set)}"
     hit = _answers.get(memo_key)
     if hit and time.time() - hit[0] < ANSWER_TTL_S:
         return hit[1]
-    cards, fresh = await asyncio.to_thread(_pool, h, kids)
+    t0 = time.monotonic()
+    cards, fresh = await _pool_cached(h, kids)
+    t1 = time.monotonic()
     news = _news(h)
     scored = rank(cards, answers, fresh, _news_index(news), skip_set)
+    t2 = time.monotonic()
+    timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
     answer: dict[str, Any] | None = None
     if scored and _ready(h) and not child:
         answer = await _ask_model(h, answers, scored[:CANDIDATES], who=who)
+        timing["model"] = round((time.monotonic() - t2) * 1000)
+        if answer is not None and len(answer["items"]) < FILL_TO:
+            have = {key_of(i) for i in answer["items"]}
+            for card, why, _sig in scored:
+                if len(answer["items"]) >= FILL_TO:
+                    break
+                shown = _shown(card, why)
+                if key_of(shown) not in have:
+                    have.add(key_of(shown))
+                    answer["items"].append(shown)
     if answer is None:
         picked = scored[:LIMIT]
         answer = {"reply": _plain_reply(answers, picked), "items": [_shown(c, why) for c, why, _s in picked],
@@ -185,6 +206,16 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
 
 
 # ---- candidates and plain scoring ----------------------------------------------------------------------------
+
+
+async def _pool_cached(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """The pool for a couple of minutes: building it walks the whole library, the same for every answer."""
+    hit = _pools.get(kids)
+    if hit and time.time() - hit[0] < POOL_TTL_S:
+        return hit[1]  # type: ignore[no-any-return]
+    got = await asyncio.to_thread(_pool, h, kids)
+    _pools[kids] = (time.time(), got)
+    return got
 
 
 def _pool(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
@@ -529,6 +560,7 @@ async def refresh_news(h: Any) -> bool:
 
 def forget_answers() -> None:
     _answers.clear()
+    _pools.clear()
 
 
 __all__ = ["questions", "page", "find", "rank", "refresh_news", "kick_news", "clean_answers", "kids_for", "STEPS"]

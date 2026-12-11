@@ -113,9 +113,14 @@ def test_fresh_signals_rank_first_and_reach_the_model(hub, people, monkeypatch):
 
     monkeypatch.setattr(hub, "brain", Brain(), raising=False)
     tvfind.forget_answers()
-    body = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": {"fresh": "trending"}}).json()
+    got = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": {"fresh": "trending"}})
+    body = got.json()
     assert body["by"] == "ai" and body["reply"] == "Two everyone's watching"
-    assert len(body["items"]) == 1 and body["items"][0]["reason"] == "Big finale this week"
+    # The model's one pick leads; the best plain picks fill the row so it is never one lonely card.
+    assert body["items"][0]["reason"] == "Big finale this week"
+    assert 1 < len(body["items"]) <= tvfind.FILL_TO
+    assert len({i["key"] for i in body["items"]}) == len(body["items"])
+    assert "find.pool;dur=" in got.headers["server-timing"] and "find.model;dur=" in got.headers["server-timing"]
     cands = seen["payload"]["candidates"]
     assert any(c.get("trending") == 1 for c in cands) and any(c.get("news") for c in cands)
     assert all("movie_id" not in c and "series_id" not in c for c in cands)
