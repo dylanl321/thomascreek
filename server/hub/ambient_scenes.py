@@ -385,7 +385,9 @@ class Scenes:
 
     def idle(self, device: str | None = None) -> dict[str, Any]:
         saved = self._saved()
-        base = {"enabled": True, "after_min": int(self.cfg.idle_after_min), "sound": False, "choice": "season"}
+        # screensaver: an Android TV also uses ambiance as its own screen saver (hub/tvscreensaver.py)
+        base = {"enabled": True, "after_min": int(self.cfg.idle_after_min), "sound": False, "choice": "season",
+                "screensaver": True}
         base.update({k: v for k, v in (saved.get("idle") or {}).items() if k in base})
         if device:
             base.update({k: v for k, v in ((saved.get("idle_devices") or {}).get(device) or {}).items() if k in base})
@@ -401,6 +403,10 @@ class Scenes:
             if not isinstance(body["sound"], bool):
                 raise SceneError(400, "bad_request", "sound is true or false.")
             clean["sound"] = body["sound"]
+        if "screensaver" in body:
+            if not isinstance(body["screensaver"], bool):
+                raise SceneError(400, "bad_request", "screensaver is true or false.")
+            clean["screensaver"] = body["screensaver"]
         if "after_min" in body:
             n = body["after_min"]
             if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 240:
