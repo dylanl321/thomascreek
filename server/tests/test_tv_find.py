@@ -205,3 +205,23 @@ async def test_the_level_filter_runs_before_ranking_and_names_never_leak(hub):
     assert tvfind._pool_task is not None
     await tvfind._pool_task
     assert set(tvfind._pools) == {False, True}
+
+
+async def test_a_ranking_is_kept_and_show_me_others_reuses_it(hub, monkeypatch):
+    """The second ask with the same answers (Show me others) skips the shown titles without ranking again, and
+    the hub art of the best candidates is fetched while the model chooses."""
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    first = await tvfind.find(hub, {}, kids=False, child=False, who=None)
+    calls = []
+    real = tvfind.rank
+    monkeypatch.setattr(tvfind, "rank", lambda *a, **k: calls.append(1) or real(*a, **k))
+    timing: dict[str, int] = {}
+    keys = [i["key"] for i in first["items"]][:1]
+    again = await tvfind.find(hub, {}, kids=False, child=False, who=None, skip=keys, timing=timing)
+    assert calls == [] and keys[0] not in {i["key"] for i in again["items"]}
+    assert tvfind._art_parts("/v1/art/poster/tmdb%3Amovie%3A1?size=w342") == ("poster", "tmdb:movie:1", "w342")
+    assert tvfind._art_parts("/v1/art/backdrop/k") == ("backdrop", "k", "m")
+    assert tvfind._art_parts("https://image.tmdb.org/x.jpg") is None

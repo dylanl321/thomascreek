@@ -23,6 +23,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable
+from urllib.parse import unquote
 
 log = logging.getLogger("hub.tvfind")
 
@@ -36,6 +37,11 @@ MODEL_TIMEOUT_S = 8.0
 # Fewer than this from the model and the best plain picks fill the row, so an answer is never one lonely card.
 FILL_TO = 6
 POOL_TTL_S = 600.0
+# A ranking is kept per answer set (before "Show me others" skips), its best this many and the total.
+RANK_KEEP = 300
+# Pictures of the best candidates are fetched into the art cache while the model chooses, so the picks don't
+# arrive as initials.
+WARM_ART = 16
 NEWS_TIMEOUT_S = 120.0
 ANSWER_TTL_S = 600.0
 
@@ -106,6 +112,7 @@ Up to 40 items, most talked about first. Titles as they are officially written."
 
 _answers: dict[str, tuple[float, dict[str, Any]]] = {}
 _pools: dict[bool, tuple[float, Any]] = {}
+_ranks: dict[str, tuple[float, list[Any], int]] = {}
 _news_task: asyncio.Task[Any] | None = None
 _pool_task: asyncio.Task[Any] | None = None
 
@@ -180,13 +187,27 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
         return hit[1]
     t0 = time.monotonic()
     cards, fresh = await _pool_cached(h, kids)
-    if allow is not None:
-        cards = [c for c in cards if allow(c)]
     t1 = time.monotonic()
     news = _news(h)
-    scored = rank(cards, answers, fresh, _news_index(news), skip_set)
+    rank_key = f"{kids}|{allow_key}|{sorted(answers.items())}|{news.get('at')}"
+    kept = _ranks.get(rank_key)
+    if kept and time.time() - kept[0] < POOL_TTL_S:
+        best, total = kept[1], kept[2]
+    else:
+        def ranked() -> tuple[list[Any], int]:
+            pool = [c for c in cards if allow(c)] if allow is not None else cards
+            got = rank(pool, answers, fresh, _news_index(news), set())
+            return got[:RANK_KEEP], len(got)
+
+        # Off the event loop: on the NAS a big library takes a couple of seconds to score.
+        best, total = await asyncio.to_thread(ranked)
+        if len(_ranks) > 100:
+            _ranks.clear()
+        _ranks[rank_key] = (time.time(), best, total)
+    scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
     t2 = time.monotonic()
     timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
+    _warm_art(h, scored[:WARM_ART])
     answer: dict[str, Any] | None = None
     if scored and _ready(h) and not child:
         answer = await _ask_model(h, answers, scored[:CANDIDATES], who=who)
@@ -206,7 +227,7 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
                   "by": "rules"}
     answer["sources"] = _sources(h, news)
     answer["news_at"] = _iso(news.get("at")) if news.get("at") else None
-    answer["more"] = len(scored) > len(answer["items"])
+    answer["more"] = total - len(skip_set) > len(answer["items"])
     if len(_answers) > 200:
         _answers.clear()
     _answers[memo_key] = (time.time(), answer)
@@ -254,8 +275,9 @@ def _pool(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str,
     from .tvexplore import _cache
 
     cards = _cards(h, kids)
-    for card in cards:  # once per pool, not once per answer: cleaning a provider name is the slow part of ranking
+    for card in cards:  # once per pool, not once per answer: the slow parts of ranking
         card["_norm"] = norm(str(card.get("title") or ""))
+        card["_g"] = _genre_text(card)
     fresh: dict[str, dict[str, Any]] = {}
     feed = _cache(h).get("kids" if kids else "adult") or {}
     for row in feed.get("rows") or []:
@@ -324,7 +346,9 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         if heard and near:
             sig["news"] = heard.get("news") or "In the news this week"
         year = int(card.get("year") or 0)
-        text = _genre_text(card)
+        text = card.get("_g")
+        if text is None:
+            text = _genre_text(card)
         mood_hit = bool(genres) and any(g in text for g in genres)
         if mood == "scary" and not mood_hit:
             continue
@@ -593,6 +617,59 @@ async def refresh_news(h: Any) -> bool:
 def forget_answers() -> None:
     _answers.clear()
     _pools.clear()
+    _ranks.clear()
+
+
+def _warm_art(h: Any, rows: list[Any]) -> None:
+    """Fetch the hub-served pictures of the best candidates into the art cache in the background."""
+    artwork = getattr(h, "artwork", None)
+    if artwork is None or not rows:
+        return
+    wanted: list[tuple[str, str, str]] = []
+    for card, _why, _sig in rows:
+        for field in ("poster_url", "backdrop_url"):
+            got = _art_parts(card.get(field))
+            if got and got not in wanted:
+                wanted.append(got)
+
+    async def warm() -> None:
+        gate = asyncio.Semaphore(4)
+
+        async def one(kind: str, key: str, size: str) -> None:
+            async with gate:
+                try:
+                    await artwork.file(kind, key, size)
+                except Exception:  # noqa: BLE001  a missing picture shows initials, as before
+                    pass
+
+        await asyncio.gather(*(one(*w) for w in wanted))
+
+    try:
+        task = asyncio.get_running_loop().create_task(warm())
+        _art_tasks.add(task)
+        task.add_done_callback(_art_tasks.discard)
+    except RuntimeError:
+        pass
+
+
+_art_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _art_parts(url: object) -> tuple[str, str, str] | None:
+    """("poster", key, size) from a hub art address like /v1/art/poster/<key>?size=m; None for anything else."""
+    text = str(url or "")
+    if not text.startswith("/v1/art/"):
+        return None
+    path, _, query = text[len("/v1/art/"):].partition("?")
+    kind, _, key = path.partition("/")
+    if not kind or not key:
+        return None
+    size = "m"
+    for part in query.split("&"):
+        name, _, value = part.partition("=")
+        if name == "size" and value:
+            size = value
+    return kind, unquote(key), size
 
 
 __all__ = ["questions", "page", "find", "rank", "refresh_news", "kick_news", "clean_answers", "kids_for", "STEPS"]
