@@ -48,7 +48,13 @@ def screen_rows(h: Hub) -> list[dict[str, Any]]:
     rows = h.home_alerts._catalog()
     frigate = set(h.frigate._info)
     taken = {_key(r["name"]) for r in rows if r["id"] in frigate} | {_key(r["id"]) for r in rows if r["id"] in frigate}
-    return [r for r in rows if r["id"] in frigate or (_key(r["name"]) not in taken and _key(r["id"]) not in taken)]
+
+    def again(r: dict[str, Any]) -> bool:
+        # `front_house_3`: Home Assistant's numbered copy of Frigate's `front_house`.
+        base = re.sub(r"_\d+$", "", str(r["id"]))
+        return _key(r["name"]) in taken or _key(r["id"]) in taken or (base != r["id"] and base in frigate)
+
+    return [r for r in rows if r["id"] in frigate or not again(r)]
 
 
 def _camera(h: Hub, cam: str) -> dict[str, Any]:
@@ -65,12 +71,14 @@ def _route(cam: str) -> str:
 @router.get("")
 async def cameras(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     _see(c)
-    kind = "hls" if h.frigate.cfg.go2rtc_url else "mjpeg"
+    go2rtc = bool(h.frigate.cfg.go2rtc_url)
+    frigate = set(h.frigate._info)
     rows = [{
         **row,
         "snapshot_url": f"/v1/tv/cameras/{row['id']}/snapshot.jpg",
         "stream_url": f"/v1/tv/cameras/{row['id']}/stream",
-        "stream": kind,
+        # go2rtc only carries Frigate's cameras; Home Assistant's own come as MJPEG from Home Assistant.
+        "stream": "hls" if go2rtc and row["id"] in frigate else "mjpeg",
     } for row in screen_rows(h)]
     return {"cameras": rows}
 
@@ -98,11 +106,12 @@ async def snapshot(cam: str, c: Caller = Depends(caller), h: Hub = Depends(hub))
 async def stream(cam: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
     _see(c)
     _camera(h, cam)
-    playlist = await h.frigate.hls_playlist(cam) if h.frigate.cfg.go2rtc_url else None
+    on_go2rtc = bool(h.frigate.cfg.go2rtc_url) and cam in h.frigate._info
+    playlist = await h.frigate.hls_playlist(cam) if on_go2rtc else None
     if playlist:
         body = rewrite_playlist(playlist, cam, "api/", route=_route(cam))
         return Response(body, media_type=PLAYLIST, headers={"Cache-Control": "no-store"})
-    upstream = await h.frigate.open_go2rtc("api/stream.mjpeg", {"src": cam}) if h.frigate.cfg.go2rtc_url else None
+    upstream = await h.frigate.open_go2rtc("api/stream.mjpeg", {"src": cam}) if on_go2rtc else None
     if upstream is None:
         try:
             upstream = await h.ha.camera_stream(f"camera.{cam}")

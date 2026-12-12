@@ -39,6 +39,7 @@ def test_the_cameras_screen_lists_and_plays_through_the_hub(hub, home_client, pe
     assert home_client.get("/v1/tv/cameras/nope/snapshot.jpg", headers=_auth(token)).status_code == 404
 
     hub.frigate.cfg.go2rtc_url = "http://go2rtc.test:1984"
+    hub.frigate._info = {"kitchen": {"name": "Kitchen", "online": True}}  # go2rtc carries Frigate's cameras
 
     async def playlist(_cam):
         return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhls/playlist.m3u8?id=abc\n"
@@ -67,15 +68,21 @@ def test_one_tile_per_camera_and_no_frigate_placeholder(hub, home_client, people
     hub.home.states["camera.front_house_hd"] = {
         "entity_id": "camera.front_house_hd", "state": "idle", "attributes": {"friendly_name": "140 Front House"},
     }
+    hub.home.states["camera.garage_3"] = {
+        "entity_id": "camera.garage_3", "state": "idle", "attributes": {"friendly_name": "Garage (HA)"},
+    }
     hub.frigate._info = {
         "140_front_house": {"name": "140 Front House", "online": True},
         "garage": {"name": "Garage", "online": False},
     }
+    hub.frigate.cfg.go2rtc_url = "http://go2rtc.test:1984"
     token = _tv(hub, home_client, TV_ID, room="living_room")
     rows = home_client.get("/v1/tv/cameras", headers=_auth(token)).json()["cameras"]
     ids = [row["id"] for row in rows]
     assert "140_front_house" in ids and "front_house_hd" not in ids
-    assert "kitchen" in ids and "garage" in ids
+    assert "kitchen" in ids and "garage" in ids and "garage_3" not in ids
+    kinds = {row["id"]: row["stream"] for row in rows}
+    assert kinds["140_front_house"] == "hls" and kinds["kitchen"] == "mjpeg"
     assert [row["name"] for row in rows].count("140 Front House") == 1
 
     asked: list[str] = []
