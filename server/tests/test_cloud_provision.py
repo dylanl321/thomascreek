@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import re
 import sys
@@ -160,3 +161,95 @@ def test_without_an_admin_password_the_page_says_how_to_set_it(tmp_path: Path):
     c = TestClient(prov.create_app(tmp_path, "", trust_proxy=False))
     assert "ADMIN_PASSWORD" in c.get("/admin").text
     assert c.get("/health").json()["ok"] is True
+
+
+# ---------------------------------------------------------------- apps, updates, launcher
+
+def _axml(package: str, code: int, name: str) -> bytes:
+    """A compiled AndroidManifest.xml with just <manifest package versionCode versionName> (UTF-16 strings)."""
+    import struct
+
+    strings = ["versionCode", "versionName", "package", "manifest", name, package]
+    offs, blob = [], b""
+    for t in strings:
+        offs.append(len(blob))
+        blob += struct.pack("<H", len(t)) + t.encode("utf-16-le") + b"\0\0"
+    blob += b"\0" * (-len(blob) % 4)
+    header = 28
+    pool_size = header + 4 * len(strings) + len(blob)
+    pool = struct.pack("<HHIIIIII", 0x0001, header, pool_size, len(strings), 0, 0, header + 4 * len(strings), 0)
+    pool += b"".join(struct.pack("<I", o) for o in offs) + blob
+    resmap = struct.pack("<HHI", 0x0180, 8, 16) + struct.pack("<II", 0x0101021B, 0x0101021C)
+    none = 0xFFFFFFFF
+    attrs = (struct.pack("<IIIHBBI", none, 0, none, 8, 0, 0x10, code)       # versionCode (int)
+             + struct.pack("<IIIHBBI", none, 1, 4, 8, 0, 0x03, 4)           # versionName (string)
+             + struct.pack("<IIIHBBI", none, 2, 5, 8, 0, 0x03, 5))          # package (string)
+    elem_body = struct.pack("<IIIIHHHHHH", 1, none, none, 3, 20, 20, 3, 0, 0, 0)
+    elem = struct.pack("<HHI", 0x0102, 16, 8 + len(elem_body) + len(attrs)) + elem_body + attrs
+    body = pool + resmap + elem
+    return struct.pack("<HHI", 0x0003, 8, 8 + len(body)) + body
+
+
+def _apk(tmp: Path, package: str, code: int, name: str = "1.0") -> Path:
+    import zipfile
+
+    path = tmp / f"{package}-{code}.apk"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", _axml(package, code, name))
+        z.writestr("classes.dex", b"dex\n" + bytes(range(256)))
+    return path
+
+
+def test_the_apk_reader_finds_package_and_version(tmp_path: Path):
+    got = prov.apk_info(_apk(tmp_path, "me.dlewis.tctv", 640, "1.4.1-tctv.40"))
+    assert got == ("me.dlewis.tctv", 640, "1.4.1-tctv.40")
+    junk = tmp_path / "junk.apk"
+    junk.write_bytes(b"not a zip")
+    assert prov.apk_info(junk) is None
+    assert prov.manifest_info(b"\x03\x00\x08\x00garbage") is None
+
+
+def test_uploads_become_updates_installs_and_a_launcher(tmp_path: Path):
+    c = TestClient(prov.create_app(tmp_path / "s", PW, trust_proxy=False, release_token="rt"),
+                   base_url="https://testserver")
+    tv = Tv()
+    c.post("/v1/device", json={**tv.body(), "version_code": 639})
+    t = admin(c)
+    with _apk(tmp_path, "me.dlewis.tctv", 640, "1.4.1-tctv.40").open("rb") as f:
+        r = c.post("/admin/apk", data={"t": t}, files={"file": ("tctv.apk", f, "application/octet-stream")})
+    assert "version 640" in r.text
+    # Waiting TVs get the update too; nothing else yet.
+    j = c.post("/v1/device", json={**tv.body(), "version_code": 639}).json()
+    assert j["status"] == "waiting" and j["update"]["version_code"] == 640 and "launcher" not in j
+    sha = j["update"]["sha256"]
+    assert j["update"]["url"] == f"https://testserver/apk/{sha}.apk"
+    got = c.get(f"/apk/{sha}.apk")
+    assert got.status_code == 200 and hashlib.sha256(got.content).hexdigest() == sha
+    assert c.get("/apk/" + "0" * 64 + ".apk").status_code == 404 and c.get("/apk/../provision.db").status_code == 404
+    # The release script uploads another app; the admin ticks it, a launcher and a tile.
+    with _apk(tmp_path, "com.plexapp.android", 9).open("rb") as f:
+        assert c.post("/v1/release", files={"file": ("p.apk", f)}).status_code == 401
+        f.seek(0)
+        rel = c.post("/v1/release", files={"file": ("p.apk", f)}, headers={"Authorization": "Bearer rt"})
+    assert rel.json()["package"] == "com.plexapp.android"
+    c.post("/v1/device", json={**tv.body(), "version_code": 640,
+                               "installed": [{"package": "com.netflix.ninja", "label": "Netflix"}, {"package": "bad"}]})
+    page = c.get("/admin").text
+    assert "Netflix" in page and "Plex" not in page.split("Apps</h2>")[0].split("Install these apps")[0]
+    c.post("/admin/device/1", data={"t": t, "label": "Den", "enabled": "1", "install": ["com.plexapp.android", "x.y"],
+                                    "launcher_on": "1", "tile": ["com.netflix.ninja", "not valid"]})
+    j = c.post("/v1/device", json={**tv.body(), "version_code": 640}).json()
+    assert j["status"] == "ready" and j["playlists"] == [] and "update" not in j  # already on 640
+    assert [a["package"] for a in j["apps"]] == ["com.plexapp.android"]
+    assert j["launcher"] == {"on": True, "guard": False, "apps": ["com.netflix.ninja"]}
+    # Held back: no update even when behind.
+    c.post("/admin/device/1", data={"t": t, "label": "Den", "enabled": "1", "hold_updates": "1"})
+    assert "update" not in c.post("/v1/device", json={**tv.body(), "version_code": 1}).json()
+
+
+def test_uploads_that_are_not_apps_are_refused(tmp_path: Path):
+    c = TestClient(prov.create_app(tmp_path / "s", PW, trust_proxy=False), base_url="https://testserver")
+    t = admin(c)
+    r = c.post("/admin/apk", data={"t": t}, files={"file": ("x.apk", b"hello", "application/octet-stream")})
+    assert "not an Android app" in r.text
+    assert list((tmp_path / "s" / "apks").iterdir()) == []

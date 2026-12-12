@@ -21,6 +21,17 @@ playlists to load, by its device id, and keeps what it has when the server can't
 
 TVs can also be added before they ever call, by their network address.
 
+## Apps, updates and the launcher
+
+- **Apps** (admin page, Apps): upload an APK. The server reads its package, name and version from the file and
+  keeps it under `STATE_DIR/apks`, served at `/apk/<sha256>.apk` (the address is the file's checksum; the TV
+  checks it again). An uploaded TCTV (`TCTV_PACKAGE`, default `me.dlewis.tctv`) becomes the update for every TV
+  older than it, unless the TV is held back. Other apps are installed only on the TVs ticked for them.
+- **Release upload**: `curl -H "Authorization: Bearer $RELEASE_TOKEN" -F apk=@app.apk <server>/v1/release`
+  does the same as an upload on the page, for a release script. Off unless `RELEASE_TOKEN` is set.
+- **Launcher** (per TV): TCTV as the home screen, which of the TV's apps show as tiles, and "only these apps".
+  The TV reports its apps and version with every ask, so the page offers the apps the TV really has.
+
 ## Run it
 
 Environment:
@@ -30,6 +41,9 @@ Environment:
 | `ADMIN_PASSWORD` | (none) | Required for `/admin`. Set it in Coolify; never in the repository. |
 | `STATE_DIR` | `/data` | SQLite database and the cookie secret. Keep it on a volume. |
 | `TRUST_PROXY` | `1` | Client address = last hop of `X-Forwarded-For` (Traefik). `0` when exposed directly. |
+| `RELEASE_TOKEN` | (none) | Enables `POST /v1/release`. Set it in Coolify; never in the repository. |
+| `PUBLIC_URL` | (request) | The https address used in APK links, when the proxy hides it. |
+| `TCTV_PACKAGE` | `me.dlewis.tctv` | Which uploaded package is TCTV itself (its updates). |
 | `MAX_WAITING` | `200` | Unknown TVs kept before new ones are turned away. |
 | `PORT` | `8080` | |
 

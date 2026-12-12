@@ -10,11 +10,18 @@ side of the contract is `tc-shared/.../Provision.kt` in the TV repository.
 * `/admin`: one admin password (environment `ADMIN_PASSWORD`). Devices (add one by address before it ever calls, name
   it, switch it off, give it lists, reset its key) and playlists (Xtream logins or M3U addresses, kept once and given
   to as many devices as needed).
+* Apps: APKs uploaded on the admin page (or by a release script, `POST /v1/release` with RELEASE_TOKEN) are served
+  at `/apk/<sha256>.apk`. The newest TCTV (package TCTV_PACKAGE) is offered to every TV not held back, as `update`;
+  other apps are installed on the TVs they are ticked for, as `apps`. The TV checks the file's SHA-256, its package and
+  version, and for its own update that it is signed like itself.
+* Launcher: a TV can be its own home screen (`launcher`: on, which apps show as tiles, and "only these apps").
 * `GET /health`.
 
-Settings (environment): ADMIN_PASSWORD (required for the admin page), STATE_DIR (default /data: the database and the
-cookie secret), TRUST_PROXY (default 1: the client address is the last hop in X-Forwarded-For, as behind Traefik),
-MAX_WAITING (default 200 unknown devices before new ones are turned away).
+Settings (environment): ADMIN_PASSWORD (required for the admin page), STATE_DIR (default /data: the database, the
+cookie secret and the APKs), TRUST_PROXY (default 1: the client address is the last hop in X-Forwarded-For, as behind
+Traefik), MAX_WAITING (default 200 unknown devices before new ones are turned away), RELEASE_TOKEN (optional: lets a
+release script upload an APK), TCTV_PACKAGE (default me.dlewis.tctv), PUBLIC_URL (this server's https address, for
+download links; default: the address the TV asked).
 
 Nothing here logs a login, a password, a list address or a device key. Device ids are logged by their short code.
 """
@@ -30,8 +37,10 @@ import logging
 import os
 import secrets
 import sqlite3
+import struct
 import threading
 import time
+import zipfile
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -40,8 +49,8 @@ from urllib.parse import quote
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi import FastAPI, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 VERSION = "1.0"
 log = logging.getLogger("provision")
@@ -114,6 +123,113 @@ def key_print(public_key_b64: str | None) -> str:
     return hashlib.sha256(public_key_b64.encode()).hexdigest()[:12]
 
 
+# ---------------------------------------------------------------- APK manifest (binary XML) reader
+
+MAX_APK = 300 * 1024 * 1024
+_RES_VERSION_CODE = 0x0101021B
+_RES_VERSION_NAME = 0x0101021C
+_TYPE_STRING = 0x03
+_TYPE_INT_DEC = 0x10
+_TYPE_INT_HEX = 0x11
+
+
+def _string_pool(data: bytes, at: int) -> list[str]:
+    _, header, _, count, _, flags, start, _ = struct.unpack_from("<HHIIIIII", data, at)
+    utf8 = bool(flags & 0x100)
+    out = []
+    for i in range(count):
+        (off,) = struct.unpack_from("<I", data, at + header + 4 * i)
+        p = at + start + off
+        if utf8:
+            n = data[p]
+            p += 2 if n & 0x80 else 1
+            n = data[p]
+            if n & 0x80:
+                n = ((n & 0x7F) << 8) | data[p + 1]
+                p += 1
+            p += 1
+            out.append(data[p:p + n].decode("utf-8", "replace"))
+        else:
+            (n,) = struct.unpack_from("<H", data, p)
+            if n & 0x8000:
+                (lo,) = struct.unpack_from("<H", data, p + 2)
+                n = ((n & 0x7FFF) << 16) | lo
+                p += 2
+            p += 2
+            out.append(data[p:p + 2 * n].decode("utf-16-le", "replace"))
+    return out
+
+
+def manifest_info(axml: bytes) -> tuple[str, int, str] | None:
+    """(package, versionCode, versionName) from a compiled AndroidManifest.xml, or None when it can't be read."""
+    try:
+        if struct.unpack_from("<H", axml, 0)[0] != 0x0003:
+            return None
+        strings: list[str] = []
+        res_ids: list[int] = []
+        at = struct.unpack_from("<H", axml, 2)[0]
+        while at + 8 <= len(axml):
+            kind, header, size = struct.unpack_from("<HHI", axml, at)
+            if size < 8:
+                return None
+            if kind == 0x0001:
+                strings = _string_pool(axml, at)
+            elif kind == 0x0180:
+                res_ids = list(struct.unpack_from(f"<{(size - header) // 4}I", axml, at + header))
+            elif kind == 0x0102:
+                _, _, _, name, a_start, a_size, a_count = struct.unpack_from("<IIIIHHH", axml, at + 8)
+                if strings[name] == "manifest":
+                    pkg, code, vname = "", -1, ""
+                    for i in range(a_count):
+                        a = at + 16 + a_start + i * a_size
+                        _, a_name, raw, _, _, dtype, value = struct.unpack_from("<IIIHBBI", axml, a)
+                        label = strings[a_name] if a_name < len(strings) else ""
+                        rid = res_ids[a_name] if a_name < len(res_ids) else 0
+                        text = strings[raw] if raw != 0xFFFFFFFF and raw < len(strings) else (
+                            strings[value] if dtype == _TYPE_STRING and value < len(strings) else "")
+                        if label == "package":
+                            pkg = text
+                        elif label == "versionCode" or rid == _RES_VERSION_CODE:
+                            code = value if dtype in (_TYPE_INT_DEC, _TYPE_INT_HEX) else int(text or -1)
+                        elif label == "versionName" or rid == _RES_VERSION_NAME:
+                            vname = text
+                    return (pkg, code, vname) if pkg and code > 0 else None
+            at += size
+    except (struct.error, IndexError, ValueError, UnicodeDecodeError):
+        return None
+    return None
+
+
+def apk_info(path: Path) -> tuple[str, int, str] | None:
+    try:
+        with zipfile.ZipFile(path) as z:
+            return manifest_info(z.read("AndroidManifest.xml"))
+    except (zipfile.BadZipFile, KeyError, OSError):
+        return None
+
+
+def valid_package(p: str) -> bool:
+    parts = p.split(".")
+    return len(p) <= 200 and len(parts) >= 2 and all(
+        x and x[0].isascii() and x[0].isalpha() and all(c.isascii() and (c.isalnum() or c == "_") for c in x)
+        for x in parts)
+
+
+def installed_of(raw: Any) -> list[dict[str, Any]]:
+    """The apps a TV says it has: [{package, label, version_code?}], checked and capped."""
+    out: list[dict[str, Any]] = []
+    for a in raw if isinstance(raw, list) else []:
+        if not isinstance(a, dict) or not valid_package(str(a.get("package") or "")):
+            continue
+        item: dict[str, Any] = {"package": str(a["package"]), "label": str(a.get("label") or "")[:60]}
+        if isinstance(a.get("version_code"), int):
+            item["version_code"] = a["version_code"]
+        out.append(item)
+        if len(out) >= 200:
+            break
+    return out
+
+
 # ---------------------------------------------------------------- storage
 
 SCHEMA = """
@@ -147,7 +263,32 @@ CREATE TABLE IF NOT EXISTS device_playlists (
   main INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (device, playlist)
 );
+CREATE TABLE IF NOT EXISTS apks (
+  id INTEGER PRIMARY KEY,
+  package TEXT NOT NULL,
+  name TEXT NOT NULL,
+  version_code INTEGER NOT NULL,
+  version_name TEXT NOT NULL DEFAULT '',
+  sha256 TEXT UNIQUE NOT NULL,
+  size INTEGER NOT NULL,
+  created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS device_apps (
+  device INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  package TEXT NOT NULL,
+  PRIMARY KEY (device, package)
+);
 """
+
+# Columns added after the first release; added to an older database on start.
+DEVICE_COLUMNS = {
+    "version_code": "INTEGER",
+    "installed": "TEXT NOT NULL DEFAULT '[]'",
+    "launcher_on": "INTEGER NOT NULL DEFAULT 0",
+    "launcher_guard": "INTEGER NOT NULL DEFAULT 0",
+    "launcher_apps": "TEXT NOT NULL DEFAULT ''",
+    "hold_updates": "INTEGER NOT NULL DEFAULT 0",
+}
 
 
 class Store:
@@ -159,6 +300,10 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA foreign_keys = ON")
             self.db.executescript(SCHEMA)
+            have = {r[1] for r in self.db.execute("PRAGMA table_info(devices)")}
+            for col, decl in DEVICE_COLUMNS.items():
+                if col not in have:
+                    self.db.execute(f"ALTER TABLE devices ADD COLUMN {col} {decl}")
             self.db.commit()
 
     def q(self, sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
@@ -173,6 +318,10 @@ class Store:
 
     def device(self, device_id: str) -> sqlite3.Row | None:
         rows = self.q("SELECT * FROM devices WHERE device_id = ?", (device_id,))
+        return rows[0] if rows else None
+
+    def newest_apk(self, package: str) -> sqlite3.Row | None:
+        rows = self.q("SELECT * FROM apks WHERE package = ? ORDER BY version_code DESC, id DESC LIMIT 1", (package,))
         return rows[0] if rows else None
 
     def lists_for(self, device: int) -> list[sqlite3.Row]:
@@ -238,8 +387,13 @@ def ago(t: float | None) -> str:
 # ---------------------------------------------------------------- the app
 
 def create_app(state_dir: Path | None = None, admin_password: str | None = None, trust_proxy: bool | None = None,
-               max_waiting: int | None = None) -> FastAPI:
+               max_waiting: int | None = None, release_token: str | None = None) -> FastAPI:
     state = state_dir or Path(os.environ.get("STATE_DIR", "/data"))
+    release = release_token if release_token is not None else os.environ.get("RELEASE_TOKEN", "")
+    tctv_package = os.environ.get("TCTV_PACKAGE", "me.dlewis.tctv")
+    public_url = os.environ.get("PUBLIC_URL", "").rstrip("/")
+    apk_dir = state / "apks"
+    apk_dir.mkdir(parents=True, exist_ok=True)
     password = admin_password if admin_password is not None else os.environ.get("ADMIN_PASSWORD", "")
     proxy = trust_proxy if trust_proxy is not None else os.environ.get("TRUST_PROXY", "1") != "0"
     waiting_cap = max_waiting if max_waiting is not None else int(os.environ.get("MAX_WAITING", "200"))
@@ -259,7 +413,73 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
     def answer(status: int, body: dict[str, Any]) -> JSONResponse:
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
+    def base_url(request: Request) -> str:
+        if public_url:
+            return public_url
+        host = request.headers.get("x-forwarded-host") if proxy else None
+        if host:
+            return f"{request.headers.get('x-forwarded-proto', 'https').split(',')[0].strip()}://{host.split(',')[0].strip()}"
+        return str(request.base_url).rstrip("/")
+
+    def apk_json(a: sqlite3.Row, base: str) -> dict[str, Any]:
+        return {"package": a["package"], "name": a["name"], "version_code": a["version_code"],
+                "version_name": a["version_name"], "url": f"{base}/apk/{a['sha256']}.apk", "sha256": a["sha256"]}
+
+    async def save_apk(upload: UploadFile, name: str = "") -> tuple[sqlite3.Row | None, str]:
+        """Stores an uploaded APK under its SHA-256. (row, "") or (None, why not)."""
+        tmp = apk_dir / f".upload-{secrets.token_hex(8)}"
+        h = hashlib.sha256()
+        size = 0
+        try:
+            with tmp.open("wb") as f:
+                while chunk := await upload.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_APK:
+                        return None, "That file is too big (300 MB at most)."
+                    h.update(chunk)
+                    f.write(chunk)
+            info = apk_info(tmp)
+            if info is None:
+                return None, "That is not an Android app (APK) this server can read."
+            pkg, code, vname = info
+            if not valid_package(pkg):
+                return None, "The app's package name looks wrong."
+            sha = h.hexdigest()
+            dest = apk_dir / f"{sha}.apk"
+            if not store.q("SELECT 1 FROM apks WHERE sha256 = ?", (sha,)):
+                tmp.replace(dest)
+                label = name.strip()[:80] or ("TCTV" if pkg == tctv_package else pkg)
+                store.x("INSERT INTO apks (package, name, version_code, version_name, sha256, size, created) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)", (pkg, label, code, vname[:40], sha, size, time.time()))
+            log.info("apk %s %d stored", pkg, code)
+            return store.q("SELECT * FROM apks WHERE sha256 = ?", (sha,))[0], ""
+        finally:
+            tmp.unlink(missing_ok=True)
+
     # ------------------------------------------------------------ device
+
+    @app.get("/apk/{name}")
+    def apk_file(name: str) -> Response:
+        sha = name.removesuffix(".apk")
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            return Response(status_code=404)
+        path = apk_dir / f"{sha}.apk"
+        if not path.is_file() or not store.q("SELECT 1 FROM apks WHERE sha256 = ?", (sha,)):
+            return Response(status_code=404)
+        return FileResponse(path, media_type="application/vnd.android.package-archive",
+                            headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.post("/v1/release")
+    async def release_upload(request: Request, file: UploadFile, name: str = Form("")) -> JSONResponse:
+        """A release script's upload: `Authorization: Bearer <RELEASE_TOKEN>`, multipart field `file`."""
+        auth = request.headers.get("authorization", "")
+        if not release or not hmac.compare_digest(auth.encode(), f"Bearer {release}".encode()):
+            return answer(401, {"ok": False, "message": "Release uploads need RELEASE_TOKEN."})
+        row, why = await save_apk(file, name)
+        if row is None:
+            return answer(400, {"ok": False, "message": why})
+        return answer(200, {"ok": True, "package": row["package"], "version_code": row["version_code"],
+                            "sha256": row["sha256"]})
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -320,17 +540,38 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             log.warning("device %s refused: another key", code)
             return answer(403, {"status": "refused", "code": code,
                                 "message": "Another TV already uses this id. Ask whoever set up your TV to reset it."})
-        store.x("UPDATE devices SET name = ?, model = ?, app_version = ?, last_seen = ? WHERE id = ?",
-                (*info, now, row["id"]))
+        try:
+            version_code = int(body.get("version_code") or 0) or None
+        except (TypeError, ValueError):
+            version_code = None
+        installed = installed_of(body.get("installed"))
+        store.x("UPDATE devices SET name = ?, model = ?, app_version = ?, last_seen = ?, version_code = ?, "
+                "installed = ? WHERE id = ?", (*info, now, version_code, json.dumps(installed), row["id"]))
+        row = store.device(device_id)
+        assert row is not None
         label = row["label"] or None
         if not row["enabled"]:
             log.info("device %s off", code)
             return answer(200, {"status": "off", "code": code, "label": label, "check_after_s": OFF_CHECK_S,
                                 "message": "This TV was switched off. Ask whoever set it up."})
+        base = base_url(request)
+        extra: dict[str, Any] = {}
+        newest = store.newest_apk(tctv_package)
+        if newest and not row["hold_updates"] and newest["version_code"] > (version_code or 0):
+            extra["update"] = apk_json(newest, base)
         lists = store.lists_for(row["id"])
-        if not lists:
+        apps = [a for a in (store.newest_apk(r["package"]) for r in store.q(
+            "SELECT package FROM device_apps WHERE device = ? ORDER BY package", (row["id"],))) if a]
+        if apps:
+            extra["apps"] = [apk_json(a, base) for a in apps]
+        extra["launcher"] = {"on": bool(row["launcher_on"]), "guard": bool(row["launcher_guard"]),
+                             "apps": [a for a in row["launcher_apps"].split("\n") if valid_package(a)]}
+        if not lists and not apps and not row["launcher_on"]:
+            extra.pop("apps", None)
+            extra.pop("launcher", None)
             return answer(200, {"status": "waiting", "code": code, "label": label, "check_after_s": WAITING_CHECK_S,
-                                "message": f"Not set up yet. Give the code {code} to whoever gave you the app."})
+                                "message": f"Not set up yet. Give the code {code} to whoever gave you the app.",
+                                **extra})
         out = []
         epg = ""
         for p in lists:
@@ -345,11 +586,11 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             if p["epg_url"] and (not epg or p["main"]):
                 epg = p["epg_url"]
             out.append(item)
-        if not any(i["main"] for i in out):
+        if out and not any(i["main"] for i in out):
             out[0]["main"] = True
-        log.info("device %s ready, %d lists", code, len(out))
+        log.info("device %s ready, %d lists, %d apps", code, len(out), len(apps))
         body_out: dict[str, Any] = {"status": "ready", "code": code, "label": label, "playlists": out,
-                                    "check_after_s": READY_CHECK_S}
+                                    "check_after_s": READY_CHECK_S, **extra}
         if epg:
             body_out["epg_url"] = epg
         return answer(200, body_out)
@@ -421,6 +662,8 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
         t = e(csrf(request))
         lists = store.q("SELECT * FROM playlists ORDER BY name")
         devices = store.q("SELECT * FROM devices ORDER BY (last_seen IS NULL), last_seen DESC, id DESC")
+        shelf = [r for r in (store.newest_apk(x["package"]) for x in store.q(
+            "SELECT DISTINCT package FROM apks ORDER BY package")) if r]
         out = ["<header><h1>TCTV devices</h1>",
                "<form method=post action=/admin/logout><button class=link>Sign out</button></form></header>"]
         if m:
@@ -438,7 +681,22 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             given = {r["playlist"]: r["main"] for r in store.q(
                 "SELECT playlist, main FROM device_playlists WHERE device = ?", (d["id"],))}
             seen = "waiting" if d["public_key"] else "not seen"
-            state = "off" if not d["enabled"] else ("ready" if given else seen)
+            wants = {r["package"] for r in store.q("SELECT package FROM device_apps WHERE device = ?", (d["id"],))}
+            state = "off" if not d["enabled"] else ("ready" if given or wants or d["launcher_on"] else seen)
+            has = {a["package"]: a for a in json.loads(d["installed"] or "[]")}
+            tiles_on = [a for a in d["launcher_apps"].split("\n") if a]
+            installs = "".join(
+                f"<label class=chk><input type=checkbox name=install value='{e(a['package'])}'"
+                f"{' checked' if a['package'] in wants else ''}> {e(a['name'])} {e(a['version_name'])}"
+                f"{' <span class=muted>(on the TV)</span>' if a['package'] in has else ''}</label>"
+                for a in shelf if a["package"] != tctv_package) or "<span class=muted>Upload an app below first.</span>"
+            tile_names = {**{a["package"]: a["name"] for a in shelf}, **{p: a["label"] for p, a in has.items()}}
+            tiles = "".join(
+                f"<label class=chk><input type=checkbox name=tile value='{e(pkg)}'"
+                f"{' checked' if pkg in tiles_on else ''}> {e(label or pkg)}</label>"
+                for pkg, label in sorted(tile_names.items(), key=lambda kv: (kv[0] not in tiles_on, kv[1].lower()))
+                if pkg != tctv_package) or "<span class=muted>The TV lists its apps the next time it asks.</span>"
+            tv_version = f"TCTV {d['version_code']}" if d["version_code"] else ""
             mac = d["device_id"][4:].upper() if d["device_id"].startswith("mac:") else "address hidden by the TV"
             boxes = "".join(
                 f"<label class=chk><input type=checkbox name=playlist value={p['id']}"
@@ -456,13 +714,38 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
                 f"<p><label>Name <input name=label value='{e(d['label'])}'></label> "
                 f"<label class=chk><input type=checkbox name=enabled value=1"
                 f"{' checked' if d['enabled'] else ''}> on</label></p>"
-                f"<p>{boxes}</p><button>Save</button></form>"
+                f"<p><b>Playlists</b><br>{boxes}</p>"
+                f"<p><b>Install these apps</b> <span class=muted>(the TV asks the person to confirm)</span><br>"
+                f"{installs}</p>"
+                f"<p><b>Launcher</b> <label class=chk><input type=checkbox name=launcher_on value=1"
+                f"{' checked' if d['launcher_on'] else ''}> TCTV is this TV's home screen</label>"
+                f"<label class=chk><input type=checkbox name=launcher_guard value=1"
+                f"{' checked' if d['launcher_guard'] else ''}> only these apps</label><br>"
+                f"<span class=muted>Tiles on its home screen (none ticked: every app)</span><br>{tiles}</p>"
+                f"<p><label class=chk><input type=checkbox name=hold_updates value=1"
+                f"{' checked' if d['hold_updates'] else ''}> hold TCTV updates</label>"
+                f"<span class=muted>{e(tv_version)}</span></p>"
+                f"<button>Save</button></form>"
                 f"<div class=row><form method=post action=/admin/device/{d['id']}/reset>"
                 f"<input type=hidden name=t value={t}>"
                 f"<button class=link{'' if d['public_key'] else ' disabled'}>Reset key "
                 f"<span class=muted>{key_print(d['public_key'])}</span></button></form>"
                 f"<form method=post action=/admin/device/{d['id']}/delete><input type=hidden name=t value={t}>"
                 f"<button class='link bad'>Delete</button></form></div></details>")
+        out.append("</section><section><h2>Apps</h2>"
+                   f"<p class=muted>A new TCTV ({e(tctv_package)}) goes to every TV that isn't holding updates. "
+                   "Other apps go to the TVs they're ticked for.</p>")
+        for a in shelf:
+            n = len(store.q("SELECT 1 FROM device_apps WHERE package = ?", (a["package"],)))
+            who = "every TV" if a["package"] == tctv_package else f"{n} TV(s)"
+            out.append(
+                f"<div class='card row'><b>{e(a['name'])}</b> <span class=muted>{e(a['package'])} · "
+                f"{e(a['version_name'])} ({a['version_code']}) · {a['size'] // (1024 * 1024)} MB · {who}</span>"
+                f"<form method=post action=/admin/apk/{a['id']}/delete><input type=hidden name=t value={t}>"
+                f"<button class='link bad'>Delete</button></form></div>")
+        out.append(f"<form method=post action=/admin/apk enctype=multipart/form-data class=row>"
+                   f"<input type=hidden name=t value={t}><input type=file name=file accept='.apk' required>"
+                   "<input name=name placeholder='Name (optional)'><button>Upload</button></form>")
         out.append("</section><section><h2>Playlists</h2>"
                    "<p class=muted>Passwords are never shown again; leave the box empty to keep the saved one.</p>")
         for p in [*lists, None]:
@@ -527,6 +810,14 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
         for pid in sorted(picked & known):
             store.x("INSERT INTO device_playlists (device, playlist, main) VALUES (?, ?, ?)",
                     (row, pid, int(pid == main_id)))
+        uploaded = {r["package"] for r in store.q("SELECT DISTINCT package FROM apks")}
+        store.x("DELETE FROM device_apps WHERE device = ?", (row,))
+        for pkg in sorted({str(v) for v in form.getlist("install")} & uploaded - {tctv_package}):
+            store.x("INSERT INTO device_apps (device, package) VALUES (?, ?)", (row, pkg))
+        tiles = [str(v) for v in form.getlist("tile") if valid_package(str(v))][:40]
+        store.x("UPDATE devices SET launcher_on = ?, launcher_guard = ?, launcher_apps = ?, hold_updates = ? "
+                "WHERE id = ?", (1 if form.get("launcher_on") else 0, 1 if form.get("launcher_guard") else 0,
+                                 "\n".join(dict.fromkeys(tiles)), 1 if form.get("hold_updates") else 0, row))
         return back("Saved. The TV picks it up the next time TCTV starts (a waiting TV within a minute).")
 
     @app.post("/admin/device/{row}/reset")
@@ -542,6 +833,29 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             return back()
         store.x("DELETE FROM devices WHERE id = ?", (row,))
         return back("Deleted. If that TV asks again it shows up as new and waiting.")
+
+    @app.post("/admin/apk")
+    async def apk_upload(request: Request) -> Response:
+        form = await request.form()
+        if not admin_ok(request, str(form.get("t") or "")):
+            return back()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            return back("Pick an APK file to upload.")
+        row, why = await save_apk(upload, str(form.get("name") or ""))  # type: ignore[arg-type]
+        if row is None:
+            return back(why)
+        return back(f"Uploaded {row['name']} {row['version_name']} ({row['package']}, version {row['version_code']}).")
+
+    @app.post("/admin/apk/{aid}/delete")
+    def apk_delete(request: Request, aid: int, t: str = Form("")) -> Response:
+        if not admin_ok(request, t):
+            return back()
+        rows = store.q("SELECT * FROM apks WHERE id = ?", (aid,))
+        if rows:
+            store.x("DELETE FROM apks WHERE id = ?", (aid,))
+            (apk_dir / f"{rows[0]['sha256']}.apk").unlink(missing_ok=True)
+        return back("Deleted. TVs keep what they installed; an older upload of the same app is offered again.")
 
     @app.post("/admin/playlist/{pid}")
     def playlist_save(request: Request, pid: str, t: str = Form(""), name: str = Form(""), type: str = Form("xtream"),
