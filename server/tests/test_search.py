@@ -99,6 +99,16 @@ def test_plex_rated_for_children_and_slow_sources_pending(hub, people, home_clie
     body = home_client.get("/v1/search", params={"q": "bluey"}, headers=dylan.h).json()
     assert len(_types(body)["media"]["items"]) == 2
 
+    async def plots(q, limit=30):
+        # Plex matches plots and cast too: only a title that carries the words, or a near spelling, is a hit.
+        return [{"id": "3", "title": "Final Destination", "kind": "movie", "rating": "R", "year": 2000},
+                {"id": "4", "title": "Blueyy", "kind": "show", "rating": "TV-Y", "year": 2018}]
+
+    monkeypatch.setattr(hub.plex, "search", plots)
+    engine._cache.clear()
+    body = home_client.get("/v1/search", params={"q": "bluey"}, headers=dylan.h).json()
+    assert [i["title"] for i in _types(body)["media"]["items"]] == ["Blueyy"]
+
     async def slow(q, limit=30):
         await asyncio.sleep(3)
         return []
