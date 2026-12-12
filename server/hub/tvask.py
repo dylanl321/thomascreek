@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from typing import Any
 
@@ -60,22 +61,48 @@ SCHEMA: dict[str, Any] = {
 }
 
 
-CARDS_TTL_S = 120.0  # the library as cards, kept between asks: building it is seconds on the house's library
+CARDS_TTL_S = 600.0  # the library as cards, kept between asks: building it takes seconds on the house's library
+_building: set[Any] = set()
+_build_lock = threading.Lock()
 
 
 def _cards_cached(h: Any, kids: bool) -> list[dict[str, Any]]:
-    catalog = getattr(h, "tv_catalog", None)
-    doc = catalog.load() if catalog is not None else None
+    """The cards, built once and kept. When they are old or the catalog changed, this ask still answers from the kept
+    ones and a worker builds the new set behind it (Dec 12 2026: a cold build took 4.6 s of an 8.2 s ask)."""
     from .tvexplore import _allowed
 
+    catalog = getattr(h, "tv_catalog", None)
+    doc = catalog.load() if catalog is not None else None
     key = (kids, frozenset(_allowed(h)) if kids else None)
     memo = h.__dict__.setdefault("_tvask_cards", {})
     hit = memo.get(key)
     if hit and hit[0] is doc and time.monotonic() - hit[1] < CARDS_TTL_S:
         return hit[2]
+    if hit:
+        with _build_lock:
+            if (id(h), key) in _building:
+                return hit[2]
+            _building.add((id(h), key))
+        threading.Thread(target=_build, args=(h, key, kids, doc), daemon=True, name="tvask-cards").start()
+        return hit[2]
     cards = _cards(h, kids)
     memo[key] = (doc, time.monotonic(), cards)
     return cards
+
+
+def _build(h: Any, key: Any, kids: bool, doc: Any) -> None:
+    try:
+        h.__dict__.setdefault("_tvask_cards", {})[key] = (doc, time.monotonic(), _cards(h, kids))
+    except Exception:  # noqa: BLE001  the kept cards stay; the next ask tries again
+        log.exception("tv ask: building the cards failed")
+    finally:
+        with _build_lock:
+            _building.discard((id(h), key))
+
+
+def warm(h: Any) -> None:
+    """Build the grown-ups' cards before anyone asks (after a start and after a catalog refresh)."""
+    _cards_cached(h, False)
 
 
 def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
@@ -89,6 +116,8 @@ def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
         card.pop("reason", None)
         if row.get("category"):
             card["_category"] = str(row["category"])  # for genre matching only; taken off before it is sent
+        card["_title"] = str(card.get("title") or "").casefold()
+        card["_genre"] = " ".join([*(str(g) for g in card.get("genres") or []), card.get("_category") or ""]).casefold()
         if row.get("duration_s"):
             card["duration_s"] = row["duration_s"]
         key = (card["kind"], str(card["title"]).casefold(), card.get("year"))
@@ -140,7 +169,7 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
             continue
         if max_s and card.get("duration_s") and int(card["duration_s"]) > max_s:
             continue
-        title = str(card.get("title") or "").casefold()
+        title = card.get("_title") or str(card.get("title") or "").casefold()
         hits = sum(1 for w in title_words if w in title)
         mood = _genre_hits(genres, card) + sum(1 for w in mood_words if w in title)
         if not hits and not mood and (plain_words or genres):
@@ -153,8 +182,11 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     return [row[4] for row in scored[:LIMIT]]
 
 
+PRIVATE = ("_category", "_title", "_genre")
+
+
 def _sent(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{k: v for k, v in c.items() if k != "_category"} for c in cards]
+    return [{k: v for k, v in c.items() if k not in PRIVATE} for c in cards]
 
 
 def _genre_hits(genres: set[str], card: dict[str, Any]) -> int:
@@ -162,7 +194,9 @@ def _genre_hits(genres: set[str], card: dict[str, Any]) -> int:
     so a genre counts when its name is in it."""
     if not genres:
         return 0
-    have = " ".join([*(str(g) for g in card.get("genres") or []), str(card.get("_category") or "")]).casefold()
+    have = card.get("_genre")
+    if have is None:
+        have = " ".join([*(str(g) for g in card.get("genres") or []), str(card.get("_category") or "")]).casefold()
     return sum(1 for g in genres if g.casefold() in have) if have else 0
 
 
