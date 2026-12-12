@@ -8,6 +8,7 @@ years and length. Pick for me is the person's own hero and picks (tvpicks), step
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -17,7 +18,11 @@ log = logging.getLogger("hub.tvask")
 
 JOB = "tv_ask"
 LIMIT = 12
-CANDIDATES = 120
+CANDIDATES = 60
+# The cheap model answers in 2 to 4 s; past this the plain answer stands in, so Ask never keeps a phone waiting.
+MODEL_TIMEOUT_S = 4.5
+# Fewer than this from the model and the best plain matches fill the row.
+FILL_TO = 6
 
 # Plain words people use for a kind of film or show, mapped to the catalog's genres.
 MOODS: dict[str, tuple[str, ...]] = {
@@ -98,6 +103,10 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
         max_s = n * 3600 if limit.group(2).startswith("h") else n * 60
     title_words = [w for w in words if not re.fullmatch(r"\d+s?", w)]
     plain_words = [w for w in title_words if w not in MOODS]
+    mood_words = [w for w in title_words if w in MOODS]
+    # A mood word is a genre, not a title word: "a funny film" wants comedies, not Funny Bones and Funny People.
+    # Only a title with no genres to go by is matched on it.
+    title_words = plain_words
 
     scored = []
     for card in cards:
@@ -110,9 +119,11 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
         title = str(card.get("title") or "").casefold()
         hits = sum(1 for w in title_words if w in title)
         mood = len(genres & set(card.get("genres") or []))
+        if not card.get("genres"):
+            mood += sum(1 for w in mood_words if w in title)
         if not hits and not mood and (plain_words or genres):
             continue
-        if not title_words and not years and not kind:
+        if not title_words and not years and not kind and not genres:
             continue
         scored.append((-(hits * 10 + mood * 3), not card.get("backdrop_url"), -(card.get("year") or 0),
                        str(card.get("title")).casefold(), card))
@@ -159,8 +170,9 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None) -> dict[str, An
         payload = {"asked": text, "time": time.strftime("%A %H:%M", time.localtime(h.policy.now().timestamp())),
                    "candidates": [_brief(c, i) for i, c in enumerate(pool)]}
         try:
-            thought = await brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier="cheap",
-                                               escalate=False, max_tokens=500)
+            thought = await asyncio.wait_for(
+                brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier="cheap",
+                                   escalate=False, max_tokens=400), MODEL_TIMEOUT_S)
             data = thought.data if isinstance(thought.data, dict) else {}
             picks = []
             for n in data.get("picks") or []:
@@ -173,8 +185,14 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None) -> dict[str, An
                           cost_usd=thought.cost_usd, latency_ms=thought.latency_ms,
                           decision={"picks": len(picks), **({"fallback": thought.error} if thought.error else {})},
                           action="ask", outcome="answered" if reply else "fallback")
-            if reply and (picks or not plain_match(cards, text)):
+            if reply and picks:
+                if len(picks) < FILL_TO:
+                    picks += [c for c in plain_match(cards, text) if c not in picks][:FILL_TO - len(picks)]
                 return {"reply": reply, "items": picks[:LIMIT], "by": "ai"}
+            if reply and not plain_match(cards, text):
+                return {"reply": reply, "items": [], "by": "ai"}
+        except asyncio.TimeoutError:
+            log.info("tv ask: the model took over %.1f s, plain answer", MODEL_TIMEOUT_S)
         except Exception as exc:  # noqa: BLE001  the plain answer stands in
             log.warning("tv ask model run failed: %s", type(exc).__name__)
     found = plain_match(cards, text)
