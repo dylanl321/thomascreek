@@ -1,0 +1,48 @@
+# TCTV provisioning server
+
+A small server for **TCTV outside the house**: the hub-free build of the TV app
+(`thomascreek-tv`, built with `-Ptctv.distribution=outside`). On start such a TV asks this server which
+playlists to load, by its device id, and keeps what it has when the server can't be reached.
+
+## How a TV gets its lists
+
+1. TCTV starts and signs a small request with its own key: `POST /v1/device` with its id
+   (`mac:aa:bb:cc:dd:ee:ff`, or `aid:<hex>` where the system hides the network address, which is most
+   Android 11+ TVs) and a short code worked out from the id (`Z1R-4QY`), shown on the TV's screen.
+2. A TV the server doesn't know is added as **waiting**. Its first key is kept: a later ask for the same id
+   with another key is refused, so knowing an address is not enough to read that TV's logins. The admin
+   page can reset the key (a new TV, a reinstall).
+3. On the admin page, give the TV one or more playlists (an Xtream login or an M3U address, kept once and
+   given to as many TVs as needed). Mark one **main**: the TV shows that one; the others are in its
+   Settings > Playlists.
+4. The TV answers `ready` with the lists and loads them. It asks again every 6 hours and on each start (a
+   waiting TV every 30 s while its setup screen is open). A list taken away here, or a TV switched off,
+   leaves the TV the next time it asks. Lists the person added by hand on the TV are never touched.
+
+TVs can also be added before they ever call, by their network address.
+
+## Run it
+
+Environment:
+
+| Name | Default | |
+|---|---|---|
+| `ADMIN_PASSWORD` | (none) | Required for `/admin`. Set it in Coolify; never in the repository. |
+| `STATE_DIR` | `/data` | SQLite database and the cookie secret. Keep it on a volume. |
+| `TRUST_PROXY` | `1` | Client address = last hop of `X-Forwarded-For` (Traefik). `0` when exposed directly. |
+| `MAX_WAITING` | `200` | Unknown TVs kept before new ones are turned away. |
+| `PORT` | `8080` | |
+
+Coolify: a Dockerfile application from this folder (`cloud/provision`), port 8080, a persistent volume on
+`/data`, HTTPS on its own domain. Lists carry provider logins, so it must be served over HTTPS only.
+
+## Safety notes
+
+- The admin page signs in with one password (5 tries per 5 minutes per address), a 12-hour cookie
+  (HttpOnly, Secure, SameSite=Strict) and a form token on every change. Passwords and M3U addresses are never
+  shown back on the page.
+- `/v1/device` checks the TV's ECDSA P-256 signature over `tctv-provision:<id>:<ts>`, a clock within 10
+  minutes, and refuses a signature it has seen before; 30 asks per minute per address.
+- Nothing logs a login, a password, a list address or a key. TVs are logged by their short code.
+
+Tests: `server/tests/test_cloud_provision.py` (part of the hub suite and `scripts/premerge.sh`).
