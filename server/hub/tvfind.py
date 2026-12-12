@@ -39,6 +39,7 @@ MODEL_TIMEOUT_S = 8.0
 PRESS_DEADLINE_S = 6.0
 # Fewer than this from the model and the best plain picks fill the row, so an answer is never one lonely card.
 FILL_TO = 6
+RELAXED_REPLY = "Nothing in the library is that short, so here are the closest fits."
 POOL_TTL_S = 600.0
 # A ranking is kept per answer set (before "Show me others" skips), its best this many and the total.
 RANK_KEEP = 300
@@ -118,7 +119,7 @@ Up to 40 items, most talked about first. Titles as they are officially written."
 
 _answers: dict[str, tuple[float, dict[str, Any]]] = {}
 _pools: dict[bool, tuple[float, Any]] = {}
-_ranks: dict[str, tuple[float, list[Any], int]] = {}
+_ranks: dict[str, tuple[float, list[Any], int, bool]] = {}
 # Answers being worked out now (a guess from `prefetch`, the next "Show me others" page, or a press), by memo key.
 _inflight: dict[str, asyncio.Task[Any]] = {}
 # One build of each pool at a time: guesses and presses that arrive together wait for the same build (QA, Dec 12:
@@ -271,15 +272,8 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
     cards, fresh = await _pool_cached(h, kids)
     t1 = time.monotonic()
     news = _news(h)
-    best, total = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
+    best, total, relaxed = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
     scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
-    relaxed = False
-    if not scored and answers.get("time") not in (None, "any"):
-        # Nothing that short (a film under 30 minutes): the closest titles of any length, and the reply says so.
-        loose = {k: v for k, v in answers.items() if k != "time"}
-        best, total = await _ranked(cards, fresh, news, loose, kids=kids, allow=allow, allow_key=allow_key)
-        scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
-        relaxed = bool(scored)
     # A mood asked for is kept to when enough titles fit it: a crime drama is no answer to "a good laugh".
     fitting = [row for row in scored if _fits_mood(row[0], answers)]
     if len(fitting) >= FILL_TO:
@@ -305,8 +299,8 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
         picked = scored[:LIMIT]
         answer = {"reply": _plain_reply(answers, picked), "items": [_shown(c, why) for c, why, _s in picked],
                   "by": "rules"}
-    if relaxed:
-        answer["reply"] = "Nothing in the library is that short, so here are the closest fits."
+    if relaxed and answer["items"]:
+        answer["reply"] = RELAXED_REPLY
     answer["sources"] = _sources(h, news)
     answer["news_at"] = _iso(news.get("at")) if news.get("at") else None
     answer["more"] = total - len(skip_set) > len(answer["items"])
@@ -361,24 +355,57 @@ async def _pool_cached(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[s
 
 async def _ranked(cards: list[dict[str, Any]], fresh: dict[str, dict[str, Any]], news: dict[str, Any],
                   answers: dict[str, str], *, kids: bool, allow: Callable[[dict[str, Any]], bool] | None,
-                  allow_key: str) -> tuple[list[Any], int]:
-    """The ranking for one answer set (its best RANK_KEEP and the total), kept so Show me others and the guesses
-    reuse it. Scored off the event loop: on the NAS a big library takes a moment."""
+                  allow_key: str) -> tuple[list[Any], int, bool]:
+    """The ranking for one answer set (its best RANK_KEEP, the total, and whether the time answer was dropped),
+    kept so Show me others and the guesses reuse it. Scored off the event loop: on the NAS a big library takes a
+    moment, so only RANK_AT_ONCE score at a time (five guesses scoring side by side slowed every one of them).
+
+    One pass serves both the answer and its fallback: when no title is that short (a film under 30 minutes), the
+    closest titles of any length (QA, Dec 12: that answer came back empty after 7 s)."""
     rank_key = f"{kids}|{allow_key}|{sorted(answers.items())}|{news.get('at')}"
     kept = _ranks.get(rank_key)
     if kept and time.time() - kept[0] < POOL_TTL_S:
-        return kept[1], kept[2]
+        return kept[1], kept[2], kept[3]
 
-    def ranked() -> tuple[list[Any], int]:
+    def ranked() -> tuple[list[Any], int, bool]:
         pool = [c for c in cards if allow(c)] if allow is not None else cards
-        got = rank(pool, answers, fresh, _news_index(news), set())
-        return got[:RANK_KEEP], len(got)
+        time_id = answers.get("time")
+        loose = rank(pool, answers, fresh, _news_index(news), set(), by_time=False)
+        strict = [row for row in loose if fits_time(row[0], time_id)]
+        if strict or time_id in (None, "any"):
+            return strict[:RANK_KEEP], len(strict), False
+        return loose[:RANK_KEEP], len(loose), bool(loose)
 
-    best, total = await asyncio.to_thread(ranked)
-    if len(_ranks) > 100:
-        _ranks.clear()
-    _ranks[rank_key] = (time.time(), best, total)
-    return best, total
+    job = _rank_jobs.get(rank_key)
+    if job is None or job.done():
+        async def score() -> tuple[list[Any], int, bool]:
+            try:
+                async with _rank_gate():
+                    got = await asyncio.to_thread(ranked)
+            finally:
+                _rank_jobs.pop(rank_key, None)
+            if len(_ranks) > 100:
+                _ranks.clear()
+            _ranks[rank_key] = (time.time(), *got)
+            return got
+
+        job = asyncio.get_running_loop().create_task(score())
+        _rank_jobs[rank_key] = job
+    return await asyncio.shield(job)  # the same answers scored once, however many presses and guesses wait
+
+
+RANK_AT_ONCE = 2
+_rank_jobs: dict[str, asyncio.Task[tuple[list[Any], int, bool]]] = {}
+_rank_gates: dict[int, asyncio.Semaphore] = {}
+
+
+def _rank_gate() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    gate = _rank_gates.get(id(loop))
+    if gate is None:
+        _rank_gates.clear()
+        gate = _rank_gates[id(loop)] = asyncio.Semaphore(RANK_AT_ONCE)
+    return gate
 
 
 async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, skip_set: set[str],
@@ -390,13 +417,14 @@ async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, skip_set: s
         return {"reply": "Still getting the library ready. Try again in a moment.", "items": [], "by": "rules",
                 "sources": _sources(h, news), "news_at": None, "more": False}
     cards, fresh = hit[1]
-    best, total = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
+    best, total, relaxed = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
     scored = [row for row in best if key_of(row[0]) not in skip_set]
     fitting = [row for row in scored if _fits_mood(row[0], answers)]
     if len(fitting) >= FILL_TO:
         scored = fitting
     picked = scored[:LIMIT]
-    return {"reply": _plain_reply(answers, picked), "items": [_shown(c, why) for c, why, _s in picked],
+    reply = RELAXED_REPLY if relaxed and picked else _plain_reply(answers, picked)
+    return {"reply": reply, "items": [_shown(c, why) for c, why, _s in picked],
             "by": "rules", "sources": _sources(h, news),
             "news_at": _iso(news.get("at")) if news.get("at") else None,
             "more": total - len(skip_set) > len(picked)}
@@ -448,14 +476,15 @@ def key_of(card: dict[str, Any]) -> str:
 
 
 def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, dict[str, Any]],
-         news: dict[str, dict[str, Any]], skip: set[str]) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
-    """Cards that fit the answers, best first, each with a plain why and its signals for the model."""
+         news: dict[str, dict[str, Any]], skip: set[str],
+         by_time: bool = True) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
+    """Cards that fit the answers, best first, each with a plain why and its signals for the model. Without
+    `by_time` titles of any length are kept (the time answer still scores); `fits_time` filters them after."""
     this_year = datetime.now(timezone.utc).year
     kind = answers.get("kind")
     mood = answers.get("mood")
     genres = MOODS[mood][1] if mood in MOODS else ()
     time_id = answers.get("time")
-    max_s = TIMES[time_id][1] if time_id in TIMES else None
     want = answers.get("fresh")
     out = []
     seen: set[str] = set()
@@ -466,11 +495,8 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         if key in skip or key in seen:
             continue
         seen.add(key)
-        duration = int(card.get("duration_s") or 0)
-        if max_s and card.get("kind") == "movie" and duration and duration > max_s:
+        if by_time and not fits_time(card, time_id):
             continue
-        if time_id == "short" and card.get("kind") == "movie" and not duration:
-            continue  # a film of unknown length is no answer to "under 30 minutes"
         name = card.get("_norm") or norm(str(card.get("title") or ""))
         sig = dict(fresh.get(name) or {})
         heard = news.get(name)
@@ -504,8 +530,18 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             score += 2
         if time_id in ("short", "hour") and card.get("kind") == "series":
             score += 1
-        if card.get("backdrop_url"):
-            score += 0.5
+        # Ties broke by name before (QA, Dec 12: a late answer read A Course Called Ireland, A Love Other Than Yours,
+        # Alice And Steve). A known title with a picture and a good rating comes first among equals.
+        if card.get("backdrop_url") or card.get("title_card_url"):
+            score += 1.5
+        elif card.get("poster_url"):
+            score += 1.0
+        if card.get("tmdb_id") or card.get("plex_id"):
+            score += 1.0
+        try:
+            score += min(max(float(card.get("rating") or 0), 0.0), 10.0) / 5
+        except (TypeError, ValueError):
+            pass
         if year:
             score += max(0, year - (this_year - 30)) / 60
         out.append((score, card, _why(card, sig, mood_hit, mood), sig))
@@ -521,6 +557,17 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         named.add(same)
         kept.append((card, why, sig))
     return kept
+
+
+def fits_time(card: dict[str, Any], time_id: str | None) -> bool:
+    """A film within the time asked for. Series fit any time (an episode or two)."""
+    max_s = TIMES[time_id][1] if time_id in TIMES else None
+    if not max_s or card.get("kind") != "movie":
+        return True
+    duration = int(card.get("duration_s") or 0)
+    if not duration:
+        return time_id != "short"  # a film of unknown length is no answer to "under 30 minutes"
+    return duration <= max_s
 
 
 def _fits_mood(card: dict[str, Any], answers: dict[str, str]) -> bool:
@@ -774,6 +821,7 @@ def forget_answers() -> None:
     _inflight.clear()
     _pools.clear()
     _ranks.clear()
+    _rank_jobs.clear()
 
 
 def _warm_art(h: Any, rows: list[Any]) -> None:

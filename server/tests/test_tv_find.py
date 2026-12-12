@@ -365,3 +365,66 @@ async def test_nothing_that_short_gives_the_closest_titles(hub):
     else:
         assert got["items"] and got["reply"] == "Nothing in the library is that short, so here are the closest fits."
     tvfind.forget_answers()
+
+
+async def test_late_answer_still_gives_the_closest_titles(hub, monkeypatch):
+    """QA, Dec 12: a film under 30 minutes, answered past the deadline, came back empty after 7 s."""
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    answers = {"time": "short", "kind": "movie"}
+    cards, fresh = await tvfind._pool_cached(hub, False)
+    strict = [row for row in tvfind.rank(cards, answers, fresh, {}, set())]
+
+    async def stuck(*_a, **_kw):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(tvfind, "_work", stuck)
+    monkeypatch.setattr(tvfind, "PRESS_DEADLINE_S", 0.05)
+    timing: dict[str, int] = {}
+    got = await tvfind.find(hub, answers, kids=False, child=False, who=None, timing=timing, ahead=False)
+    assert timing.get("late") == 1
+    assert got["items"]
+    if not strict:
+        assert got["reply"] == tvfind.RELAXED_REPLY
+    for task in list(tvfind._inflight.values()):
+        task.cancel()
+    tvfind.forget_answers()
+
+
+async def test_one_scoring_per_answer_set_and_the_time_filter(hub, monkeypatch):
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    cards, fresh = await tvfind._pool_cached(hub, False)
+    runs: list[int] = []
+    real_rank = tvfind.rank
+    monkeypatch.setattr(tvfind, "rank", lambda *a, **kw: runs.append(1) or real_rank(*a, **kw))
+    answers = {"time": "hour", "kind": "movie"}
+    got = await asyncio.gather(*(tvfind._ranked(cards, fresh, {}, answers, kids=False, allow=None, allow_key="")
+                                 for _ in range(3)))
+    assert len(runs) == 1
+    best, _total, relaxed = got[0]
+    if not relaxed:
+        assert all(tvfind.fits_time(row[0], "hour") for row in best)
+    assert tvfind.fits_time({"kind": "movie", "duration_s": 20 * 60}, "short")
+    assert not tvfind.fits_time({"kind": "movie", "duration_s": 100 * 60}, "short")
+    assert not tvfind.fits_time({"kind": "movie"}, "short")
+    assert tvfind.fits_time({"kind": "movie"}, "hour")
+    assert tvfind.fits_time({"kind": "series", "duration_s": 3 * 3600}, "short")
+    tvfind.forget_answers()
+
+
+def test_equal_fits_rank_known_titles_with_pictures_first():
+    """QA, Dec 12: ties fell back to the name, so a late answer read A..., A..., Alice..."""
+    from hub import tvfind
+
+    cards = [
+        {"kind": "series", "title": "A Plain One", "year": 2026, "genres": ["Comedy"]},
+        {"kind": "series", "title": "Zed Known", "year": 2026, "genres": ["Comedy"], "tmdb_id": 7,
+         "backdrop_url": "/v1/tv/art/x", "rating": 7.5},
+    ]
+    got = tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())
+    assert [c["title"] for c, _w, _s in got] == ["Zed Known", "A Plain One"]
