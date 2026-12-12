@@ -448,3 +448,19 @@ def test_mood_kept_and_lead_genre_first():
     kept = tvfind._keep_mood(got, {"mood": "laugh"})
     assert "Long Drama" not in [c["title"] for c, _w, _s in kept]
     assert tvfind._keep_mood([], {"mood": "laugh"}) == []
+
+
+def test_provider_category_counts_for_the_mood():
+    """QA, Dec 12: provider films carry no genres, so no film fitted A good laugh; the category says Comedy."""
+    from hub import tvfind
+
+    cards = [
+        {"kind": "movie", "title": "Big Trending", "year": 2026, "genres": [], "_category": "EN | Action"},
+        {"kind": "movie", "title": "Funny Film", "year": 2026, "genres": [], "_category": "EN | Comedy"},
+    ]
+    for card in cards:
+        card["_g"] = tvfind._genre_text(card)
+    got = tvfind.rank(cards, {"mood": "laugh", "kind": "movie"}, {"big trending": {"trending": 1}}, {}, set())
+    kept = tvfind._keep_mood(got, {"mood": "laugh"})
+    assert [c["title"] for c, _w, _s in kept] == ["Funny Film"]
+    assert all("_category" not in tvfind._shown(c, w) for c, w, _s in got)

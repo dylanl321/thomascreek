@@ -461,7 +461,10 @@ def norm(title: str) -> str:
 
 
 def _genre_text(card: dict[str, Any]) -> str:
-    return " ".join(str(g) for g in card.get("genres") or []).casefold()
+    """The title's genres and its provider category ("EN | Comedy"). Most provider films carry no genre list, so
+    without the category no film fitted a mood (QA, Dec 12: a good laugh came back as The Hunger Games), the same
+    reading Ask uses (`tvask._genre_hits`)."""
+    return " ".join([*(str(g) for g in card.get("genres") or []), str(card.get("_category") or "")]).casefold()
 
 
 def key_of(card: dict[str, Any]) -> str:
