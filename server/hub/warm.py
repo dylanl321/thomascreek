@@ -47,6 +47,12 @@ async def after_serving(h: Any) -> None:
     except Exception as exc:  # noqa: BLE001
         log.info("warm: basic lineup failed (%s)", type(exc).__name__)
     try:
+        from . import tvask
+
+        await asyncio.to_thread(tvask.warm, h)  # the first "Ask Thomas Creek" doesn't build the library (Dec 12 2026)
+    except Exception as exc:  # noqa: BLE001
+        log.info("warm: ask cards failed (%s)", type(exc).__name__)
+    try:
         from . import tvsport
         from .routes.tvguide import _sport_channels
 

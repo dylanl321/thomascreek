@@ -212,3 +212,29 @@ def test_ask_keeps_the_library_cards_between_asks(hub, people, monkeypatch):
     for _ in range(3):
         assert dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama"}).status_code == 200
     assert built == [False]
+
+
+def test_ask_answers_from_kept_cards_while_new_ones_build(hub, people, monkeypatch):
+    import threading
+
+    from hub import tvask
+
+    _library(hub)
+    tvask.warm(hub)  # what the hub does after a start and after a refresh
+    dylan = people["phones"]["Dylan"]
+    gate, built = threading.Event(), threading.Event()
+    real = tvask._cards
+
+    def slow(h, kids):
+        gate.wait(5)
+        cards = real(h, kids)
+        built.set()
+        return cards
+
+    monkeypatch.setattr(tvask, "_cards", slow)
+    monkeypatch.setattr(tvask, "CARDS_TTL_S", 0.0)  # the kept cards are old: this ask must not wait for new ones
+    r = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "a drama film"})
+    assert "Drama Movie" in _titles(r.json())
+    assert all(not k.startswith("_") for item in r.json()["items"] for k in item)
+    gate.set()
+    assert built.wait(5)
