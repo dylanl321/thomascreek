@@ -108,15 +108,30 @@ def test_saving_a_playlist_with_an_empty_password_keeps_the_old_one(client: Test
     assert j["playlists"][0]["main"] is True
 
 
-def test_the_first_key_holds_the_id_until_the_admin_resets_it(client: TestClient):
-    tv, thief = Tv(), Tv()
-    assert client.post("/v1/device", json=tv.body()).status_code == 200
-    r = client.post("/v1/device", json=thief.body())
-    assert r.status_code == 403 and r.json()["status"] == "refused"
+def test_a_new_key_for_a_known_id_waits_until_the_admin_accepts_it(client: TestClient):
     t = admin(client)
+    client.post("/admin/playlist/new", data={"t": t, "name": "Main", "type": "xtream", "server": "http://a.example",
+                                             "username": "u", "password": "secret-pw"})
+    tv, again = Tv(), Tv()
+    assert client.post("/v1/device", json=tv.body()).status_code == 200
+    client.post("/admin/device/1", data={"t": t, "label": "Den", "enabled": "1", "playlist": "1"})
+    assert client.post("/v1/device", json=tv.body()).json()["status"] == "ready"
+    # Reinstalled (or someone who knows the address): a new key waits, without the lists.
+    r = client.post("/v1/device", json=again.body())
+    assert r.status_code == 200 and r.json()["status"] == "waiting" and "playlists" not in r.json()
+    assert "secret-pw" not in r.text and "installed again" in r.json()["message"]
+    assert client.post("/v1/device", json=tv.body()).json()["status"] == "ready"
+    page = client.get("/admin").text
+    assert "Accept new key" in page and "new key" in page
+    client.post("/admin/device/1/accept", data={"t": t})
+    assert client.post("/v1/device", json=again.body()).json()["status"] == "ready"
+    assert client.post("/v1/device", json=tv.body()).json()["status"] == "waiting"
+    assert "Accept new key" in client.get("/admin").text
+    # Reset forgets both keys: the next TV to ask keeps the id.
     client.post("/admin/device/1/reset", data={"t": t})
-    assert client.post("/v1/device", json=thief.body()).status_code == 200
-    assert client.post("/v1/device", json=tv.body()).status_code == 403
+    assert "Accept new key" not in client.get("/admin").text
+    assert client.post("/v1/device", json=tv.body()).json()["status"] == "ready"
+    assert client.post("/v1/device", json=again.body()).json()["status"] == "waiting"
 
 
 def test_bad_signatures_old_clocks_and_replays_are_refused(client: TestClient):

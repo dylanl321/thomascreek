@@ -8,8 +8,8 @@ side of the contract is `tc-shared/.../Provision.kt` in the TV repository.
   another key is refused, so knowing an address is not enough to read that TV's logins. Answers `ready` with the
   lists assigned to it, `waiting` with its short code (shown on the TV and here), or `off`.
 * `/admin`: one admin password (environment `ADMIN_PASSWORD`). Devices (add one by address before it ever calls, name
-  it, switch it off, give it lists, reset its key) and playlists (Xtream logins or M3U addresses, kept once and given
-  to as many devices as needed).
+  it, switch it off, give it lists, accept a reinstalled TV's new key, reset its key) and playlists (Xtream logins
+  or M3U addresses, kept once and given to as many devices as needed).
 * Apps: APKs uploaded on the admin page (or by a release script, `POST /v1/release` with RELEASE_TOKEN) are served
   at `/apk/<sha256>.apk`. The newest TCTV (package TCTV_PACKAGE) is offered to every TV not held back, as `update`;
   other apps are installed on the TVs they are ticked for, as `apps`. The TV checks the file's SHA-256, its package and
@@ -288,6 +288,9 @@ DEVICE_COLUMNS = {
     "launcher_guard": "INTEGER NOT NULL DEFAULT 0",
     "launcher_apps": "TEXT NOT NULL DEFAULT ''",
     "hold_updates": "INTEGER NOT NULL DEFAULT 0",
+    "pending_key": "TEXT",
+    "pending_seen": "REAL",
+    "pending_model": "TEXT NOT NULL DEFAULT ''",
 }
 
 
@@ -537,9 +540,15 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             store.x("UPDATE devices SET public_key = ? WHERE id = ?", (key, row["id"]))
             log.info("device %s key bound", code)
         elif not hmac.compare_digest(row["public_key"], key):
-            log.warning("device %s refused: another key", code)
-            return answer(403, {"status": "refused", "code": code,
-                                "message": "Another TV already uses this id. Ask whoever set up your TV to reset it."})
+            # A reinstall or "clear data" makes a new key for the same id. The old key keeps the lists; the new one
+            # waits until an admin accepts it on the page (knowing a TV's address is still not enough for its logins).
+            store.x("UPDATE devices SET pending_key = ?, pending_seen = ?, pending_model = ? WHERE id = ?",
+                    (key, now, info[1], row["id"]))
+            log.info("device %s new key waiting for approval", code)
+            return answer(200, {"status": "waiting", "code": code, "label": row["label"] or None,
+                                "check_after_s": WAITING_CHECK_S,
+                                "message": f"TCTV was installed again on this TV. Give the code {code} to whoever "
+                                           "gave you the app so they can approve it."})
         try:
             version_code = int(body.get("version_code") or 0) or None
         except (TypeError, ValueError):
@@ -570,7 +579,7 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             extra.pop("apps", None)
             extra.pop("launcher", None)
             return answer(200, {"status": "waiting", "code": code, "label": label, "check_after_s": WAITING_CHECK_S,
-                                "message": f"Not set up yet. Give the code {code} to whoever gave you the app.",
+                                "message": f"Give the code {code} to whoever gave you the app.",
                                 **extra})
         out = []
         epg = ""
@@ -683,6 +692,8 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             seen = "waiting" if d["public_key"] else "not seen"
             wants = {r["package"] for r in store.q("SELECT package FROM device_apps WHERE device = ?", (d["id"],))}
             state = "off" if not d["enabled"] else ("ready" if given or wants or d["launcher_on"] else seen)
+            if d["pending_key"]:
+                state = "new key"
             has = {a["package"]: a for a in json.loads(d["installed"] or "[]")}
             tiles_on = [a for a in d["launcher_apps"].split("\n") if a]
             installs = "".join(
@@ -705,7 +716,7 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
                 f"{' checked' if given.get(p['id']) else ''}> main</label><br>"
                 for p in lists) or "<span class=muted>Add a playlist below first.</span>"
             out.append(
-                f"<details class=card{' open' if state == 'waiting' else ''}><summary>"
+                f"<details class=card{' open' if state in ('waiting', 'new key') else ''}><summary>"
                 f"<b>{e(d['label'] or d['name'] or 'Unnamed TV')}</b> "
                 f"<span class='pill {state.replace(' ', '')}'>{state}</span>"
                 f" <code>{code_for(d['device_id'])}</code> <span class=muted>{e(mac)} · {e(d['model'])} · "
@@ -726,7 +737,12 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
                 f"{' checked' if d['hold_updates'] else ''}> hold TCTV updates</label>"
                 f"<span class=muted>{e(tv_version)}</span></p>"
                 f"<button>Save</button></form>"
-                f"<div class=row><form method=post action=/admin/device/{d['id']}/reset>"
+                + (f"<div class=row><form method=post action=/admin/device/{d['id']}/accept>"
+                   f"<input type=hidden name=t value={t}><b>TCTV was installed again</b> "
+                   f"<span class=muted>({e(d['pending_model'])}, {ago(d['pending_seen'])}, key "
+                   f"{key_print(d['pending_key'])}). Accept it only if you expected this TV to be reinstalled.</span> "
+                   f"<button>Accept new key</button></form></div>" if d["pending_key"] else "")
+                + f"<div class=row><form method=post action=/admin/device/{d['id']}/reset>"
                 f"<input type=hidden name=t value={t}>"
                 f"<button class=link{'' if d['public_key'] else ' disabled'}>Reset key "
                 f"<span class=muted>{key_print(d['public_key'])}</span></button></form>"
@@ -824,8 +840,16 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
     def device_reset(request: Request, row: int, t: str = Form("")) -> Response:
         if not admin_ok(request, t):
             return back()
-        store.x("UPDATE devices SET public_key = NULL WHERE id = ?", (row,))
+        store.x("UPDATE devices SET public_key = NULL, pending_key = NULL WHERE id = ?", (row,))
         return back("Key reset. The next TV that asks with this id keeps it.")
+
+    @app.post("/admin/device/{row}/accept")
+    def device_accept(request: Request, row: int, t: str = Form("")) -> Response:
+        if not admin_ok(request, t):
+            return back()
+        store.x("UPDATE devices SET public_key = pending_key, pending_key = NULL WHERE id = ? "
+                "AND pending_key IS NOT NULL", (row,))
+        return back("New key accepted. The TV gets its lists within a minute.")
 
     @app.post("/admin/device/{row}/delete")
     def device_delete(request: Request, row: int, t: str = Form("")) -> Response:
@@ -919,7 +943,7 @@ button.bad,.bad{color:#ff9a8a}button.disabled{opacity:.4}
 summary{cursor:pointer}.muted{color:#8aa89a}.note{background:#163428;padding:8px 12px;border-radius:8px}
 .chk{margin-right:10px}code{background:#163428;padding:1px 6px;border-radius:5px}
 .pill{font-size:12px;padding:1px 8px;border-radius:9px;background:#2c4a3d}
-.pill.ready{background:#2f7d5b}.pill.waiting{background:#8a6d1f}.pill.off{background:#7a3a33}
+.pill.ready{background:#2f7d5b}.pill.waiting{background:#8a6d1f}.pill.off{background:#7a3a33}.pill.newkey{background:#8a4f1f}
 """
 
 
