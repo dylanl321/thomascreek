@@ -10,8 +10,9 @@ playlists to load, by its device id, and keeps what it has when the server can't
    (`mac:aa:bb:cc:dd:ee:ff`, or `aid:<hex>` where the system hides the network address, which is most
    Android 11+ TVs) and a short code worked out from the id (`Z1R-4QY`), shown on the TV's screen.
 2. A TV the server doesn't know is added as **waiting**. Its first key is kept: a later ask for the same id
-   with another key is refused, so knowing an address is not enough to read that TV's logins. The admin
-   page can reset the key (a new TV, a reinstall).
+   with another key (a reinstall, "clear data", or someone who knows the address) gets no lists: the TV shows
+   its code as waiting and the admin page shows **Accept new key** with the asker's model. Accepting moves the id
+   to the new key; Reset key forgets both, and the next TV to ask keeps the id.
 3. On the admin page, give the TV one or more playlists (an Xtream login or an M3U address, kept once and
    given to as many TVs as needed). Mark one **main**: the TV shows that one; the others are in its
    Settings > Playlists.
