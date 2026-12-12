@@ -105,3 +105,17 @@ def test_one_tile_per_camera_and_no_frigate_placeholder(hub, home_client, people
     # A Frigate camera with no frames: no picture, not Frigate's "No frames have been received" image.
     assert home_client.get("/v1/tv/cameras/garage/snapshot.jpg", headers=_auth(token)).status_code == 404
     assert asked == ["ha:camera.kitchen", "frigate:140_front_house"]
+
+
+def test_maps_tablets_and_extra_streams_are_not_tiles(hub, home_client, people):
+    _door(hub)
+    for eid, name in [("camera.robovac_map", "Map"), ("camera.kitchen_wall_tablet", "Kitchen Wall Tablet"),
+                      ("camera.creek_ptz_fluent_lens_0", "Creek PTZ Fluent lens 0"),
+                      ("camera.breezeway_fluent", "Breezeway Fluent")]:
+        hub.home.states[eid] = {"entity_id": eid, "state": "idle", "attributes": {"friendly_name": name}}
+    hub.frigate._info = {"140_creek_ptz": {"name": "140 Creek PTZ", "online": True}}
+    token = _tv(hub, home_client, TV_ID, room="living_room")
+    ids = [row["id"] for row in home_client.get("/v1/tv/cameras", headers=_auth(token)).json()["cameras"]]
+    assert ids.count("140_creek_ptz") == 1 and "kitchen" in ids
+    for gone in ("robovac_map", "kitchen_wall_tablet", "creek_ptz_fluent_lens_0", "breezeway_fluent"):
+        assert gone not in ids

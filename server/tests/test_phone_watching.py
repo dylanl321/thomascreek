@@ -150,3 +150,47 @@ def test_who_a_phone_may_watch_as(hub, people):
     assert [w["name"] for w in grown[1:]] == ["Theo"]
     kid = theo.client.get("/v1/tv/watchers", headers=theo.h).json()["watchers"]
     assert [w["name"] for w in kid] == ["Theo"]
+
+
+def test_ask_reads_a_mood_as_a_genre_not_a_title_word():
+    from hub import tvask
+
+    cards = [
+        {"kind": "movie", "title": "Funny Bones", "genres": ["Drama"], "year": 1995},
+        {"kind": "movie", "title": "Game Night", "genres": ["Comedy"], "year": 2018, "backdrop_url": "/a"},
+        {"kind": "movie", "title": "Funny Untagged", "year": 2001},
+    ]
+    found = [c["title"] for c in tvask.plain_match(cards, "a funny film for tonight")]
+    assert found[0] == "Game Night"
+    assert "Funny Bones" not in found  # a drama with "funny" in its name isn't a comedy
+    assert "Funny Untagged" in found  # with no genres the title is all there is
+
+
+def test_ask_answers_plainly_when_the_model_is_slow(hub, people, monkeypatch):
+    import asyncio
+
+    from hub import tvask
+
+    _library(hub)
+    dylan = people["phones"]["Dylan"]
+
+    class Router:
+        async def think(self, **kw):
+            await asyncio.sleep(5)
+
+    class Brain:
+        on, router = True, Router()
+
+        def has_key(self):
+            return True
+
+        def capped(self):
+            return False
+
+        def log_run(self, **kw):
+            pass
+
+    monkeypatch.setattr(hub, "brain", Brain(), raising=False)
+    monkeypatch.setattr(tvask, "MODEL_TIMEOUT_S", 0.2)
+    body = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "a drama film"}).json()
+    assert body["by"] == "rules" and "Drama Movie" in _titles(body)

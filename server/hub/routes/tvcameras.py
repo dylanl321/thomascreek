@@ -42,6 +42,14 @@ def _key(name: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(name or "").casefold())
 
 
+# Home Assistant `camera.` entities that aren't cameras for a wall of pictures: a vacuum's map, a wall tablet's own
+# front camera or screensaver (Fully Kiosk).
+NOT_A_CAMERA = re.compile(r"(^|[\s_])(map|tablet|kiosk|screensaver)($|[\s_])", re.I)
+# A camera integration's extra streams of one camera (Reolink: `_fluent`, `_clear`, `_lens_0`); Frigate already shows
+# the house's cameras, so with Frigate on these are the same cameras again.
+SUBSTREAM = re.compile(r"_(fluent|clear|sub|main|snapshots?)(_lens_\d+)?$|_lens_\d+$", re.I)
+
+
 def screen_rows(h: Hub) -> list[dict[str, Any]]:
     """The catalog with one row per camera. Home Assistant often lists a Frigate camera again under another entity id
     (the Frigate integration, or the camera's own integration); the Frigate row stays, as it has the live stream."""
@@ -54,7 +62,16 @@ def screen_rows(h: Hub) -> list[dict[str, Any]]:
         base = re.sub(r"_\d+$", "", str(r["id"]))
         return _key(r["name"]) in taken or _key(r["id"]) in taken or (base != r["id"] and base in frigate)
 
-    return [r for r in rows if r["id"] in frigate or not again(r)]
+    doorbell = (h.alerts.sources() or {}).get("doorbell_camera")
+
+    def other(r: dict[str, Any]) -> bool:
+        if r["id"] == doorbell:
+            return False  # the camera the doorbell alert shows always stays
+        if NOT_A_CAMERA.search(f"{r['id']} {r['name']}"):
+            return True
+        return bool(frigate) and bool(SUBSTREAM.search(str(r["id"])))
+
+    return [r for r in rows if r["id"] in frigate or not (again(r) or other(r))]
 
 
 def _camera(h: Hub, cam: str) -> dict[str, Any]:
