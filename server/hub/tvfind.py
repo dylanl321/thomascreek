@@ -34,6 +34,9 @@ LIMIT = 8
 CANDIDATES = 40
 # The model answers in a few seconds; past this the plain picks answer so nobody waits on a slow model.
 MODEL_TIMEOUT_S = 8.0
+# A press is answered within this, whatever else the hub is doing: the screens give up a little after 8 s. The
+# model gets what is left of it after the library and the ranking; past it the plain picks answer.
+PRESS_DEADLINE_S = 6.0
 # Fewer than this from the model and the best plain picks fill the row, so an answer is never one lonely card.
 FILL_TO = 6
 POOL_TTL_S = 600.0
@@ -118,6 +121,9 @@ _pools: dict[bool, tuple[float, Any]] = {}
 _ranks: dict[str, tuple[float, list[Any], int]] = {}
 # Answers being worked out now (a guess from `prefetch`, the next "Show me others" page, or a press), by memo key.
 _inflight: dict[str, asyncio.Task[Any]] = {}
+# One build of each pool at a time: guesses and presses that arrive together wait for the same build (QA, Dec 12:
+# four guesses each walking the whole library after a restart took 50 s).
+_pool_builds: dict[bool, asyncio.Task[Any]] = {}
 _news_task: asyncio.Task[Any] | None = None
 _pool_task: asyncio.Task[Any] | None = None
 
@@ -208,7 +214,12 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
                                           timing=timing, allow=allow, allow_key=allow_key, memo_key=memo_key))
         else:
             timing["ahead"] = 1  # started earlier by a guess or another press: only the wait is left
-        answer = await asyncio.shield(task)
+        try:
+            answer = await asyncio.wait_for(asyncio.shield(task), PRESS_DEADLINE_S + 0.5)
+        except asyncio.TimeoutError:
+            # Still working (a cold start, a slow model): the plain picks now, the full answer later from memo.
+            timing["late"] = 1
+            return await _plain_now(h, answers, kids=kids, skip_set=skip_set, allow=allow, allow_key=allow_key)
         if timing.get("ahead"):
             timing["wait"] = round((time.monotonic() - t0) * 1000)
     if ahead and answer.get("more") and len(skip_set) + len(answer.get("items") or []) <= SKIP_MAX:
@@ -260,22 +271,15 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
     cards, fresh = await _pool_cached(h, kids)
     t1 = time.monotonic()
     news = _news(h)
-    rank_key = f"{kids}|{allow_key}|{sorted(answers.items())}|{news.get('at')}"
-    kept = _ranks.get(rank_key)
-    if kept and time.time() - kept[0] < POOL_TTL_S:
-        best, total = kept[1], kept[2]
-    else:
-        def ranked() -> tuple[list[Any], int]:
-            pool = [c for c in cards if allow(c)] if allow is not None else cards
-            got = rank(pool, answers, fresh, _news_index(news), set())
-            return got[:RANK_KEEP], len(got)
-
-        # Off the event loop: on the NAS a big library takes a couple of seconds to score.
-        best, total = await asyncio.to_thread(ranked)
-        if len(_ranks) > 100:
-            _ranks.clear()
-        _ranks[rank_key] = (time.time(), best, total)
+    best, total = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
     scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
+    relaxed = False
+    if not scored and answers.get("time") not in (None, "any"):
+        # Nothing that short (a film under 30 minutes): the closest titles of any length, and the reply says so.
+        loose = {k: v for k, v in answers.items() if k != "time"}
+        best, total = await _ranked(cards, fresh, news, loose, kids=kids, allow=allow, allow_key=allow_key)
+        scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
+        relaxed = bool(scored)
     # A mood asked for is kept to when enough titles fit it: a crime drama is no answer to "a good laugh".
     fitting = [row for row in scored if _fits_mood(row[0], answers)]
     if len(fitting) >= FILL_TO:
@@ -284,8 +288,9 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
     timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
     _warm_art(h, scored[:WARM_ART])
     answer: dict[str, Any] | None = None
-    if scored and _ready(h) and not child:
-        answer = await _ask_model(h, answers, scored[:CANDIDATES], who=who)
+    budget = min(MODEL_TIMEOUT_S, PRESS_DEADLINE_S - (time.monotonic() - t0))
+    if scored and _ready(h) and not child and budget >= 1.5:
+        answer = await _ask_model(h, answers, scored[:CANDIDATES], who=who, budget=budget)
         timing["model"] = round((time.monotonic() - t2) * 1000)
         if answer is not None and len(answer["items"]) < FILL_TO:
             have = {key_of(i) for i in answer["items"]}
@@ -300,6 +305,8 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
         picked = scored[:LIMIT]
         answer = {"reply": _plain_reply(answers, picked), "items": [_shown(c, why) for c, why, _s in picked],
                   "by": "rules"}
+    if relaxed:
+        answer["reply"] = "Nothing in the library is that short, so here are the closest fits."
     answer["sources"] = _sources(h, news)
     answer["news_at"] = _iso(news.get("at")) if news.get("at") else None
     answer["more"] = total - len(skip_set) > len(answer["items"])
@@ -335,13 +342,64 @@ def kick_pool(h: Any, kinds: list[bool]) -> None:
 
 
 async def _pool_cached(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """The pool for a couple of minutes: building it walks the whole library, the same for every answer."""
+    """The pool for a couple of minutes: building it walks the whole library, the same for every answer. Callers
+    that arrive while it builds wait for that one build."""
     hit = _pools.get(kids)
     if hit and time.time() - hit[0] < POOL_TTL_S:
         return hit[1]  # type: ignore[no-any-return]
-    got = await asyncio.to_thread(_pool, h, kids)
-    _pools[kids] = (time.time(), got)
-    return got
+    build = _pool_builds.get(kids)
+    if build is None or build.done():
+        async def make() -> Any:
+            got = await asyncio.to_thread(_pool, h, kids)
+            _pools[kids] = (time.time(), got)
+            return got
+
+        build = asyncio.get_running_loop().create_task(make())
+        _pool_builds[kids] = build
+    return await asyncio.shield(build)  # type: ignore[no-any-return]
+
+
+async def _ranked(cards: list[dict[str, Any]], fresh: dict[str, dict[str, Any]], news: dict[str, Any],
+                  answers: dict[str, str], *, kids: bool, allow: Callable[[dict[str, Any]], bool] | None,
+                  allow_key: str) -> tuple[list[Any], int]:
+    """The ranking for one answer set (its best RANK_KEEP and the total), kept so Show me others and the guesses
+    reuse it. Scored off the event loop: on the NAS a big library takes a moment."""
+    rank_key = f"{kids}|{allow_key}|{sorted(answers.items())}|{news.get('at')}"
+    kept = _ranks.get(rank_key)
+    if kept and time.time() - kept[0] < POOL_TTL_S:
+        return kept[1], kept[2]
+
+    def ranked() -> tuple[list[Any], int]:
+        pool = [c for c in cards if allow(c)] if allow is not None else cards
+        got = rank(pool, answers, fresh, _news_index(news), set())
+        return got[:RANK_KEEP], len(got)
+
+    best, total = await asyncio.to_thread(ranked)
+    if len(_ranks) > 100:
+        _ranks.clear()
+    _ranks[rank_key] = (time.time(), best, total)
+    return best, total
+
+
+async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, skip_set: set[str],
+                     allow: Callable[[dict[str, Any]], bool] | None, allow_key: str) -> dict[str, Any]:
+    """The plain picks for a press whose full answer is late. Not kept, so the next press gets the full answer."""
+    news = _news(h)
+    hit = _pools.get(kids)
+    if not hit:
+        return {"reply": "Still getting the library ready. Try again in a moment.", "items": [], "by": "rules",
+                "sources": _sources(h, news), "news_at": None, "more": False}
+    cards, fresh = hit[1]
+    best, total = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
+    scored = [row for row in best if key_of(row[0]) not in skip_set]
+    fitting = [row for row in scored if _fits_mood(row[0], answers)]
+    if len(fitting) >= FILL_TO:
+        scored = fitting
+    picked = scored[:LIMIT]
+    return {"reply": _plain_reply(answers, picked), "items": [_shown(c, why) for c, why, _s in picked],
+            "by": "rules", "sources": _sources(h, news),
+            "news_at": _iso(news.get("at")) if news.get("at") else None,
+            "more": total - len(skip_set) > len(picked)}
 
 
 def _pool(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
@@ -553,7 +611,7 @@ def _answers_in_words(answers: dict[str, str]) -> dict[str, str]:
 
 
 async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str, Any], str, dict[str, Any]]], *,
-                     who: str | None) -> dict[str, Any] | None:
+                     who: str | None, budget: float = MODEL_TIMEOUT_S) -> dict[str, Any] | None:
     brain = h.brain
     payload = {"answers": _answers_in_words(answers),
                "today": time.strftime("%A %d %B %Y, %H:%M", time.localtime(h.policy.now().timestamp())),
@@ -562,7 +620,7 @@ async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str,
     try:
         thought = await asyncio.wait_for(
             brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier=tier, escalate=False,
-                               max_tokens=900), MODEL_TIMEOUT_S)
+                               max_tokens=900), budget)
     except Exception as exc:  # noqa: BLE001  timeouts and anything else: plain picks stand in
         log.warning("find model run failed: %s", type(exc).__name__)
         return None
@@ -711,6 +769,8 @@ async def refresh_news(h: Any) -> bool:
 
 def forget_answers() -> None:
     _answers.clear()
+    _warmed.clear()
+    _pool_builds.clear()
     _inflight.clear()
     _pools.clear()
     _ranks.clear()
@@ -722,14 +782,21 @@ def _warm_art(h: Any, rows: list[Any]) -> None:
     if artwork is None or not rows:
         return
     wanted: list[tuple[str, str, str]] = []
+    now = time.time()
+    if len(_warmed) > 2000:
+        _warmed.clear()
     for card, _why, _sig in rows:
         for field in ("poster_url", "backdrop_url"):
             got = _art_parts(card.get(field))
-            if got and got not in wanted:
+            # Guesses and pages share candidates: each picture is fetched once, not once per answer.
+            if got and got not in wanted and now - _warmed.get(got, 0) > ART_AGAIN_S:
                 wanted.append(got)
+                _warmed[got] = now
+    if not wanted:
+        return
 
     async def warm() -> None:
-        gate = asyncio.Semaphore(4)
+        gate = _art_gate()
 
         async def one(kind: str, key: str, size: str) -> None:
             async with gate:
@@ -749,6 +816,19 @@ def _warm_art(h: Any, rows: list[Any]) -> None:
 
 
 _art_tasks: set[asyncio.Task[Any]] = set()
+# Pictures fetched lately, so the guesses don't fetch the same posters five times; and one gate for all warming,
+# so a burst of guesses doesn't crowd out the pictures a screen is asking for right now.
+_warmed: dict[tuple[str, str, str], float] = {}
+ART_AGAIN_S = 600.0
+_gates: dict[int, asyncio.Semaphore] = {}
+
+
+def _art_gate() -> asyncio.Semaphore:
+    loop = id(asyncio.get_running_loop())
+    if loop not in _gates:
+        _gates.clear()
+        _gates[loop] = asyncio.Semaphore(3)
+    return _gates[loop]
 
 
 def _art_parts(url: object) -> tuple[str, str, str] | None:

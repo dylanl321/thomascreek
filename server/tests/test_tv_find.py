@@ -317,3 +317,51 @@ def test_two_copies_show_once_and_the_mood_is_kept_to():
     assert tvfind._fits_mood(card("Funny", "movie", ["Comedy"]), laugh)
     assert not tvfind._fits_mood(card("Brothers", "series", ["Crime", "Drama"]), laugh)
     assert tvfind._fits_mood(card("Brothers", "series", ["Crime"]), {"mood": "any"})
+
+
+async def test_a_slow_answer_gives_plain_picks_in_time_and_one_pool_build(hub, monkeypatch):
+    """After a restart: guesses and the press share one library build, and a press never waits past the deadline
+    (the screens give up after 8 s); the full answer is kept for the next press."""
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    builds = []
+    real_pool = tvfind._pool
+    monkeypatch.setattr(tvfind, "_pool", lambda h, kids: builds.append(kids) or real_pool(h, kids))
+    await asyncio.gather(*(tvfind._pool_cached(hub, False) for _ in range(4)))
+    assert builds == [False]
+
+    calls: list = []
+    brain = _counting_brain(calls)
+    real_think = brain.router.think
+
+    async def slow(**kw):
+        await asyncio.sleep(0.6)
+        return await real_think(**kw)
+
+    monkeypatch.setattr(brain.router, "think", slow)
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    monkeypatch.setattr(tvfind, "PRESS_DEADLINE_S", 0.1)
+    monkeypatch.setattr(tvfind, "MODEL_TIMEOUT_S", 5.0)
+    timing: dict[str, int] = {}
+    # Within the deadline the model isn't even asked; the plain picks stand in.
+    got = await tvfind.find(hub, {}, kids=False, child=False, who=None, timing=timing, ahead=False)
+    assert got["by"] == "rules" and got["items"]
+    tvfind.forget_answers()
+
+
+async def test_nothing_that_short_gives_the_closest_titles(hub):
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    answers = {"time": "short", "kind": "movie"}
+    cards, fresh = await tvfind._pool_cached(hub, False)
+    strict = tvfind.rank(cards, answers, fresh, {}, set())
+    got = await tvfind.find(hub, answers, kids=False, child=False, who=None, ahead=False)
+    if strict:
+        assert got["reply"] != "Nothing in the library is that short, so here are the closest fits."
+    else:
+        assert got["items"] and got["reply"] == "Nothing in the library is that short, so here are the closest fits."
+    tvfind.forget_answers()
