@@ -159,11 +159,13 @@ def test_ask_reads_a_mood_as_a_genre_not_a_title_word():
         {"kind": "movie", "title": "Funny Bones", "genres": ["Drama"], "year": 1995},
         {"kind": "movie", "title": "Game Night", "genres": ["Comedy"], "year": 2018, "backdrop_url": "/a"},
         {"kind": "movie", "title": "Funny Untagged", "year": 2001},
+        {"kind": "movie", "title": "Date Night", "genres": ["Action, Comedy"], "year": 2010},
     ]
     found = [c["title"] for c in tvask.plain_match(cards, "a funny film for tonight")]
     assert found[0] == "Game Night"
+    assert "Date Night" in found  # a provider's free-text genre counts
     assert "Funny Bones" not in found  # a drama with "funny" in its name isn't a comedy
-    assert "Funny Untagged" in found  # with no genres the title is all there is
+    assert "Funny Untagged" not in found  # nor is a title with no genre at all (Dec 12 2026 QA on the live hub)
 
 
 def test_ask_answers_plainly_when_the_model_is_slow(hub, people, monkeypatch):
@@ -192,5 +194,21 @@ def test_ask_answers_plainly_when_the_model_is_slow(hub, people, monkeypatch):
 
     monkeypatch.setattr(hub, "brain", Brain(), raising=False)
     monkeypatch.setattr(tvask, "MODEL_TIMEOUT_S", 0.2)
-    body = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "a drama film"}).json()
+    r = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "a drama film"})
+    body = r.json()
     assert body["by"] == "rules" and "Drama Movie" in _titles(body)
+    timing = r.headers["Server-Timing"]
+    assert "ask.cards" in timing and "ask.model" in timing
+
+
+def test_ask_keeps_the_library_cards_between_asks(hub, people, monkeypatch):
+    from hub import tvask
+
+    _library(hub)
+    dylan = people["phones"]["Dylan"]
+    built = []
+    real = tvask._cards
+    monkeypatch.setattr(tvask, "_cards", lambda h, kids: built.append(kids) or real(h, kids))
+    for _ in range(3):
+        assert dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama"}).status_code == 200
+    assert built == [False]
