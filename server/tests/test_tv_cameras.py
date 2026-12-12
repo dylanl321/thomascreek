@@ -59,3 +59,42 @@ def test_kids_and_phones_do_not_get_the_cameras_screen(hub, home_client, people)
     assert home_client.get("/v1/tv/cameras/kitchen/snapshot.jpg", headers=_auth(kid)).status_code == 403
     dylan = people["phones"]["Dylan"]
     assert home_client.get("/v1/tv/cameras", headers=dylan.h).status_code == 403
+
+
+def test_one_tile_per_camera_and_no_frigate_placeholder(hub, home_client, people):
+    _door(hub)
+    # Home Assistant lists Frigate's "140 Front House" again under another entity, plus a camera of its own.
+    hub.home.states["camera.front_house_hd"] = {
+        "entity_id": "camera.front_house_hd", "state": "idle", "attributes": {"friendly_name": "140 Front House"},
+    }
+    hub.frigate._info = {
+        "140_front_house": {"name": "140 Front House", "online": True},
+        "garage": {"name": "Garage", "online": False},
+    }
+    token = _tv(hub, home_client, TV_ID, room="living_room")
+    rows = home_client.get("/v1/tv/cameras", headers=_auth(token)).json()["cameras"]
+    ids = [row["id"] for row in rows]
+    assert "140_front_house" in ids and "front_house_hd" not in ids
+    assert "kitchen" in ids and "garage" in ids
+    assert [row["name"] for row in rows].count("140 Front House") == 1
+
+    asked: list[str] = []
+
+    async def jpg(cam, height=360):
+        asked.append("frigate:" + cam)
+        return b"\xff\xd8frigate"
+
+    async def proxy(entity):
+        asked.append("ha:" + entity)
+        return b"\xff\xd8ha"
+
+    hub.frigate.latest_jpg = jpg
+    hub.ha.camera_proxy = proxy
+    hub.frigate.cfg.enabled = True
+    hub.frigate.cfg.url = hub.frigate.cfg.url or "http://frigate.test:5000"
+    assert home_client.get("/v1/tv/cameras/kitchen/snapshot.jpg", headers=_auth(token)).content == b"\xff\xd8ha"
+    front = home_client.get("/v1/tv/cameras/140_front_house/snapshot.jpg", headers=_auth(token))
+    assert front.content == b"\xff\xd8frigate"
+    # A Frigate camera with no frames: no picture, not Frigate's "No frames have been received" image.
+    assert home_client.get("/v1/tv/cameras/garage/snapshot.jpg", headers=_auth(token)).status_code == 404
+    assert asked == ["ha:camera.kitchen", "frigate:140_front_house"]
