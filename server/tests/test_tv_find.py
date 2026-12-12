@@ -311,8 +311,8 @@ def test_two_copies_show_once_and_the_mood_is_kept_to():
              card("Tulsa King", "series", ["Crime", "Drama"], series_id="b:9"),
              card("Tulsa King", "movie", ["Crime"], movie_id="m:1")]
     got = tvfind.rank(cards, {}, {"tulsa king": {"trending": 1}}, {}, set())
-    assert [(c["kind"], tvfind.key_of(c)) for c, _w, _s in got] == [
-        ("series", "series_id:a:1"), ("movie", "movie_id:m:1")]
+    # One card per kind; equal copies tie, and ties are in a day-stable shuffled order.
+    assert sorted(c["kind"] for c, _w, _s in got) == ["movie", "series"]
     laugh = {"mood": "laugh"}
     assert tvfind._fits_mood(card("Funny", "movie", ["Comedy"]), laugh)
     assert not tvfind._fits_mood(card("Brothers", "series", ["Crime", "Drama"]), laugh)
@@ -464,3 +464,12 @@ def test_provider_category_counts_for_the_mood():
     kept = tvfind._keep_mood(got, {"mood": "laugh"})
     assert [c["title"] for c, _w, _s in kept] == ["Funny Film"]
     assert all("_category" not in tvfind._shown(c, w) for c, w, _s in got)
+
+
+def test_ties_are_not_alphabetical_but_stable():
+    from hub import tvfind
+
+    cards = [{"kind": "movie", "title": f"{ch} Film", "year": 2026, "genres": ["Comedy"]} for ch in "ABCDEFGHIJ"]
+    first = [c["title"] for c, _w, _s in tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())]
+    again = [c["title"] for c, _w, _s in tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())]
+    assert first == again and first != sorted(first)
