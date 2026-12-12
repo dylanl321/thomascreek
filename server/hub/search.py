@@ -23,6 +23,7 @@ import logging
 import re
 import time
 import unicodedata
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .home import kind_for
@@ -75,7 +76,7 @@ LABEL_TITLE = {"person": "Person", "car": "Car", "dog": "Dog", "cat": "Cat", "pa
 
 # App screens: (id, title, subtitle, deep link, keywords, capability or None, roles or None)
 SCREENS: list[tuple[str, str, str, str, str, str | None, tuple[str, ...] | None]] = [
-    ("profile", "Profile", "Your name, this phone, sign out", "thomascreek://profile", "me account settings phone",
+    ("profile", "Profile", "Your name, this device, sign out", "thomascreek://profile", "me account settings phone",
      None, None),
     ("vpn", "Away from home", "Off, when I'm away, or always on", "thomascreek://profile",
      "vpn wireguard remote tunnel away from home connect", None, ("admin", "adult")),
@@ -483,7 +484,13 @@ async def _media(h: "Hub", s: Subject, q: str, ws: list[str]) -> list[dict[str, 
     for m in rows:
         if _childlike(s) and m.get("rating") not in ratings:
             continue
-        sc = score(ws, m["title"], f"{m.get('show') or ''} {m.get('library') or ''} {m['kind']}") or 1.0
+        sc = score(ws, m["title"], f"{m.get('show') or ''} {m.get('library') or ''} {m['kind']}")
+        if not sc:
+            # Plex also matches plots and cast ("settings" found Final Destination); keep only a near spelling
+            # of the title, so a small typo still finds it.
+            if SequenceMatcher(None, norm(q), norm(m["title"])).ratio() < 0.75:
+                continue
+            sc = 1.0
         bits = [{"movie": "Movie", "show": "Show", "episode": "Episode"}.get(m["kind"], "Video")]
         if m.get("year"):
             bits.append(str(m["year"]))
