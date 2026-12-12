@@ -297,3 +297,23 @@ def test_the_route_starts_the_guesses_and_answers_at_once(hub, people, monkeypat
     got = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": four, "prefetch": True})
     assert got.status_code == 200 and got.json()["prefetched"] in (0, 4)
     tvfind.forget_answers()
+
+
+def test_two_copies_show_once_and_the_mood_is_kept_to():
+    from hub import tvfind
+
+    def card(title, kind, genres, **ids):
+        c = {"title": title, "kind": kind, "genres": genres, **ids}
+        c["_norm"], c["_g"] = tvfind.norm(title), tvfind._genre_text(c)
+        return c
+
+    cards = [card("Tulsa King", "series", ["Crime", "Drama"], series_id="a:1"),
+             card("Tulsa King", "series", ["Crime", "Drama"], series_id="b:9"),
+             card("Tulsa King", "movie", ["Crime"], movie_id="m:1")]
+    got = tvfind.rank(cards, {}, {"tulsa king": {"trending": 1}}, {}, set())
+    assert [(c["kind"], tvfind.key_of(c)) for c, _w, _s in got] == [
+        ("series", "series_id:a:1"), ("movie", "movie_id:m:1")]
+    laugh = {"mood": "laugh"}
+    assert tvfind._fits_mood(card("Funny", "movie", ["Comedy"]), laugh)
+    assert not tvfind._fits_mood(card("Brothers", "series", ["Crime", "Drama"]), laugh)
+    assert tvfind._fits_mood(card("Brothers", "series", ["Crime"]), {"mood": "any"})

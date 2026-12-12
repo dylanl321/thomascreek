@@ -85,7 +85,8 @@ and allowed for whoever is watching. Some carry fresh signals: "trending" (TMDB'
 Answer with:
 - picks: 6 to 8 objects {n, why} when that many fit, best fit first. n is a candidate number; why is one short \
 line (under 70 characters) saying why it fits them now. Prefer fresh signals when they asked for new or trending \
-titles; never invent facts beyond what a candidate says.
+titles; every pick must fit the mood they chose (a crime drama is not a good laugh); never invent facts beyond \
+what a candidate says.
 - reply: one warm line (under 90 characters) introducing the picks. No exclamation marks.
 
 Use only numbers you were given. Fewer picks only when few candidates fit at all."""
@@ -275,6 +276,10 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
             _ranks.clear()
         _ranks[rank_key] = (time.time(), best, total)
     scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
+    # A mood asked for is kept to when enough titles fit it: a crime drama is no answer to "a good laugh".
+    fitting = [row for row in scored if _fits_mood(row[0], answers)]
+    if len(fitting) >= FILL_TO:
+        scored = fitting
     t2 = time.monotonic()
     timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
     _warm_art(h, scored[:WARM_ART])
@@ -447,7 +452,27 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             score += max(0, year - (this_year - 30)) / 60
         out.append((score, card, _why(card, sig, mood_hit, mood), sig))
     out.sort(key=lambda row: (-row[0], str(row[1].get("title")).casefold()))
-    return [(card, why, sig) for _s, card, why, sig in out]
+    # Two copies of one title (two providers, a Plex copy) show once, the better-scored one (QA, Dec 12: Tulsa King
+    # twice in one answer).
+    named: set[str] = set()
+    kept = []
+    for _s, card, why, sig in out:
+        same = f"{card.get('kind')}|{card.get('_norm') or norm(str(card.get('title') or ''))}"
+        if same in named:
+            continue
+        named.add(same)
+        kept.append((card, why, sig))
+    return kept
+
+
+def _fits_mood(card: dict[str, Any], answers: dict[str, str]) -> bool:
+    mood = answers.get("mood")
+    if mood not in MOODS:
+        return True
+    text = card.get("_g")
+    if text is None:
+        text = _genre_text(card)
+    return any(g in text for g in MOODS[mood][1])
 
 
 def _why(card: dict[str, Any], sig: dict[str, Any], mood_hit: bool, mood: str | None) -> str:
