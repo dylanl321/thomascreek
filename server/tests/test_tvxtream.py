@@ -167,3 +167,25 @@ def test_a_tv_that_pairs_saying_it_can_never_gets_the_providers_login(hub, home_
     body = hub.tv_app.approved_config(TV_ID)  # what pairing hands back with the token
     assert PASSWORD not in str(body)
     assert [p["type"] for p in body["playlists"]] == [tvxtream.CAP]
+
+
+def test_the_main_list_is_marked_so_a_tv_shows_the_one_the_lineup_uses(hub, home_client):
+    """Dec 12 2026: a TV showed the second provider's list (first by name) and Your TV matched 0 of 90 channels."""
+    from hub import iptvplay
+
+    _library(hub)
+    _login(hub)
+    iptvplay.add_login(hub, "Dream-4k", "http://dream.example", "one", "dreamer", "dream-pass")
+    key, clock = Key(), Clock()
+    _enroll(home_client, key, TV_ID, "Living room")
+    hub.tv_app.set_tv(TV_ID, status="approved", room="living_room")
+    for caps in ([tvxtream.CAP], None):
+        lists = _config(home_client, key, clock.next(), caps=caps).json()["playlists"]
+        assert len(lists) == 2
+        marked = [p for p in lists if p.get("main")]
+        assert len(marked) == 1
+        if caps:
+            assert marked[0]["provider"] == "thomas-creek"
+            assert next(p for p in lists if p["provider"] == "Dream-4k").get("main") is None
+        else:
+            assert marked[0]["username"] == "household"

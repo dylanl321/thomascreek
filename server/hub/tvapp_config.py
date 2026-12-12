@@ -74,12 +74,16 @@ class ConfigMixin(TvAppParts):
                 from .tvxtream import entry as hub_entry
 
                 playlists.append(hub_entry(SimpleNamespace(db=self.db), str(install_id), {**login, "primary": server}, password, port))
-                continue
-            entry: dict[str, Any] = {"type": "xtream", "name": str(login.get("name") or provider), "server": server,
-                                     "username": login["username"], "password": password}
-            if len(servers) > 1:
-                entry["servers"] = servers
-            playlists.append(entry)
+            else:
+                entry: dict[str, Any] = {"type": "xtream", "name": str(login.get("name") or provider), "server": server,
+                                         "username": login["username"], "password": password}
+                if len(servers) > 1:
+                    entry["servers"] = servers
+                playlists.append(entry)
+            # `main` (optional): the list whose ids the catalog, guide and Your TV lineup use (the iptv.xtream_* login),
+            # so a TV shows that one and saves the others. Without it a TV showed whichever it loaded last.
+            if secret == "iptv.xtream_password":
+                playlists[-1]["main"] = True
         epg = v("iptv.epg_url") or None
         if through_hub:
             # A guide address with a login in it is the provider's own guide: the TV reads that from the hub too.

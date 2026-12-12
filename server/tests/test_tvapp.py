@@ -273,7 +273,7 @@ def test_tv_waits_for_approval_then_gets_its_source(hub, home_client, people):
     cfg = _config(home_client, key).json()
     assert cfg["status"] == "approved" and cfg["profile"] == "adult"
     assert cfg["playlists"] == [{"type": "xtream", "name": "Thomas Creek", "server": "http://iptv.example:8080",
-                                 "username": "household", "password": "s3cret"}]
+                                 "username": "household", "password": "s3cret", "main": True}]
 
 
 def test_tv_gets_one_playlist_per_provider_including_the_original_login(hub, home_client):
@@ -294,7 +294,7 @@ def test_tv_gets_one_playlist_per_provider_including_the_original_login(hub, hom
         {"type": "xtream", "name": "acme", "server": "http://acme.example", "username": "a1", "password": "p1"},
         {"type": "xtream", "name": "beta", "server": "http://beta.example", "username": "b1", "password": "p3"},
         {"type": "xtream", "name": "Thomas Creek", "server": "http://iptv.example:8080/", "username": "household",
-         "password": "s3cret"},
+         "password": "s3cret", "main": True},
     ]
 
 
