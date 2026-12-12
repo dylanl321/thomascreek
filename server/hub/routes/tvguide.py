@@ -293,6 +293,8 @@ class FindBody(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
     person: str | None = Field(default=None, max_length=64)
     skip: list[str] = Field(default_factory=list, max_length=60)
+    # With one question left: start the answers for each of its options now, and say only how many started.
+    prefetch: bool = False
 
 
 def _finder(h: Hub, c: Caller, person: str | None) -> tuple[bool, bool, str | None, str | None]:
@@ -338,13 +340,19 @@ async def find_to_watch(body: FindBody, response: Response, c: Caller = Depends(
         def allow(card: dict[str, Any]) -> bool:
             return kidratings.allows_item(allowed, card, certs)
 
+    if body.prefetch:
+        started = tvfind.prefetch(h, answers, kids=narrowed, child=child, who=who, allow=allow, allow_key=allow_key)
+        return {"prefetched": started}
     answer = await tvfind.find(h, answers, kids=narrowed, child=child, who=who, skip=skip, timing=timing,
                                allow=allow, allow_key=allow_key)
-    response.headers["Server-Timing"] = ", ".join(f"find.{name};dur={ms}" for name, ms in timing.items())
+    t_after = time.monotonic()
     answer = dict(answer)
     if narrowed:
         answer = _narrow(h, c, answer, body.person or watching)
-    return _polished(answer)
+    out = _polished(answer)
+    timing["finish"] = round((time.monotonic() - t_after) * 1000)
+    response.headers["Server-Timing"] = ", ".join(f"find.{name};dur={ms}" for name, ms in timing.items())
+    return out
 
 
 @router.post("/explore/request")
