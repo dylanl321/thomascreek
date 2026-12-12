@@ -3,6 +3,7 @@ Explore feed's TMDB lists and the week's web news, and never wider than what the
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 from tests.test_tv_api import _library
@@ -225,3 +226,94 @@ async def test_a_ranking_is_kept_and_show_me_others_reuses_it(hub, monkeypatch):
     assert tvfind._art_parts("/v1/art/poster/tmdb%3Amovie%3A1?size=w342") == ("poster", "tmdb:movie:1", "w342")
     assert tvfind._art_parts("/v1/art/backdrop/k") == ("backdrop", "k", "m")
     assert tvfind._art_parts("https://image.tmdb.org/x.jpg") is None
+
+
+def _counting_brain(calls: list):
+    class Thought:
+        data = {"picks": [{"n": 0, "why": "First"}, {"n": 1, "why": "Second"}], "reply": "Two for you"}
+        model, tier, tokens_in, tokens_out, cached, cost_usd, latency_ms, error = "m", "cheap", 1, 1, 0, 0.0, 1, None
+
+    class Router:
+        async def think(self, **kw):
+            calls.append(kw["payload"]["answers"])
+            return Thought()
+
+    class Brain:
+        on, router = True, Router()
+
+        def has_key(self):
+            return True
+
+        def capped(self):
+            return False
+
+        def log_run(self, **kw):
+            pass
+
+    return Brain()
+
+
+async def test_the_last_question_is_answered_ahead_and_show_me_others_is_fetched_ahead(hub, monkeypatch):
+    """With one question left, prefetch starts an answer for each of its options; the last press then waits for
+    (or finds) that answer instead of asking the model again. Each answer starts the next Show me others page."""
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    calls: list = []
+    monkeypatch.setattr(hub, "brain", _counting_brain(calls), raising=False)
+    four = {"who": "me", "mood": "any", "time": "any", "kind": "any"}
+    assert tvfind.prefetch(hub, {"who": "me"}, kids=False, child=False, who=None) == 0  # more than one left
+    started = tvfind.prefetch(hub, four, kids=False, child=False, who=None)
+    assert started == 4  # new, trending, classic, any
+    assert tvfind.prefetch(hub, four, kids=False, child=False, who=None) == 0  # already on their way
+    timing: dict[str, int] = {}
+    got = await tvfind.find(hub, {**four, "fresh": "trending"}, kids=False, child=False, who=None, timing=timing)
+    assert got["by"] == "ai" and ("ahead" in timing or "memo" in timing)
+    await asyncio.gather(*list(tvfind._inflight.values()))
+    asked = len(calls)
+    assert asked == 4 + (1 if got["more"] else 0)  # the four guesses and the one page ahead, nothing twice
+    if got["more"]:
+        timing = {}
+        keys = [i["key"] for i in got["items"]]
+        nxt = await tvfind.find(hub, {**four, "fresh": "trending"}, kids=False, child=False, who=None, skip=keys,
+                                timing=timing, ahead=False)
+        assert "memo" in timing and len(calls) == asked
+        assert not set(keys) & {i["key"] for i in nxt["items"]}
+    # A child's screen asks no model, so there is nothing to start ahead.
+    assert tvfind.prefetch(hub, {"mood": "any", "time": "any", "kind": "any"}, kids=True, child=True, who=None) == 0
+    tvfind.forget_answers()
+
+
+def test_the_route_starts_the_guesses_and_answers_at_once(hub, people, monkeypatch):
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    calls: list = []
+    monkeypatch.setattr(hub, "brain", _counting_brain(calls), raising=False)
+    dylan = people["phones"]["Dylan"]
+    four = {"who": "me", "mood": "any", "time": "any", "kind": "any"}
+    got = dylan.client.post("/v1/tv/find", headers=dylan.h, json={"answers": four, "prefetch": True})
+    assert got.status_code == 200 and got.json()["prefetched"] in (0, 4)
+    tvfind.forget_answers()
+
+
+def test_two_copies_show_once_and_the_mood_is_kept_to():
+    from hub import tvfind
+
+    def card(title, kind, genres, **ids):
+        c = {"title": title, "kind": kind, "genres": genres, **ids}
+        c["_norm"], c["_g"] = tvfind.norm(title), tvfind._genre_text(c)
+        return c
+
+    cards = [card("Tulsa King", "series", ["Crime", "Drama"], series_id="a:1"),
+             card("Tulsa King", "series", ["Crime", "Drama"], series_id="b:9"),
+             card("Tulsa King", "movie", ["Crime"], movie_id="m:1")]
+    got = tvfind.rank(cards, {}, {"tulsa king": {"trending": 1}}, {}, set())
+    assert [(c["kind"], tvfind.key_of(c)) for c, _w, _s in got] == [
+        ("series", "series_id:a:1"), ("movie", "movie_id:m:1")]
+    laugh = {"mood": "laugh"}
+    assert tvfind._fits_mood(card("Funny", "movie", ["Comedy"]), laugh)
+    assert not tvfind._fits_mood(card("Brothers", "series", ["Crime", "Drama"]), laugh)
+    assert tvfind._fits_mood(card("Brothers", "series", ["Crime"]), {"mood": "any"})

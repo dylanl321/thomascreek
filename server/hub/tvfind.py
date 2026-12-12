@@ -44,6 +44,8 @@ RANK_KEEP = 300
 WARM_ART = 16
 NEWS_TIMEOUT_S = 120.0
 ANSWER_TTL_S = 600.0
+# The skip list a screen sends is at most this long (the route's limit), so no page is fetched ahead past it.
+SKIP_MAX = 60
 
 # The words a screen shows while the model thinks, in order. The hub says them so every screen says the same.
 STEPS = ("Reading this week's news", "Looking through your library", "Choosing for you")
@@ -83,7 +85,8 @@ and allowed for whoever is watching. Some carry fresh signals: "trending" (TMDB'
 Answer with:
 - picks: 6 to 8 objects {n, why} when that many fit, best fit first. n is a candidate number; why is one short \
 line (under 70 characters) saying why it fits them now. Prefer fresh signals when they asked for new or trending \
-titles; never invent facts beyond what a candidate says.
+titles; every pick must fit the mood they chose (a crime drama is not a good laugh); never invent facts beyond \
+what a candidate says.
 - reply: one warm line (under 90 characters) introducing the picks. No exclamation marks.
 
 Use only numbers you were given. Fewer picks only when few candidates fit at all."""
@@ -113,6 +116,8 @@ Up to 40 items, most talked about first. Titles as they are officially written."
 _answers: dict[str, tuple[float, dict[str, Any]]] = {}
 _pools: dict[bool, tuple[float, Any]] = {}
 _ranks: dict[str, tuple[float, list[Any], int]] = {}
+# Answers being worked out now (a guess from `prefetch`, the next "Show me others" page, or a press), by memo key.
+_inflight: dict[str, asyncio.Task[Any]] = {}
 _news_task: asyncio.Task[Any] | None = None
 _pool_task: asyncio.Task[Any] | None = None
 
@@ -172,19 +177,85 @@ def kids_for(answers: dict[str, str], kids: bool) -> bool:
     return kids or answers.get("who") in ("family", "kids")
 
 
+def _memo_key(answers: dict[str, str], skip_set: set[str], *, kids: bool, child: bool, who: str | None,
+              allow_key: str) -> str:
+    return f"{who}|{kids}|{child}|{allow_key}|{sorted(answers.items())}|{sorted(skip_set)}"
+
+
 async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
                skip: list[str] | None = None, timing: dict[str, int] | None = None,
-               allow: Callable[[dict[str, Any]], bool] | None = None, allow_key: str = "") -> dict[str, Any]:
+               allow: Callable[[dict[str, Any]], bool] | None = None, allow_key: str = "",
+               ahead: bool = True) -> dict[str, Any]:
     """{reply, items, by: ai|rules, sources, news_at}. Never raises for a model problem; plain scoring stands in.
     `timing` (optional) gets the milliseconds of each part (pool, rank, model), for the route's Server-Timing.
     `allow` (optional) keeps only the cards a child's rating level allows, before ranking, so the model and the
-    fill choose among titles the watcher may see; `allow_key` names that level for the memo."""
+    fill choose among titles the watcher may see; `allow_key` names that level for the memo.
+
+    An answer already being worked out (a guess started by `prefetch`, or the same press twice) is waited for, not
+    asked again. With `ahead`, the next "Show me others" page is started in the background once this one is out."""
     timing = timing if timing is not None else {}
     skip_set = set(skip or [])
-    memo_key = f"{who}|{kids}|{child}|{allow_key}|{sorted(answers.items())}|{sorted(skip_set)}"
+    memo_key = _memo_key(answers, skip_set, kids=kids, child=child, who=who, allow_key=allow_key)
+    t0 = time.monotonic()
     hit = _answers.get(memo_key)
     if hit and time.time() - hit[0] < ANSWER_TTL_S:
-        return hit[1]
+        timing["memo"] = 0
+        answer = hit[1]
+    else:
+        task = _inflight.get(memo_key)
+        if task is None:
+            task = _start(memo_key, _work(h, answers, kids=kids, child=child, who=who, skip_set=skip_set,
+                                          timing=timing, allow=allow, allow_key=allow_key, memo_key=memo_key))
+        else:
+            timing["ahead"] = 1  # started earlier by a guess or another press: only the wait is left
+        answer = await asyncio.shield(task)
+        if timing.get("ahead"):
+            timing["wait"] = round((time.monotonic() - t0) * 1000)
+    if ahead and answer.get("more") and len(skip_set) + len(answer.get("items") or []) <= SKIP_MAX:
+        nxt = skip_set | {str(i.get("key") or key_of(i)) for i in answer.get("items") or []}
+        nkey = _memo_key(answers, nxt, kids=kids, child=child, who=who, allow_key=allow_key)
+        if nkey not in _inflight and nkey not in _answers:
+            _start(nkey, _work(h, answers, kids=kids, child=child, who=who, skip_set=nxt, timing={},
+                               allow=allow, allow_key=allow_key, memo_key=nkey))
+    return answer
+
+
+def prefetch(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
+             allow: Callable[[dict[str, Any]], bool] | None = None, allow_key: str = "") -> int:
+    """With one question left, start the answer for each of its options in the background, so the last press
+    finds its picks ready or nearly so. Only when the AI would be asked (plain picks are quick anyway). The
+    number of answers started."""
+    if child or not _ready(h):
+        return 0
+    left = [q for q in questions(kids=kids, child=child) if q["id"] not in answers]
+    if len(left) != 1:
+        return 0
+    started = 0
+    for option in left[0]["options"]:
+        full = {**answers, left[0]["id"]: option["id"]}
+        key = _memo_key(full, set(), kids=kids, child=child, who=who, allow_key=allow_key)
+        hit = _answers.get(key)
+        if key in _inflight or (hit and time.time() - hit[0] < ANSWER_TTL_S):
+            continue
+        _start(key, _work(h, full, kids=kids, child=child, who=who, skip_set=set(), timing={}, allow=allow,
+                          allow_key=allow_key, memo_key=key))
+        started += 1
+    return started
+
+
+def _start(key: str, work: Any) -> asyncio.Task[Any]:
+    if len(_inflight) > 40:  # a runaway guard; a dropped guess is only asked again when pressed
+        for old in [k for k, t in _inflight.items() if t.done()]:
+            _inflight.pop(old, None)
+    task: asyncio.Task[Any] = asyncio.get_running_loop().create_task(work)
+    _inflight[key] = task
+    task.add_done_callback(lambda _t: _inflight.pop(key, None))
+    return task
+
+
+async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None, skip_set: set[str],
+                timing: dict[str, int], allow: Callable[[dict[str, Any]], bool] | None, allow_key: str,
+                memo_key: str) -> dict[str, Any]:
     t0 = time.monotonic()
     cards, fresh = await _pool_cached(h, kids)
     t1 = time.monotonic()
@@ -205,6 +276,10 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
             _ranks.clear()
         _ranks[rank_key] = (time.time(), best, total)
     scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
+    # A mood asked for is kept to when enough titles fit it: a crime drama is no answer to "a good laugh".
+    fitting = [row for row in scored if _fits_mood(row[0], answers)]
+    if len(fitting) >= FILL_TO:
+        scored = fitting
     t2 = time.monotonic()
     timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
     _warm_art(h, scored[:WARM_ART])
@@ -377,7 +452,27 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             score += max(0, year - (this_year - 30)) / 60
         out.append((score, card, _why(card, sig, mood_hit, mood), sig))
     out.sort(key=lambda row: (-row[0], str(row[1].get("title")).casefold()))
-    return [(card, why, sig) for _s, card, why, sig in out]
+    # Two copies of one title (two providers, a Plex copy) show once, the better-scored one (QA, Dec 12: Tulsa King
+    # twice in one answer).
+    named: set[str] = set()
+    kept = []
+    for _s, card, why, sig in out:
+        same = f"{card.get('kind')}|{card.get('_norm') or norm(str(card.get('title') or ''))}"
+        if same in named:
+            continue
+        named.add(same)
+        kept.append((card, why, sig))
+    return kept
+
+
+def _fits_mood(card: dict[str, Any], answers: dict[str, str]) -> bool:
+    mood = answers.get("mood")
+    if mood not in MOODS:
+        return True
+    text = card.get("_g")
+    if text is None:
+        text = _genre_text(card)
+    return any(g in text for g in MOODS[mood][1])
 
 
 def _why(card: dict[str, Any], sig: dict[str, Any], mood_hit: bool, mood: str | None) -> str:
@@ -616,6 +711,7 @@ async def refresh_news(h: Any) -> bool:
 
 def forget_answers() -> None:
     _answers.clear()
+    _inflight.clear()
     _pools.clear()
     _ranks.clear()
 
