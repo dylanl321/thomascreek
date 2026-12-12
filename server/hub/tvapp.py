@@ -152,7 +152,15 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         tv = tvs.get(install_id)
         if tv is None or tv.get("status") != "approved":
             raise TvAppError(401, "revoked", "This TV was removed on the hub")
+        exits = health.pop("exits", None) or []
         tv.update(playing=playing, foreground=foreground, health=health, state_at=now, last_seen_at=now)
+        if exits:
+            from .tvweek import note_exits
+
+            note_exits(self.db, tv, install_id, exits)
+        if health.get("app_version") and tv.get("app_version") and health["app_version"] != tv["app_version"]:
+            self.db.log("tv.version", "ok", device_id=f"tv:{install_id}", target=install_id,
+                        params={"version": health["app_version"], "from": tv["app_version"]}, source="tv")
         # Who this is playing for: a person the TV or a phone named on purpose, never a guess. The Now playing
         # alert goes to that person only (hub/nowplaying_live.py).
         watcher = self._watcher(body.get("person_id"), tv) if playing else None
@@ -165,7 +173,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         tvs[install_id] = tv
         self._save_tvs(tvs)
         self.db.log("tvapp.state", "ok", device_id=f"tv:{install_id}", target=install_id,
-                    params={"playing": (playing or {}).get("channel_key"), "foreground": foreground,
+                    params={"playing": (playing or {}).get("channel_key") or ((playing or {}).get("title") or None),
+                            "foreground": foreground,
                             "command": None if command is None else command.get("id")}, source="tv")
         if playing:
             remember(self.db, "kids" if tv.get("profile") == "kids" else "adult", playing, now,
@@ -294,6 +303,12 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         setup = tvlauncher.clean_setup(raw.get("launcher_setup"))
         if setup:
             out["launcher_setup"] = setup
+        # Android's own record of each time the app was ended (hub/tvweek.py); logged once each, never stored here.
+        from .tvweek import clean_exits
+
+        exits = clean_exits(raw.get("exits"))
+        if exits:
+            out["exits"] = exits
         return out
 
     def enqueue_command(self, install_id: str, command: dict[str, Any]) -> dict[str, Any]:

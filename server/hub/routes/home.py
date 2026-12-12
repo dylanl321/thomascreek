@@ -108,7 +108,14 @@ def _shape_for_tv(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | No
             return None
         return {"type": "explore", "data": data}
     if kind == "home_alert":
-        return ev if h.home_alerts.shows_on(s.is_child_like) else None
+        if not h.home_alerts.shows_on(s.is_child_like):
+            return None
+        # A TV whose app last said it is in the background (another app, or the screen asleep) gets no camera: the
+        # office Hisense opened door camera streams with its screen off, over and over (Dec 11 2026).
+        # The app says it is back in front in the heartbeat it sends when it opens.
+        if (h.tv_app.tvs().get(s.tv_id or "") or {}).get("foreground") is False:
+            return None
+        return ev
     if kind == "bedtime":
         data = ev.get("data") or {}
         if data.get("state") not in ("warning", "locked", "unlocked"):

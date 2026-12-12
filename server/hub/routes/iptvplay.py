@@ -104,7 +104,12 @@ async def tv_tune_fail(body: dict[str, Any], c: Caller = Depends(caller), h=Depe
     if not c.subject.tv or not c.subject.tv_id:
         return {"ok": False, "message": "That stream has ended."}
     # A blocked provider address moves the stream to the provider's next address before another login.
-    return await fail_checked(h, str((body or {}).get("session") or ""), c.subject.tv_id)
+    out = await fail_checked(h, str((body or {}).get("session") or ""), c.subject.tv_id)
+    # Kept for the TV's past week (hub/tvweek.py): which play failed and what the hub did next, never an address.
+    h.db.log("tv.tune_fail", "error", device_id=f"tv:{c.subject.tv_id}", target=c.subject.tv_id,
+             params={"retried": bool(out.get("ok")), "reason": out.get("reason"),
+                     "message": str(out.get("message") or "")[:120] or None}, source="tv")
+    return out
 
 
 @router.get("/stream/{session}")

@@ -140,6 +140,22 @@ async def devices_name(install_id: str, request: Request, h: Hub = Depends(hub))
     return _go(f"/admin/devices/{install_id}", f"Renamed to {name}.")
 
 
+@pages.post("/admin/devices/{install_id}/room")
+async def devices_room(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    room = str(form.get("room") or "").strip()
+    if room and room not in (getattr(h.home, "areas", {}) or {}):
+        return _go(f"/admin/devices/{install_id}", "That room isn't in the house.")
+    try:
+        h.tv_app.set_tv(install_id, room=room or None)
+    except TvAppError as exc:
+        return _go(f"/admin/devices/{install_id}", exc.message)
+    h.db.log("tvapp.set_tv", "ok", target=install_id, params={"room": room or None, "by": claims.get("name")},
+             source="web")
+    name = ((getattr(h.home, "areas", {}) or {}).get(room) or {}).get("name") or room
+    return _go(f"/admin/devices/{install_id}", f"Room set to {name}." if room else "Room cleared.")
+
+
 @pages.post("/admin/devices/{install_id}/launcher")
 async def devices_launcher(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
     _claims, form = await _form_session(request, h)
@@ -423,7 +439,8 @@ why it's in its state.</p>
 """)
 
 
-TABS = (("status", "Status"), ("home", "Home screen"), ("settings", "Settings"), ("remote", "Remote and commands"))
+TABS = (("status", "Status"), ("week", "Past week"), ("home", "Home screen"), ("settings", "Settings"),
+        ("remote", "Remote and commands"))
 
 
 def _device_html(h: Hub, claims: dict[str, Any], install_id: str, msg: str | None, tab: str | None = None) -> str:
@@ -442,6 +459,8 @@ def _device_html(h: Hub, claims: dict[str, Any], install_id: str, msg: str | Non
         body = _settings_card(h, csrf, install_id)
     elif tab == "remote":
         body = _remote_html(h, csrf, install_id, r)
+    elif tab == "week":
+        body = _week_html(h, install_id)
     else:
         body = _status_html(h, install_id, r, csrf)
     sub = " · ".join(html.escape(str(x)) for x in (r["model"], r["platform"], r["version"]) if x)
@@ -503,7 +522,69 @@ def _status_html(h: Hub, install_id: str, r: dict[str, Any], csrf: str = "") -> 
 <dt>Control</dt><dd>{html.escape(r['capability'])}</dd></dl>
 <form method=post action='/admin/devices/{html.escape(install_id)}/name' class=inline style='margin-top:10px'>
 <input type=hidden name=csrf value={csrf}><input name=name value='{html.escape(r['name'], quote=True)}' maxlength=80
- aria-label='Name'> <button class=light>Rename</button></form></div>"""
+ aria-label='Name'> <button class=light>Rename</button></form>{_room_form(h, csrf, install_id, r)}</div>"""
+
+
+EXIT_WORDS = {"anr": "Froze (not responding)", "crash": "Crashed", "crash_native": "Crashed (native)",
+              "low_memory": "Closed for memory", "excessive_resource_usage": "Closed for using too much",
+              "initialization_failure": "Failed to start", "package_updated": "Updated", "user_requested": "Closed",
+              "user_stopped": "Force-stopped", "signaled": "Ended by the system", "exit_self": "Closed itself"}
+
+
+def _week_html(h: Hub, install_id: str) -> str:
+    from .. import tvweek
+
+    w = tvweek.week(h, install_id)
+    e = html.escape
+    rows = []
+    for d in w["days"]:
+        first, last = (str(d[k] or "")[11:16] for k in ("first_heard", "last_heard"))
+        played = ", ".join(f"{e(p['key'])} {p['min']} min" for p in d["played"]) or "<span class=dim>nothing</span>"
+        n = d["problems"]
+        bad = f" <span class='chip bad'>{n} problem{'s' if n != 1 else ''}</span>" if n else ""
+        rows.append(f"<tr><td><b>{e(d['day'])}</b>{bad}</td><td>{e(first)}–{e(last)}</td>"
+                    f"<td>{d['on_screen_min']} min</td>"
+                    f"<td>{d['playing_min']} min</td><td class=wide>{played}</td></tr>")
+    table = (f"<div class='card scroll' style='padding:0'><table class=tvs><thead><tr><th>Day</th><th>App heard</th>"
+             f"<th>On screen</th><th>Playing</th><th class=wide>Most played</th></tr></thead><tbody>{''.join(rows)}"
+             "</tbody></table></div>") if rows else (
+        "<div class='card pad dim'>The app hasn't checked in this week.</div>")
+    items = []
+    for ev in w["events"]:
+        if ev["kind"] == "exit":
+            what = EXIT_WORDS.get(str(ev.get("reason")), str(ev.get("reason")))
+            extra = " · ".join(x for x in (str(ev.get("description") or ""),
+                                           f"{ev['pss_mb']} MB" if ev.get("pss_mb") else "") if x)
+        elif ev["kind"] == "version":
+            what, extra = f"Updated to {ev.get('version')}", f"from {ev.get('from')}"
+        else:
+            what, extra = "A play didn't start", str(ev.get("message") or "")
+        tone = " style='color:var(--bad)'" if ev["problem"] else ""
+        items.append(f"<div class=item><div class=grow><div class=t{tone}>{e(what)}</div>"
+                     f"<div class=s>{e(extra)}</div></div>"
+                     f"<div class=s>{e(str(ev['at'])[5:16].replace('T', ' '))}</div></div>")
+    events = (f"<div class='card list'>{''.join(items)}</div>" if items
+              else "<div class='card pad dim'>No crashes, freezes or failed plays.</div>")
+    return f"""<h2>Each day</h2>{table}
+<h2>Problems and updates</h2>{events}
+<p class=dim>{e(w['note'])}</p>"""
+
+
+def _room_form(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:
+    """The house room the TV is in: Now playing, the remote's guess and Home's room cards use it."""
+    house = getattr(h.home, "areas", {}) or {}
+    areas = sorted(((aid, str((a or {}).get("name") or aid)) for aid, a in house.items()), key=lambda x: x[1].casefold())
+    if not areas:
+        return ""
+    current = str(r.get("room") or "")
+    opts = "<option value=''>No room</option>" + "".join(
+        f"<option value='{html.escape(aid, quote=True)}'{' selected' if aid == current else ''}>"
+        f"{html.escape(name)}</option>"
+        for aid, name in areas)
+    return (f"<form method=post action='/admin/devices/{html.escape(install_id)}/room' class=inline "
+            "style='margin-top:10px'>"
+            f"<input type=hidden name=csrf value={csrf}><select name=room aria-label='Room'>{opts}</select> "
+            f"<button class=light>Set room</button></form>")
 
 
 def _remote_html(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:
