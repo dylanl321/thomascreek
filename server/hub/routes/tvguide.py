@@ -669,9 +669,42 @@ async def one_series(series_id: str, c: Caller = Depends(caller), h: Hub = Depen
     await _ready(h)
     _known(h, "series", series_id, kids)
     try:
-        return await h.tv_catalog.fetch_series(series_id)
+        body = await h.tv_catalog.fetch_series(series_id)
     except TvAppError as exc:
         raise error(exc.status, exc.code, exc.message) from None
+    return await _fill_series_notes(h, body)
+
+
+async def _fill_series_notes(h: Hub, body: dict[str, Any]) -> dict[str, Any]:
+    """The series and episode descriptions the provider left out, from TVmaze (read once a week per show). Many
+    providers send no plot at all, so a title page said "No description found." (Dec 12 2026). Waits at most 2.5 s;
+    without TVmaze the page goes out as the provider sent it."""
+    art = getattr(h, "artwork", None)
+    episodes = [ep for season in body.get("seasons") or [] for ep in season.get("episodes") or []]
+    if art is None or not body.get("name") or (body.get("plot") and all(ep.get("plot") for ep in episodes)):
+        return body
+    try:
+        # Shielded: a slow first read keeps going after the page leaves, so the next open has the notes.
+        read = asyncio.ensure_future(art.show_notes(str(body["name"]), _year_int(body.get("year"))))
+        notes = await asyncio.wait_for(asyncio.shield(read), 2.5)
+    except Exception:  # noqa: BLE001 - a description is never worth a failed page (timeouts included)
+        return body
+    if not notes:
+        return body
+    if not body.get("plot") and notes.get("summary"):
+        body["plot"] = notes["summary"]
+    found = notes.get("episodes") or {}
+    for ep in episodes:
+        if not ep.get("plot"):
+            summary = (found.get(f"{ep.get('season')}:{ep.get('number')}") or {}).get("summary")
+            if summary:
+                ep["plot"] = summary
+    return body
+
+
+def _year_int(value: Any) -> int | None:
+    found = re.search(r"(?:19|20)\d{2}", str(value or ""))
+    return int(found.group(0)) if found else None
 
 
 @router.get("/movies")
