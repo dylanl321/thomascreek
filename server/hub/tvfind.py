@@ -530,8 +530,18 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             score += 2
         if time_id in ("short", "hour") and card.get("kind") == "series":
             score += 1
-        if card.get("backdrop_url"):
-            score += 0.5
+        # Ties broke by name before (QA, Dec 12: a late answer read A Course Called Ireland, A Love Other Than Yours,
+        # Alice And Steve). A known title with a picture and a good rating comes first among equals.
+        if card.get("backdrop_url") or card.get("title_card_url"):
+            score += 1.5
+        elif card.get("poster_url"):
+            score += 1.0
+        if card.get("tmdb_id") or card.get("plex_id"):
+            score += 1.0
+        try:
+            score += min(max(float(card.get("rating") or 0), 0.0), 10.0) / 5
+        except (TypeError, ValueError):
+            pass
         if year:
             score += max(0, year - (this_year - 30)) / 60
         out.append((score, card, _why(card, sig, mood_hit, mood), sig))

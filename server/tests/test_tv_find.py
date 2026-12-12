@@ -415,3 +415,16 @@ async def test_one_scoring_per_answer_set_and_the_time_filter(hub, monkeypatch):
     assert tvfind.fits_time({"kind": "movie"}, "hour")
     assert tvfind.fits_time({"kind": "series", "duration_s": 3 * 3600}, "short")
     tvfind.forget_answers()
+
+
+def test_equal_fits_rank_known_titles_with_pictures_first():
+    """QA, Dec 12: ties fell back to the name, so a late answer read A..., A..., Alice..."""
+    from hub import tvfind
+
+    cards = [
+        {"kind": "series", "title": "A Plain One", "year": 2026, "genres": ["Comedy"]},
+        {"kind": "series", "title": "Zed Known", "year": 2026, "genres": ["Comedy"], "tmdb_id": 7,
+         "backdrop_url": "/v1/tv/art/x", "rating": 7.5},
+    ]
+    got = tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())
+    assert [c["title"] for c, _w, _s in got] == ["Zed Known", "A Plain One"]
