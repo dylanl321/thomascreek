@@ -24,7 +24,7 @@ _SERVICES = {
     "ATV": "Apple TV+", "ATV+": "Apple TV+", "ATVP": "Apple TV+", "HULU": "Hulu", "PCOK": "Peacock",
     "PMNT": "Paramount+", "P+": "Paramount+",
 }
-_YEAR = re.compile(r"[(\[]\s*((?:19|20)\d{2})\s*[)\]]|\b((?:19|20)\d{2})\s*$")
+_YEAR = re.compile(r"[(\[]\s*((?:19|20)\d{2})(?:\s*[-–—]\s*(?:(?:19|20)\d{2})?)?\s*[)\]]|\b((?:19|20)\d{2})\s*$")
 _QUALITY = re.compile(r"\b(4K|UHD|2160p|FHD|1080p|HD|720p|HEVC|H\.?26[45]|x26[45]|HDR10?\+?|DV)\b", re.I)
 _LANG_NOTE = re.compile(r"\b(?:MULTI(?:[-\s]?SUBS?)?|(?:ENG?[-\s]?)?SUBS?|SUBBED|DUBBED|DUAL(?:[-\s]AUDIO)?|VOSTFR)\b", re.I)
 _BRACKETS = re.compile(r"\s*[(\[]([^)\]]*)[)\]]")
@@ -79,7 +79,8 @@ def title(raw: object) -> dict[str, Any]:
         text = text[:cut.start()] + (f" ({bare_year.group(1)})" if bare_year else "")
     year = None
     # Everything after the year is notes (cast lists, "UNCREDIT" ...): "Blonde 4K (2022) Marilyn Monroe".
-    found = re.search(r"[(\[]\s*((?:19|20)\d{2})\s*[)\]]", text)
+    # A run of years is the first year: "Seinfeld (1989–1998)" (Dec 12 2026, shown with its years on Apple TV)
+    found = re.search(r"[(\[]\s*((?:19|20)\d{2})(?:\s*[-–—]\s*(?:(?:19|20)\d{2})?)?\s*[)\]]", text)
     if found:
         year = int(found.group(1))
         tail = text[found.end():]
@@ -179,7 +180,7 @@ def _acronyms(text: str) -> str:
     return " ".join(out)
 
 
-_PAREN_YEAR = re.compile(r"[(\[]\s*(?:19|20)\d{2}\s*[)\]]")
+_PAREN_YEAR = re.compile(r"[(\[]\s*(?:19|20)\d{2}(?:\s*[-–—]\s*(?:(?:19|20)\d{2})?)?\s*[)\]]")
 _DIVIDER = re.compile(r"^[\W_]*[#=*~\-]{3,}")
 
 

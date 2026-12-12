@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import re
@@ -40,6 +41,8 @@ FANART = "https://webservice.fanart.tv/v3"
 TVMAZE = "https://api.tvmaze.com"
 
 INDEX_TTL_S = 7 * 86400
+SHOW_TTL_S = 7 * 86400  # a show's TVmaze page (summaries, stills)
+SHOW_MISS_S = 3600  # a show TVmaze didn't know, or a failed read: try again in an hour
 SAVE_EVERY_S = 5.0
 MISS_TTL_S = 24 * 3600
 MAX_BYTES = 5 * 1024 * 1024
@@ -174,6 +177,8 @@ class Artwork:
         self._indexes: dict[str, Any] = {"at": 0, "channels": {}, "logos": {}, "tvlogos": {}}
         self._notes: dict[str, dict[str, Any]] = {}
         self._cache: dict[str, dict[str, Any]] = {}
+        self._shows: dict[str, tuple[float, dict[str, Any] | None]] = {}
+        self._show_locks: dict[str, asyncio.Lock] = {}
         self._io = threading.Lock()
         self._dirty: set[str] = set()
         self._flush_timer: threading.Timer | None = None
@@ -456,29 +461,75 @@ class Artwork:
         season, number = meta.get("season"), meta.get("number")
         if not title or season is None or number is None:
             return None
-        try:
-            found = await self._get_json(f"{TVMAZE}/search/shows", {"q": title})
-        except (httpx.HTTPError, ValueError):
-            return None
-        show_id = None
-        if isinstance(found, list):
-            for row in found:
-                show = row.get("show") if isinstance(row, dict) else None
-                if isinstance(show, dict) and show.get("id"):
-                    show_id = show["id"]
-                    break
-        if show_id is None:
-            return None
-        try:
-            episode = await self._get_json(f"{TVMAZE}/shows/{show_id}/episodebynumber", {"season": season, "number": number})
-        except (httpx.HTTPError, ValueError):
-            return None
-        image = episode.get("image") if isinstance(episode, dict) else None
+        notes = await self.show_notes(str(title))
+        episode = ((notes or {}).get("episodes") or {}).get(f"{season}:{number}") or {}
+        image = episode.get("image")
         if not isinstance(image, dict):
             return None
         field = "original" if size in ("w780", "original") else "medium"
         url = image.get(field) or image.get("original") or image.get("medium")
         return url if isinstance(url, str) else None
+
+    async def show_notes(self, name: str, year: int | None = None) -> dict[str, Any] | None:
+        """TVmaze's page for a series, read once a week per show: {"summary", "episodes": {"<season>:<number>":
+        {"summary", "image"}}}. Episode stills come from here, and so do the series and episode descriptions a
+        provider sent without them (Dec 12 2026: Seinfeld's page on the Apple TV had no description, no episode
+        plots and no stills). None when TVmaze doesn't know the show."""
+        from . import tvnames
+        clean, named_year = tvnames.polish(name)
+        clean = (clean or name).strip()
+        year = year or named_year
+        if not clean:
+            return None
+        slot = f"{clean.casefold()}|{year or ''}"
+        hit = self._shows.get(slot)
+        if hit is not None and time.time() - hit[0] < (SHOW_TTL_S if hit[1] else SHOW_MISS_S):
+            return hit[1]
+        lock = self._show_locks.setdefault(slot, asyncio.Lock())
+        async with lock:
+            hit = self._shows.get(slot)
+            if hit is not None and time.time() - hit[0] < (SHOW_TTL_S if hit[1] else SHOW_MISS_S):
+                return hit[1]
+            notes = await self._read_show(clean, year)
+            self._shows[slot] = (time.time(), notes)
+            while len(self._shows) > 300:
+                self._shows.pop(next(iter(self._shows)))
+        self._show_locks.pop(slot, None)
+        return notes
+
+    async def _read_show(self, name: str, year: int | None) -> dict[str, Any] | None:
+        try:
+            found = await self._get_json(f"{TVMAZE}/search/shows", {"q": name})
+        except (httpx.HTTPError, ValueError):
+            return None
+        show_id = None
+        for row in found if isinstance(found, list) else []:
+            show = row.get("show") if isinstance(row, dict) else None
+            if not isinstance(show, dict) or not show.get("id"):
+                continue
+            began = year_of(str(show.get("premiered") or "")[:4])
+            if year and began and abs(began - year) > 1:
+                continue  # "The Office" (2005) is not the 2001 British one
+            show_id = show["id"]
+            break
+        if show_id is None:
+            return None
+        try:
+            show = await self._get_json(f"{TVMAZE}/shows/{show_id}", {"embed": "episodes"})
+        except (httpx.HTTPError, ValueError):
+            return None
+        if not isinstance(show, dict):
+            return None
+        episodes: dict[str, dict[str, Any]] = {}
+        embedded = show.get("_embedded")
+        for ep in (embedded.get("episodes") if isinstance(embedded, dict) else None) or []:
+            if not isinstance(ep, dict) or ep.get("season") is None or ep.get("number") is None:
+                continue
+            episodes[f"{ep['season']}:{ep['number']}"] = {
+                "summary": plain_summary(ep.get("summary")),
+                "image": ep.get("image") if isinstance(ep.get("image"), dict) else None,
+            }
+        return {"summary": plain_summary(show.get("summary")), "episodes": episodes}
 
     async def _tmdb(self, meta: dict[str, Any], title: str | None, year: int | None, kind: str) -> dict[str, Any] | None:
         key = self._secret(self.tmdb_secret)
@@ -653,6 +704,16 @@ class Artwork:
     @staticmethod
     def _expired(hit: dict[str, Any]) -> bool:
         return time.time() - float(hit.get("at") or 0) > INDEX_TTL_S
+
+
+def plain_summary(value: object) -> str | None:
+    """TVmaze's HTML summary ("<p>Jerry and <b>George</b> ...</p>") as plain text, at most 600 characters."""
+    if not isinstance(value, str):
+        return None
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", value)).split())
+    if not text:
+        return None
+    return text if len(text) <= 600 else text[:599].rsplit(" ", 1)[0] + "…"
 
 
 def _safe_url(url: str) -> str:
