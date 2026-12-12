@@ -60,6 +60,24 @@ SCHEMA: dict[str, Any] = {
 }
 
 
+CARDS_TTL_S = 120.0  # the library as cards, kept between asks: building it is seconds on the house's library
+
+
+def _cards_cached(h: Any, kids: bool) -> list[dict[str, Any]]:
+    catalog = getattr(h, "tv_catalog", None)
+    doc = catalog.load() if catalog is not None else None
+    from .tvexplore import _allowed
+
+    key = (kids, frozenset(_allowed(h)) if kids else None)
+    memo = h.__dict__.setdefault("_tvask_cards", {})
+    hit = memo.get(key)
+    if hit and hit[0] is doc and time.monotonic() - hit[1] < CARDS_TTL_S:
+        return hit[2]
+    cards = _cards(h, kids)
+    memo[key] = (doc, time.monotonic(), cards)
+    return cards
+
+
 def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
     from .tvexplore import _library, _view
 
@@ -69,6 +87,8 @@ def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
             continue
         card = _view(row, reason="library", badges=[])
         card.pop("reason", None)
+        if row.get("category"):
+            card["_category"] = str(row["category"])  # for genre matching only; taken off before it is sent
         if row.get("duration_s"):
             card["duration_s"] = row["duration_s"]
         key = (card["kind"], str(card["title"]).casefold(), card.get("year"))
@@ -102,10 +122,14 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
         n = int(limit.group(1))
         max_s = n * 3600 if limit.group(2).startswith("h") else n * 60
     title_words = [w for w in words if not re.fullmatch(r"\d+s?", w)]
+    # A mood word is a genre, not a title word: "a funny film" wants comedies, not Funny Bones and Funny People. The
+    # genre is read from the title's genre and its provider category ("EN | Comedy"). Only when nothing in the library
+    # carries that genre is the word looked for in titles (Dec 12 2026 QA: most provider titles have no genre field,
+    # and matching them on the word filled the answer with "Funny" in the name).
     plain_words = [w for w in title_words if w not in MOODS]
     mood_words = [w for w in title_words if w in MOODS]
-    # A mood word is a genre, not a title word: "a funny film" wants comedies, not Funny Bones and Funny People.
-    # Only a title with no genres to go by is matched on it.
+    if genres and any(_genre_hits(genres, card) for card in cards):
+        mood_words = []
     title_words = plain_words
 
     scored = []
@@ -118,9 +142,7 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
             continue
         title = str(card.get("title") or "").casefold()
         hits = sum(1 for w in title_words if w in title)
-        mood = len(genres & set(card.get("genres") or []))
-        if not card.get("genres"):
-            mood += sum(1 for w in mood_words if w in title)
+        mood = _genre_hits(genres, card) + sum(1 for w in mood_words if w in title)
         if not hits and not mood and (plain_words or genres):
             continue
         if not title_words and not years and not kind and not genres:
@@ -131,15 +153,27 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     return [row[4] for row in scored[:LIMIT]]
 
 
+def _sent(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in c.items() if k != "_category"} for c in cards]
+
+
+def _genre_hits(genres: set[str], card: dict[str, Any]) -> int:
+    """How many of the asked genres a card has. A provider genre is free text ("Comedy, Romance", "Action/Comedy"),
+    so a genre counts when its name is in it."""
+    if not genres:
+        return 0
+    have = " ".join([*(str(g) for g in card.get("genres") or []), str(card.get("_category") or "")]).casefold()
+    return sum(1 for g in genres if g.casefold() in have) if have else 0
+
+
 def _plain_reply(text: str, found: list[dict[str, Any]]) -> str:
     if not found:
         return "Nothing in the library fits that. Try a title, a mood like funny or scary, or a decade."
     return f"{len(found)} {'title fits' if len(found) == 1 else 'titles fit'} “{text.strip()[:60]}”."
 
 
-def _candidates(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+def _candidates(cards: list[dict[str, Any]], first: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """What the model may choose from: the plain matches first, then a spread of the library for loose asks."""
-    first = plain_match(cards, text)
     keys = {id(c) for c in first}
     rest = sorted((c for c in cards if id(c) not in keys),
                   key=lambda c: (not c.get("backdrop_url"), -(c.get("year") or 0)))
@@ -154,10 +188,18 @@ def _candidates(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     return (first + spread)[:CANDIDATES]
 
 
-async def ask(h: Any, text: str, *, kids: bool, who: str | None) -> dict[str, Any]:
-    """{reply, items, by: ai|rules}. Never raises for a model problem; the plain answer stands in."""
+async def ask(h: Any, text: str, *, kids: bool, who: str | None,
+              timing: dict[str, int] | None = None) -> dict[str, Any]:
+    """{reply, items, by: ai|rules}. Never raises for a model problem; the plain answer stands in. `timing`
+    (optional) gets the milliseconds of each part (cards, match, model), for the route's Server-Timing."""
+    timing = timing if timing is not None else {}
     text = " ".join(text.split())[:300]
-    cards = _cards(h, kids)
+    t0 = time.monotonic()
+    cards = await asyncio.to_thread(_cards_cached, h, kids)
+    timing["cards"] = round((time.monotonic() - t0) * 1000)
+    t0 = time.monotonic()
+    found = await asyncio.to_thread(plain_match, cards, text)
+    timing["match"] = round((time.monotonic() - t0) * 1000)
     brain = getattr(h, "brain", None)
     ready = False
     if brain is not None and not kids:
@@ -166,13 +208,15 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None) -> dict[str, An
         except Exception:  # noqa: BLE001
             ready = False
     if ready and cards and brain is not None:
-        pool = _candidates(cards, text)
+        pool = _candidates(cards, found)
         payload = {"asked": text, "time": time.strftime("%A %H:%M", time.localtime(h.policy.now().timestamp())),
                    "candidates": [_brief(c, i) for i, c in enumerate(pool)]}
+        t0 = time.monotonic()
         try:
             thought = await asyncio.wait_for(
                 brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier="cheap",
                                    escalate=False, max_tokens=400), MODEL_TIMEOUT_S)
+            timing["model"] = round((time.monotonic() - t0) * 1000)
             data = thought.data if isinstance(thought.data, dict) else {}
             picks = []
             for n in data.get("picks") or []:
@@ -187,16 +231,16 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None) -> dict[str, An
                           action="ask", outcome="answered" if reply else "fallback")
             if reply and picks:
                 if len(picks) < FILL_TO:
-                    picks += [c for c in plain_match(cards, text) if c not in picks][:FILL_TO - len(picks)]
-                return {"reply": reply, "items": picks[:LIMIT], "by": "ai"}
-            if reply and not plain_match(cards, text):
+                    picks += [c for c in found if c not in picks][:FILL_TO - len(picks)]
+                return {"reply": reply, "items": _sent(picks[:LIMIT]), "by": "ai"}
+            if reply and not found:
                 return {"reply": reply, "items": [], "by": "ai"}
         except asyncio.TimeoutError:
+            timing["model"] = round((time.monotonic() - t0) * 1000)
             log.info("tv ask: the model took over %.1f s, plain answer", MODEL_TIMEOUT_S)
         except Exception as exc:  # noqa: BLE001  the plain answer stands in
             log.warning("tv ask model run failed: %s", type(exc).__name__)
-    found = plain_match(cards, text)
-    return {"reply": _plain_reply(text, found), "items": found, "by": "rules"}
+    return {"reply": _plain_reply(text, found), "items": _sent(found), "by": "rules"}
 
 
 def _brief(card: dict[str, Any], n: int) -> dict[str, Any]:
@@ -206,6 +250,8 @@ def _brief(card: dict[str, Any], n: int) -> dict[str, Any]:
             out[key] = card[key]
     if card.get("genres"):
         out["genres"] = list(card["genres"])[:4]
+    elif card.get("_category"):
+        out["category"] = str(card["_category"])[:60]  # the provider's shelf, often the only hint of a genre
     if card.get("duration_s"):
         out["minutes"] = int(card["duration_s"]) // 60
     if card.get("overview"):

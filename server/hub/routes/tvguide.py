@@ -259,7 +259,8 @@ class AskBody(BaseModel):
 
 
 @router.post("/ask")
-async def ask_to_watch(body: AskBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+async def ask_to_watch(body: AskBody, response: Response, c: Caller = Depends(caller),
+                       h: Hub = Depends(hub)) -> dict[str, Any]:
     """Something to watch, asked in plain words ("something funny under 90 minutes"). {reply, items, by}: the
     items are cards like Explore's, from the caller's own library, so a child only ever gets kids' titles."""
     if getattr(c.subject, "tv", False):
@@ -268,8 +269,11 @@ async def ask_to_watch(body: AskBody, c: Caller = Depends(caller), h: Hub = Depe
     else:
         watching, kids = watcher(h, c, body.person)
         who = who_key(person=watching)
+    t0 = time.monotonic()
     await _ready(h)
-    answer = await tvask.ask(h, body.text, kids=kids, who=who)
+    timing = {"ready": round((time.monotonic() - t0) * 1000)}
+    answer = await tvask.ask(h, body.text, kids=kids, who=who, timing=timing)
+    response.headers["Server-Timing"] = ", ".join(f"ask.{name};dur={ms}" for name, ms in timing.items())
     return _polished(_narrow(h, c, answer, body.person or c.subject.person_id) if kids else answer)
 
 
