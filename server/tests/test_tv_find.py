@@ -428,3 +428,23 @@ def test_equal_fits_rank_known_titles_with_pictures_first():
     ]
     got = tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())
     assert [c["title"] for c, _w, _s in got] == ["Zed Known", "A Plain One"]
+
+
+def test_mood_kept_and_lead_genre_first():
+    """QA, Dec 12: a widened answer dropped the mood; a comedy tag last counted as a good laugh."""
+    from hub import tvfind
+
+    cards = [
+        {"kind": "movie", "title": "Long Drama", "year": 2026, "genres": ["Drama"], "duration_s": 7200},
+        {"kind": "movie", "title": "Long Comedy", "year": 2026, "genres": ["Comedy"], "duration_s": 6000},
+        {"kind": "series", "title": "Coven", "year": 2026, "genres": ["Mystery", "Action", "Drama", "Comedy"]},
+        {"kind": "series", "title": "Real Sitcom", "year": 2026, "genres": ["Comedy", "Family"]},
+    ]
+    got = tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())
+    titles = [c["title"] for c, _w, _s in got]
+    assert titles.index("Real Sitcom") < titles.index("Coven")
+    whys = {c["title"]: w for c, w, _s in got}
+    assert whys["Real Sitcom"] == "A good laugh" and whys["Coven"] != "A good laugh"
+    kept = tvfind._keep_mood(got, {"mood": "laugh"})
+    assert "Long Drama" not in [c["title"] for c, _w, _s in kept]
+    assert tvfind._keep_mood([], {"mood": "laugh"}) == []

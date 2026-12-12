@@ -275,9 +275,7 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
     best, total, relaxed = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
     scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
     # A mood asked for is kept to when enough titles fit it: a crime drama is no answer to "a good laugh".
-    fitting = [row for row in scored if _fits_mood(row[0], answers)]
-    if len(fitting) >= FILL_TO:
-        scored = fitting
+    scored = _keep_mood(scored, answers)
     t2 = time.monotonic()
     timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
     _warm_art(h, scored[:WARM_ART])
@@ -419,9 +417,7 @@ async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, skip_set: s
     cards, fresh = hit[1]
     best, total, relaxed = await _ranked(cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key)
     scored = [row for row in best if key_of(row[0]) not in skip_set]
-    fitting = [row for row in scored if _fits_mood(row[0], answers)]
-    if len(fitting) >= FILL_TO:
-        scored = fitting
+    scored = _keep_mood(scored, answers)
     picked = scored[:LIMIT]
     reply = RELAXED_REPLY if relaxed and picked else _plain_reply(answers, picked)
     return {"reply": reply, "items": [_shown(c, why) for c, why, _s in picked],
@@ -509,11 +505,14 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         if text is None:
             text = _genre_text(card)
         mood_hit = bool(genres) and any(g in text for g in genres)
+        # A mystery-action-drama with a comedy tag last is not "a good laugh" (QA, Dec 12: Coven Academy): the mood
+        # in the title's first two genres counts in full, further down only a little, and only that earns the why.
+        lead = mood_hit and _lead_hit(card, genres)
         if mood == "scary" and not mood_hit:
             continue
         score = 0.0
         if genres:
-            score += 6 if mood_hit else -4
+            score += 6 if lead else (1 if mood_hit else -4)
         if want == "new":
             score += 6 if year >= this_year - 1 else (2 if year >= this_year - 3 else -3)
         elif want == "trending":
@@ -544,7 +543,7 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             pass
         if year:
             score += max(0, year - (this_year - 30)) / 60
-        out.append((score, card, _why(card, sig, mood_hit, mood), sig))
+        out.append((score, card, _why(card, sig, lead, mood), sig))
     out.sort(key=lambda row: (-row[0], str(row[1].get("title")).casefold()))
     # Two copies of one title (two providers, a Plex copy) show once, the better-scored one (QA, Dec 12: Tulsa King
     # twice in one answer).
@@ -557,6 +556,13 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         named.add(same)
         kept.append((card, why, sig))
     return kept
+
+
+def _keep_mood(scored: list[Any], answers: dict[str, str]) -> list[Any]:
+    """Only titles of the mood asked for, whenever any fit it, also when the length was widened (QA, Dec 12: a good
+    laugh under 30 minutes came back as The Hunger Games). A shorter row beats one that ignores the answer."""
+    fitting = [row for row in scored if _fits_mood(row[0], answers)]
+    return fitting or scored
 
 
 def fits_time(card: dict[str, Any], time_id: str | None) -> bool:
@@ -578,6 +584,13 @@ def _fits_mood(card: dict[str, Any], answers: dict[str, str]) -> bool:
     if text is None:
         text = _genre_text(card)
     return any(g in text for g in MOODS[mood][1])
+
+
+def _lead_hit(card: dict[str, Any], genres: tuple[str, ...]) -> bool:
+    lead = " ".join(str(g) for g in list(card.get("genres") or [])[:2]).casefold()
+    if not lead:
+        return True  # no genre list (the provider's category matched): nothing to weigh
+    return any(g in lead for g in genres)
 
 
 def _why(card: dict[str, Any], sig: dict[str, Any], mood_hit: bool, mood: str | None) -> str:
