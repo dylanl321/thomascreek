@@ -136,6 +136,28 @@ def test_a_waiting_tv_has_an_explicit_adopt_action(client: TestClient):
     assert client.post("/v1/device", json=tv.body()).json()["status"] == "ready"
 
 
+def test_a_playlist_added_from_a_tv_is_assigned_only_to_that_tv(client: TestClient):
+    first, second = Tv("mac:00:04:4b:a5:12:71"), Tv("mac:00:04:4b:a5:12:72")
+    assert client.post("/v1/device", json=first.body()).json()["status"] == "waiting"
+    assert client.post("/v1/device", json=second.body()).json()["status"] == "waiting"
+    t = admin(client)
+    page = client.get("/admin").text
+    assert "Playlists for this TV" in page
+    assert "Add a playlist to this TV" in page
+    assert "per TV, not shared with Home" in page
+    # The add form lives in a TV's card and carries that TV's id; creating the playlist assigns it there.
+    assert "name=device value=1" in page
+    client.post("/admin/playlist/new", data={
+        "t": t, "device": "1", "main": "1", "name": "Den only", "type": "m3u",
+        "url": "https://lists.example/den-only.m3u"})
+    got = client.post("/v1/device", json=first.body()).json()
+    assert got["status"] == "ready"
+    assert got["playlists"] == [{"type": "m3u", "name": "Den only", "main": True,
+                                 "url": "https://lists.example/den-only.m3u"}]
+    other = client.post("/v1/device", json=second.body()).json()
+    assert other["status"] == "waiting" and "playlists" not in other
+
+
 def test_saving_a_playlist_with_an_empty_password_keeps_the_old_one(client: TestClient):
     t = admin(client)
     client.post("/admin/playlist/new", data={"t": t, "name": "Main", "type": "xtream", "server": "http://a.example",

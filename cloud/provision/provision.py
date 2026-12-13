@@ -651,8 +651,9 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"})
 
-    def back(msg: str = "") -> RedirectResponse:
-        return RedirectResponse("/admin" + (f"?m={quote(msg)}" if msg else ""), status_code=303)
+    def back(msg: str = "", anchor: str = "") -> RedirectResponse:
+        url = "/admin" + (f"?m={quote(msg)}" if msg else "")
+        return RedirectResponse(url + (f"#{quote(anchor)}" if anchor else ""), status_code=303)
 
     @app.get("/")
     def root() -> RedirectResponse:
@@ -691,19 +692,129 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
         devices = store.q("SELECT * FROM devices ORDER BY (last_seen IS NULL), last_seen DESC, id DESC")
         shelf = [r for r in (store.newest_apk(x["package"]) for x in store.q(
             "SELECT DISTINCT package FROM apks ORDER BY package")) if r]
-        out = ["<header><h1>TCTV devices</h1>",
-               "<form method=post action=/admin/logout><button class=link>Sign out</button></form></header>"]
+        sub_options = "".join(
+            f"<option value={n}{' selected' if n == panel_sub else ''}>{n} month{'s' if n != '1' else ''}</option>"
+            for n in panel_api.SUBSCRIPTIONS)
+        assigned_count = store.q("SELECT COUNT(*) AS n FROM device_playlists")[0]["n"]
+        needs_setup = 0
+        for d in devices:
+            if d["pending_key"]:
+                needs_setup += 1
+            elif d["public_key"] and d["enabled"]:
+                has_setup = (store.q("SELECT 1 FROM device_playlists WHERE device = ?", (d["id"],)) or
+                             store.q("SELECT 1 FROM device_apps WHERE device = ?", (d["id"],)) or
+                             d["launcher_on"])
+                if not has_setup:
+                    needs_setup += 1
+
+        def playlist_form(p=None, device_id: int = 0, main_on: bool = False) -> str:
+            """One playlist editor; a device_id makes it a create-and-assign action for that TV."""
+            pid = p["id"] if p else "new"
+            action = f"/admin/playlist/{pid}"
+            kind = p["type"] if p else "xtream"
+            name = e(p["name"] if p else "")
+            server = e(p["server"] if p else "")
+            username = e(p["username"] if p else "")
+            servers = e("\n".join(json.loads(p["servers"] or "[]")) if p else "")
+            epg_url = e(p["epg_url"] if p else "")
+            password_hint = "saved" if p and p["password"] else "Provider password"
+            url_hint = "saved" if p and p["url"] else "https://…/get.php?…"
+            target = f"<input type=hidden name=device value={int(device_id)}>" if device_id else ""
+            main_choice = (f"<label class=check><input type=checkbox name=main value=1"
+                           f"{' checked' if main_on else ''}> Make this the main playlist on this TV</label>"
+                           if device_id else "")
+            submit = "Add to this TV" if device_id else ("Add playlist" if not p else "Save changes")
+            return (
+                f"<form method=post action={action} class=stack><input type=hidden name=t value={t}>{target}"
+                f"<div class=form-grid><label>Playlist name <input name=name required value='{name}' "
+                f"placeholder='Living room, Den, Kids'></label>"
+                f"<label>Playlist kind <select name=type><option value=xtream"
+                f"{' selected' if kind == 'xtream' else ''}>Xtream login</option>"
+                f"<option value=m3u{' selected' if kind == 'm3u' else ''}>M3U address</option></select></label></div>"
+                f"<fieldset><legend>Xtream login</legend><div class=form-grid three>"
+                f"<label>Server <input name=server placeholder='http://provider.example:8080' value='{server}'></label>"
+                f"<label>Username <input name=username autocomplete=off value='{username}'></label>"
+                f"<label>Password <input name=password type=password autocomplete=new-password "
+                f"placeholder='{password_hint}'></label></div>"
+                f"<label>Backup servers <span class=muted>(one per line, optional)</span>"
+                f"<textarea name=servers rows=2 placeholder='http://backup.example:8080'>{servers}</textarea></label></fieldset>"
+                f"<fieldset><legend>M3U address</legend>"
+                f"<label>Playlist address <input name=url type=password autocomplete=off "
+                f"placeholder='{url_hint}'></label>"
+                f"<p class=hint>The address is stored like a password and is never shown again.</p></fieldset>"
+                f"<label>Guide (XMLTV) <span class=muted>(optional)</span>"
+                f"<input name=epg_url value='{epg_url}' placeholder='https://…/guide.xml'></label>"
+                f"{main_choice}<div class=form-actions><button>{submit}</button>"
+                f"<span class=hint>Passwords are kept when you leave a saved password blank.</span></div></form>")
+
+        def panel_form(d, state: str, has_lists: bool) -> str:
+            if not panel_url or not panel_key:
+                return ""
+            adopt = ("<label class=check><input type=checkbox name=adopt value=1> "
+                     "Adopt the waiting TV and give it this first login</label>" if state == "waiting" else "")
+            main = " checked" if not has_lists else ""
+            return (
+                f"<details class=add-box><summary>Pull an Activation Panel login for this TV</summary>"
+                f"<p class=hint>This creates a <b>new</b> paid M3U login and assigns it to this TV. "
+                f"It can use panel credit. The panel API key stays on this server.</p>"
+                f"<form method=post action=/admin/panel/new class=stack><input type=hidden name=t value={t}>"
+                f"<input type=hidden name=device value={d['id']}>"
+                f"<div class=form-grid three><label>Playlist name <input name=name maxlength=80 "
+                f"placeholder='Panel {code_for(d['device_id'])}'></label>"
+                f"<label>Subscription <select name=sub>{sub_options}</select></label>"
+                f"<label>Package <input name=pack value='{e(panel_pack)}' maxlength=40 "
+                f"title='Package id, or all'></label></div>"
+                f"<label>Panel note <span class=muted>(optional)</span>"
+                f"<input name=note value='{e(panel_note)}' maxlength=80></label>"
+                f"<label class=check><input type=checkbox name=main value=1{main}> Make this the main playlist</label>"
+                f"{adopt}<div class=form-actions><button>Pull new login</button>"
+                f"<span class=hint>Nothing is requested until you press this button.</span></div></form></details>")
+
+        out = [
+            ("<header class=topbar><a class=brand href=/admin><span class=brand-mark>T</span>"
+             "<span>TCTV <small>Admin</small></span></a>"
+             "<form method=post action=/admin/logout><button class='button quiet'>Sign out</button></form></header>"),
+            ("<nav class=nav aria-label='Admin sections'><a href=#overview>Overview</a>"
+             "<a href=#tvs>TVs</a><a href=#add-tv>Add a TV</a><a href=#apps>Apps</a>"
+             "<a href=#playlists>Playlists</a><a href=#panel>Panel</a></nav>")]
         if m:
-            out.append(f"<p class=note>{e(m)}</p>")
-        out.append("<section><h2>Add a TV by its address</h2><form method=post action=/admin/device/new class=row>"
-                   f"<input type=hidden name=t value={t}>"
-                   "<input name=device_id placeholder='AA:BB:CC:DD:EE:FF' required>"
-                   "<input name=label placeholder='Name (Grandma, den)'><button>Add</button></form>"
-                   "<p class=muted>Or just open TCTV on the TV: it shows up below with the code on its screen.</p>"
-                   "</section>")
-        out.append("<section><h2>Devices</h2>")
+            out.append(f"<p class=note role=status>{e(m)}</p>")
+        out.append(
+            "<section class=hero id=overview><div><p class=eyebrow>Provisioning</p>"
+            "<h1>Every TV, set up in one place.</h1>"
+            "<p>Add a TV, choose its apps, and give it playlists. Each TV has its own assignments; "
+            "nothing is sent until you save it.</p></div>"
+            "<a class='button primary hero-action' href=#add-tv>Add a TV</a></section>")
+        out.append(
+            f"<section class=stats aria-label=Overview><a class=stat href=#tvs><strong>{len(devices)}</strong>"
+            f"<span>TV{'s' if len(devices) != 1 else ''}</span></a>"
+            f"<a class=stat href=#tvs><strong>{needs_setup}</strong><span>Need setup</span></a>"
+            f"<a class=stat href=#playlists><strong>{len(lists)}</strong><span>Saved playlists</span></a>"
+            f"<a class=stat href=#apps><strong>{len(shelf)}</strong><span>Apps</span></a>"
+            f"<span class=stat><strong>{assigned_count}</strong><span>TV playlist assignments</span></span></section>")
+        out.append(
+            "<section class=panel id=add-tv><div class=section-heading><div><p class=eyebrow>Get started</p>"
+            "<h2>Add a TV</h2></div><span class=soft-badge>Discovery is automatic</span></div>"
+            "<div class=steps><div><b>1</b><span><strong>Open TCTV</strong>"
+            "<small>Launch it on the TV.</small></span></div>"
+            "<div><b>2</b><span><strong>Find its code</strong>"
+            "<small>Match the code on the TV to the card below.</small></span></div>"
+            "<div><b>3</b><span><strong>Adopt &amp; configure</strong>"
+            "<small>Add playlists and apps, then save.</small></span></div></div>"
+            "<details class=manual><summary>Add a TV by its network address instead</summary>"
+            "<form method=post action=/admin/device/new class=inline-form>"
+            f"<input type=hidden name=t value={t}>"
+            "<label>Network address <input name=device_id placeholder='AA:BB:CC:DD:EE:FF' required></label>"
+            "<label>TV name <input name=label placeholder='Den, Grandma, Bedroom'></label>"
+            "<button>Add TV</button></form>"
+            "<p class=hint>This is only a fallback. Most TVs hide their address; opening TCTV is the easiest way.</p>"
+            "</details></section>")
+        out.append(
+            "<section id=tvs><div class=section-heading><div><p class=eyebrow>Your screens</p>"
+            "<h2>TVs</h2></div><span class=muted>Open a TV to configure everything it receives.</span></div>")
         if not devices:
-            out.append("<p class=muted>No TVs yet.</p>")
+            out.append("<div class=empty><strong>No TVs yet.</strong>"
+                       "<span>Open TCTV on a TV and it will appear here.</span></div>")
         for d in devices:
             given = {r["playlist"]: r["main"] for r in store.q(
                 "SELECT playlist, main FROM device_playlists WHERE device = ?", (d["id"],))}
@@ -712,132 +823,169 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             state = "off" if not d["enabled"] else ("ready" if given or wants or d["launcher_on"] else seen)
             if d["pending_key"]:
                 state = "new key"
+            state_class = state.replace(" ", "")
             has = {a["package"]: a for a in json.loads(d["installed"] or "[]")}
             tiles_on = [a for a in d["launcher_apps"].split("\n") if a]
             installs = "".join(
-                f"<label class=chk><input type=checkbox name=install value='{e(a['package'])}'"
-                f"{' checked' if a['package'] in wants else ''}> {e(a['name'])} {e(a['version_name'])}"
-                f"{' <span class=muted>(on the TV)</span>' if a['package'] in has else ''}</label>"
+                f"<label class=check><input type=checkbox name=install value='{e(a['package'])}'"
+                f"{' checked' if a['package'] in wants else ''}> <span>{e(a['name'])} "
+                f"<small>{e(a['version_name'])}{' · on the TV' if a['package'] in has else ''}</small></span></label>"
                 for a in shelf if a["package"] != tctv_package) or "<span class=muted>Upload an app below first.</span>"
             tile_names = {**{a["package"]: a["name"] for a in shelf}, **{p: a["label"] for p, a in has.items()}}
             tiles = "".join(
-                f"<label class=chk><input type=checkbox name=tile value='{e(pkg)}'"
-                f"{' checked' if pkg in tiles_on else ''}> {e(label or pkg)}</label>"
+                f"<label class=check><input type=checkbox name=tile value='{e(pkg)}'"
+                f"{' checked' if pkg in tiles_on else ''}> <span>{e(label or pkg)}</span></label>"
                 for pkg, label in sorted(tile_names.items(), key=lambda kv: (kv[0] not in tiles_on, kv[1].lower()))
                 if pkg != tctv_package) or "<span class=muted>The TV lists its apps the next time it asks.</span>"
             tv_version = f"TCTV {d['version_code']}" if d["version_code"] else ""
             mac = (d["device_id"][4:].upper() if d["device_id"].startswith("mac:")
                    else d["reported_mac"].upper() if d["reported_mac"] else "address hidden by the TV")
-            boxes = "".join(
-                f"<label class=chk><input type=checkbox name=playlist value={p['id']}"
-                f"{' checked' if p['id'] in given else ''}> {e(p['name'])}</label>"
-                f"<label class=chk><input type=radio name=main value={p['id']}"
-                f"{' checked' if given.get(p['id']) else ''}> main</label><br>"
-                for p in lists) or "<span class=muted>Add a playlist below first.</span>"
+            tv_name = d["label"] or d["name"] or "Unnamed TV"
+            assigned_rows = "".join(
+                f"<li><span><strong>{e(p['name'])}</strong><small>{e(p['type'])}"
+                f"{' · main playlist' if given.get(p['id']) else ''}</small></span>"
+                f"<a href=#playlist-{p['id']}>Edit</a></li>"
+                for p in lists if p["id"] in given)
+            if not assigned_rows:
+                assigned_rows = "<li class=empty-row>No playlists assigned yet. Add one below.</li>"
+            choices = "".join(
+                f"<div class=playlist-choice><label class=check><input type=checkbox name=playlist value={p['id']}"
+                f"{' checked' if p['id'] in given else ''}> <span>{e(p['name'])}"
+                f"<small>{e(p['type'])}</small></span></label>"
+                f"<label class=check main-choice><input type=radio name=main value={p['id']}"
+                f"{' checked' if given.get(p['id']) else ''}> main</label></div>"
+                for p in lists) or "<p class=hint>No saved playlists yet. Use “Add a playlist to this TV” below.</p>"
+            code = code_for(d["device_id"])
             out.append(
-                f"<details class=card{' open' if state in ('waiting', 'new key') else ''}><summary>"
-                f"<b>{e(d['label'] or d['name'] or 'Unnamed TV')}</b> "
-                f"<span class='pill {state.replace(' ', '')}'>{state}</span>"
-                f" <code>{code_for(d['device_id'])}</code> <span class=muted>{e(mac)} · {e(d['model'])} · "
-                f"{e(d['app_version'])} · seen {ago(d['last_seen'])}</span></summary>"
-                f"<form method=post action=/admin/device/{d['id']}><input type=hidden name=t value={t}>"
-                f"<p><label>Name <input name=label value='{e(d['label'])}'></label> "
-                f"<label class=chk><input type=checkbox name=enabled value=1"
-                f"{' checked' if d['enabled'] else ''}> on</label></p>"
-                f"<p><b>Playlists</b><br>{boxes}</p>"
-                f"<p><b>Install these apps</b> <span class=muted>(the TV asks the person to confirm)</span><br>"
-                f"{installs}</p>"
-                f"<p><b>Launcher</b> <label class=chk><input type=checkbox name=launcher_on value=1"
-                f"{' checked' if d['launcher_on'] else ''}> TCTV is this TV's home screen</label>"
-                f"<label class=chk><input type=checkbox name=launcher_guard value=1"
-                f"{' checked' if d['launcher_guard'] else ''}> only these apps</label><br>"
-                f"<span class=muted>Tiles on its home screen (none ticked: every app)</span><br>{tiles}</p>"
-                f"<p><label class=chk><input type=checkbox name=hold_updates value=1"
-                f"{' checked' if d['hold_updates'] else ''}> hold TCTV updates</label>"
-                f"<span class=muted>{e(tv_version)}</span></p>"
-                f"<button>{'Adopt &amp; save' if state == 'waiting' else 'Save'}</button></form>"
-                + (f"<div class=row><form method=post action=/admin/device/{d['id']}/accept>"
-                   f"<input type=hidden name=t value={t}><b>TCTV was installed again</b> "
-                   f"<span class=muted>({e(d['pending_model'])}, {ago(d['pending_seen'])}, key "
-                   f"{key_print(d['pending_key'])}). Accept it only if you expected this TV to be reinstalled.</span> "
+                f"<details class=tv-card id=tv-{d['id']} open><summary>"
+                f"<span class=tv-mark aria-hidden=true>TV</span><span class=tv-title>"
+                f"<strong>{e(tv_name)}</strong><span class=muted>{e(d['model'] or 'Unknown model')} · "
+                f"{e(d['app_version'] or 'version not reported')} · seen {ago(d['last_seen'])}</span></span>"
+                f"<span class=tv-status><span class='pill {state_class}'>{state}</span>"
+                f"<code>{code}</code></span></summary><div class=tv-body>"
+                f"<div class=device-meta><span>{e(mac)}</span><span>{e(tv_version or 'TCTV version unknown')}</span>"
+                f"<span>{len(given)} playlist{'s' if len(given) != 1 else ''} · "
+                f"{len(wants)} app{'s' if len(wants) != 1 else ''}</span></div>"
+                f"<form method=post action=/admin/device/{d['id']} class=stack><input type=hidden name=t value={t}>"
+                f"<section class=tv-section><div class=section-heading compact><div>"
+                f"<p class=eyebrow>Basics</p><h3>TV settings</h3></div></div>"
+                f"<div class=form-grid><label>TV name <input name=label value='{e(d['label'])}' "
+                f"placeholder='{e(d['name'] or 'Unnamed TV')}'></label>"
+                f"<label class=check enabled><input type=checkbox name=enabled value=1"
+                f"{' checked' if d['enabled'] else ''}> <span>TV is on"
+                f"<small>Turn off to stop delivery</small></span></label></div></section>"
+                f"<section class=tv-section id=tv-{d['id']}-playlists><div class=section-heading compact><div>"
+                f"<p class=eyebrow>TV-specific</p><h3>Playlists for this TV</h3></div>"
+                f"<span class=soft-badge>per TV</span></div>"
+                f"<p class=hint>These assignments belong to <strong>{e(tv_name)}</strong> only. "
+                f"They are <strong>per TV, not shared with Home</strong>.</p>"
+                f"<ul class=assigned-list>{assigned_rows}</ul>"
+                f"<details class=chooser><summary>Assign from saved playlists ({len(lists)})</summary>"
+                f"<p class=hint>Tick a saved playlist to assign it to this TV. Changes apply when you save this TV.</p>"
+                f"{choices}</details></section>"
+                f"<section class=tv-section><div class=section-heading compact><div>"
+                f"<p class=eyebrow>Applications</p><h3>Install these apps</h3></div></div>"
+                f"<p class=hint>The TV asks the person using it to confirm each install.</p>"
+                f"<div class=choice-grid>{installs}</div></section>"
+                f"<section class=tv-section><div class=section-heading compact><div>"
+                f"<p class=eyebrow>Home screen</p><h3>Launcher</h3></div></div>"
+                f"<label class=check><input type=checkbox name=launcher_on value=1"
+                f"{' checked' if d['launcher_on'] else ''}> <span>TCTV is this TV's home screen</span></label>"
+                f"<label class=check><input type=checkbox name=launcher_guard value=1"
+                f"{' checked' if d['launcher_guard'] else ''}> <span>Only show the apps ticked below</span></label>"
+                f"<details class=chooser><summary>Choose launcher tiles</summary>"
+                f"<p class=hint>None ticked means every app. TCTV itself is not a tile.</p>"
+                f"<div class=choice-grid>{tiles}</div></details></section>"
+                f"<section class=tv-section><label class=check><input type=checkbox name=hold_updates value=1"
+                f"{' checked' if d['hold_updates'] else ''}> <span>Hold TCTV updates on this TV</span></label>"
+                f"<p class=hint>{e(tv_version or 'No TCTV version reported yet.')}</p></section>"
+                f"<div class=savebar><button>{'Adopt &amp; save' if state == 'waiting' else 'Save changes'}</button>"
+                f"<span class=hint>The TV picks this up the next time it checks in.</span></div></form>"
+                f"<details class=add-box{'' if given else ' open'}><summary>Add a playlist to this TV</summary>"
+                f"<p class=hint>Create a playlist for <strong>{e(tv_name)}</strong>. It starts on this TV only; "
+                f"it is not added to any other TV.</p>"
+                f"{playlist_form(None, device_id=d['id'], main_on=not any(given.values()))}</details>"
+                + panel_form(d, state, bool(given))
+                + (f"<div class=key-alert><form method=post action=/admin/device/{d['id']}/accept>"
+                   f"<input type=hidden name=t value={t}><div><strong>TCTV was installed again</strong>"
+                   f"<span>{e(d['pending_model'])}, {ago(d['pending_seen'])}, key "
+                   f"{key_print(d['pending_key'])}. Accept it only if you expected this TV to be "
+                   f"reinstalled.</span></div>"
                    f"<button>Accept new key</button></form></div>" if d["pending_key"] else "")
-                + f"<div class=row><form method=post action=/admin/device/{d['id']}/reset>"
-                f"<input type=hidden name=t value={t}>"
-                f"<button class=link{'' if d['public_key'] else ' disabled'}>Reset key "
-                f"<span class=muted>{key_print(d['public_key'])}</span></button></form>"
+                + f"<div class=device-footer><span>Device key {key_print(d['public_key'])}</span>"
+                f"<div class=row><form method=post action=/admin/device/{d['id']}/reset>"
+                f"<input type=hidden name=t value={t}><button class='button quiet'>Reset key</button></form>"
                 f"<form method=post action=/admin/device/{d['id']}/delete><input type=hidden name=t value={t}>"
-                f"<button class='link bad'>Delete</button></form></div></details>")
-        sub_options = "".join(
-            f"<option value={n}{' selected' if n == panel_sub else ''}>{n} month{'s' if n != '1' else ''}</option>"
-            for n in panel_api.SUBSCRIPTIONS)
+                f"<button class='button danger'>Delete TV</button></form></div></div></div></details>")
+        out.append("</section>")
         out.append(
-            "</section><section><h2>Activation panel</h2>"
-            + ("<p class=muted>Set <code>PANEL_API_URL</code> and <code>PANEL_API_KEY</code> on the server "
-               "to create a panel login from this page. The key is never shown or sent to a TV.</p>"
-               if not panel_url or not panel_key else
-               "<p class=muted>Create a new M3U login through the panel, then assign it to a TV. "
-               "This uses panel credit. The panel's API key stays on this server.</p>"
-               f"<form method=post action=/admin/panel/new class=row><input type=hidden name=t value={t}>"
-               "<input name=name maxlength=80 placeholder='Playlist name (optional)'>"
-               f"<select name=sub>{sub_options}</select>"
-               f"<input name=pack value='{e(panel_pack)}' size=10 title='Package id, or all'>"
-               f"<input name=note value='{e(panel_note)}' maxlength=80 placeholder='Panel note (optional)'>"
-               "<select name=device><option value=''>Save without assigning</option>"
-               + "".join(f"<option value={d['id']}>{e(d['label'] or d['name'] or 'Unnamed TV')} · "
-                         f"{code_for(d['device_id'])}</option>" for d in devices)
-               + "</select><label class=chk><input type=checkbox name=main value=1> main</label>"
-               "<label class=chk><input type=checkbox name=adopt value=1> Adopt the waiting TV</label>"
-               "<button>Pull new login</button></form>"
-               f"<form method=post action=/admin/panel/check><input type=hidden name=t value={t}>"
-               "<button class=link>Check panel connection</button></form>")
-            + "</section><section><h2>Apps</h2>"
+            "<section class=panel id=panel><div class=section-heading><div><p class=eyebrow>Provider accounts</p>"
+            "<h2>Activation panel</h2></div><span class=soft-badge>Server-side key</span></div>")
+        if not panel_url or not panel_key:
+            out.append("<p class=muted>Set <code>PANEL_API_URL</code> and <code>PANEL_API_KEY</code> on the server "
+                       "to create panel logins from a TV. The key is never shown or sent to a TV.</p>")
+        else:
+            out.append("<p class=muted>Configured. Connection checks are read-only and do not use credit. "
+                       "To create a login, open a TV and use "
+                       "<strong>Pull an Activation Panel login for this TV</strong>. "
+                       "The panel API key stays on this server.</p>"
+                       f"<form method=post action=/admin/panel/check><input type=hidden name=t value={t}>"
+                       "<button class='button quiet'>Check panel connection</button></form>")
+        out.append("</section>")
+        out.append(
+            "<section class=panel id=apps><div class=section-heading><div><p class=eyebrow>Packages</p>"
+            "<h2>Apps</h2></div><a class='button quiet' href=#upload-app>Upload an app</a></div>"
             f"<p class=muted>A new TCTV ({e(tctv_package)}) goes to every TV that isn't holding updates. "
-            "Other apps go to the TVs they're ticked for.</p>")
+            "Other apps go only to the TVs ticked in their app settings.</p>")
+        if not shelf:
+            out.append("<div class=empty><strong>No apps uploaded.</strong>"
+                       "<span>Upload an APK to make it available to your TVs.</span></div>")
         for a in shelf:
             n = len(store.q("SELECT 1 FROM device_apps WHERE package = ?", (a["package"],)))
             who = "every TV" if a["package"] == tctv_package else f"{n} TV(s)"
             out.append(
-                f"<div class='card row'><b>{e(a['name'])}</b> <span class=muted>{e(a['package'])} · "
-                f"{e(a['version_name'])} ({a['version_code']}) · {a['size'] // (1024 * 1024)} MB · {who}</span>"
+                f"<div class=app-row><div><strong>{e(a['name'])}</strong>"
+                f"<span class=muted>{e(a['package'])} · {e(a['version_name'])} ({a['version_code']}) · "
+                f"{a['size'] // (1024 * 1024)} MB · {who}</span></div>"
                 f"<form method=post action=/admin/apk/{a['id']}/delete><input type=hidden name=t value={t}>"
-                f"<button class='link bad'>Delete</button></form></div>")
-        out.append(f"<form method=post action=/admin/apk enctype=multipart/form-data class=row>"
-                   f"<input type=hidden name=t value={t}><input type=file name=file accept='.apk' required>"
-                   "<input name=name placeholder='Name (optional)'><button>Upload</button></form>")
-        out.append("</section><section><h2>Playlists</h2>"
-                   "<p class=muted>Passwords are never shown again; leave the box empty to keep the saved one.</p>")
-        for p in [*lists, None]:
-            pid = p["id"] if p else "new"
-            n = len(store.q("SELECT 1 FROM device_playlists WHERE playlist = ?", (p["id"],))) if p else 0
-            servers = "\n".join(json.loads(p["servers"] or "[]")) if p else ""
-            meta = f" <span class=muted>{e(p['type'])} · {n} TV(s)</span>" if p else ""
+                f"<button class='button danger quiet'>Delete</button></form></div>")
+        out.append(
+            f"<form id=upload-app method=post action=/admin/apk enctype=multipart/form-data class=upload>"
+            f"<input type=hidden name=t value={t}><div><strong>Upload an app</strong>"
+            "<span class=muted>Choose an APK from this computer.</span></div>"
+            "<label>APK file <input type=file name=file accept='.apk' required></label>"
+            "<label>Display name <input name=name placeholder='Name (optional)'></label>"
+            "<button>Upload</button></form></section>")
+        out.append(
+            "<section class=panel id=playlists><div class=section-heading><div><p class=eyebrow>Saved logins</p>"
+            "<h2>Playlists</h2></div><span class=soft-badge>Assignment is per TV</span></div>"
+            "<p class=muted>This is the saved-playlist library. Add a playlist from a TV to assign it immediately, "
+            "or save one here and assign it inside that TV. Each TV has its own assignments; these are not "
+            "Home-wide playlists. Passwords are never shown again.</p>")
+        if not lists:
+            out.append("<div class=empty><strong>No saved playlists yet.</strong>"
+                       "<span>Open a TV and choose “Add a playlist to this TV”.</span></div>")
+        for p in lists:
+            who = [r["label"] or r["name"] or f"TV {r['id']}" for r in store.q(
+                "SELECT d.id, d.label, d.name FROM devices d JOIN device_playlists dp ON dp.device = d.id "
+                "WHERE dp.playlist = ? ORDER BY d.id", (p["id"],))]
+            assignment = f"Assigned to {e(', '.join(who))}" if who else "Not assigned to a TV"
             out.append(
-                f"<details class=card{' open' if not lists and not p else ''}><summary><b>"
-                f"{e(p['name']) if p else 'Add a playlist'}</b>"
-                f"{meta}"
-                f"</summary><form method=post action=/admin/playlist/{pid}><input type=hidden name=t value={t}>"
-                f"<p><label>Name <input name=name required value='{e(p['name'] if p else '')}'></label> "
-                f"<label>Kind <select name=type><option value=xtream"
-                f"{' selected' if not p or p['type'] == 'xtream' else ''}>"
-                f"Xtream login</option><option value=m3u{' selected' if p and p['type'] == 'm3u' else ''}>M3U address"
-                "</option></select></label></p>"
-                f"<p><label>Server <input name=server placeholder='http://provider.example:8080' "
-                f"value='{e(p['server'] if p else '')}'></label> "
-                f"<label>User <input name=username autocomplete=off value='{e(p['username'] if p else '')}'></label> "
-                f"<label>Password <input name=password type=password autocomplete=new-password "
-                f"placeholder='{'saved' if p and p['password'] else ''}'></label></p>"
-                f"<p><label>Backup servers (one per line) <textarea name=servers rows=2>{e(servers)}</textarea>"
-                "</label></p>"
-                f"<p><label>M3U address <input name=url type=password autocomplete=off "
-                f"placeholder='{'saved' if p and p['url'] else 'https://…/get.php?…'}'></label></p>"
-                f"<p><label>Guide (XMLTV) <input name=epg_url value='{e(p['epg_url'] if p else '')}'></label></p>"
-                f"<button>{'Save' if p else 'Add'}</button></form>"
-                + (f"<form method=post action=/admin/playlist/{pid}/delete><input type=hidden name=t value={t}>"
-                   f"<button class='link bad'>Delete</button></form>" if p else "")
-                + "</details>")
-        out.append("</section>")
+                f"<details class=playlist-item id=playlist-{p['id']}><summary><span><strong>{e(p['name'])}</strong>"
+                f"<small>{e(p['type'])} · {assignment}</small></span>"
+                f"<span class=soft-badge>{len(who)} TV{'s' if len(who) != 1 else ''}</span></summary>"
+                f"<div class=playlist-editor>{playlist_form(p)}"
+                f"<form method=post action=/admin/playlist/{p['id']}/delete>"
+                f"<input type=hidden name=t value={t}><button class='button danger quiet'>"
+                "Delete playlist</button></form>"
+                f"</div></details>")
+        out.append(
+            f"<details class=playlist-item><summary><span><strong>Add a saved playlist</strong>"
+            "<small>Optional: save it now, then assign it inside a TV.</small></span></summary>"
+            f"<div class=playlist-editor>{playlist_form()}</div></details></section>")
+        out.append("<footer>TCTV provisioning · Signed TV requests only · "
+                   "Changes wait for the TV to check in.</footer>")
         return page("TCTV devices", "".join(out))
-
     @app.post("/admin/device/new")
     def device_new(request: Request, t: str = Form(""), device_id: str = Form(""), label: str = Form("")) -> Response:
         if not admin_ok(request, t):
@@ -980,12 +1128,21 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
     @app.post("/admin/playlist/{pid}")
     def playlist_save(request: Request, pid: str, t: str = Form(""), name: str = Form(""), type: str = Form("xtream"),
                       server: str = Form(""), username: str = Form(""), password: str = Form(""),
-                      servers: str = Form(""), url: str = Form(""), epg_url: str = Form("")) -> Response:
+                      servers: str = Form(""), url: str = Form(""), epg_url: str = Form(""),
+                      device: str = Form(""), main: str = Form("")) -> Response:
         if not admin_ok(request, t):
             return back()
         old = store.q("SELECT * FROM playlists WHERE id = ?", (int(pid),))[0] if pid.isdigit() else None
         if pid != "new" and old is None:
             return back("That playlist is gone.")
+        target = None
+        if device:
+            if not device.isdigit() or len(device) > 10:
+                return back("Choose a TV from the list.")
+            rows = store.q("SELECT * FROM devices WHERE id = ?", (int(device),))
+            if not rows:
+                return back("That TV is gone. The playlist was not saved.")
+            target = rows[0]
         kind = "m3u" if type == "m3u" else "xtream"
         name = name.strip()[:80]
         server, url, epg_url = server.strip().rstrip("/"), url.strip(), epg_url.strip()
@@ -1003,12 +1160,22 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
         vals = (name, kind, server if kind == "xtream" else "", username.strip() if kind == "xtream" else "",
                 pw if kind == "xtream" else "", url if kind == "m3u" else "", json.dumps(backups), epg_url)
         if old is None:
-            store.x("INSERT INTO playlists (name, type, server, username, password, url, servers, epg_url) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", vals)
+            saved_id = store.x("INSERT INTO playlists (name, type, server, username, password, url, servers, epg_url) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", vals)
         else:
+            saved_id = old["id"]
             store.x("UPDATE playlists SET name = ?, type = ?, server = ?, username = ?, password = ?, url = ?, "
-                    "servers = ?, epg_url = ? WHERE id = ?", (*vals, old["id"]))
-        return back("Playlist saved.")
+                    "servers = ?, epg_url = ? WHERE id = ?", (*vals, saved_id))
+        if target is None:
+            return back("Playlist saved.")
+        assigned = store.q("SELECT main FROM device_playlists WHERE device = ?", (target["id"],))
+        make_main = main == "1" or not assigned or not any(r["main"] for r in assigned)
+        if make_main:
+            store.x("UPDATE device_playlists SET main = 0 WHERE device = ?", (target["id"],))
+        store.x("INSERT OR REPLACE INTO device_playlists (device, playlist, main) VALUES (?, ?, ?)",
+                (target["id"], saved_id, int(make_main)))
+        label = target["label"] or target["name"] or f"TV {target['id']}"
+        return back(f"Playlist saved for {label}. It was not added to any other TV.", f"tv-{target['id']}-playlists")
 
     @app.post("/admin/playlist/{pid}/delete")
     def playlist_delete(request: Request, pid: int, t: str = Form("")) -> Response:
@@ -1024,22 +1191,852 @@ LOGIN = ("<h1>TCTV provisioning</h1>{m}<form method=post action=/admin/login cla
          "<input type=password name=password placeholder=Password autofocus required><button>Sign in</button></form>")
 
 CSS = """
-body{font:15px/1.45 system-ui,sans-serif;background:#0b1a14;color:#e8f0ec;margin:0}
-main{max-width:980px;margin:0 auto;padding:20px}
-header{display:flex;justify-content:space-between;align-items:center}
-h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:22px 0 8px}
-input,select,textarea{background:#12271f;color:#e8f0ec;border:1px solid #2c4a3d;border-radius:6px;padding:6px 8px;
-font:inherit}
-textarea{width:100%;box-sizing:border-box}
-button{background:#3fa47a;color:#05110c;border:0;border-radius:6px;padding:7px 14px;font-weight:600;cursor:pointer}
-button.link{background:none;color:#9fd3bb;padding:4px 6px;font-weight:400}
-button.bad,.bad{color:#ff9a8a}button.disabled{opacity:.4}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.card{background:#10241c;border:1px solid #1f3b30;border-radius:10px;padding:10px 14px;margin:8px 0}
-summary{cursor:pointer}.muted{color:#8aa89a}.note{background:#163428;padding:8px 12px;border-radius:8px}
-.chk{margin-right:10px}code{background:#163428;padding:1px 6px;border-radius:5px}
-.pill{font-size:12px;padding:1px 8px;border-radius:9px;background:#2c4a3d}
-.pill.ready{background:#2f7d5b}.pill.waiting{background:#8a6d1f}.pill.off{background:#7a3a33}.pill.newkey{background:#8a4f1f}
+body {
+  font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  background:#08130f;
+  color:#e7f0eb;
+  margin:0
+}
+main {
+  max-width:1080px;
+  margin:0 auto;
+  padding:0 24px 48px
+}
+a {
+  color:#8dd5b6
+}
+a:hover {
+  color:#b4e8d1
+}
+.topbar {
+  height:72px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  border-bottom:1px solid #1b3329
+}
+.brand {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  color:#eff8f3;
+  text-decoration:none;
+  font-weight:750;
+  font-size:19px;
+  letter-spacing:-.02em
+}
+.brand small {
+  display:block;
+  color:#819d8f;
+  font-size:11px;
+  font-weight:500;
+  letter-spacing:.04em;
+  text-transform:uppercase
+}
+.brand-mark {
+  display:grid;
+  place-items:center;
+  width:34px;
+  height:34px;
+  border-radius:10px;
+  background:#63c598;
+  color:#07130d;
+  font-weight:850
+}
+.nav {
+  display:flex;
+  gap:4px;
+  overflow:auto;
+  padding:14px 0 4px;
+  scrollbar-width:thin
+}
+.nav a {
+  color:#8fa99b;
+  text-decoration:none;
+  white-space:nowrap;
+  font-size:13px;
+  padding:7px 12px;
+  border-radius:8px
+}
+.nav a:hover {
+  background:#12251d;
+  color:#e7f0eb
+}
+.hero {
+  display:flex;
+  align-items:end;
+  justify-content:space-between;
+  gap:24px;
+  padding:42px 0 28px
+}
+.hero h1 {
+  font-size:34px;
+  line-height:1.12;
+  letter-spacing:-.035em;
+  margin:4px 0 10px;
+  max-width:650px
+}
+.hero p {
+  max-width:700px;
+  color:#91a99c;
+  margin:0;
+  font-size:16px
+}
+.eyebrow {
+  color:#72b894;
+  font-size:11px;
+  text-transform:uppercase;
+  letter-spacing:.12em;
+  font-weight:750;
+  margin:0 0 4px
+}
+h1,h2,h3,p {
+  overflow-wrap:anywhere
+}
+h2 {
+  font-size:21px;
+  letter-spacing:-.02em;
+  margin:0
+}
+h3 {
+  font-size:16px;
+  margin:0
+}
+.button,button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  background:#5fc294;
+  color:#07130d;
+  border:1px solid transparent;
+  border-radius:8px;
+  padding:9px 15px;
+  font:inherit;
+  font-size:13px;
+  font-weight:700;
+  line-height:1.3;
+  text-decoration:none;
+  cursor:pointer;
+  box-sizing:border-box
+}
+.button:hover,button:hover {
+  background:#76d3a8;
+  color:#07130d
+}
+.button.primary {
+  background:#68ca9d
+}
+.button.quiet,button.quiet {
+  background:#13271f;
+  color:#b8cec2;
+  border-color:#284437;
+  font-weight:550
+}
+.button.quiet:hover,button.quiet:hover {
+  background:#1a3328;
+  color:#eff8f3
+}
+button.danger,.button.danger {
+  background:#3a1c1a;
+  color:#ffab9e;
+  border-color:#5d2d28
+}
+button.danger:hover,.button.danger:hover {
+  background:#51241f;
+  color:#ffd2cb
+}
+.hero-action {
+  flex:none;
+  margin-bottom:4px
+}
+.note {
+  background:#153528;
+  border:1px solid #2a5a43;
+  padding:12px 16px;
+  border-radius:10px;
+  margin:12px 0 0
+}
+.stats {
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:10px;
+  margin:0 0 24px
+}
+.stat {
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+  background:#0e2019;
+  border:1px solid #1c352a;
+  border-radius:12px;
+  padding:15px 17px;
+  color:#90a89b;
+  text-decoration:none;
+  min-width:0
+}
+a.stat:hover {
+  border-color:#345b49;
+  background:#12271f
+}
+.stat strong {
+  color:#edf6f1;
+  font-size:24px;
+  line-height:1.2
+}
+.stat span {
+  font-size:12px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis
+}
+.panel,.tv-card {
+  background:#0e2019;
+  border:1px solid #1c352a;
+  border-radius:14px;
+  margin:16px 0
+}
+.panel {
+  padding:22px
+}
+.section-heading {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  margin-bottom:16px
+}
+.section-heading.compact {
+  margin-bottom:10px
+}
+.section-heading .eyebrow {
+  margin-bottom:2px
+}
+.soft-badge {
+  display:inline-flex;
+  align-items:center;
+  border:1px solid #2b493b;
+  background:#142a21;
+  border-radius:99px;
+  color:#94b6a4;
+  padding:4px 9px;
+  font-size:11px;
+  white-space:nowrap
+}
+.muted,.hint {
+  color:#839c8e
+}
+.hint {
+  font-size:12px;
+  margin:7px 0 0
+}
+.muted {
+  font-size:13px
+}
+.steps {
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:10px
+}
+.steps>div {
+  display:flex;
+  gap:11px;
+  align-items:flex-start;
+  background:#11261e;
+  border-radius:10px;
+  padding:14px
+}
+.steps b {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:25px;
+  height:25px;
+  border-radius:50%;
+  background:#1c4030;
+  color:#83d7af;
+  font-size:12px
+}
+.steps span {
+  display:flex;
+  flex-direction:column
+}
+.steps strong {
+  font-size:13px
+}
+.steps small {
+  color:#829b8d;
+  margin-top:2px
+}
+.manual,.chooser,.add-box,.playlist-item {
+  margin-top:14px;
+  border:1px solid #233d31;
+  border-radius:10px;
+  background:#10241c
+}
+summary {
+  cursor:pointer;
+  list-style:none
+}
+summary::-webkit-details-marker {
+  display:none
+}
+summary::marker {
+  content:""
+}
+.manual>summary,.chooser>summary,.add-box>summary {
+  padding:11px 14px;
+  color:#a9c5b6;
+  font-size:13px;
+  font-weight:600
+}
+.manual>summary:hover,.chooser>summary:hover,.add-box>summary:hover {
+  color:#e7f0eb
+}
+.manual[open]>summary,.chooser[open]>summary,.add-box[open]>summary {
+  border-bottom:1px solid #203a2f
+}
+.manual form,.manual>.hint,.chooser>p,.chooser>div,.chooser>label {
+  margin-left:14px;
+  margin-right:14px
+}
+.manual form {
+  padding:14px 0 4px
+}
+.manual>.hint {
+  padding-bottom:14px
+}
+.chooser>p {
+  margin-top:12px
+}
+.chooser>div:last-child,.chooser>label:last-child {
+  margin-bottom:14px
+}
+.inline-form {
+  display:flex;
+  align-items:end;
+  gap:10px;
+  flex-wrap:wrap
+}
+.inline-form label {
+  min-width:210px;
+  flex:1
+}
+.inline-form button {
+  margin-bottom:1px
+}
+input,select,textarea {
+  width:100%;
+  box-sizing:border-box;
+  background:#0b1a14;
+  color:#e7f0eb;
+  border:1px solid #2a4739;
+  border-radius:8px;
+  padding:9px 10px;
+  font:inherit;
+  font-size:13px;
+  margin-top:5px
+}
+input:focus,select:focus,textarea:focus {
+  outline:2px solid #3c795b;
+  outline-offset:1px;
+  border-color:#5aa77f
+}
+input[type=checkbox],input[type=radio] {
+  width:16px;
+  height:16px;
+  flex:none;
+  accent-color:#63c598;
+  margin:0;
+  padding:0
+}
+input::placeholder,textarea::placeholder {
+  color:#5f786b
+}
+textarea {
+  resize:vertical
+}
+label {
+  font-size:12px;
+  color:#b4c9bd
+}
+fieldset {
+  border:1px solid #264134;
+  border-radius:10px;
+  padding:12px 14px 14px;
+  margin:0
+}
+legend {
+  padding:0 6px;
+  color:#b4c9bd;
+  font-size:12px
+}
+.form-grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px
+}
+.form-grid.three {
+  grid-template-columns:repeat(3,minmax(0,1fr))
+}
+.stack {
+  display:flex;
+  flex-direction:column;
+  gap:13px
+}
+.form-actions {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap
+}
+.form-actions .hint {
+  margin:0
+}
+.check {
+  display:flex;
+  align-items:flex-start;
+  gap:9px;
+  cursor:pointer;
+  font-size:13px;
+  line-height:1.4;
+  margin:0
+}
+.check>span {
+  display:flex;
+  flex-direction:column;
+  min-width:0
+}
+.check small {
+  color:#7f998b;
+  font-size:11px;
+  margin-top:2px
+}
+.check.enabled {
+  min-height:42px;
+  padding:10px 12px;
+  border:1px solid #264134;
+  border-radius:8px;
+  margin-top:21px
+}
+.choice-grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px 18px
+}
+.choice-grid .check {
+  padding:4px 0
+}
+.tv-card {
+  overflow:hidden
+}
+.tv-card>summary {
+  display:flex;
+  align-items:center;
+  gap:13px;
+  padding:17px 20px;
+  background:#11251d
+}
+.tv-card[open]>summary {
+  border-bottom:1px solid #233d31
+}
+.tv-card>summary:hover {
+  background:#142a21
+}
+.tv-mark {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:40px;
+  height:40px;
+  border-radius:10px;
+  background:#1b3b2d;
+  border:1px solid #2b5340;
+  color:#8addb9;
+  font-size:12px;
+  font-weight:800;
+  letter-spacing:.04em
+}
+.tv-title {
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  flex:1
+}
+.tv-title>strong {
+  font-size:16px;
+  letter-spacing:-.01em;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+.tv-title .muted {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+.tv-status {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex:none
+}
+.tv-body {
+  padding:20px
+}
+.device-meta {
+  display:flex;
+  gap:8px;
+  flex-wrap:wrap;
+  margin-bottom:18px
+}
+.device-meta span {
+  font-size:11px;
+  color:#89a292;
+  background:#10241c;
+  border:1px solid #213a2f;
+  padding:4px 8px;
+  border-radius:6px
+}
+.tv-section {
+  border-top:1px solid #1e372c;
+  padding-top:18px
+}
+.tv-section:first-child {
+  border-top:0;
+  padding-top:0
+}
+.pill {
+  font-size:11px;
+  font-weight:700;
+  padding:3px 9px;
+  border-radius:99px;
+  background:#2b4a3a;
+  text-transform:capitalize;
+  white-space:nowrap
+}
+.pill.ready {
+  background:#1f5a40;
+  color:#9ae4bf
+}
+.pill.waiting {
+  background:#5a481c;
+  color:#f1d486
+}
+.pill.off {
+  background:#572a25;
+  color:#ffb0a5
+}
+.pill.newkey {
+  background:#68401d;
+  color:#ffc78f
+}
+.pill.notseen {
+  background:#2d3a34;
+  color:#a9b8b0
+}
+code {
+  background:#173428;
+  color:#a9d9c0;
+  padding:2px 6px;
+  border-radius:5px;
+  font-size:12px
+}
+.assigned-list {
+  list-style:none;
+  padding:0;
+  margin:12px 0
+}
+.assigned-list li {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:10px 0;
+  border-bottom:1px solid #1e372c
+}
+.assigned-list li>span {
+  display:flex;
+  flex-direction:column
+}
+.assigned-list li strong {
+  font-size:13px
+}
+.assigned-list li small {
+  color:#819b8c;
+  margin-top:2px
+}
+.assigned-list li a {
+  font-size:12px
+}
+.assigned-list .empty-row {
+  display:block;
+  color:#7f998b;
+  font-size:13px;
+  border-bottom:0;
+  padding:8px 0
+}
+.playlist-choice {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  border-bottom:1px solid #1d362b;
+  padding:8px 0
+}
+.playlist-choice .main-choice {
+  flex:none;
+  color:#8fa99b;
+  font-size:11px
+}
+.playlist-choice .main-choice input {
+  margin-right:4px
+}
+.savebar {
+  display:flex;
+  align-items:center;
+  gap:14px;
+  position:sticky;
+  bottom:12px;
+  background:#11271fea;
+  border:1px solid #2a493a;
+  border-radius:10px;
+  padding:12px 14px;
+  backdrop-filter:blur(8px);
+  z-index:2
+}
+.savebar .hint {
+  margin:0
+}
+.add-box {
+  margin:16px 0 0;
+  border-color:#2c5240;
+  background:#102a20
+}
+.add-box>summary {
+  color:#91d7b4
+}
+.add-box form {
+  padding:16px
+}
+.add-box>p {
+  margin:12px 16px 0
+}
+.device-footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  border-top:1px solid #1e372c;
+  padding-top:16px;
+  margin-top:18px;
+  color:#6f8b7c;
+  font-size:11px
+}
+.row {
+  display:flex;
+  gap:7px;
+  flex-wrap:wrap;
+  align-items:center
+}
+.key-alert {
+  margin-top:16px;
+  border:1px solid #705027;
+  background:#2d2515;
+  border-radius:10px;
+  padding:14px
+}
+.key-alert form {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px
+}
+.key-alert div {
+  display:flex;
+  flex-direction:column;
+  gap:3px
+}
+.key-alert span {
+  font-size:12px;
+  color:#c5ae7d
+}
+.app-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  padding:13px 0;
+  border-top:1px solid #1e372c
+}
+.app-row>div {
+  display:flex;
+  flex-direction:column;
+  min-width:0
+}
+.app-row strong {
+  font-size:13px
+}
+.upload {
+  display:grid;
+  grid-template-columns:1.4fr 1fr 1fr auto;
+  gap:12px;
+  align-items:end;
+  border-top:1px solid #1e372c;
+  margin-top:14px;
+  padding-top:18px
+}
+.upload>div {
+  display:flex;
+  flex-direction:column;
+  padding-bottom:8px
+}
+.playlist-item>summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  padding:14px 16px
+}
+.playlist-item>summary>span:first-child {
+  display:flex;
+  flex-direction:column;
+  min-width:0
+}
+.playlist-item>summary strong {
+  font-size:13px
+}
+.playlist-item>summary small {
+  color:#819b8c;
+  margin-top:2px
+}
+.playlist-editor {
+  padding:16px;
+  border-top:1px solid #233d31
+}
+.playlist-editor form+form {
+  margin-top:12px
+}
+.empty {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  padding:24px;
+  border:1px dashed #2b493b;
+  border-radius:10px;
+  color:#8ba296
+}
+.empty strong {
+  color:#c8ddd1
+}
+footer {
+  color:#647d6f;
+  text-align:center;
+  font-size:11px;
+  padding:28px 0 0
+}
+@media(max-width:800px) {
+  .stats {
+    grid-template-columns:repeat(3,1fr)
+  }
+  .form-grid.three {
+    grid-template-columns:1fr
+  }
+  .upload {
+    grid-template-columns:1fr 1fr
+  }
+  .upload>div {
+    grid-column:1/-1
+  }
+}
+@media(max-width:600px) {
+  main {
+    padding:0 14px 36px
+  }
+  .topbar {
+    height:62px
+  }
+  .hero {
+    display:block;
+    padding:28px 0 22px
+  }
+  .hero h1 {
+    font-size:28px
+  }
+  .hero-action {
+    margin-top:18px
+  }
+  .stats {
+    grid-template-columns:repeat(2,1fr);
+    gap:8px
+  }
+  .stat {
+    padding:12px 14px
+  }
+  .stat strong {
+    font-size:21px
+  }
+  .panel {
+    padding:16px
+  }
+  .steps {
+    grid-template-columns:1fr
+  }
+  .form-grid {
+    grid-template-columns:1fr
+  }
+  .choice-grid {
+    grid-template-columns:1fr
+  }
+  .tv-card>summary {
+    align-items:flex-start;
+    flex-wrap:wrap;
+    padding:14px
+  }
+  .tv-title {
+    min-width:calc(100% - 55px)
+  }
+  .tv-status {
+    width:100%;
+    padding-left:53px;
+    justify-content:space-between
+  }
+  .tv-body {
+    padding:14px
+  }
+  .device-meta {
+    display:none
+  }
+  .savebar {
+    position:static;
+    align-items:flex-start;
+    flex-direction:column
+  }
+  .inline-form {
+    display:block
+  }
+  .inline-form label {
+    display:block;
+    margin-bottom:10px
+  }
+  .upload {
+    grid-template-columns:1fr
+  }
+  .upload>div {
+    grid-column:auto
+  }
+  .app-row {
+    align-items:flex-start
+  }
+  .device-footer {
+    align-items:flex-start;
+    flex-direction:column
+  }
+  .key-alert form {
+    align-items:flex-start;
+    flex-direction:column
+  }
+}
 """
 
 
