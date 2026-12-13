@@ -368,3 +368,20 @@ def test_overview_never_shows_iptv_secrets(hub, people):
     body = dylan.client.get("/v1/tvapp", headers=dylan.h)
     assert body.json()["source"] == {"kind": "xtream", "epg": False}
     assert "s3cret" not in body.text and "household" not in body.text
+
+
+def test_a_tv_waiting_on_allow_is_not_connected_again(tmp_path):
+    """Each new `adb connect` to a TV that hasn't allowed the hub puts another Allow prompt on it (Dec 13 2026)."""
+    import asyncio
+
+    from hub.tvapp_common import Adb, AdbResult
+
+    calls: list[list[str]] = []
+
+    async def runner(args: list[str], _wait: float) -> AdbResult:
+        calls.append(args)
+        return AdbResult(0, "unauthorized") if args[-1] == "get-state" else AdbResult(0, "connected")
+
+    adb = Adb(tmp_path / "adb", runner=runner)
+    assert asyncio.run(adb.connect("10.0.3.208:5555")) == "needs_allow"
+    assert not any(a[0] == "connect" for a in calls)

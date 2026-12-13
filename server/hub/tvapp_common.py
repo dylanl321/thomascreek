@@ -326,7 +326,13 @@ class Adb:
         return await self._run(args, timeout)
 
     async def connect(self, serial: str) -> str:
-        """-> "ok" | "needs_allow" (TV shows the Allow prompt) | "offline" (debugging off, wrong IP or box asleep)."""
+        """-> "ok" | "needs_allow" (TV shows the Allow prompt) | "offline" (debugging off, wrong IP or box asleep).
+
+        A connection still waiting for the TV's Allow is not opened again: each new `adb connect` to a TV that hasn't
+        allowed the hub yet puts another Allow prompt on its screen, so setup asked twice (Dec 13 2026)."""
+        held = await self.run(["-s", serial, "get-state"], 10)
+        if "unauthorized" in held.out.lower():
+            return "needs_allow"
         r = await self.run(["connect", serial], 15)
         text = r.out.lower()
         if "connected to" in text and "cannot" not in text and "failed" not in text:

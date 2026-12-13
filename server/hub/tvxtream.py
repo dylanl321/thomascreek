@@ -19,11 +19,15 @@ Nothing here logs an address, a username or a password.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -39,6 +43,15 @@ ACTIONS = {
 }
 KEPT_S = 120  # the same list asked by several TVs at start is fetched once
 KEPT_MAX = 8
+# Whole lists (every channel, film or series of a provider, and the category lists) are kept on the hub's disk, packed,
+# and handed out at once: a new TV no longer waits for the provider to build tens of megabytes for it, then for the
+# Wi-Fi to carry them unpacked (Dec 13 2026: a new onn box sat on "Loading your channels" for minutes). A kept list
+# older than SHELF_FRESH_S is still handed out and read again behind it; one older than SHELF_KEEP_S is not used.
+SHELF_ACTIONS = frozenset({"get_live_categories", "get_vod_categories", "get_series_categories",
+                           "get_live_streams", "get_vod_streams", "get_series"})
+SHELF_FRESH_S = 30 * 60
+SHELF_KEEP_S = 24 * 3600
+GZIP_FROM = 32 * 1024
 KIDS_LISTS = {"get_live_streams": "get_live_categories", "get_vod_streams": "get_vod_categories",
               "get_series": "get_series_categories"}
 EXTENSIONS = frozenset({"ts", "m3u8", "mp4", "mkv", "avi", "mov", "m4v", "webm", "flv", "wmv", "mpg", "mpeg"})
@@ -132,18 +145,33 @@ def scrub(body: bytes, username: str, password: str, own_user: str, own_password
     """The answer with the house's login replaced by the TV's own wherever it appears: raw, URL-encoded and in
     JSON's escaped form. A username alone is only replaced where it sits in a path or a field, so a title that
     happens to contain it stays as it is."""
-    def forms(value: str) -> list[bytes]:
-        out = [value, quote(value, safe=""), json.dumps(value)[1:-1], json.dumps(value)[1:-1].replace("/", "\\/")]
-        return [f.encode() for f in dict.fromkeys(out) if f]
-
-    for form in forms(password):
+    for form in forms_of(password):
         body = body.replace(form, own_password.encode())
-    for form in forms(username):
+    for form in forms_of(username):
         mine = own_user.encode()
         for left, right in ((b"/", b"/"), (b"\\/", b"\\/"), (b"username=", b""), (b'"username":"', b'"'),
                             (b'"username": "', b'"')):
             body = body.replace(left + form + right, left + mine + right)
     return body
+
+
+def forms_of(value: str) -> list[bytes]:
+    """The ways a login can appear in a provider's answer (see `scrub`)."""
+    out = [value, quote(value, safe=""), json.dumps(value)[1:-1], json.dumps(value)[1:-1].replace("/", "\\/")]
+    return [f.encode() for f in dict.fromkeys(out) if f]
+
+
+def carries_login(body: bytes, username: str, password: str) -> bool:
+    """True when the house's password (or its username in a path or field) is anywhere in this answer. Such an answer
+    is never kept on disk and is changed per TV; one without it is the same for every TV."""
+    if any(form in body for form in forms_of(password)):
+        return True
+    for form in forms_of(username):
+        for left, right in ((b"/", b"/"), (b"\\/", b"\\/"), (b"username=", b""), (b'"username":"', b'"'),
+                            (b'"username": "', b'"')):
+            if left + form + right in body:
+                return True
+    return False
 
 
 def account(body: bytes, own_user: str, own_password: str, port: int) -> bytes:
@@ -211,3 +239,49 @@ class Kept:
 def stream_ref(folder: str, provider: str, stream: str) -> str:
     kind = {"live": "live", "timeshift": "live", "movie": "vod", "series": "ep"}[folder]
     return f"{kind}:{provider}:{stream}"
+
+
+@dataclass
+class Shelved:
+    """One kept whole list: packed bytes and when the provider sent it."""
+    packed: bytes
+    at: float
+
+    def body(self) -> bytes:
+        return gzip.decompress(self.packed)
+
+
+class Shelf:
+    """Whole provider lists without a login in them, packed on the hub's disk (see SHELF_ACTIONS)."""
+
+    def __init__(self, root: Path):
+        self.root = root
+
+    def _path(self, provider: str, action: str) -> Path:
+        name = hashlib.sha256(f"{provider}|{action}".encode()).hexdigest()[:24]
+        return self.root / f"{name}.json.gz"
+
+    def get(self, provider: str, action: str, now: float | None = None) -> Shelved | None:
+        now = time.time() if now is None else now
+        path = self._path(provider, action)
+        try:
+            at = path.stat().st_mtime
+            if now - at > SHELF_KEEP_S:
+                return None
+            return Shelved(path.read_bytes(), at)
+        except OSError:
+            return None
+
+    def put(self, provider: str, action: str, body: bytes, now: float | None = None) -> Shelved:
+        now = time.time() if now is None else now
+        packed = gzip.compress(body, compresslevel=5)
+        self.root.mkdir(parents=True, exist_ok=True)
+        path = self._path(provider, action)
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(packed)
+        os.utime(tmp, (now, now))
+        tmp.replace(path)
+        return Shelved(packed, now)
+
+    def drop(self, provider: str, action: str) -> None:
+        self._path(provider, action).unlink(missing_ok=True)
