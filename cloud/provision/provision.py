@@ -947,7 +947,7 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             already_set_up = (store.q("SELECT 1 FROM device_playlists WHERE device = ?", (target,)) or
                               store.q("SELECT 1 FROM device_apps WHERE device = ?", (target,)) or
                               d["launcher_on"])
-            if d["public_key"] and d["enabled"] and not already_set_up and adopt != "1":
+            if d["public_key"] and d["enabled"] and not d["pending_key"] and not already_set_up and adopt != "1":
                 return back("Tick 'Adopt the waiting TV' to give this new TV its first login.")
         try:
             login = panel_api.new_m3u(panel_url, panel_key, sub, pack, note)
