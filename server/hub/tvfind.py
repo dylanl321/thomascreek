@@ -19,6 +19,7 @@ own answers are never sent to the model, like Ask (tvask).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 from datetime import datetime, timezone
@@ -547,7 +548,10 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         if year:
             score += max(0, year - (this_year - 30)) / 60
         out.append((score, card, _why(card, sig, lead, mood), sig))
-    out.sort(key=lambda row: (-row[0], str(row[1].get("title")).casefold()))
+    # Equal scores in a day-stable shuffled order, not by name (QA, Dec 12: provider films with no picture or rating
+    # tie, and the row read A Midsummer Night's Dream, Above The Line, Adulthood). Show me others stays stable.
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    out.sort(key=lambda row: (-row[0], _tie(day, row[1])))
     # Two copies of one title (two providers, a Plex copy) show once, the better-scored one (QA, Dec 12: Tulsa King
     # twice in one answer).
     named: set[str] = set()
@@ -559,6 +563,10 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         named.add(same)
         kept.append((card, why, sig))
     return kept
+
+
+def _tie(day: str, card: dict[str, Any]) -> str:
+    return hashlib.blake2b(f"{day}|{key_of(card)}".encode(), digest_size=8).hexdigest()
 
 
 def _keep_mood(scored: list[Any], answers: dict[str, str]) -> list[Any]:
