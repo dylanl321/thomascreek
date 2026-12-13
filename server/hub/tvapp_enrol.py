@@ -17,7 +17,7 @@ from .tvapp_common import (
     INSTALL_TTL_S,
     KV_INSTALL,
     KV_TVS,
-    MAX_TVS,
+    MAX_PENDING_TVS,
     PROFILES,
     TV_KEEP,
     TvAppError,
@@ -31,6 +31,17 @@ from .tvapp_common import (
 
 # A TV's "last seen" is saved at most this often (see `session`).
 SEEN_EVERY_S = 30.0
+# Rows that only hold a place (see `make_room`): a TV that asked once and was never let in, a removed TV, and a test
+# TV or emulator an agent let in, once nobody has seen them for this long.
+STALE_PENDING_S = 24 * 3600
+STALE_REVOKED_S = 30 * 24 * 3600
+STALE_TEST_S = 7 * 24 * 3600
+_EMULATOR = re.compile(r"sdk_google|sdk_gphone|google_atv|android sdk built|emulator|goldfish|ranchu", re.I)
+
+
+def emulator(model: Any) -> bool:
+    """An Android emulator's model name (the Apple TV Simulator joins as a test device elsewhere)."""
+    return bool(_EMULATOR.search(str(model or "")))
 
 
 class EnrolMixin(TvAppParts):
@@ -43,6 +54,55 @@ class EnrolMixin(TvAppParts):
     def _save_tvs(self, tvs: dict[str, dict[str, Any]]) -> None:
         self.db.kv_set(KV_TVS, tvs)
 
+
+    def make_room(self, now: float | None = None) -> int:
+        """Forget TVs that nobody uses: test TVs, emulators, wiped installs and TVs that asked but were never let in.
+
+        Every emulator run, wiped TV and reinstall is a new install id, and nothing ever removed them, so the list
+        filled with test rows and new TVs were refused (Dec 13 2026: an onn box and the workshop TV sat on "Looking
+        for the hub" until Add playlist). A TV a person approved stays, however long it is off, unless it is an
+        emulator.
+        """
+        now = time.time() if now is None else now
+        tvs = self.tvs()
+
+        def seen(tv: dict[str, Any]) -> float:
+            return max(float(tv.get("last_seen_at") or 0), float(tv.get("approved_at") or 0),
+                       float(tv.get("created_at") or 0))
+
+        def stale(tv: dict[str, Any]) -> bool:
+            idle = now - seen(tv)
+            status = tv.get("status")
+            if status == "pending":
+                return idle > STALE_PENDING_S
+            if status == "revoked":
+                return idle > STALE_REVOKED_S
+            test = str(tv.get("approved_by") or "").startswith("agent:") or emulator(tv.get("model"))
+            return test and idle > STALE_TEST_S
+
+        gone = [install_id for install_id, tv in tvs.items() if stale(tv)]
+        if not gone:
+            return 0
+        for install_id in gone:
+            tvs.pop(install_id, None)
+        self._save_tvs(tvs)
+        self.db.log("tvapp.make_room", "ok", target=str(len(gone)), params={"removed": len(gone), "left": len(tvs)},
+                    source="hub")
+        return len(gone)
+
+    def full(self, now: float | None = None) -> bool:
+        """True when too many TVs are waiting for a parent's tap. Approved TVs have no limit; the cap only stops a
+        device on the network from filling the list with requests."""
+        def waiting() -> int:
+            return sum(1 for tv in self.tvs().values() if tv.get("status") == "pending")
+
+        if waiting() < MAX_PENDING_TVS:
+            return False
+        self.make_room(now)
+        if waiting() < MAX_PENDING_TVS:
+            return False
+        self.db.log("tvapp.full", "refused", detail=f"{MAX_PENDING_TVS} TVs waiting", source="hub")
+        return True
 
     def _short_code(self) -> str:
         return "".join(secrets.choice(_CODE_ALPHABET) for _ in range(6))
@@ -123,8 +183,8 @@ class EnrolMixin(TvAppParts):
         if tv and tv.get("public_key") != pk:
             raise TvAppError(409, "key_mismatch", "This TV id is already used with another key. Clear the app's data and try again.")
         if tv is None:
-            if len(tvs) >= MAX_TVS:
-                raise TvAppError(429, "too_many", "Too many TVs are registered. Remove old ones on the hub.")
+            if self.full():
+                raise TvAppError(429, "too_many", "Too many TVs are waiting for approval. Approve or turn some away on the hub.")
             tv = {"public_key": pk, "status": "pending", "profile": "adult", "created_at": time.time()}
         from .tvboxnames import keeps
 

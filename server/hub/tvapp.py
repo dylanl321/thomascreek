@@ -78,7 +78,7 @@ from .tvapp_common import (  # noqa: F401  (re-exported: other modules import th
     MAX_APK,
     MAX_CHANNELS,
     MAX_COMMANDS,
-    MAX_TVS,
+    MAX_PENDING_TVS,
     METADATA_KEYS,
     PROFILES,
     Runner,
@@ -397,6 +397,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
                 # downloads imports this module, so the inbox is read from inside the loop.
                 from .tvbuilds import adopt_inbox
 
+                # Test TVs, emulators and never-approved requests clear themselves (hub/tvapp_enrol.make_room).
+                self.make_room()
                 note = adopt_inbox(self)
                 if note:
                     log.info("tvapp inbox: %s", note)

@@ -44,7 +44,8 @@ KV_INSTALL = "tvapp.install_links"
 INSTALL_TTL_S = 2 * 3600
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PROFILES = ("adult", "kids")
-MAX_TVS = 40
+# Only TVs waiting for a parent's tap are capped (hub/tvapp_enrol.full); approved TVs have no limit.
+MAX_PENDING_TVS = 20
 MAX_CHANNELS = 5000
 MAX_COMMANDS = 20
 COMMAND_TTL_S = 120
