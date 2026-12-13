@@ -808,6 +808,8 @@ class TvCatalog:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc))
         tmp.replace(path)
+        # A coarse filesystem timestamp can make a same-tick rewrite look unchanged to readers of the cache.
+        self.__dict__.get("_extra_cache", {}).pop(pid, None)
         return doc
 
     def fold(self, doc: dict[str, Any] | None = None) -> None:
