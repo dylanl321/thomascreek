@@ -8,14 +8,18 @@ playlists to load, by its device id, and keeps what it has when the server can't
 
 1. TCTV starts and signs a small request with its own key: `POST /v1/device` with its id
    (`mac:aa:bb:cc:dd:ee:ff`, or `aid:<hex>` where the system hides the network address, which is most
-   Android 11+ TVs) and a short code worked out from the id (`Z1R-4QY`), shown on the TV's screen.
-2. A TV the server doesn't know is added as **waiting**. Its first key is kept: a later ask for the same id
-   with another key (a reinstall, "clear data", or someone who knows the address) gets no lists: the TV shows
-   its code as waiting and the admin page shows **Accept new key** with the asker's model. Accepting moves the id
-   to the new key; Reset key forgets both, and the next TV to ask keeps the id.
-3. On the admin page, give the TV one or more playlists (an Xtream login or an M3U address, kept once and
-   given to as many TVs as needed). Mark one **main**: the TV shows that one; the others are in its
-   Settings > Playlists.
+   Android 11+ TVs) and a short code worked out from the id (`Z1R-4QY`), shown on the TV's screen. When Android
+   exposes the card address it rides along in an optional `mac` field even when the id is `aid:…`; that extra
+   field is display information only, never an identity or a substitute for the signature.
+2. A TV the server doesn't know is added as **waiting**, with no playlists or provider credentials. Its first key is
+   kept: a later ask for the same id with another key (a reinstall, "clear data", or someone who knows the address)
+   gets no lists: the TV shows its code as waiting and the admin page shows **Accept new key** with the asker's model.
+   Accepting moves the id to the new key; Reset key forgets both, and the next TV to ask keeps the id.
+3. On the admin page, a discovered TV shows **Adopt & save**. Name it and give it one or more playlists (an Xtream
+   login or an M3U address, kept once and given to as many TVs as needed), apps and launcher settings. Mark one list
+   **main**: the TV shows that one; the others are in its Settings > Playlists. Saving with no list, app or launcher
+   leaves it waiting. The page shows the card address for a `mac:…` id, otherwise the TV's optional reported address,
+   otherwise "address hidden by the TV".
 4. The TV answers `ready` with the lists and loads them. It asks again every 6 hours and on each start (a
    waiting TV every 30 s while its setup screen is open). A list taken away here, or a TV switched off,
    leaves the TV the next time it asks. Lists the person added by hand on the TV are never touched.

@@ -291,6 +291,7 @@ DEVICE_COLUMNS = {
     "pending_key": "TEXT",
     "pending_seen": "REAL",
     "pending_model": "TEXT NOT NULL DEFAULT ''",
+    "reported_mac": "TEXT",
 }
 
 
@@ -554,8 +555,13 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
         except (TypeError, ValueError):
             version_code = None
         installed = installed_of(body.get("installed"))
+        # A modern Android hides its card address and signs with aid:...; the TV may still report a MAC it can
+        # read, but that is metadata only. It never chooses the id, proves ownership, or selects another device.
+        raw_mac = body.get("mac")
+        reported_mac = normalize_mac(raw_mac if isinstance(raw_mac, str) else None) or row["reported_mac"]
         store.x("UPDATE devices SET name = ?, model = ?, app_version = ?, last_seen = ?, version_code = ?, "
-                "installed = ? WHERE id = ?", (*info, now, version_code, json.dumps(installed), row["id"]))
+                "installed = ?, reported_mac = ? WHERE id = ?",
+                (*info, now, version_code, json.dumps(installed), reported_mac, row["id"]))
         row = store.device(device_id)
         assert row is not None
         label = row["label"] or None
@@ -708,7 +714,8 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
                 for pkg, label in sorted(tile_names.items(), key=lambda kv: (kv[0] not in tiles_on, kv[1].lower()))
                 if pkg != tctv_package) or "<span class=muted>The TV lists its apps the next time it asks.</span>"
             tv_version = f"TCTV {d['version_code']}" if d["version_code"] else ""
-            mac = d["device_id"][4:].upper() if d["device_id"].startswith("mac:") else "address hidden by the TV"
+            mac = (d["device_id"][4:].upper() if d["device_id"].startswith("mac:")
+                   else d["reported_mac"].upper() if d["reported_mac"] else "address hidden by the TV")
             boxes = "".join(
                 f"<label class=chk><input type=checkbox name=playlist value={p['id']}"
                 f"{' checked' if p['id'] in given else ''}> {e(p['name'])}</label>"
@@ -736,7 +743,7 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
                 f"<p><label class=chk><input type=checkbox name=hold_updates value=1"
                 f"{' checked' if d['hold_updates'] else ''}> hold TCTV updates</label>"
                 f"<span class=muted>{e(tv_version)}</span></p>"
-                f"<button>Save</button></form>"
+                f"<button>{'Adopt &amp; save' if state == 'waiting' else 'Save'}</button></form>"
                 + (f"<div class=row><form method=post action=/admin/device/{d['id']}/accept>"
                    f"<input type=hidden name=t value={t}><b>TCTV was installed again</b> "
                    f"<span class=muted>({e(d['pending_model'])}, {ago(d['pending_seen'])}, key "

@@ -94,6 +94,44 @@ def test_a_new_tv_waits_with_its_code_then_loads_what_the_admin_gave_it(client: 
     assert r.headers["cache-control"] == "no-store"
 
 
+def test_a_discovered_tv_can_report_a_card_address_without_changing_its_identity(client: TestClient):
+    tv = Tv("aid:9774d56d682e549c")
+    r = client.post("/v1/device", json={**tv.body(), "mac": "00-04-4B-A5-12-7F",
+                                        "model": "Onn 4K", "version_code": 640})
+    assert r.status_code == 200 and r.json()["status"] == "waiting"
+    assert r.json()["code"] == "90T-23D"  # the signed id is still the system id, not the reported address
+    assert "playlists" not in r.json()
+    admin(client)
+    page = client.get("/admin").text
+    assert "90T-23D" in page
+    assert "00:04:4B:A5:12:7F" in page  # shown even though the id is aid:...
+    assert "address hidden by the TV" not in page
+    assert "Onn 4K" in page
+    # A later ask repeats the report and updates the same device rather than making another one.
+    client.post("/v1/device", json={**tv.body(), "mac": "00:04:4b:a5:12:7f", "model": "Onn 4K Pro"})
+    page = client.get("/admin").text
+    assert page.count("90T-23D") == 1 and "Onn 4K Pro" in page
+    # The optional field is untrusted metadata: a malformed report must not fail the call or erase a good address.
+    r = client.post("/v1/device", json={**tv.body(), "mac": {"unexpected": "shape"}, "model": "Onn 4K Pro"})
+    assert r.status_code == 200
+    assert "00:04:4B:A5:12:7F" in client.get("/admin").text
+
+
+def test_a_waiting_tv_has_an_explicit_adopt_action(client: TestClient):
+    tv = Tv()
+    client.post("/v1/device", json=tv.body())
+    t = admin(client)
+    page = client.get("/admin").text
+    assert "Adopt &amp; save" in page
+    # Adoption is a real admin action, not a response to the TV's first unsigned hello.
+    client.post("/admin/playlist/new", data={"t": t, "name": "Den", "type": "m3u",
+                                             "url": "https://lists.example/den.m3u"})
+    client.post("/admin/device/1", data={"t": t, "label": "Den TV", "enabled": "1", "playlist": "1"})
+    page = client.get("/admin").text
+    assert "Adopt &amp; save" not in page and "ready" in page
+    assert client.post("/v1/device", json=tv.body()).json()["status"] == "ready"
+
+
 def test_saving_a_playlist_with_an_empty_password_keeps_the_old_one(client: TestClient):
     t = admin(client)
     client.post("/admin/playlist/new", data={"t": t, "name": "Main", "type": "xtream", "server": "http://a.example",
