@@ -9,7 +9,8 @@ side of the contract is `tc-shared/.../Provision.kt` in the TV repository.
   lists assigned to it, `waiting` with its short code (shown on the TV and here), or `off`.
 * `/admin`: one admin password (environment `ADMIN_PASSWORD`). Devices (add one by address before it ever calls, name
   it, switch it off, give it lists, accept a reinstalled TV's new key, reset its key) and playlists (Xtream logins
-  or M3U addresses, kept once and given to as many devices as needed).
+  or M3U addresses, kept once and given to as many devices as needed). An optional activation-panel section creates a
+  new M3U login through the reseller API and can assign it to a TV in the same step; the API key stays on the server.
 * Apps: APKs uploaded on the admin page (or by a release script, `POST /v1/release` with RELEASE_TOKEN) are served
   at `/apk/<sha256>.apk`. The newest TCTV (package TCTV_PACKAGE) is offered to every TV not held back, as `update`;
   other apps are installed on the TVs they are ticked for, as `apps`. The TV checks the file's SHA-256, its package and
@@ -21,7 +22,9 @@ Settings (environment): ADMIN_PASSWORD (required for the admin page), STATE_DIR 
 cookie secret and the APKs), TRUST_PROXY (default 1: the client address is the last hop in X-Forwarded-For, as behind
 Traefik), MAX_WAITING (default 200 unknown devices before new ones are turned away), RELEASE_TOKEN (optional: lets a
 release script upload an APK), TCTV_PACKAGE (default me.dlewis.tctv), PUBLIC_URL (this server's https address, for
-download links; default: the address the TV asked).
+download links; default: the address the TV asked), PANEL_API_URL (optional: the panel's HTTPS API address),
+PANEL_API_KEY (the reseller API key; enables creating an M3U login on the admin page), PANEL_SUB (default 12),
+PANEL_PACK (default all), PANEL_NOTE (optional note for newly created panel logins).
 
 Nothing here logs a login, a password, a list address or a device key. Device ids are logged by their short code.
 """
@@ -46,6 +49,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import panel as panel_api  # the server runs from this directory; tests add it to sys.path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -390,11 +394,19 @@ def ago(t: float | None) -> str:
 # ---------------------------------------------------------------- the app
 
 def create_app(state_dir: Path | None = None, admin_password: str | None = None, trust_proxy: bool | None = None,
-               max_waiting: int | None = None, release_token: str | None = None) -> FastAPI:
+               max_waiting: int | None = None, release_token: str | None = None,
+               panel_api_url: str | None = None, panel_api_key: str | None = None) -> FastAPI:
     state = state_dir or Path(os.environ.get("STATE_DIR", "/data"))
     release = release_token if release_token is not None else os.environ.get("RELEASE_TOKEN", "")
     tctv_package = os.environ.get("TCTV_PACKAGE", "me.dlewis.tctv")
     public_url = os.environ.get("PUBLIC_URL", "").rstrip("/")
+    panel_url = panel_api_url if panel_api_url is not None else os.environ.get("PANEL_API_URL", "")
+    panel_key = panel_api_key if panel_api_key is not None else os.environ.get("PANEL_API_KEY", "")
+    panel_sub = os.environ.get("PANEL_SUB", "12")
+    if panel_sub not in panel_api.SUBSCRIPTIONS:
+        panel_sub = "12"
+    panel_pack = os.environ.get("PANEL_PACK", "all").strip() or "all"
+    panel_note = os.environ.get("PANEL_NOTE", "")
     apk_dir = state / "apks"
     apk_dir.mkdir(parents=True, exist_ok=True)
     password = admin_password if admin_password is not None else os.environ.get("ADMIN_PASSWORD", "")
@@ -748,9 +760,32 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
                 f"<span class=muted>{key_print(d['public_key'])}</span></button></form>"
                 f"<form method=post action=/admin/device/{d['id']}/delete><input type=hidden name=t value={t}>"
                 f"<button class='link bad'>Delete</button></form></div></details>")
-        out.append("</section><section><h2>Apps</h2>"
-                   f"<p class=muted>A new TCTV ({e(tctv_package)}) goes to every TV that isn't holding updates. "
-                   "Other apps go to the TVs they're ticked for.</p>")
+        sub_options = "".join(
+            f"<option value={n}{' selected' if n == panel_sub else ''}>{n} month{'s' if n != '1' else ''}</option>"
+            for n in panel_api.SUBSCRIPTIONS)
+        out.append(
+            "</section><section><h2>Activation panel</h2>"
+            + ("<p class=muted>Set <code>PANEL_API_URL</code> and <code>PANEL_API_KEY</code> on the server "
+               "to create a panel login from this page. The key is never shown or sent to a TV.</p>"
+               if not panel_url or not panel_key else
+               "<p class=muted>Create a new M3U login through the panel, then assign it to a TV. "
+               "This uses panel credit. The panel's API key stays on this server.</p>"
+               f"<form method=post action=/admin/panel/new class=row><input type=hidden name=t value={t}>"
+               "<input name=name maxlength=80 placeholder='Playlist name (optional)'>"
+               f"<select name=sub>{sub_options}</select>"
+               f"<input name=pack value='{e(panel_pack)}' size=10 title='Package id, or all'>"
+               f"<input name=note value='{e(panel_note)}' maxlength=80 placeholder='Panel note (optional)'>"
+               "<select name=device><option value=''>Save without assigning</option>"
+               + "".join(f"<option value={d['id']}>{e(d['label'] or d['name'] or 'Unnamed TV')} · "
+                         f"{code_for(d['device_id'])}</option>" for d in devices)
+               + "</select><label class=chk><input type=checkbox name=main value=1> main</label>"
+               "<label class=chk><input type=checkbox name=adopt value=1> Adopt the waiting TV</label>"
+               "<button>Pull new login</button></form>"
+               f"<form method=post action=/admin/panel/check><input type=hidden name=t value={t}>"
+               "<button class=link>Check panel connection</button></form>")
+            + "</section><section><h2>Apps</h2>"
+            f"<p class=muted>A new TCTV ({e(tctv_package)}) goes to every TV that isn't holding updates. "
+            "Other apps go to the TVs they're ticked for.</p>")
         for a in shelf:
             n = len(store.q("SELECT 1 FROM device_apps WHERE package = ?", (a["package"],)))
             who = "every TV" if a["package"] == tctv_package else f"{n} TV(s)"
@@ -880,6 +915,60 @@ def create_app(state_dir: Path | None = None, admin_password: str | None = None,
             store.x("DELETE FROM apks WHERE id = ?", (aid,))
             (apk_dir / f"{rows[0]['sha256']}.apk").unlink(missing_ok=True)
         return back("Deleted. TVs keep what they installed; an older upload of the same app is offered again.")
+
+    @app.post("/admin/panel/check")
+    def panel_check(request: Request, t: str = Form("")) -> Response:
+        if not admin_ok(request, t):
+            return back()
+        if not panel_url or not panel_key:
+            return back("Set PANEL_API_URL and PANEL_API_KEY on the server first.")
+        try:
+            panel_api.reseller_info(panel_url, panel_key)
+        except panel_api.PanelError as exc:
+            return back(str(exc))
+        return back("The panel connection works. No subscription was created.")
+
+    @app.post("/admin/panel/new")
+    def panel_new(request: Request, t: str = Form(""), name: str = Form(""), sub: str = Form("12"),
+                  pack: str = Form("all"), note: str = Form(""), device: str = Form(""),
+                  main: str = Form(""), adopt: str = Form("")) -> Response:
+        if not admin_ok(request, t):
+            return back()
+        if not panel_url or not panel_key:
+            return back("Set PANEL_API_URL and PANEL_API_KEY on the server first.")
+        target = int(device) if device.isdigit() and len(device) <= 10 else None
+        if device and target is None:
+            return back("Choose a TV from the list.")
+        if target is not None:
+            rows = store.q("SELECT * FROM devices WHERE id = ?", (target,))
+            if not rows:
+                return back("That TV is gone. No panel login was created.")
+            d = rows[0]
+            already_set_up = (store.q("SELECT 1 FROM device_playlists WHERE device = ?", (target,)) or
+                              store.q("SELECT 1 FROM device_apps WHERE device = ?", (target,)) or
+                              d["launcher_on"])
+            if d["public_key"] and d["enabled"] and not already_set_up and adopt != "1":
+                return back("Tick 'Adopt the waiting TV' to give this new TV its first login.")
+        try:
+            login = panel_api.new_m3u(panel_url, panel_key, sub, pack, note)
+        except panel_api.PanelError as exc:
+            return back(str(exc))
+        # Only reuse the exact same account (a retried request); never rewrite a playlist other TVs may use.
+        found = store.q("SELECT id FROM playlists WHERE type = 'xtream' AND server = ? AND username = ? "
+                        "AND password = ?", (login.server, login.username, login.password))
+        pid = found[0]["id"] if found else store.x(
+            "INSERT INTO playlists (name, type, server, username, password, url, servers, epg_url) "
+            "VALUES (?, 'xtream', ?, ?, ?, '', '[]', '')",
+            (name.strip()[:80] or f"Panel {login.username}"[:80], login.server, login.username, login.password))
+        if target is not None:
+            assigned = store.q("SELECT main FROM device_playlists WHERE device = ?", (target,))
+            make_main = main == "1" or not assigned
+            if make_main:
+                store.x("UPDATE device_playlists SET main = 0 WHERE device = ?", (target,))
+            store.x("INSERT OR REPLACE INTO device_playlists (device, playlist, main) VALUES (?, ?, ?)",
+                    (target, pid, int(make_main)))
+            return back("Panel login created and assigned. The TV loads it the next time TCTV starts.")
+        return back("Panel login created and saved. Assign it to a TV below.")
 
     @app.post("/admin/playlist/{pid}")
     def playlist_save(request: Request, pid: str, t: str = Form(""), name: str = Form(""), type: str = Form("xtream"),
