@@ -67,8 +67,9 @@ class TvPair:
             return self._ask(install_id, keeps(existing, name), model, room, room_name, now,
                              rekey={"public_key": public_key, "app_version": version, "ip": ip,
                                     "profile": existing.get("profile") or "adult"})
-        if existing is None and len(tvs) >= 40:
-            raise TvAppError(429, "too_many", "Too many TVs are registered. Remove old ones on the hub.")
+        if existing is None and self.hub.tv_app.full(now):
+            raise TvAppError(429, "too_many", "Too many TVs are waiting for approval. Approve or turn some away on the hub.")
+        tvs = self.hub.tv_app.tvs()
         box = self._box_for(ip) if not (existing and existing.get("status") == "revoked") else None
         if box is not None:
             # An adult added this box on the hub (TVs and boxes, or the admin page): the TV on that address
