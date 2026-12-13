@@ -65,6 +65,12 @@ async def after_serving(h: Any) -> None:
             await asyncio.to_thread(_sport_channels, h, games, home, kids, now)
     except Exception as exc:  # noqa: BLE001
         log.info("warm: sport failed (%s)", type(exc).__name__)
+    try:
+        from .routes.tvxtream import warm as warm_lists
+
+        await warm_lists(h)  # a new Android TV's first channel list comes from the hub's kept copy (Dec 13 2026)
+    except Exception as exc:  # noqa: BLE001
+        log.info("warm: TV lists failed (%s)", type(exc).__name__)
     log.info("warm: lineup and sport ready %.1f s after the port opened", time.monotonic() - started)
 
 

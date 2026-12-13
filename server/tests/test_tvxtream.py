@@ -189,3 +189,48 @@ def test_the_main_list_is_marked_so_a_tv_shows_the_one_the_lineup_uses(hub, home
             assert next(p for p in lists if p["provider"] == "Dream-4k").get("main") is None
         else:
             assert marked[0]["username"] == "household"
+
+
+def test_whole_lists_are_kept_packed_so_a_new_tv_gets_them_at_once(hub, home_client):
+    """Dec 13 2026: a new TV sat on "Loading your channels" while the provider built every list for it, unpacked."""
+    import gzip
+    import os
+
+    user, password = _ready(hub, home_client)
+    films = [{"stream_id": i, "name": f"Film {i}", "category_id": "1"} for i in range(3000)]
+    with respx.mock(assert_all_called=False) as mock:
+        api = mock.get(f"{SERVER}/player_api.php")
+        api.side_effect = lambda request: httpx.Response(200, json=films)
+        ask = {"username": user, "password": password, "action": "get_vod_streams"}
+        first = home_client.get("/player_api.php", params=ask, headers={"Accept-Encoding": "gzip"})
+        assert first.status_code == 200 and first.headers["content-encoding"] == "gzip"
+        assert len(first.json()) == 3000
+        assert api.call_count == 1
+        # Kept on the hub's disk, packed: a second TV (or this one after a restart of the hub) needs no provider call.
+        hub.__dict__.pop("_xtream_kept", None)
+        again = home_client.get("/player_api.php", params=ask)
+        assert again.json() == first.json() and api.call_count == 1
+        kept = list((hub.tv_app.dir / "xtream_lists").glob("*.json.gz"))
+        assert len(kept) == 1 and PASSWORD.encode() not in gzip.decompress(kept[0].read_bytes())
+        # Old: still handed out at once, and read again behind it.
+        old = os.stat(kept[0]).st_mtime - tvxtream.SHELF_FRESH_S - 60
+        os.utime(kept[0], (old, old))
+        assert home_client.get("/player_api.php", params=ask).status_code == 200
+        import time
+
+        for _ in range(50):  # the new copy lands behind the answer
+            if api.call_count == 2 and os.stat(kept[0]).st_mtime > old:
+                break
+            time.sleep(0.05)
+        assert api.call_count == 2 and os.stat(kept[0]).st_mtime > old
+
+
+def test_a_list_that_carries_the_login_is_never_kept_on_disk(hub, home_client):
+    user, password = _ready(hub, home_client)
+    rows = [{"stream_id": 1, "name": "One", "direct_source": f"{SERVER}/live/household/{PASSWORD}/1.ts"}]
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{SERVER}/player_api.php").side_effect = lambda request: httpx.Response(200, json=rows)
+        got = home_client.get("/player_api.php", params={"username": user, "password": password,
+                                                         "action": "get_live_streams"})
+        assert PASSWORD not in got.text and f"/live/{user}/{password}/1.ts" in got.text
+    assert not list((hub.tv_app.dir / "xtream_lists").glob("*.json.gz"))

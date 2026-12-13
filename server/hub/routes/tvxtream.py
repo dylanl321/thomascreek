@@ -7,7 +7,9 @@ trust the hub's own certificate) and on the main port. Home network only. Nothin
 from __future__ import annotations
 
 import asyncio
+import gzip
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -55,6 +57,13 @@ async def _ask(h: Hub, provider: str, action: str | None, params: dict[str, str]
     hit = kept.get(key)
     if hit is not None:
         return hit
+    body = await _fetch(h, provider, action, params)
+    kept.put(key, body)
+    return body
+
+
+async def _fetch(h: Hub, provider: str, action: str | None, params: dict[str, str]) -> bytes:
+    """One player_api answer, straight from the provider with the house's login."""
     try:
         server, user, password = await asyncio.to_thread(tvxtream.provider_login, h, provider)
     except tvxtream.XtreamError as exc:
@@ -69,9 +78,87 @@ async def _ask(h: Hub, provider: str, action: str | None, params: dict[str, str]
     if resp.status_code >= 400:
         log.info("xtream lists: the provider answered %s", resp.status_code)
         raise error(502, "unavailable", f"The provider answered {resp.status_code}. Try again in a minute.")
-    body = resp.content
-    kept.put(key, body)
-    return body
+    return resp.content
+
+
+def _shelf(h: Hub) -> tvxtream.Shelf:
+    shelf = h.__dict__.get("_xtream_shelf")
+    if not isinstance(shelf, tvxtream.Shelf):
+        shelf = h.__dict__["_xtream_shelf"] = tvxtream.Shelf(h.tv_app.dir / "xtream_lists")
+    return shelf
+
+
+def _reading(h: Hub) -> dict[tuple[str, str], asyncio.Task[tvxtream.Shelved | None]]:
+    return h.__dict__.setdefault("_xtream_reading", {})
+
+
+async def _read_whole(h: Hub, provider: str, action: str) -> tvxtream.Shelved | None:
+    """Read a whole list from the provider and keep it, packed, when it has no login in it (None otherwise)."""
+    body = await _fetch(h, provider, action, {})
+    _server, user, real = await asyncio.to_thread(tvxtream.provider_login, h, provider)
+    if await asyncio.to_thread(tvxtream.carries_login, body, user, real):
+        _kept(h).put((provider, action, ()), body)
+        _shelf(h).drop(provider, action)
+        return None
+    return await asyncio.to_thread(_shelf(h).put, provider, action, body)
+
+
+def _start_read(h: Hub, provider: str, action: str) -> asyncio.Task[tvxtream.Shelved | None]:
+    """One read per list at a time: every TV that asks while it runs waits for the same answer."""
+    reading = _reading(h)
+    key = (provider, action)
+    task = reading.get(key)
+    if task is None or task.done():
+        task = asyncio.get_running_loop().create_task(_read_whole(h, provider, action))
+        reading[key] = task
+        task.add_done_callback(lambda t: reading.pop(key, None) if reading.get(key) is t else None)
+    return task
+
+
+async def _whole(h: Hub, provider: str, action: str) -> tvxtream.Shelved | None:
+    """A whole list, from the hub's kept copy when there is one (read again behind it once it is old)."""
+    shelved = await asyncio.to_thread(_shelf(h).get, provider, action)
+    if shelved is not None:
+        if time.time() - shelved.at > tvxtream.SHELF_FRESH_S:
+            task = _start_read(h, provider, action)
+            task.add_done_callback(_quiet)
+        return shelved
+    return await asyncio.shield(_start_read(h, provider, action))
+
+
+def _quiet(task: asyncio.Task[Any]) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        log.info("xtream lists: reading a kept list again failed (%s)", type(task.exception()).__name__)
+
+
+async def warm(h: Hub) -> None:
+    """Read the main provider's whole lists before a TV asks (after each catalog read), so a new TV gets them at
+    once."""
+    from ..iptvplay import logins
+
+    if not any(tvxtream.CAP in (tv.get("caps") or []) for tv in h.tv_app.tvs().values()):
+        return
+    providers = [row["provider"] for row in logins(h) if row.get("password_secret") == "iptv.xtream_password"]
+    for provider in dict.fromkeys(providers):
+        for action in sorted(tvxtream.SHELF_ACTIONS):
+            shelved = await asyncio.to_thread(_shelf(h).get, provider, action)
+            if shelved is not None and time.time() - shelved.at < tvxtream.SHELF_FRESH_S:
+                continue
+            try:
+                await _start_read(h, provider, action)
+            except Exception as exc:  # noqa: BLE001
+                log.info("xtream lists: warming %s failed (%s)", action, type(exc).__name__)
+
+
+def _packed(request: Request, body: bytes, packed: bytes | None = None) -> Response:
+    """A JSON answer, packed when it is large and the TV takes gzip (OkHttp always does)."""
+    headers = {"Cache-Control": "no-store"}
+    takes = "gzip" in request.headers.get("accept-encoding", "").lower()
+    if takes and (packed is not None or len(body) >= tvxtream.GZIP_FROM):
+        if packed is None:
+            packed = gzip.compress(body, compresslevel=5)
+        return Response(packed, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/player_api.php")
@@ -82,6 +169,18 @@ async def player_api(request: Request, username: str | None = None, password: st
         raise error(400, "bad_request", "The hub doesn't pass that on")
     params = {name: str(request.query_params[name])[:40] for name in tvxtream.ACTIONS[action]
               if request.query_params.get(name)}
+    kids = tv.get("profile") == "kids" and action is not None and (
+        action in tvxtream.KIDS_LISTS or action.endswith("_categories"))
+    if action in tvxtream.SHELF_ACTIONS and not params:
+        shelved = await _whole(h, provider, action)
+        if shelved is not None:
+            # No login in it, so it is the same for every TV: handed out as kept, packed once.
+            if not kids:
+                if "gzip" in request.headers.get("accept-encoding", "").lower():
+                    return _packed(request, b"", shelved.packed)
+                return _packed(request, await asyncio.to_thread(shelved.body))
+            body = await asyncio.to_thread(shelved.body)
+            return await _reply(request, await _kids(h, provider, action, body))
     body = await _ask(h, provider, action, params)
     own_user, own_password = str(username), str(password)
     if action is None:
@@ -89,9 +188,15 @@ async def player_api(request: Request, username: str | None = None, password: st
     else:
         _server, user, real = await asyncio.to_thread(tvxtream.provider_login, h, provider)
         out = await asyncio.to_thread(tvxtream.scrub, body, user, real, own_user, own_password)
-        if tv.get("profile") == "kids" and (action in tvxtream.KIDS_LISTS or action.endswith("_categories")):
+        if kids:
             out = await _kids(h, provider, action, out)
-    return Response(out, media_type="application/json", headers={"Cache-Control": "no-store"})
+    return await _reply(request, out)
+
+
+async def _reply(request: Request, body: bytes) -> Response:
+    if len(body) >= tvxtream.GZIP_FROM and "gzip" in request.headers.get("accept-encoding", "").lower():
+        return _packed(request, body, await asyncio.to_thread(gzip.compress, body, 5))
+    return _packed(request, body)
 
 
 async def _kids(h: Hub, provider: str, action: str, body: bytes) -> bytes:
@@ -99,7 +204,11 @@ async def _kids(h: Hub, provider: str, action: str, body: bytes) -> bytes:
     import json
 
     categories = action if action.endswith("_categories") else tvxtream.KIDS_LISTS[action]
-    listed = body if categories == action else await _ask(h, provider, categories, {})
+    shelved = None if categories == action else await _whole(h, provider, categories)
+    if categories == action:
+        listed = body
+    else:
+        listed = shelved.body() if shelved is not None else await _ask(h, provider, categories, {})
     try:
         rows = json.loads(listed)
     except ValueError:
