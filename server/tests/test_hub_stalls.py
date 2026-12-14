@@ -34,6 +34,7 @@ def test_a_failed_list_keeps_its_last_copy_and_says_why(hub, monkeypatch):
     _logins(cat, monkeypatch)
     cat.ingest_extra("beta", live=[{"stream_id": 1, "name": "ESPN"}], vod=[{"stream_id": 7, "name": "Old Film"}],
                      series=[])
+    assert cat.extra("beta")["channels"][0]["name"] == "ESPN"  # warm the cache before the rewrite
     req = httpx.Request("GET", "https://a/player_api.php")
     monkeypatch.setattr(cat, "_api", _fake_api({
         "get_live_streams": httpx.Response(200, json=[{"stream_id": 2, "name": "CNN"}], request=req),

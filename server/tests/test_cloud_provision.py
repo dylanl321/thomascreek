@@ -20,7 +20,11 @@ _spec = importlib.util.spec_from_file_location("cloud_provision", _PATH)
 assert _spec and _spec.loader
 prov = importlib.util.module_from_spec(_spec)
 sys.modules["cloud_provision"] = prov
-_spec.loader.exec_module(prov)
+sys.path.insert(0, str(_PATH.parent))
+try:
+    _spec.loader.exec_module(prov)
+finally:
+    sys.path.remove(str(_PATH.parent))
 
 MAC = "mac:00:04:4b:a5:12:7f"
 PW = "admin-test-password"
@@ -94,6 +98,66 @@ def test_a_new_tv_waits_with_its_code_then_loads_what_the_admin_gave_it(client: 
     assert r.headers["cache-control"] == "no-store"
 
 
+def test_a_discovered_tv_can_report_a_card_address_without_changing_its_identity(client: TestClient):
+    tv = Tv("aid:9774d56d682e549c")
+    r = client.post("/v1/device", json={**tv.body(), "mac": "00-04-4B-A5-12-7F",
+                                        "model": "Onn 4K", "version_code": 640})
+    assert r.status_code == 200 and r.json()["status"] == "waiting"
+    assert r.json()["code"] == "90T-23D"  # the signed id is still the system id, not the reported address
+    assert "playlists" not in r.json()
+    admin(client)
+    page = client.get("/admin").text
+    assert "90T-23D" in page
+    assert "00:04:4B:A5:12:7F" in page  # shown even though the id is aid:...
+    assert "address hidden by the TV" not in page
+    assert "Onn 4K" in page
+    # A later ask repeats the report and updates the same device rather than making another one.
+    client.post("/v1/device", json={**tv.body(), "mac": "00:04:4b:a5:12:7f", "model": "Onn 4K Pro"})
+    page = client.get("/admin").text
+    assert page.count("90T-23D") == 1 and "Onn 4K Pro" in page
+    # The optional field is untrusted metadata: a malformed report must not fail the call or erase a good address.
+    r = client.post("/v1/device", json={**tv.body(), "mac": {"unexpected": "shape"}, "model": "Onn 4K Pro"})
+    assert r.status_code == 200
+    assert "00:04:4B:A5:12:7F" in client.get("/admin").text
+
+
+def test_a_waiting_tv_has_an_explicit_adopt_action(client: TestClient):
+    tv = Tv()
+    client.post("/v1/device", json=tv.body())
+    t = admin(client)
+    page = client.get("/admin").text
+    assert "Adopt &amp; save" in page
+    # Adoption is a real admin action, not a response to the TV's first unsigned hello.
+    client.post("/admin/playlist/new", data={"t": t, "name": "Den", "type": "m3u",
+                                             "url": "https://lists.example/den.m3u"})
+    client.post("/admin/device/1", data={"t": t, "label": "Den TV", "enabled": "1", "playlist": "1"})
+    page = client.get("/admin").text
+    assert "Adopt &amp; save" not in page and "ready" in page
+    assert client.post("/v1/device", json=tv.body()).json()["status"] == "ready"
+
+
+def test_a_playlist_added_from_a_tv_is_assigned_only_to_that_tv(client: TestClient):
+    first, second = Tv("mac:00:04:4b:a5:12:71"), Tv("mac:00:04:4b:a5:12:72")
+    assert client.post("/v1/device", json=first.body()).json()["status"] == "waiting"
+    assert client.post("/v1/device", json=second.body()).json()["status"] == "waiting"
+    t = admin(client)
+    page = client.get("/admin").text
+    assert "Playlists for this TV" in page
+    assert "Add a playlist to this TV" in page
+    assert "per TV, not shared with Home" in page
+    # The add form lives in a TV's card and carries that TV's id; creating the playlist assigns it there.
+    assert "name=device value=1" in page
+    client.post("/admin/playlist/new", data={
+        "t": t, "device": "1", "main": "1", "name": "Den only", "type": "m3u",
+        "url": "https://lists.example/den-only.m3u"})
+    got = client.post("/v1/device", json=first.body()).json()
+    assert got["status"] == "ready"
+    assert got["playlists"] == [{"type": "m3u", "name": "Den only", "main": True,
+                                 "url": "https://lists.example/den-only.m3u"}]
+    other = client.post("/v1/device", json=second.body()).json()
+    assert other["status"] == "waiting" and "playlists" not in other
+
+
 def test_saving_a_playlist_with_an_empty_password_keeps_the_old_one(client: TestClient):
     t = admin(client)
     client.post("/admin/playlist/new", data={"t": t, "name": "Main", "type": "xtream", "server": "http://a.example",
@@ -106,6 +170,102 @@ def test_saving_a_playlist_with_an_empty_password_keeps_the_old_one(client: Test
     j = client.post("/v1/device", json=tv.body()).json()
     assert j["playlists"][0]["password"] == "keep-me" and j["playlists"][0]["name"] == "Main 2"
     assert j["playlists"][0]["main"] is True
+
+
+def test_panel_new_m3u_turns_the_returned_address_into_an_xtream_login(monkeypatch):
+    seen = {}
+
+    def fake_get(base_url, api_key, **params):
+        seen.update(base_url=base_url, api_key=api_key, **params)
+        return [{"status": "true", "user_id": "5000", "message": "Add M3U successful",
+                 "url": "https://streams.example/get.php?username=paneluser&password=p%40ss%2Bword"
+                        "&type=m3u_plus&output=ts"}]
+
+    monkeypatch.setattr(prov.panel_api, "api_get", fake_get)
+    got = prov.panel_api.new_m3u("https://panel.example/api.php", "panel-key", "12", "all", "Den TV")
+    assert (got.server, got.username, got.password) == ("https://streams.example", "paneluser", "p@ss+word")
+    assert seen == {"base_url": "https://panel.example/api.php", "api_key": "panel-key",
+                    "action": "new", "type": "m3u", "sub": "12", "pack": "all", "note": "Den TV"}
+
+
+@pytest.mark.parametrize("payload", [
+    [{"status": "false", "message": "bad panel-key secret-pw"}],
+    [{"status": "true", "url": "https://streams.example/get.php?username=u"}],
+    {"not": "the documented response"},
+])
+def test_panel_bad_answers_do_not_leak_the_key_or_credentials(monkeypatch, payload):
+    monkeypatch.setattr(prov.panel_api, "api_get", lambda *a, **k: payload)
+    with pytest.raises(prov.panel_api.PanelError) as bad:
+        prov.panel_api.new_m3u("https://panel.example/api.php", "panel-key", "12", "all", "")
+    assert "panel-key" not in str(bad.value) and "secret-pw" not in str(bad.value)
+
+
+def test_admin_can_pull_a_panel_login_and_assign_it_to_a_tv(tmp_path: Path, monkeypatch):
+    calls = []
+
+    def fake_new(base_url, api_key, sub, package, note):
+        calls.append((base_url, api_key, sub, package, note))
+        return prov.panel_api.Login(server="https://streams.example", username="paneluser",
+                                    password="panel-password", user_id="5000")
+
+    monkeypatch.setattr(prov.panel_api, "new_m3u", fake_new)
+    c = TestClient(prov.create_app(tmp_path / "s", PW, trust_proxy=False,
+                                   panel_api_url="https://panel.example/api.php", panel_api_key="panel-key"),
+                   base_url="https://testserver")
+    tv = Tv("aid:9774d56d682e549c")
+    assert c.post("/v1/device", json=tv.body()).json()["status"] == "waiting"
+    # A forged form must not spend panel credit or create a playlist.
+    c.post("/admin/panel/new", data={"t": "forged", "device": "1", "sub": "12", "pack": "all"})
+    assert calls == []
+    t = admin(c)
+    page = c.get("/admin").text
+    assert "Activation panel" in page and "panel-key" not in page
+    # Assigning a newly discovered TV is also its adoption, so it takes an explicit tick.
+    r = c.post("/admin/panel/new", data={"t": t, "name": "Panel Den", "sub": "12", "pack": "all",
+                                         "note": "Den", "device": "1", "main": "1"}, follow_redirects=True)
+    assert "Adopt the waiting TV" in r.text and calls == []
+    r = c.post("/admin/panel/new", data={"t": t, "name": "Panel Den", "sub": "12", "pack": "all",
+                                         "note": "Den", "device": "1", "main": "1", "adopt": "1"},
+                follow_redirects=False)
+    assert r.status_code == 303
+    assert calls == [("https://panel.example/api.php", "panel-key", "12", "all", "Den")]
+    page = c.get("/admin").text
+    assert "Panel Den" in page and "panel-password" not in page and "panel-key" not in page
+    j = c.post("/v1/device", json=tv.body()).json()
+    assert j["status"] == "ready" and j["playlists"] == [
+        {"type": "xtream", "name": "Panel Den", "main": True, "server": "https://streams.example",
+         "username": "paneluser", "password": "panel-password"}]
+
+
+def test_panel_checks_are_read_only_and_bad_tv_choices_spend_nothing(tmp_path: Path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(prov.panel_api, "reseller_info", lambda base, key: calls.append((base, key)))
+    off = TestClient(prov.create_app(tmp_path / "off", PW, trust_proxy=False), base_url="https://testserver")
+    t = admin(off)
+    assert "PANEL_API_URL" in off.get("/admin").text
+    off.post("/admin/panel/check", data={"t": t})
+    assert calls == []
+
+    c = TestClient(prov.create_app(tmp_path / "on", PW, trust_proxy=False,
+                                   panel_api_url="https://panel.example/api.php", panel_api_key="panel-key"),
+                   base_url="https://testserver")
+    t = admin(c)
+    c.post("/admin/panel/check", data={"t": t})
+    assert calls == [("https://panel.example/api.php", "panel-key")]
+
+    spent = []
+    monkeypatch.setattr(prov.panel_api, "new_m3u", lambda *a: spent.append(a))
+    for device in ("999", "not-a-tv", "9" * 5000):
+        c.post("/admin/panel/new", data={"t": t, "device": device, "sub": "12", "pack": "all"})
+    assert spent == []  # a missing TV is rejected before any credit-consuming request
+
+
+def test_panel_request_address_requires_https_and_replaces_an_old_key():
+    with pytest.raises(prov.panel_api.PanelError):
+        prov.panel_api.api_get("http://panel.example/api.php", "panel-key", action="reseller_info")
+    url = prov.panel_api._endpoint("https://panel.example/api.php?api_key=old&fixed=1", "panel-key",
+                                   {"action": "reseller_info"})
+    assert "api_key=old" not in url and "fixed=1" in url and "api_key=panel-key" in url
 
 
 def test_a_new_key_for_a_known_id_waits_until_the_admin_accepts_it(client: TestClient):
