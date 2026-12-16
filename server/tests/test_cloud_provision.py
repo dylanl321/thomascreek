@@ -249,8 +249,8 @@ def test_uploads_become_updates_installs_and_a_launcher(tmp_path: Path):
     assert rel.json()["package"] == "com.plexapp.android"
     c.post("/v1/device", json={**tv.body(), "version_code": 640,
                                "installed": [{"package": "com.netflix.ninja", "label": "Netflix"}, {"package": "bad"}]})
-    page = c.get("/admin").text
-    assert "Netflix" in page and "Plex" not in page.split("Apps</h2>")[0].split("Install these apps")[0]
+    home_tab = c.get("/admin/tv/1?tab=home").text
+    assert "Netflix" in home_tab and "com.plexapp.android" in c.get("/admin/tv/1?tab=apps").text
     c.post("/admin/device/1", data={"t": t, "label": "Den", "enabled": "1", "install": ["com.plexapp.android", "x.y"],
                                     "launcher_on": "1", "tile": ["com.netflix.ninja", "not valid"]})
     j = c.post("/v1/device", json={**tv.body(), "version_code": 640}).json()
@@ -268,3 +268,37 @@ def test_uploads_that_are_not_apps_are_refused(tmp_path: Path):
     r = c.post("/admin/apk", data={"t": t}, files={"file": ("x.apk", b"hello", "application/octet-stream")})
     assert "not an Android app" in r.text
     assert list((tmp_path / "s" / "apks").iterdir()) == []
+
+
+# ---------------------------------------------------------------- the admin site's areas
+
+def test_the_admin_site_has_areas_and_a_tab_saves_only_its_own_part(client: TestClient):
+    tv = Tv()
+    client.post("/v1/device", json=tv.body())
+    t = admin(client)
+    over = client.get("/admin").text
+    assert "Needs you" in over and "Set up this TV" in over and "Z1R-4QY" in over
+    for path in ("/admin/tvs", "/admin/playlists", "/admin/apps", "/admin/tv/1", "/admin/tv/1?tab=playlists",
+                 "/admin/tv/1?tab=apps", "/admin/tv/1?tab=home"):
+        r = client.get(path)
+        assert r.status_code == 200 and "class=side" in r.text, path
+    client.post("/admin/playlist/new", data={"t": t, "name": "Main", "type": "xtream", "server": "http://a.example",
+                                             "username": "u", "password": "secret-pw"})
+    assert "secret-pw" not in client.get("/admin/playlist/1").text
+    # Adopt from the Overview: a name and a list, and it leaves the Needs you list.
+    r = client.post("/admin/device/1", data={"t": t, "part": "adopt", "label": "Grandma", "playlist": "1",
+                                             "next": "/admin"})
+    assert "Grandma is set up" in r.text and "Set up this TV" not in r.text
+    assert client.post("/v1/device", json=tv.body()).json()["status"] == "ready"
+    # The General tab keeps the lists; the Home screen tab keeps the name.
+    client.post("/admin/device/1", data={"t": t, "part": "general", "label": "Den", "enabled": "1"})
+    client.post("/admin/device/1", data={"t": t, "part": "home", "launcher_on": "1"})
+    j = client.post("/v1/device", json=tv.body()).json()
+    assert j["label"] == "Den" and j["playlists"][0]["name"] == "Main" and j["launcher"]["on"] is True
+    # Find a TV by the code on its screen, loosely typed.
+    assert client.get("/admin/find?code=z1r4qy", follow_redirects=False).headers["location"] == "/admin/tv/1"
+    assert "No TV has asked" in client.get("/admin/find?code=AAA-BBB").text
+    # A form only goes back to this site.
+    r = client.post("/admin/device/1", data={"t": t, "part": "general", "label": "Den", "enabled": "1",
+                                             "next": "https://evil.example/"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/admin/tv/1")
