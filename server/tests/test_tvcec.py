@@ -130,7 +130,10 @@ def test_an_awake_box_switches_the_tv_without_sending_it_standby(hub, home_clien
     assert "Volume over HDMI-CEC is off" in loud.json()["message"]
 
 
-def test_without_adb_volume_goes_to_the_app_and_power_says_why(hub, home_client, people):
+def test_without_adb_volume_goes_to_the_app_and_power_says_why(hub, home_client, people, monkeypatch):
+    # As on a hub without adb, even where the test machine has it installed.
+    from hub import tvapp_common
+    monkeypatch.setattr(tvapp_common.Adb, "available", property(lambda self: False))
     _tv(hub, home_client)
     report(hub, TV_ID, BODY, time.time())
     screen = _screen(hub)

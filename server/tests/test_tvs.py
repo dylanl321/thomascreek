@@ -142,7 +142,10 @@ def test_kid_and_lineup_changes_reach_every_tv(hub, home_client):
     assert [e["type"] for e in events] == ["config_changed"] and events[0]["data"]["install_id"] is None
 
 
-def test_actions_go_through_the_tv_app_when_it_is_online(hub, home_client, people):
+def test_actions_go_through_the_tv_app_when_it_is_online(hub, home_client, people, monkeypatch):
+    # As on a hub without adb, even where the test machine has it installed.
+    from hub import tvapp_common
+    monkeypatch.setattr(tvapp_common.Adb, "available", property(lambda self: False))
     _, headers = _tv(hub, home_client)
     dylan = people["phones"]["Dylan"]
     report(hub, TV_ID, BODY, time.time())
