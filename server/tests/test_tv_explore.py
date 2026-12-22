@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hub.routes.home import shape_event
 import asyncio
+from datetime import date, timedelta
 
 from hub.tvexplore import advance, publish, remember_plex
 from hub.tvpicks import BASE_REASONS
@@ -11,6 +12,7 @@ from hub.tvpicks import BASE_REASONS
 LISTS = {
     "new": [{
         "tmdb_id": 603, "kind": "movie", "title": "The Matrix", "year": 1999,
+        "released": (date.today() - timedelta(days=1)).isoformat(),
         "overview": "A hacker.", "tagline": "Welcome to the Real World", "rating": "R",
         "genres": ["Action", "Science Fiction"],
         "poster_path": "/m.jpg", "backdrop_path": "/b.jpg", "logo_path": "/l.png",
@@ -36,7 +38,7 @@ ADULT = {
         "logo_url": "/v1/tv/explore/art/logo/movie/603",
         "title_card_url": "/v1/tv/explore/art/title/movie/603",
         "rating": "R", "genres": ["Action", "Science Fiction"],
-        "reason": "New this week", "badges": ["New"], "availability": "play",
+        "reason": "Released yesterday", "badges": ["New"], "availability": "play",
         "movie_id": "vod:thomas-creek:100",
     },
     "rows": [
@@ -48,7 +50,7 @@ ADULT = {
             "logo_url": "/v1/tv/explore/art/logo/movie/603",
             "title_card_url": "/v1/tv/explore/art/title/movie/603",
             "rating": "R", "genres": ["Action", "Science Fiction"],
-            "reason": "New this week", "badges": ["New"], "availability": "play",
+            "reason": "New release", "badges": ["New"], "availability": "play",
             "movie_id": "vod:thomas-creek:100",
         }]},
         {"id": "popular", "title": "Popular", "items": [{
@@ -173,10 +175,11 @@ def test_no_tmdb_key_uses_the_library(hub, people):
         "kind": "movie", "title": "Kids Movie", "year": 2018, "overview": None, "tagline": None,
         "poster_url": "/v1/art/poster/vod:thomas-creek:101",
         "backdrop_url": "/v1/art/backdrop/vod:thomas-creek:101",
-        "logo_url": None, "title_card_url": None, "rating": "G", "genres": ["Kids"], "reason": "In your library", "badges": ["New"],
+        "logo_url": None, "title_card_url": None, "rating": "G", "genres": ["Kids"], "reason": "In your library", "badges": [],
         "availability": "play", "movie_id": "vod:thomas-creek:101",
     }
-    assert body == {"hero": card, "curated_by": "rules",
+    # Nothing new to say about it, so the hero says only that it's the house's (hub/tvhero.py).
+    assert body == {"hero": {**card, "reason": "From your library"}, "curated_by": "rules",
                     "rows": [{"id": "library", "title": "Recently added", "reason": BASE_REASONS["library"],
                               "items": [card]}]}
     hub.db.kv_set("tv.explore", {})

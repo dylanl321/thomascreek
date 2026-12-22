@@ -438,29 +438,28 @@ def _hero_line(hero: dict[str, Any], watched: list[dict[str, Any]], now: float) 
 
 
 def _lead(card: dict[str, Any], now: float | None = None) -> str:
-    """"New this week" only for a new release; an older title just added to the library is "Just added"."""
-    if "New" not in (card.get("badges") or []):
-        return "Trending now"
-    this_year = time.gmtime(time.time() if now is None else now).tm_year
-    try:
-        year = int(card.get("year") or 0)
-    except (TypeError, ValueError):
-        year = 0
-    if card.get("reason") == "New this week":
-        if not year or year >= this_year - 1:
-            return "New this week"
-        if card.get("kind") in ("series", "show", "tv"):
-            return "New episodes this week"
-    return "Just added"
+    """What is true about a featured title, in a few words. Hero cards carry it already (hub/tvhero.py: "Added to
+    Plex yesterday", "Released Dec 12", "#3 trending this week"); a card from an older feed says only what its row
+    is. Nothing here guesses "new" from a year or a badge (Dec 22 2026, "we need to not lie")."""
+    reason = str(card.get("reason") or "").strip()
+    return _OLD_LEADS.get(reason, reason) or "From your library"
+
+
+_OLD_LEADS = {"New this week": "New release", "In your library": "From your library",
+              "Made for shuffling": "From your library"}
 
 
 def hero_candidates(base: dict[str, Any], watched: list[dict[str, Any]]) -> list[dict[str, Any]]:
     watched_names = {_name(item["title"]) for item in watched}
     rows = {row.get("id"): row.get("items") or [] for row in base.get("rows") or []}
     out, keys = [], set()
-    ordered = [base.get("hero")] if isinstance(base.get("hero"), dict) else []
-    for row_id in ("new", "top10", "popular"):
-        ordered.extend(rows.get(row_id) or [])
+    if isinstance(base.get("heroes"), list) and base["heroes"]:
+        # The feed's hero list (hub/tvhero.py): playable titles, each with a line that is true.
+        ordered = [card for card in base["heroes"] if isinstance(card, dict)]
+    else:
+        ordered = [base["hero"]] if isinstance(base.get("hero"), dict) else []
+        for row_id in ("new", "top10", "popular"):
+            ordered.extend(rows.get(row_id) or [])
     for card in ordered:
         if not card.get("backdrop_url") or _name(card.get("title")) in watched_names:
             continue
@@ -481,7 +480,7 @@ You get what they've watched lately (titles and genres), the time of day and sea
 - reasons: for each row id you were given, one short line (under 60 characters) saying why that row is there for this person now. Warm and plain, no exclamation marks, no names of people, no made-up facts.
 - picks: up to 12 candidate numbers from pick_from for "Picked for you", best fit first. Prefer variety and things that are new or well loved; don't repeat what they just watched.
 - hero: one number from hero_from to feature at the top. New and trending titles come first; choose the one this person is most likely to want.
-- hero_reason: one short line (under 60 characters) on why it's featured for them.
+- hero_reason: under 40 characters, why it suits them. Never say new, trending, added or released.
 - season_keep: the numbers from season_from that really belong to this time of year (a film that only mentions a word doesn't).
 - unsure: true only if you can't tell.
 
@@ -749,8 +748,7 @@ def hero_steps(hero: dict[str, Any] | None, candidates: list[dict[str, Any]]) ->
             continue
         keys.add(k)
         step = dict(card)
-        if step.get("reason") in (None, "", "New this week"):
-            step["reason"] = _lead(card)
+        step["reason"] = _lead(card)
         out.append(step)
     return out
 
@@ -795,4 +793,17 @@ def _apply(got: dict[str, Any], extra: dict[str, dict[str, Any]], base: dict[str
             extra.pop("season")
     if got.get("hero") is not None and got["hero"] < len(heroes):
         hero = heroes[got["hero"]]
-    return hero, got.get("hero_reason")
+    return hero, with_fact(hero, got.get("hero_reason"))
+
+
+def with_fact(hero: dict[str, Any] | None, why: str | None) -> str | None:
+    """The model's "why" after what is true about the hero ("Added to Plex yesterday · A twisty Friday thriller"),
+    so its words never replace the fact; too long, the fact alone."""
+    if hero is None:
+        return why
+    fact = _lead(hero)
+    why = " ".join(str(why or "").split())
+    if not why:
+        return fact
+    line = f"{fact} · {why}"
+    return line if len(line) <= 72 else fact

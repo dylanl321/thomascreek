@@ -53,13 +53,12 @@ def test_an_address_check_keeps_the_logins_expiry_and_connections(hub):
     assert kept["max_connections"] == 3 and kept["active_cons"] == 1 and kept["exp_date"] == "1893456000"
 
 
-def test_an_older_title_is_not_called_new_this_week():
-    from datetime import datetime, timezone
-
+def test_a_featured_title_says_only_what_is_true():
+    """Dec 22 2026: the hero's line comes from a date or a rank (hub/tvhero.py); nothing is guessed from a year or a
+    badge, and an older feed's row words are never upgraded to "this week"."""
     from hub.tvpicks import _lead
-    now = datetime(2026, 11, 18, tzinfo=timezone.utc).timestamp()
-    assert _lead({"badges": ["New"], "reason": "New this week", "year": 2026, "kind": "movie"}, now) == "New this week"
-    assert _lead({"badges": ["New"], "reason": "New this week", "year": 2022, "kind": "series"}, now) \
-        == "New episodes this week"
-    assert _lead({"badges": ["New"], "reason": "In your library", "year": 2022, "kind": "series"}, now) == "Just added"
-    assert _lead({"badges": ["Popular"], "year": 2022}, now) == "Trending now"
+    assert _lead({"badges": ["New"], "reason": "Added to Plex yesterday", "year": 1999}) == "Added to Plex yesterday"
+    assert _lead({"badges": ["New"], "reason": "New this week", "year": 2026, "kind": "movie"}) == "New release"
+    old = {"badges": ["New"], "reason": "In your library", "year": 2022, "kind": "series"}
+    assert _lead(old) == "From your library"
+    assert _lead({"badges": ["Popular"], "year": 2022}) == "From your library"
