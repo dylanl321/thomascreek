@@ -31,6 +31,7 @@ enum Destination: Hashable {
     case houseBrain, brainRun(String)     // admin: the background AI's spend, jobs and run log
     case nasApps(String?), nasApp(String), nasLogs(String, String?), nasUpdates, nasSettings
     case today, leaving, intercom, guestPasses, bedtimes, kidRatings, feedback
+    case myTeams                        // follow my teams: picker, their games, hide scores
     case weather, weatherAlert(String), weatherRadar, weatherOutlook
     /// Weather for one place: "home", "here" or "trip:<id>" (a trip's forecast).
     case weatherPlace(String)
@@ -293,6 +294,7 @@ final class Router {
                 if kid { show(.myRoom, .climateHistory(parts[1])) } else { tab = .house; paths[.house] = [.climate, .climateHistory(parts[1])] }
             } else { kid ? show(.myRoom) : show(.house, .climate) }
         case "music": if !kid { show(.media, .music) }
+        case "sport", "teams": kid ? show(.watch, .myTeams) : show(.media, .myTeams)   // sport/game/<id> from a game alert
         case "calendar": if !kid { show(.family, .calendar) }
         case "shopping": if !kid { show(.family, .shopping) }
         case "inventory": if !kid { show(.family, .inventory) }

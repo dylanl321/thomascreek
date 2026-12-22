@@ -84,7 +84,17 @@ SETTINGS: dict[str, tuple[Any, Any]] = {
     "downloads.cellular": (False, _bool),
     "downloads.remove_watched": (True, _bool),
     "live_activity.auto": (True, _bool),
+    # Follow my teams (hub/sportfollow.py): "NFL|23", or "Formula 1|*" for a whole series. Starts empty.
+    "sport.teams": ([], lambda v: _sport_ids(v)),
+    "sport.hide_scores": (False, _bool),   # no score, clock or result leaves the hub for this person
+    "sport.game_push": (True, _bool),      # one push as a followed game starts
 }
+
+
+def _sport_ids(v: Any) -> list[str]:
+    from .sportfollow import check_ids  # sportfollow pulls in the sport feed; keep this module light
+
+    return check_ids(v)
 
 
 def _lang(v: Any) -> str:

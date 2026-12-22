@@ -25,7 +25,8 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
-from .. import adultcontent, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import adultcontent, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import tvwho
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
 from .deps import Caller, caller, error, hub, need
@@ -531,6 +532,12 @@ async def sport(day: str | None = None, league: str | None = None, c: Caller = D
         note("sport: house location", exc)
         home = None
     body = await asyncio.to_thread(_sport_channels, h, games, home, kids, now)
+    # Follow my teams: the person on this screen sees their own games first (`mine`), and no scores if they hide them.
+    person = c.subject.person_id
+    if c.subject.tv and c.subject.tv_id:
+        person = tvwho.current(h, c.subject.tv_id, now).get("person_id")
+    ids, hide, _push = sportfollow.choices(h, person)
+    body = sportfollow.personalize(body, ids, hide)
     return {"games": body, "leagues": names, "at": now, **extra}
 
 

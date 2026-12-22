@@ -47,6 +47,8 @@ CATEGORIES = [
      "roles": ("admin", "adult", "child")},
     {"id": "printer", "group": "personal", "title": "3D prints", "detail": "Your print finished or needs you",
      "roles": ("admin", "adult", "child")},
+    {"id": "sport", "group": "personal", "title": "Your teams", "detail": "When a team you follow starts a game",
+     "roles": ("admin", "adult", "child")},
     {"id": "chores", "group": "personal", "title": "Chores and rewards", "detail": "Reminders and approvals",
      "roles": ("admin", "adult", "child")},
     {"id": "systems", "group": "technical", "title": "Servers and network",
