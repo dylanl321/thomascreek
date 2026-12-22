@@ -401,20 +401,19 @@ struct PlayOnTVSheet: View {
     @State private var tvs: [TVPlayer]?
     @State private var failed = false
     @State private var starting = false
-    @State private var phone: PhoneSession?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(request.title).font(.headline).padding(.bottom, 4)
-                    if PhonePlayback.canPlay(request) {
+                    if TCTVHandoff.canWatchHere(request) {
                         Button { Task { await playOnPhone() } } label: {
                             HStack {
                                 Image(systemName: "iphone").font(.title3).foregroundStyle(Theme.accent).frame(width: 28)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("This iPhone").font(.body.weight(.semibold)).foregroundStyle(Theme.fg)
-                                    Text("Watch here").font(.caption).foregroundStyle(Theme.dim)
+                                    Text("Watch here in TCTV").font(.caption).foregroundStyle(Theme.dim)
                                 }
                                 Spacer()
                                 if starting { ProgressView() } else { Image(systemName: "play.fill").foregroundStyle(Theme.accent) }
@@ -454,18 +453,13 @@ struct PlayOnTVSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .task { await load() }
-        .fullScreenCover(isPresented: Binding(get: { phone != nil }, set: { if !$0 { phone = nil; dismiss() } })) {
-            if let phone { PhonePlayerView(session: phone) }
-        }
     }
 
+    /// Watching on the phone is TCTV's job: hand it the title and close this sheet.
     private func playOnPhone() async {
         starting = true
         defer { starting = false }
-        switch await PhonePlayback.start(request) {
-        case .success(let session): phone = session
-        case .failure(let why): store.show(why.message, request.title, isError: true)
-        }
+        if await TCTVHandoff.open(request, store: store) { dismiss() }
     }
 
     private func line(_ tv: TVPlayer) -> String {
