@@ -112,7 +112,8 @@ def refold(items: list[dict[str, Any]], code: str) -> list[dict[str, Any]]:
             rows.append({"provider": source.get("provider"), "kind": item.get("kind"),
                          "stream_id": source.get("stream_id"), "name": source.get("name"), "ref": source.get("ref")})
     db = _Kv()
-    return iptvcanon.observe(db, rows)["items"] + [{"__unsure__": len((db.data.get(iptvcanon.KV) or {}).get("unsure") or [])}]
+    folded = iptvcanon.observe(db, rows)["items"]
+    return folded + [{"__unsure__": len((db.data.get(iptvcanon.KV) or {}).get("unsure") or [])}]
 
 
 def measure(items: list[dict[str, Any]], examples: int) -> dict[str, Any]:
