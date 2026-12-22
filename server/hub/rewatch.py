@@ -158,6 +158,10 @@ async def _ask_model(h: Any) -> list[str]:
     key = h.vault.get(secret) if h.vault.has(secret) else None
     if not key:
         return []
+    from . import aiusage
+
+    if aiusage.blocked(h, "rewatch"):
+        return []
     model = getattr(getattr(h.config, "iptv_match", None), "model", None) or "claude-haiku-5-5"
     try:
         import anthropic
@@ -169,6 +173,8 @@ async def _ask_model(h: Any) -> list[str]:
     except Exception as exc:  # noqa: BLE001
         log.info("rewatch: %s", type(exc).__name__)
         return []
+    aiusage.record(h, "rewatch", model=getattr(response, "model", None) or model,
+                   usage=getattr(response, "usage", None), trigger="refresh")
     return read_titles("".join(getattr(block, "text", "") for block in response.content))
 
 

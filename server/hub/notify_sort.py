@@ -149,7 +149,7 @@ class Sorter:
         thought = await self.hub.brain.router.think(
             system=SYSTEM.format(cats=cats),
             payload={"source": cat, "title": title[:200], "body": (body or "")[:600]},
-            schema=SCHEMA, tier="cheap", escalate=True, max_tokens=200)
+            schema=SCHEMA, tier="cheap", escalate=True, max_tokens=200, feature="notify_sort", trigger=cat)
         d = thought.data or {}
         got = d.get("category")
         if got not in CATEGORY:

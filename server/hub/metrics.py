@@ -650,6 +650,10 @@ class Metrics:
         key = h.vault.get(secret) if h.vault.has(secret) else None
         if not key or not (s["tiles"]["plays"] or s["tiles"]["errors"] or s["tiles"]["crashes"] or s["apps"]):
             return None
+        from . import aiusage
+
+        if aiusage.blocked(h, "metrics_digest"):
+            return None
         facts = {k: s[k] for k in ("tiles", "apps", "trend", "problems", "slow", "hub_slow", "screens")}
         model = getattr(getattr(h.config, "iptv_match", None), "model", None) or "claude-haiku-5-5"
         try:
@@ -662,6 +666,8 @@ class Metrics:
         except Exception as exc:  # noqa: BLE001 - the plain summary stands
             log.info("metrics digest: %s", type(exc).__name__)
             return None
+        aiusage.record(h, "metrics_digest", model=getattr(response, "model", None) or model,
+                       usage=getattr(response, "usage", None), trigger="weekly")
         text = "".join(getattr(block, "text", "") for block in response.content).strip()
         return scrub(text, 2000) or None
 

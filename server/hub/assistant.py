@@ -307,6 +307,14 @@ class Assistant:
                   confirmed: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         if not self.cfg.enabled:
             raise AssistantError(503, "assistant_off", "The assistant is turned off")
+        from . import aiusage
+
+        why = aiusage.blocked(self.hub, "assistant")
+        if why == "capped":
+            raise AssistantError(503, "ai_capped", "AI has reached this month's spending limit. An admin can raise "
+                                 "it on the hub's AI page; it starts again on the 1st.")
+        if why == "off":
+            raise AssistantError(503, "assistant_off", "An admin switched Ask Thomas Creek off on the AI page")
         self._anthropic()
         self._rate(device_id)
         conv = self._conversation(conversation_id, device_id)

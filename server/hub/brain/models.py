@@ -194,10 +194,46 @@ class Router:
     def model_for(self, tier: str) -> str:
         return self.cfg.smart_model if tier == "smart" else self.cfg.cheap_model
 
+    def _gate(self, feature: str | None) -> str | None:
+        """The AI page's word on this call: refused when the month's limit is reached or the feature is off."""
+        from .. import aiusage
+
+        return aiusage.blocked(self.hub, feature)
+
+    def _record(self, feature: str | None, record: bool, t: Thought, trigger: str | None) -> None:
+        from .. import aiusage
+
+        if t.cost_usd or t.calls:
+            if feature and record:
+                try:
+                    self.hub.brain.log_run(job=feature, trigger=trigger, model=t.model, tier=t.tier,
+                                           tokens_in=t.tokens_in, tokens_out=t.tokens_out, tokens_cached=t.cached,
+                                           cost_usd=t.cost_usd, latency_ms=t.latency_ms, action="ai",
+                                           outcome="answered" if t.data is not None else (t.error or "no_answer"))
+                except Exception as exc:  # noqa: BLE001
+                    log.info("ai cost log failed for %s: %s", feature, type(exc).__name__)
+            aiusage.after_spend(self.hub)
+
     async def think(self, *, system: str, payload: Any, schema: dict[str, Any], tier: str = "cheap",
-                    escalate: bool = True, max_tokens: int = 1200) -> Thought:
-        prompt = payload if isinstance(payload, str) else json.dumps(payload, default=str, ensure_ascii=False)
+                    escalate: bool = True, max_tokens: int = 1200, feature: str | None = None,
+                    record: bool = True, trigger: str | None = None) -> Thought:
+        """Ask for JSON. `feature` names the AI page entry: the call is refused (Thought.error "capped" or "off")
+        when the month's limit is reached or the feature is switched off, and with `record` its cost is written to
+        ai_runs under that name. Callers that write their own run row pass record=False."""
         t = Thought(data=None)
+        why = self._gate(feature)
+        if why:
+            t.error = why
+            return t
+        try:
+            return await self._think(t, system=system, payload=payload, schema=schema, tier=tier,
+                                     escalate=escalate, max_tokens=max_tokens)
+        finally:
+            self._record(feature, record, t, trigger)
+
+    async def _think(self, t: Thought, *, system: str, payload: Any, schema: dict[str, Any], tier: str,
+                     escalate: bool, max_tokens: int) -> Thought:
+        prompt = payload if isinstance(payload, str) else json.dumps(payload, default=str, ensure_ascii=False)
         tiers = [tier] + (["smart"] if escalate and tier == "cheap" else [])
         for i, tr in enumerate(tiers):
             start = time.monotonic()
@@ -223,10 +259,23 @@ class Router:
         return t
 
     async def research(self, *, system: str, prompt: str, tier: str = "cheap", max_uses: int = 4,
-                       max_tokens: int = 4000) -> Thought:
+                       max_tokens: int = 4000, feature: str | None = None, record: bool = True,
+                       trigger: str | None = None) -> Thought:
         """Search the web, then answer as JSON. A provider without web search (tests, another vendor) answers
-        with an error, and the job keeps what it had."""
+        with an error, and the job keeps what it had. `feature`/`record` work as in `think`."""
         t = Thought(data=None)
+        why = self._gate(feature)
+        if why:
+            t.error = why
+            return t
+        try:
+            return await self._research(t, system=system, prompt=prompt, tier=tier, max_uses=max_uses,
+                                        max_tokens=max_tokens)
+        finally:
+            self._record(feature, record, t, trigger)
+
+    async def _research(self, t: Thought, *, system: str, prompt: str, tier: str, max_uses: int,
+                        max_tokens: int) -> Thought:
         provider: Any = self.provider
         start = time.monotonic()
         try:
