@@ -2,8 +2,9 @@ import SwiftUI
 
 // MARK: - Cameras section (Frigate only)
 
-/// Events first: what the cameras saw, newest at the top. The second tab is the camera grid,
-/// where very wide cameras get a full-width row at their real shape instead of a squashed tile.
+/// Events first: what the cameras saw, newest at the top, with last night's note on top and a search box that
+/// takes plain words ("when did the package arrive"); the hub answers both (hub/camerasense.py). The second tab
+/// is the camera grid, where very wide cameras get a full-width row at their real shape instead of a squashed tile.
 struct CamerasView: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
@@ -16,6 +17,11 @@ struct CamerasView: View {
     @State private var labelFilter: String?
     @State private var loadingMore = false
     @State private var loadError: String?
+    @State private var query = ""
+    @State private var found: CameraSearch?
+    @State private var searching = false
+    @State private var searchError: String?
+    @State private var overnight: CameraOvernight?
 
     private var allCameras: [Camera] { cameras ?? store.home?.cameras ?? [] }
     private var labels: [String] {
@@ -39,7 +45,11 @@ struct CamerasView: View {
         .background(Backdrop())
         .navigationTitle("Cameras")
         .catsStayAway()
+        .searchable(text: $query, prompt: "Ask the cameras, like “when did the package arrive”")
+        .onSubmit(of: .search) { tab = .events; Task { await search() } }
+        .onChange(of: query) { _, q in if q.trimmingCharacters(in: .whitespaces).isEmpty { found = nil; searchError = nil } }
         .refreshable { await reload() }
+        .task { await loadOvernight() }
         .task { if let list: CameraList = await hubQuiet("camera list", { try await HubClient.shared.get("/v1/cameras") }) { cameras = list.cameras } }
         .task(id: "\(cameraFilter ?? "")|\(labelFilter ?? "")") { await loadEvents(reset: true) }
         .onChange(of: store.recentEvents?.first?.id) { _, _ in
@@ -50,6 +60,37 @@ struct CamerasView: View {
     }
 
     @ViewBuilder private var eventsFeed: some View {
+        if searching {
+            LoadingCard()
+        } else if let searchError {
+            EmptyCard(symbol: "exclamationmark.triangle", title: "Couldn't search the cameras", detail: searchError)
+        } else if let found {
+            searchResults(found)
+        } else {
+            if let overnight, overnight.summary != nil { OvernightCard(note: overnight) }
+            browseFeed
+        }
+    }
+
+    @ViewBuilder private func searchResults(_ found: CameraSearch) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "sparkle.magnifyingglass").font(.title3).foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(found.answer).font(.body.weight(.semibold))
+                Button("Show all events") { query = ""; self.found = nil }.font(.footnote)
+            }
+        }
+        .card()
+        if !found.items.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
+                ForEach(found.items) { e in
+                    Button { router.go(.cameraEvent(e.id)) } label: { EventCard(event: e) }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var browseFeed: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Menu {
@@ -89,7 +130,22 @@ struct CamerasView: View {
         (cameraFilter == nil || e.camera == cameraFilter) && (labelFilter == nil || e.label == labelFilter)
     }
 
+    private func search() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searching = true
+        defer { searching = false }
+        let got = await hubLoad { try await HubClient.shared.get("/v1/cameras/search", ["q": q], as: CameraSearch.self) }
+        found = got.value
+        searchError = got.value == nil ? (got.failure ?? "The hub didn't answer. Try again in a moment.") : nil
+    }
+
+    private func loadOvernight() async {
+        overnight = await hubQuiet("overnight cameras") { try await HubClient.shared.get("/v1/cameras/overnight", as: CameraOvernight.self) }
+    }
+
     private func reload() async {
+        await loadOvernight()
         if let list: CameraList = await hubQuiet("camera list", { try await HubClient.shared.get("/v1/cameras") }) { cameras = list.cameras }
         await loadEvents(reset: true)
     }
@@ -158,13 +214,58 @@ struct EventCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
-                if showCamera { Text(event.cameraName ?? event.camera ?? "Camera").font(.caption.weight(.semibold)).lineLimit(1) }
+                if let line = event.line { Text(line).font(.caption.weight(.semibold)).lineLimit(2) }
+                else if showCamera { Text(event.cameraName ?? event.camera ?? "Camera").font(.caption.weight(.semibold)).lineLimit(1) }
                 Text(event.date.formatted(.relative(presentation: .named))).font(.caption2).foregroundStyle(Theme.dim)
             }
             .padding(.horizontal, 2)
         }
         .padding(6)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Last night on the cameras (10 PM to 6:30 AM) in the hub's words; open it for each visit.
+struct OvernightCard: View {
+    let note: CameraOvernight
+    @Environment(Router.self) private var router
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "moon.stars.fill").font(.title3).foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(note.ready == false ? "So far tonight" : "Last night").font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.dim)
+                        Text(note.summary ?? "").font(.subheadline).foregroundStyle(Theme.fg)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                    if !(note.visits ?? []).isEmpty {
+                        Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            if open {
+                ForEach(note.visits ?? []) { v in
+                    Button { if let id = v.eventId { router.go(.cameraEvent(id)) } } label: {
+                        HStack(spacing: 10) {
+                            Text(v.date.formatted(date: .omitted, time: .shortened)).font(.caption.monospacedDigit())
+                                .foregroundStyle(Theme.dim).frame(width: 64, alignment: .leading)
+                            Text(v.text + ((v.times ?? 1) > 1 ? " (\(v.times ?? 1)×)" : "")).font(.footnote)
+                                .foregroundStyle(Theme.fg).multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .buttonStyle(.plain).disabled(v.eventId == nil)
+                }
+            }
+        }
+        .card()
     }
 }
 

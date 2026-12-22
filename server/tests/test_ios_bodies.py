@@ -42,6 +42,9 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_phone_segments": ("/v1/tv/phone/segments", {"episode_id": "ep:thomas-creek:900", "duration_s": "1200"}),
     # The Christmas tree screen (a fake WLED controller shaped like the real one).
     "tree": ("/v1/tree", {}),
+    # The Cameras screen: search in plain words and last night's note (a fake Frigate, hub/camerasense.py).
+    "cameras_search": ("/v1/cameras/search", {"q": "when did the package arrive"}),
+    "cameras_overnight": ("/v1/cameras/overnight", {}),
 }
 
 
@@ -84,6 +87,15 @@ def _fake_tree(hub) -> None:
     hub.tree_lights.request = request
 
 
+def _fake_cameras(hub) -> None:
+    from tests.test_camera_sense import _e, _fake_frigate
+
+    start, end, _ = hub.camera_sense.night()
+    _fake_frigate(hub, [_e("140_driveway", "car", start + 600, eid="ev-car"),
+                        _e("140_frontdoor", "person", start + 3 * 3600, eid="ev-person", zones=["front_porch"]),
+                        _e("140_frontdoor", "package", end - 900, eid="ev-package")])
+
+
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     from datetime import datetime
 
@@ -95,6 +107,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     monkeypatch.setattr(hub.policy, "now", lambda: at)
     _catalog(hub)
     _fake_tree(hub)
+    _fake_cameras(hub)
     _, tv = _tv(hub, home_client)
     home_client.post("/v1/tv/state", headers=tv, json={"foreground": True, "playing": {
         "channel_key": "xc:thomas-creek:10", "title": "Newsroom"}})

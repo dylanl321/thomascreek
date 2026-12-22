@@ -27,6 +27,8 @@ final class BodyTests: XCTestCase {
         "tv_phone_queue": { try self.decoder.decode(PlayQueue.self, from: $0) },
         "tv_phone_segments": { try self.decoder.decode(PlaySegments.self, from: $0) },
         "tree": { try self.decoder.decode(TreeLights.self, from: $0) },
+        "cameras_search": { try self.decoder.decode(CameraSearch.self, from: $0) },
+        "cameras_overnight": { try self.decoder.decode(CameraOvernight.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {
@@ -75,6 +77,21 @@ final class BodyTests: XCTestCase {
         XCTAssertNil(try decoder.decode(PlayNextReply.self, from: Data("{}".utf8)).next)
         let parts = try decoder.decode(PlaySegments.self, from: Data(#"{"segments":[{"kind":"intro","start_s":12.5,"end_s":70}]}"#.utf8))
         XCTAssertEqual(parts.segments?.first?.label, "Skip intro")
+    }
+
+    func testTheCameraWordsKeepWhatTheScreenNeeds() throws {
+        func data(_ name: String) throws -> Data {
+            try Data(contentsOf: try XCTUnwrap(try fixtures().first { $0.lastPathComponent == name + ".json" }))
+        }
+        let found = try decoder.decode(CameraSearch.self, from: data("cameras_search"))
+        XCTAssertTrue(found.answer.hasPrefix("A package was left at the front door"))
+        XCTAssertEqual(found.items.first?.label, "package")
+        XCTAssertNotNil(found.items.first?.line)
+        let night = try decoder.decode(CameraOvernight.self, from: data("cameras_overnight"))
+        XCTAssertNotNil(night.summary)
+        XCTAssertFalse(night.visits?.isEmpty ?? true)
+        // A person with no cameras gets no summary
+        XCTAssertNil(try decoder.decode(CameraOvernight.self, from: Data(#"{"day":"2026-11-17","summary":null,"visits":[]}"#.utf8)).summary)
     }
 
     func testTheFeedKeepsWhatAScreenNeeds() throws {
