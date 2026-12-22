@@ -357,6 +357,7 @@ struct DinnersView: View {
     @State private var days: [PlanDay]?
     @State private var picking: PlanDay?
     @State private var adding = false
+    @State private var planning = false
     @State private var busy = false
     @State private var error: String?
 
@@ -367,7 +368,7 @@ struct DinnersView: View {
             if canEdit {
                 Section {
                     HStack(spacing: 10) {
-                        Button { fill() } label: { Label("Fill the week", systemImage: "wand.and.stars").frame(maxWidth: .infinity) }
+                        Button { planning = true } label: { Label("Plan our dinners", systemImage: "wand.and.stars").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).disabled(busy)
                         Button { router.go(.recipes) } label: { Label("Recipes", systemImage: "book.fill").frame(maxWidth: .infinity) }
                             .buttonStyle(.bordered)
@@ -401,6 +402,7 @@ struct DinnersView: View {
             }
         }
         .sheet(isPresented: $adding) { AddRecipeSheet { slug in router.go(.recipe(slug)) } }
+        .sheet(isPresented: $planning) { DinnerIdeasSheet { Task { await load() } } }
     }
 
     @ViewBuilder private func row(_ d: PlanDay) -> some View {
@@ -465,20 +467,6 @@ struct DinnersView: View {
             let _: Empty = try await HubClient.shared.call("PUT", "/v1/meals/plan/\(date)", body: body)
             await load(); await store.loadHome()
         } catch { store.show(error.localizedDescription, isError: true) }
-    }
-
-    private func fill() {
-        busy = true
-        Task {
-            defer { busy = false }
-            do {
-                struct R: Decodable { var filled: Int?; var days: [PlanDay]? }
-                let r: R = try await HubClient.shared.post("/v1/meals/plan/fill")
-                if let d = r.days { days = d }
-                store.show((r.filled ?? 0) == 0 ? "The week is already planned" : "Planned \(r.filled!) dinners")
-                await store.loadHome()
-            } catch { store.show(error.localizedDescription, isError: true) }
-        }
     }
 }
 
@@ -834,7 +822,7 @@ struct AddRecipeSheet: View {
                         Button { scanning = true } label: { Label("Take a photo of the page", systemImage: "camera") }
                     }
                     PhotosPicker(selection: $photo, matching: .images) { Label("Choose a photo", systemImage: "photo") }
-                } header: { Text("Scan a cookbook page") } footer: { Text("The phone reads the text; you check it before saving.") }
+                } header: { Text("Scan a cookbook page") } footer: { Text("The page is read for you, ingredients and steps; you check it before saving.") }
                 Section {
                     Button { draft = RecipeDraft() } label: { Label("Type it in", systemImage: "square.and.pencil") }
                 }
@@ -884,11 +872,14 @@ struct AddRecipeSheet: View {
         }
     }
 
-    /// Read the text on the phone (Vision), then let the hub split it into title, ingredients and steps.
+    /// The hub reads the page (the picture, with the phone's own reading of its text as a hint) into title,
+    /// ingredients, steps, times and the oven setting. An older hub, or one that can't answer, gets the old way:
+    /// the phone's text split by the hub's plain parser.
     private func read(_ img: UIImage) async {
         busy = true
         defer { busy = false }
         scanImage = img
+        if let d = try? await PhotoReader.read(img, hint: .recipe), let r = d.recipe { draft = r; return }
         let text = await TextReader.read(img)
         guard !text.isEmpty else { store.show("Couldn't read any text in that photo", isError: true); return }
         do { draft = try await HubClient.shared.post("/v1/meals/recipes/parse", ["text": text]) }
