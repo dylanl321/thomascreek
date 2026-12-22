@@ -345,6 +345,19 @@ async def _bambu(h: "Hub") -> Result:
     return r
 
 
+def _heard_lately(h: "Hub", login: dict[str, Any]) -> dict[str, Any] | None:
+    """The last user_info the hub kept for this login (`iptvplay.note_usage`), when it is newer than INTERVAL_S."""
+    try:
+        from .iptvplay import _key, _usage
+
+        kept = _usage(h).get(_key(login))
+    except Exception:  # noqa: BLE001 - then the check's own answer stands
+        return None
+    if not isinstance(kept, dict) or time.time() - float(kept.get("at") or 0) > INTERVAL_S:
+        return None
+    return kept
+
+
 def _xtream_check(login: dict[str, Any]) -> Callable[["Hub"], Awaitable[Result]]:
     async def run(h: "Hub") -> Result:
         password = str(h.vault.get(login["password_secret"]) or "")
@@ -363,13 +376,20 @@ def _xtream_check(login: dict[str, Any]) -> Callable[["Hub"], Awaitable[Result]]
         if r.status_code in (401, 403):
             return result("bad", "the provider refused the login")
         if r.status_code >= 300:
-            return result("down", f"the provider answered {r.status_code}")
-        try:
-            info = r.json().get("user_info") or {}
-        except Exception:  # noqa: BLE001
-            return result("down", "the provider's answer wasn't readable")
-        if str(info.get("auth")) != "1":
-            return result("bad", "the provider refused the login")
+            # A provider answers 404 to a second call on a login that is busy with another (the hub reading its
+            # lists at start-up), so two tries seconds apart can both fail on a login that works. When the hub's
+            # own plays and address checks heard a good answer from this login since the last round of checks,
+            # that answer stands (seen live Dec 3 2026: "down, 404" beside a login the provider probe called fine).
+            info = _heard_lately(h, login)
+            if info is None:
+                return result("down", f"the provider answered {r.status_code}")
+        else:
+            try:
+                info = r.json().get("user_info") or {}
+            except Exception:  # noqa: BLE001
+                return result("down", "the provider's answer wasn't readable")
+            if str(info.get("auth")) != "1":
+                return result("bad", "the provider refused the login")
         status = str(info.get("status") or "Active")
         if status.lower() != "active":
             return result("bad", f"the account is {status.lower()}")
