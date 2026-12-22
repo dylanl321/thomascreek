@@ -42,6 +42,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_phone_segments": ("/v1/tv/phone/segments", {"episode_id": "ep:thomas-creek:900", "duration_s": "1200"}),
     # The Christmas tree screen (a fake WLED controller shaped like the real one).
     "tree": ("/v1/tree", {}),
+    # What the hub learned this person likes to watch (hub/taste.py).
+    "taste": ("/v1/me/taste", {}),
 }
 
 
@@ -103,6 +105,8 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
                                "title": "Pilot", "position_s": 80}, person=people["dylan"]["id"])
     for queued in ("vod:thomas-creek:101", "ep:thomas-creek:901"):
         assert ph.client.post("/v1/tv/phone/queue", headers=ph.h, json={"add": queued}).status_code == 200
+    ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
+    ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     out = {}
     for name, (path, query) in ROUTES.items():
         r = ph.client.get(path, params=query, headers=ph.h)

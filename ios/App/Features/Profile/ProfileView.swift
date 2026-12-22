@@ -48,6 +48,7 @@ struct ProfileView: View {
                     }
                     if store.me?.style != .little {
                         NavigationLink { SuggestionsView() } label: { Label("Suggestions on Home", systemImage: "sparkles") }
+                        NavigationLink { TasteView() } label: { Label("What you like to watch", systemImage: "heart.text.square") }
                     }
                     Picker(selection: Binding(get: { SettingsStore.shared.string(SettingKey.appearance, "system") },
                                               set: { SettingsStore.shared.set(SettingKey.appearance, $0) })) {

@@ -284,8 +284,8 @@ def warm_rows(h: Any) -> None:
     _catalog_rows(h)
 
 
-def taste(watched: list[dict[str, Any]], now: float) -> dict[str, float]:
-    """Genre weights: plays count, recent plays count more."""
+def taste(watched: list[dict[str, Any]], now: float, prefs: dict[str, Any] | None = None) -> dict[str, float]:
+    """Genre weights: plays count, recent plays count more; then the person's own More and Less (hub/taste.py)."""
     weights: dict[str, float] = {}
     for item in watched:
         age_days = max(0.0, (now - item["last"]) / 86400) if item["last"] else 60.0
@@ -296,6 +296,10 @@ def taste(watched: list[dict[str, Any]], now: float) -> dict[str, float]:
             else:
                 weight_here = weight
             weights[genre] = weights.get(genre, 0.0) + weight_here
+    if prefs:
+        from .taste import apply
+
+        return apply(weights, prefs)
     return weights
 
 
@@ -305,7 +309,7 @@ def _affinity(card: dict[str, Any], weights: dict[str, float]) -> float:
 
 # -- the rows -------------------------------------------------------------------------------------------------------
 def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kids: bool, now: datetime,
-               taken: set[str]) -> dict[str, dict[str, Any]]:
+               taken: set[str], prefs: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """Every personal row, built without the model. `taken` holds titles already in the shared rows; personal
     rows don't repeat them, or each other."""
     used = set(taken)
@@ -332,7 +336,7 @@ def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kid
         return {"id": row_id, "title": title, "reason": reason, "items": out, **extra}
 
     rows: dict[str, dict[str, Any]] = {}
-    weights = taste(watched, now.timestamp())
+    weights = taste(watched, now.timestamp(), prefs)
     # The season goes first: in December the Christmas films belong in the holiday row, not "Because you watched".
     season = season_of(now.date())
     if season:
@@ -417,21 +421,28 @@ def _listing(words: list[str]) -> str:
     return words[0] if len(words) == 1 else f"{words[0]} and {words[1]}"
 
 
-def plain_hero(base: dict[str, Any], watched: list[dict[str, Any]], now: float) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """The hero, new and trending first, leaning toward what this person likes; and the candidates it came from."""
+def plain_hero(base: dict[str, Any], watched: list[dict[str, Any]], now: float,
+               prefs: dict[str, Any] | None = None) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """The hero, new and trending first, leaning toward what this person likes; and the candidates it came from.
+    A title they said "Not for me" to, or in a genre they want less of, is not featured."""
     candidates = hero_candidates(base, watched)
+    if prefs:
+        from .taste import avoided
+
+        candidates = [card for card in candidates if not avoided(card, prefs)] or candidates
     if not candidates:
         return base.get("hero"), []
-    weights = taste(watched, now)
+    weights = taste(watched, now, prefs)
     if not weights:
         return candidates[0], candidates
     best = max(enumerate(candidates), key=lambda pair: (_affinity(pair[1], weights), -pair[0]))[1]
     return best, candidates
 
 
-def _hero_line(hero: dict[str, Any], watched: list[dict[str, Any]], now: float) -> str | None:
-    weights = taste(watched, now)
-    liked = [g for g in genres_of(hero.get("genres")) if weights.get(g) and g not in ("kids", "family")]
+def _hero_line(hero: dict[str, Any], watched: list[dict[str, Any]], now: float,
+               prefs: dict[str, Any] | None = None) -> str | None:
+    weights = taste(watched, now, prefs)
+    liked = [g for g in genres_of(hero.get("genres")) if weights.get(g, 0) > 0 and g not in ("kids", "family")]
     if not liked:
         return None
     return f"{_lead(hero, now)}, and you like {liked[0]}"
@@ -477,7 +488,7 @@ def hero_candidates(base: dict[str, Any], watched: list[dict[str, Any]]) -> list
 # -- the model ------------------------------------------------------------------------------------------------------
 SYSTEM = """You curate the TV home screen of one person in a family's house, like a streaming service would.
 
-You get what they've watched lately (titles and genres), the time of day and season, the rows their screen has, and candidates the house already checked (every one is playable and allowed for them). Answer with:
+You get what they've watched lately (titles and genres), genres they asked for more or less of (if any), the time of day and season, the rows their screen has, and candidates the house already checked (every one is playable and allowed for them). Answer with:
 - reasons: for each row id you were given, one short line (under 60 characters) saying why that row is there for this person now. Warm and plain, no exclamation marks, no names of people, no made-up facts.
 - picks: up to 12 candidate numbers from pick_from for "Picked for you", best fit first. Prefer variety and things that are new or well loved; don't repeat what they just watched.
 - hero: one number from hero_from to feature at the top. New and trending titles come first; choose the one this person is most likely to want.
@@ -516,8 +527,9 @@ def _brief(card: dict[str, Any], n: int) -> dict[str, Any]:
 
 
 def situation(*, watched: list[dict[str, Any]], rows: list[dict[str, Any]], pick_pool: list[dict[str, Any]],
-              heroes: list[dict[str, Any]], season_pool: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
-    return {
+              heroes: list[dict[str, Any]], season_pool: list[dict[str, Any]], now: datetime,
+              prefs: dict[str, Any] | None = None) -> dict[str, Any]:
+    out = {
         "time": moment_of(now), "day": "weekend" if now.weekday() >= 5 else "weekday",
         "season": season_of(now.date()) or "none",
         "watched": [{"title": w["title"], "genres": w["genres"][:4], "plays": w["n"]} for w in watched[:10]],
@@ -527,6 +539,10 @@ def situation(*, watched: list[dict[str, Any]], rows: list[dict[str, Any]], pick
         "hero_from": [_brief(card, i) for i, card in enumerate(heroes)],
         "season_from": [_brief(card, i) for i, card in enumerate(season_pool)],
     }
+    if prefs and (prefs.get("more") or prefs.get("less")):
+        out["asked_for_more"] = list(prefs.get("more") or [])
+        out["asked_for_less"] = list(prefs.get("less") or [])
+    return out
 
 
 def situation_key(sit: dict[str, Any], day: date) -> str:
@@ -536,6 +552,7 @@ def situation_key(sit: dict[str, Any], day: date) -> str:
         "watched": [w["title"] for w in sit["watched"]],
         "rows": [r["id"] for r in sit["rows"]],
         "pick": [c["title"] for c in sit["pick_from"]], "hero": [c["title"] for c in sit["hero_from"]],
+        "more": sit.get("asked_for_more") or [], "less": sit.get("asked_for_less") or [],
     }
     return hashlib.sha256(json.dumps(keyed, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -668,19 +685,29 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
     cards = pool(h, profile)
     history = (_history(h, who) if who else {}) or (_history(h, profile) if fallback_history else {})
     watched = seen(h, history, cards)
+    prefs = None
+    if who and who.startswith("person:"):
+        # This person's own choices (hub/taste.py): forgotten and paused plays, More/Less, "Not for me".
+        from . import taste as tastes
+
+        prefs = tastes.prefs(h.db, who.split(":", 1)[1])
+        watched = tastes.adjust(watched, prefs)
+        cards = [card for card in cards if not tastes.avoided(card, prefs)]
+        if prefs["hidden"]:
+            base = _without_hidden(base, prefs)
     taken = {key_of(card) for row in base.get("rows") or [] for card in row.get("items") or []}
-    extra = plain_rows(cards, watched, kids=kids, now=now, taken=taken)
-    hero, heroes = plain_hero(base, watched, now.timestamp())
-    hero_reason = _hero_line(hero, watched, now.timestamp()) if watched and hero else None
+    extra = plain_rows(cards, watched, kids=kids, now=now, taken=taken, prefs=prefs)
+    hero, heroes = plain_hero(base, watched, now.timestamp(), prefs)
+    hero_reason = _hero_line(hero, watched, now.timestamp(), prefs) if watched and hero else None
     source = "rules"
 
     curator: Curator | None = getattr(h, "explore_curator", None)
     if curator is not None and not kids and who:
-        pick_pool = _pick_pool(cards, watched, taken, extra)
+        pick_pool = _pick_pool(cards, watched, taken, extra, prefs)
         season_pool = (extra.get("season") or {}).get("items") or []
         rows_for_model = [r for r in base.get("rows") or [] if r.get("id") in BASE_REASONS] + list(extra.values())
         sit = situation(watched=watched, rows=rows_for_model, pick_pool=pick_pool, heroes=heroes,
-                        season_pool=season_pool, now=now)
+                        season_pool=season_pool, now=now, prefs=prefs)
         key = situation_key(sit, now.date())
         got = curator.answer(who, key)
         if got is None:
@@ -688,7 +715,7 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
         else:
             source = "ai"
             hero, ai_line = _apply(got, extra, base, pick_pool, heroes, season_pool, hero)
-            hero_reason = ai_line or (_hero_line(hero, watched, now.timestamp()) if watched and hero else None)
+            hero_reason = ai_line or (_hero_line(hero, watched, now.timestamp(), prefs) if watched and hero else None)
     rows = []
     for row in base.get("rows") or []:
         shown = dict(row)
@@ -701,7 +728,10 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
                 row["reason"] = reasons[row["id"]]
     rows.extend(extra.values())
     rows.extend(_shelves(rows, shelves(h, profile)))
-    rows.sort(key=lambda row: ORDER.get(str(row.get("id")), 50))
+    if prefs is not None and prefs["hidden"]:
+        rows = _without_hidden({"rows": rows}, prefs)["rows"]
+    order = personal_order(watched) if prefs is not None else ORDER
+    rows.sort(key=lambda row: order.get(str(row.get("id")), 50))
     if hero is not None:
         hero = dict(hero)
         if hero_reason:
@@ -714,6 +744,30 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
 
 
 HERO_STEPS = 6
+
+
+def personal_order(watched: list[dict[str, Any]]) -> dict[str, float]:
+    """Where rows sit for a named person. Once the hub knows a few of their titles, "Picked for you" and "Because
+    you watched" move up under Top 10, above the rows that are the same for everyone."""
+    from .taste import MIN_TITLES
+
+    if len(watched) < MIN_TITLES:
+        return dict(ORDER)
+    return {**ORDER, "picks": 0.5, "because": 0.6}
+
+
+def _without_hidden(base: dict[str, Any], prefs: dict[str, Any]) -> dict[str, Any]:
+    """The shared feed without the titles this person said "Not for me" to (a copy; the cache is not touched)."""
+    from .taste import avoided
+
+    only_hidden = {"hidden": prefs.get("hidden") or {}}
+    out = dict(base)
+    rows = [{**row, "items": [card for card in row.get("items") or [] if not avoided(card, only_hidden)]}
+            for row in base.get("rows") or []]
+    out["rows"] = [row for row in rows if row["items"]]
+    if isinstance(base.get("hero"), dict) and avoided(base["hero"], only_hidden):
+        out["hero"] = None
+    return out
 
 
 def _shelves(rows: list[dict[str, Any]], built: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -755,9 +809,9 @@ def hero_steps(hero: dict[str, Any] | None, candidates: list[dict[str, Any]]) ->
     return out
 
 
-def _pick_pool(cards, watched, taken, extra) -> list[dict[str, Any]]:
+def _pick_pool(cards, watched, taken, extra, prefs=None) -> list[dict[str, Any]]:
     """Up to 40 candidates for "Picked for you": the plain picks first, then other good fits."""
-    weights = taste(watched, time.time())
+    weights = taste(watched, time.time(), prefs)
     out = list((extra.get("picks") or {}).get("items") or [])
     keys = {key_of(card) for card in out} | set(taken)
     for row_id in ("because", "moment", "season", "anniversary"):
