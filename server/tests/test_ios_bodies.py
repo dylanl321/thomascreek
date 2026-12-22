@@ -42,6 +42,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_phone_segments": ("/v1/tv/phone/segments", {"episode_id": "ep:thomas-creek:900", "duration_s": "1200"}),
     # The Christmas tree screen (a fake WLED controller shaped like the real one).
     "tree": ("/v1/tree", {}),
+    # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
+    "ai": ("/v1/ai", {}),
 }
 
 

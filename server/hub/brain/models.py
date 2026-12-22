@@ -200,7 +200,7 @@ class Router:
 
         return aiusage.blocked(self.hub, feature)
 
-    def _record(self, feature: str | None, record: bool, t: Thought, trigger: str | None) -> None:
+    async def _record(self, feature: str | None, record: bool, t: Thought, trigger: str | None) -> None:
         from .. import aiusage
 
         if t.cost_usd or t.calls:
@@ -212,7 +212,7 @@ class Router:
                                            outcome="answered" if t.data is not None else (t.error or "no_answer"))
                 except Exception as exc:  # noqa: BLE001
                     log.info("ai cost log failed for %s: %s", feature, type(exc).__name__)
-            aiusage.after_spend(self.hub)
+            await aiusage.check_limit(self.hub)
 
     async def think(self, *, system: str, payload: Any, schema: dict[str, Any], tier: str = "cheap",
                     escalate: bool = True, max_tokens: int = 1200, feature: str | None = None,
@@ -229,7 +229,7 @@ class Router:
             return await self._think(t, system=system, payload=payload, schema=schema, tier=tier,
                                      escalate=escalate, max_tokens=max_tokens)
         finally:
-            self._record(feature, record, t, trigger)
+            await self._record(feature, record, t, trigger)
 
     async def _think(self, t: Thought, *, system: str, payload: Any, schema: dict[str, Any], tier: str,
                      escalate: bool, max_tokens: int) -> Thought:
@@ -272,7 +272,7 @@ class Router:
             return await self._research(t, system=system, prompt=prompt, tier=tier, max_uses=max_uses,
                                         max_tokens=max_tokens)
         finally:
-            self._record(feature, record, t, trigger)
+            await self._record(feature, record, t, trigger)
 
     async def _research(self, t: Thought, *, system: str, prompt: str, tier: str, max_uses: int,
                         max_tokens: int) -> Thought:

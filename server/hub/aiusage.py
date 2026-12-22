@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import logging
 import math
-import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -42,7 +41,6 @@ log = logging.getLogger("hub.aiusage")
 
 KV = "ai.settings"            # {"cap_usd": float | None, "off": [ids], "on": [ids]}
 TOLD_KV = "ai.cap_told"       # {"80": "2026-12", "100": "2026-12"}
-SPEND_CACHE_S = 20.0
 WARN_AT = 0.8
 AREAS = {"house": "House", "watching": "Watching", "family": "Family", "admin": "Admin", "brain": "House brain"}
 
@@ -108,7 +106,6 @@ def _settings(h: "Hub") -> dict[str, Any]:
 
 def _save(h: "Hub", s: dict[str, Any]) -> None:
     h.db.kv_set(KV, s)
-    _CACHE.pop(id(h), None)
 
 
 def cap(h: "Hub") -> float | None:
@@ -135,7 +132,9 @@ def is_on(h: "Hub", fid: str) -> bool:
     f = FEATURES.get(fid)
     if f is not None and f.brain_job:
         brain = getattr(h, "brain", None)
-        job = brain.jobs.get(fid) if brain is not None else None
+        if brain is None:
+            return False
+        job = brain.jobs.get(fid)
         return bool(job and brain.settings(job).enabled)
     s = _settings(h)
     if fid in (s.get("off") or []):
@@ -159,24 +158,15 @@ def set_on(h: "Hub", fid: str, on: bool) -> None:
 
 
 # -- spend ---------------------------------------------------------------------------------------------------------
-_CACHE: dict[int, tuple[float, float]] = {}
-
-
 def month_start(h: "Hub", now: datetime | None = None) -> float:
     n = now or datetime.now()
     return n.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def month_spend(h: "Hub", fresh: bool = False) -> float:
-    """Everything this month, every job. Cached a few seconds: it is asked before every model call."""
-    now = time.time()
-    hit = _CACHE.get(id(h))
-    if hit and not fresh and now - hit[0] < SPEND_CACHE_S:
-        return hit[1]
+def month_spend(h: "Hub", fresh: bool = True) -> float:
+    """Everything this month, every job (one indexed sum; asked before every model call)."""
     row = h.db.one("SELECT COALESCE(SUM(cost_usd),0) AS c FROM ai_runs WHERE ts>=?", [month_start(h)])
-    v = float((row or {}).get("c") or 0.0)
-    _CACHE[id(h)] = (now, v)
-    return v
+    return float((row or {}).get("c") or 0.0)
 
 
 def capped(h: "Hub") -> bool:
@@ -229,20 +219,32 @@ def record(h: "Hub", fid: str, *, model: str, usage: Any = None, cost_usd: float
 
 
 def after_spend(h: "Hub") -> None:
-    """Called after a cost lands: refresh the cached total and tell admins at 80 % and at the limit."""
-    _CACHE.pop(id(h), None)
+    """Called (from sync code) after a cost lands: refresh the cached total and tell admins at 80 % and at the limit,
+    in the background."""
+    if not cap(h):
+        return
+    import asyncio
+
+    try:
+        asyncio.get_running_loop().create_task(check_limit(h))
+    except RuntimeError:
+        pass
+
+
+async def check_limit(h: "Hub") -> str | None:
+    """Tell admins once a month at 80 % of the limit and once at the limit. Returns the level told, if any."""
     c = cap(h)
     if not c:
-        return
+        return None
     spent = month_spend(h, fresh=True)
     level = "100" if spent >= c else "80" if spent >= c * WARN_AT else None
     if level is None:
-        return
+        return None
     month = datetime.now().strftime("%Y-%m")
     told = h.db.kv_get(TOLD_KV)
     told = told if isinstance(told, dict) else {}
     if told.get(level) == month:
-        return
+        return None
     told[level] = month
     if level == "100":
         told["80"] = month
@@ -252,21 +254,13 @@ def after_spend(h: "Hub") -> None:
             "Raise the limit on the AI page to turn it back on." if level == "100" else
             f"${spent:.2f} of ${c:.2f} so far this month. At the limit every AI feature stops until the 1st.")
     notify = getattr(h, "notify", None)
-    if notify is None:
-        return
-    import asyncio
-
-    async def tell() -> None:
+    if notify is not None:
         try:
             await notify.send(title=title, body=body, cat="systems", level="fyi", roles=["admin"],
                               ref="thomascreek://hubweb?next=/admin/ai", group_key="ai.cap")
         except Exception as exc:  # noqa: BLE001
             log.info("ai cap notice failed: %s", type(exc).__name__)
-
-    try:
-        asyncio.get_running_loop().create_task(tell())
-    except RuntimeError:
-        pass
+    return level
 
 
 # -- the page ------------------------------------------------------------------------------------------------------
@@ -327,7 +321,7 @@ def summary(h: "Hub", now: datetime | None = None) -> dict[str, Any]:
                     "FROM ai_runs WHERE ts>=? GROUP BY job", [month_start(h, n)])
     by_job = {r["job"]: r for r in rows}
     seen: set[str] = set()
-    items = []
+    items: list[dict[str, Any]] = []
     for f in FEATURES.values():
         cost = runs = 0.0
         last = None

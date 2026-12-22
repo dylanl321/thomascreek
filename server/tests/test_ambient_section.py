@@ -49,7 +49,7 @@ def test_the_ai_plans_the_shelves_and_learns_from_favorites(hub, people, monkeyp
     hub.config.ambient.save = False
     seen: list[dict] = []
 
-    async def think(*, system, payload, schema, tier, escalate, max_tokens):
+    async def think(*, system, payload, schema, tier, escalate, max_tokens, **kw):
         seen.append(payload)
         return SimpleNamespace(data={
             "shelves": [

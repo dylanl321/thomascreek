@@ -1145,3 +1145,38 @@ struct TreeLights: Codable, Hashable {
         var name: String
     }
 }
+
+/// The hub's AI page (`GET /v1/ai`, admins): this month's spend on every AI feature, the monthly limit that stops
+/// all of it, a limit suggested from real use, and each feature with its switch.
+struct AISummary: Codable, Hashable {
+    var month: String
+    var spendUsd: Double
+    var capUsd: Double?
+    var leftUsd: Double?
+    /// no_cap, on, warn (80 % used) or capped
+    var status: String
+    var ready: Bool?
+    var suggested: Suggested
+    var features: [Feature]
+
+    struct Suggested: Codable, Hashable {
+        var usd: Double
+        var why: String
+    }
+
+    struct Feature: Codable, Hashable, Identifiable {
+        var id: String
+        var title: String
+        var about: String
+        var area: String?
+        var areaTitle: String?
+        var on: Bool
+        var costUsd: Double
+        var runs: Int
+        var lastRun: Double?
+        /// A house-brain job: it is switched in the Jobs list too.
+        var brainJob: Bool?
+        /// Spend under a name nobody registered: counted toward the limit, no switch.
+        var unregistered: Bool?
+    }
+}

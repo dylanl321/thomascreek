@@ -356,6 +356,9 @@ class Brain:
                      latency_ms=thought.latency_ms if thought else None, decision=decision,
                      action=out.get("action", "suggest"), card_id=(out.get("cards") or [None])[0],
                      outcome=out.get("outcome", "suggested"))
+        from .. import aiusage
+
+        await aiusage.check_limit(self.hub)
         return out.get("outcome", "suggested")
 
     # -- the run log --------------------------------------------------------

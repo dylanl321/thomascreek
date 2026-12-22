@@ -816,7 +816,9 @@ async def refresh_news(h: Any) -> bool:
     tier = str(getattr(h.config.brain, "find_news_tier", "cheap") or "cheap")
     try:
         thought = await asyncio.wait_for(
-            brain.router.research(feature="tv_find", record=False, system=NEWS_SYSTEM, prompt=f"Today is {today}. What are people watching this week?",
+            brain.router.research(feature="tv_find", record=False,
+                                  system=NEWS_SYSTEM,
+                                  prompt=f"Today is {today}. What are people watching this week?",
                                   tier=tier, max_uses=4), NEWS_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001
         log.warning("find news refresh failed: %s", type(exc).__name__)

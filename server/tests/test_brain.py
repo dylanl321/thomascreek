@@ -419,7 +419,7 @@ async def test_cap_hit_tells_the_admin_once(hub, brain, people):
     hub.config.brain.monthly_cap_usd = 0.5
     washer_cycle(hub)
     await brain.run("plain_cards")
-    fyi = hub.db.all("SELECT * FROM inbox WHERE group_key='brain.cap'")
+    fyi = hub.db.all("SELECT * FROM inbox WHERE group_key='ai.cap'")  # the AI page's limit notice (hub/aiusage.py)
     assert len(fyi) == 1 and fyi[0]["person_id"] == people["dylan"]["id"]
 
 

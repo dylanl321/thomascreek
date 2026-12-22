@@ -49,6 +49,15 @@ APP_REFS = {
     "devices": "thomascreek://people",
     "app_crash": "thomascreek://hubweb?next=/admin/metrics",
 }
+# To-dos rather than breakages: no "Why is this broken?" for these (hub/whybroken.py).
+NO_WHY = {"feature_setup", "devices", "push_off", "ai_key", "key_missing"}
+
+
+def why_ref(key: str) -> str:
+    """Where the iPhone opens "Why is this broken?" for an item: the hub web page, signed in with Face ID."""
+    from urllib.parse import quote
+
+    return "thomascreek://hubweb?next=" + quote(f"/admin/why?key={quote(key, safe='')}", safe="")
 WEB_LINKS = {"#keys": "/admin/connections#keys", "#services": "/admin/connections#services"}
 
 
@@ -74,7 +83,8 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
         link = WEB_LINKS.get(i["link"], i["link"])
         out.append({"kind": i["kind"], "key": i["key"], "level": i["level"], "title": title, "why": why,
                     "link": link, "action": "Approve" if link == "/admin/people" else "Open",
-                    "ref": APP_REFS.get(i["kind"], "thomascreek://systems"),
+                    "ref": APP_REFS.get(i["kind"]) or (why_ref(i["key"]) if i["kind"] == "downloads"
+                                                       else "thomascreek://systems"),
                     "short": "Broken" if i["level"] == "bad" else "Check soon", "name": title})
     try:  # house-app features hidden from the family until a key is added (hub/features.py)
         for f in h.features.setup_list():
