@@ -1,0 +1,29 @@
+{
+ "digest": {
+  "day": "2026-11-17",
+  "detail": "",
+  "facts": [
+   "alerts"
+  ],
+  "items": [
+   {
+    "title": "Alerts",
+    "value": "Wind advisory tonight"
+   }
+  ],
+  "t": 1765000000.0,
+  "title": "Quiet evening at home",
+  "worded_by": "ai"
+ },
+ "rollup_times": [
+  "12:00",
+  "17:30"
+ ],
+ "settings": {
+  "digest": true,
+  "digest_push": false,
+  "rollup": true
+ },
+ "time": "19:30",
+ "waiting": 1
+}

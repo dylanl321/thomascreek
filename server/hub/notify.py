@@ -193,6 +193,7 @@ class Notifier:
         extra: dict[str, Any] | None = None,
         named: bool = False,
         sort: bool = True,
+        rollup: bool = True,
     ) -> list[str]:
         assert level in LEVELS
         db = self.hub.db
@@ -215,6 +216,12 @@ class Notifier:
             ids.append(iid)
             self.hub.bus.publish({"type": "inbox", "data": self.item(db.one("SELECT * FROM inbox WHERE id=?", [iid]))},
                                  person_id=p["id"])
+            digests = getattr(self.hub, "digests", None)
+            if rollup and digests is not None and digests.should_hold(
+                    p, cat=cat, level=level, interruption=interruption, group_key=group_key, silent=silent):
+                # A quiet notice: in the inbox now, its push waits for the next roll-up (hub/digest.py).
+                digests.hold(p["id"], inbox_id=iid, cat=cat, title=title, body=body, ref=ref)
+                continue
             await self._push_person(p["id"], title, body, cat=cat, level=level, inbox_id=iid, ref=ref,
                                     category=push_category, silent=silent, image=image,
                                     interruption=interruption, extra=extra, group_key=group_key)

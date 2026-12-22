@@ -293,6 +293,11 @@ class BrainConfig(BaseModel):
     find_tier: str = "cheap"           # the per-answer pick: cheap (Haiku) or smart (Sonnet)
     find_news_hours: float = 12        # how old the web's "what people are watching this week" may get
     find_news_tier: str = "cheap"      # the web search that writes it
+    digest_enabled: bool = True        # each person's evening digest (hub/digest.py)
+    digest_time: str = "19:30"
+    rollup_enabled: bool = True        # quiet notices' pushes wait and go out together
+    rollup_times: list[str] = Field(default_factory=lambda: ["12:00", "17:30"])  # plus with the digest
+    routines_enabled: bool = True      # suggested routines learned from habits (hub/routines.py); never auto-on
     jobs: dict[str, BrainJobConfig] = Field(default_factory=dict)
 
 

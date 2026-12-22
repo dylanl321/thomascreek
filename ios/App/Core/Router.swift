@@ -255,7 +255,7 @@ final class Router {
             }
         case "people", "devices": show(role == .admin ? .systems : .home, role == .admin ? .people : nil); if role != .admin { showProfile = true }
         case "activity": show(.systems, .activity)
-        case "settings", "profile": showProfile = true
+        case "settings", "profile", "routines", "digest": showProfile = true
         case "vpn": if !kid { showVPN = true }
         case "favorites", "edit-home": if !kid { show(.home) }; showEditHome = true
         case "view-as": if role == .admin { showProfile = true }
