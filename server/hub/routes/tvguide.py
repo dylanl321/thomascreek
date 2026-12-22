@@ -538,7 +538,8 @@ async def sport(day: str | None = None, league: str | None = None, c: Caller = D
         person = tvwho.current(h, c.subject.tv_id, now).get("person_id")
     ids, hide, _push = sportfollow.choices(h, person)
     body = sportfollow.personalize(body, ids, hide)
-    return {"games": body, "leagues": names, "at": now, **extra}
+    return {"games": body, "leagues": names, "at": now, "following": sportfollow.following(ids),
+            "scores_hidden": hide, **extra}
 
 
 @router.get("/sport/espn")
@@ -555,6 +556,16 @@ async def sport_espn(url: str, c: Caller = Depends(caller), h: Hub = Depends(hub
     except tvsport.EspnError as exc:
         raise error(exc.status, "unavailable" if exc.status == 503 else "bad_request" if exc.status == 400
                     else "not_found", exc.message) from None
+    # Follow my teams: the person on this screen hides scores, so no score, clock or result leaves the hub.
+    person = c.subject.person_id
+    if c.subject.tv and c.subject.tv_id:
+        person = tvwho.current(h, c.subject.tv_id).get("person_id")
+    if sportfollow.spoils(url) and sportfollow.choices(h, person)[1]:
+        try:
+            body = json.dumps(sportfollow.scrub_espn(json.loads(body)), separators=(",", ":")).encode()
+        except ValueError:
+            raise error(503, "unavailable", "ESPN sent something the hub couldn't read") from None
+        return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
     return Response(body, media_type="application/json", headers={"Cache-Control": "private, max-age=30"})
 
 

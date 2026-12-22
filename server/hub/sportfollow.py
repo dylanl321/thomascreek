@@ -125,6 +125,68 @@ def personalize(games: list[dict[str, Any]], ids: list[str], hide: bool) -> list
     return out
 
 
+def following(ids: list[str]) -> list[dict[str, Any]]:
+    """What a screen needs to mark games on its own lists (ESPN boards through the relay): the ESPN league path
+    and the team id ("*" for a whole series). The path, not the name: the TVs call F1 "Formel 1"."""
+    out = []
+    for ident in ids:
+        league, _, team = ident.partition("|")
+        row = _LEAGUES.get(league)
+        if row is not None:
+            out.append({"id": ident, "league": league, "path": row[1], "team": team})
+    return out
+
+
+# Keys whose values give a result away; dropped from ESPN bodies for someone who hides scores.
+_SPOILERS = frozenset({"linescores", "scoringPlays", "plays", "drives", "winprobability", "boxscore", "leaders",
+                       "situation", "lastPlay", "headlines", "statistics", "seasonseries", "againstTheSpread",
+                       "predictor", "pickcenter", "odds"})
+
+
+def spoils(url: str) -> bool:
+    """ESPN bodies about games (a day's scoreboard, one game's summary); standings, leaders, teams, players and
+    news pass through unchanged."""
+    path = url.split("?", 1)[0].rstrip("/")
+    return path.endswith("/scoreboard") or path.endswith("/summary")
+
+
+def scrub_espn(body: Any) -> Any:
+    """An ESPN scoreboard or game summary with no score, clock, result or play-by-play left in it. Team records
+    stay: they are the season, not the game. Used on the relay (`/v1/tv/sport/espn`), where both TVs
+    read other days, league pages and a game's details."""
+    if isinstance(body, list):
+        return [scrub_espn(v) for v in body]
+    if not isinstance(body, dict):
+        return body
+    out: dict[str, Any] = {}
+    for key, value in body.items():
+        if key in _SPOILERS:
+            continue
+        if key == "score":
+            out[key] = None if not isinstance(value, dict) else {}
+        elif key == "winner":
+            out[key] = False
+        elif key == "status" and isinstance(value, dict):
+            out[key] = _quiet_status(value)
+        else:
+            out[key] = scrub_espn(value)
+    return out
+
+
+def _quiet_status(status: dict[str, Any]) -> dict[str, Any]:
+    kind = dict(status.get("type") or {})
+    state = kind.get("state")
+    if state not in ("in", "post"):
+        return scrub_espn(status)
+    words = "On now" if state == "in" else "Finished"
+    for key in ("detail", "shortDetail", "description"):
+        if key in kind:
+            kind[key] = words
+    out = {k: scrub_espn(v) for k, v in status.items() if k not in ("type", "displayClock", "period", "clock")}
+    out.update({"type": kind, "displayClock": "", "period": 0, "clock": 0})
+    return out
+
+
 # -- team lists ------------------------------------------------------------------------------------------------------
 
 def _parse_teams(body: dict[str, Any], league: str) -> list[dict[str, Any]]:

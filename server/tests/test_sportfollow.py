@@ -185,3 +185,36 @@ def _subject(hub, person):
     from hub.policy import Subject
 
     return Subject(person_id=person["id"], role=person["role"])
+
+
+def test_scrubbed_espn_bodies_keep_the_game_but_not_the_result():
+    board = _nfl(datetime.now(timezone.utc))
+    board["events"][0]["competitions"][0]["competitors"][0]["linescores"] = [{"value": 7}, {"value": 7}]
+    board["events"][0]["competitions"][0]["headlines"] = [{"shortLinkText": "Steelers win"}]
+    out = sportfollow.scrub_espn(board)
+    comp = out["events"][0]["competitions"][0]
+    assert [c["team"]["abbreviation"] for c in comp["competitors"]] == ["PIT", "CIN"]
+    assert all(c["score"] is None and not c.get("winner") and "linescores" not in c for c in comp["competitors"])
+    assert comp["status"]["type"]["shortDetail"] == "On now" and comp["status"]["displayClock"] == ""
+    assert comp["status"]["type"]["state"] == "in" and "headlines" not in comp
+    assert "Steelers win" not in str(out) and "4:12" not in str(out)
+    assert sportfollow.spoils("https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=1")
+    assert not sportfollow.spoils("https://site.api.espn.com/apis/v2/sports/football/nfl/standings")
+
+
+@respx.mock
+def test_the_relay_hides_scores_only_for_someone_who_asked(hub, people):
+    now = datetime.now(timezone.utc)
+    _catalog(hub, now)
+    _boards(now - timedelta(minutes=30))
+    dylan, avery = people["phones"]["Dylan"], people["phones"]["Avery"]
+    _follow(dylan, "NFL|23", **{"sport.hide_scores": True})
+    url = f"{tvsport.ESPN}/football/nfl/scoreboard"
+    mine = dylan.client.get("/v1/tv/sport/espn", params={"url": url}, headers=dylan.h)
+    theirs = avery.client.get("/v1/tv/sport/espn", params={"url": url}, headers=avery.h)
+    assert mine.status_code == 200 and theirs.status_code == 200
+    assert '"14"' not in mine.text and '"14"' in theirs.text
+    got = dylan.client.get("/v1/tv/sport", headers=dylan.h)
+    body = got.json()
+    assert body.get("scores_hidden") is True, (got.status_code, list(body))
+    assert body["following"] == [{"id": "NFL|23", "league": "NFL", "path": "football/nfl", "team": "23"}]
