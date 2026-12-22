@@ -161,6 +161,8 @@ ACTIONS: dict[str, ActionSpec] = {
         ActionSpec("tv.stop", "everyday", ("media.all",), ("media.own_tv",), askable=True),
         ActionSpec("speaker.group", "everyday", ("media.all",)),
         ActionSpec("announce", "everyday", ("family.edit",)),
+        # Dinner's ready (hub/dinnercall.py): pause the TVs, announce, flash the lights, push the family.
+        ActionSpec("dinner.call", "everyday", ("family.edit",)),
         ActionSpec("valve.run", "everyday", ("appliances",)),
         ActionSpec("vacuum.start", "everyday", ("appliances",)),
         ActionSpec("oven.set", "secure", ("appliances",), tier_fn=_oven_tier),

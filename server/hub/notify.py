@@ -39,6 +39,8 @@ CATEGORIES = [
      "roles": ("admin", "adult")},
     {"id": "kids", "group": "household", "title": "Kids' asks", "detail": "When a kid asks a grown-up for something",
      "roles": ("admin", "adult")},
+    {"id": "family_call", "group": "household", "title": "Family calls",
+     "detail": "Dinner's ready and other calls to the table", "roles": ("admin", "adult", "child")},
     {"id": "holiday", "group": "household", "title": "Holiday lights", "detail": "Show start, look changes",
      "roles": ()},
     {"id": "media", "group": "personal", "title": "Movies and shows", "detail": "When something you asked for is ready",

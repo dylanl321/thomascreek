@@ -325,7 +325,7 @@ final class Router {
         case "person":
             if parts.count > 1, role.isGrownUp { show(.family, .person(parts[1])) }
         case "leaving", "lastout": if !kid { show(.home, .leaving) }
-        case "intercom", "announce": if !kid { show(.family, .intercom) }
+        case "intercom", "announce", "dinner": if !kid { show(.family, .intercom) }
         case "guests", "guestpass": if !kid { show(.family, .guestPasses) }
         case "bedtime", "bedtimes": if !kid { show(.family, .bedtimes) }
         case "ratings", "kid-ratings": if !kid { show(.family, .kidRatings) }
