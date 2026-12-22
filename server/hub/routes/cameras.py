@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -115,6 +116,41 @@ async def all_events(limit: int = 30, before: float | None = None, camera: str |
         raise error(503, "unavailable", str(exc)) from None
     return {"items": [event_item(h, e) for e in rows],
             "next_before": _cursor(rows, limit)}
+
+
+@router.get("/search")
+async def search(q: str, limit: int = 20, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Camera events for a question in plain words ("when did the package arrive"), with a one-line answer.
+
+    Only the cameras this person may see. Built from Frigate's event data; a model only reads the question
+    when the word rules can't, and never sees a picture.
+    """
+    need(h, c, "cameras")
+    if not q.strip():
+        raise error(400, "empty", "Ask something, like \"when did the package arrive\"")
+    try:
+        return await h.camera_sense.search(q, c.subject, limit=limit)
+    except AdapterError as exc:
+        raise error(503, "unavailable", f"The cameras aren't answering right now ({exc})") from None
+
+
+@router.get("/overnight")
+async def overnight(day: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """What the cameras saw last night (10 PM to 6:30 AM) in two or three sentences, with the visits behind it.
+
+    `day` (YYYY-MM-DD) is the morning the night ended; today by default. Only this person's cameras.
+    """
+    need(h, c, "cameras")
+    when = None
+    if day:
+        try:
+            when = datetime.strptime(day, "%Y-%m-%d").replace(hour=12, tzinfo=h.policy.tz)
+        except ValueError:
+            raise error(400, "bad_day", "Day is YYYY-MM-DD") from None
+    try:
+        return await h.camera_sense.overnight(c.subject, day=when)
+    except AdapterError as exc:
+        raise error(503, "unavailable", f"The cameras aren't answering right now ({exc})") from None
 
 
 @router.get("/events/{event_id}")

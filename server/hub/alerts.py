@@ -62,6 +62,7 @@ DEFAULT_PREFS: dict[str, Any] = {
     "away_doors": False,    # an outside door opens while nobody is home
     "entities": {},         # extra Home Assistant entities -> bool
     "automations": True,    # alerts sent by Home Assistant automations
+    "overnight": True,      # the morning note on what the cameras saw overnight (hub/camerasense.py), quiet
     "now_playing": True,    # the Now playing Live Activity on the Lock Screen (hub/nowplaying_live.py)
     # Firewalla alarms about the house network (Dylan only). No push unless switched on; History keeps them.
     "network": {"new_device": False, "security": False, "internet": False, "vpn": False, "offline": False},
@@ -146,7 +147,7 @@ class Alerts:
         cur = self.prefs(person_id)
         for k, v in changes.items():
             if k in ("on", "doorbell", "package", "skip_known", "only_away", "garage", "hazards", "away_doors",
-                     "automations", "now_playing") and isinstance(v, bool):
+                     "automations", "now_playing", "overnight") and isinstance(v, bool):
                 cur[k] = v
             elif k == "gap_s" and isinstance(v, int) and v in GAPS:
                 cur[k] = v
@@ -314,7 +315,7 @@ class Alerts:
         return True
 
     # -- history: every alert, pushed or not ----------------------------------
-    HISTORY_KINDS = ("camera", "package", "doorbell", "house", "doors", "kids", "network", "media", "weather")
+    HISTORY_KINDS = ("camera", "package", "doorbell", "summary", "house", "doors", "kids", "network", "media", "weather")
     KEEP_DAYS = 30
 
     def record(self, kind: str, title: str, body: str | None, people: list[dict[str, Any]], *,
@@ -385,30 +386,38 @@ class Alerts:
         cam_title = camera_name(self.hub, cam)
         image = push_image(e)
         ref = f"thomascreek://camera/{cam}"
+        sense = self.hub.camera_sense
+        came = sense.note(e, now)
+        viewers = self._camera_people(cam)
         if label in PACKAGE_LABELS:
-            self.record("package", f"Package at the {cam_title.lower()}", f"{cam_title} camera", self._people(),
+            body = sense.describe(e, cam_title, came_from=came) or f"{cam_title} camera"
+            self.record("package", f"Package at the {cam_title.lower()}", body, viewers,
                         ref=ref, image=image, key=f"pkg:{cam}", gap=1800, now=now,
                         payload={"event_id": e["id"], "label": label, "camera": cam})
-            who = [(p, pr) for p in self._people() if (pr := self.prefs(p["id"]))["on"] and pr["package"]
+            who = [(p, pr) for p in viewers if (pr := self.prefs(p["id"]))["on"] and pr["package"]
                    and self._cooled(p["id"], cam, "package", 1800, now)]
             title = f"Package at the {cam_title.lower()}"
             extra = {"event_id": e["id"], "label": label}
-            n = await self._deliver(who, title=title, body=f"{cam_title} camera",
+            n = await self._deliver(who, title=title, body=body,
                                     cat="cameras", ref=ref, image=image, group=f"cam:{cam}",
                                     push_category="CAMERA_PACKAGE", extra=extra)
-            self._opened(e.get("id"), who, image=image, title=title, body=f"{cam_title} camera", ref=ref,
-                         group=f"cam:{cam}", category="CAMERA_PACKAGE", extra=extra)
+            self._opened(e.get("id"), who, image=image, title=title, body=body, ref=ref,
+                         group=f"cam:{cam}", category="CAMERA_PACKAGE", extra=extra, came_from=came,
+                         cam_title=cam_title)
             return n
         group = next((g for g, labels in LABEL_GROUPS.items() if label in labels), None)
         if not group:
             return 0
         what = LABEL_TITLES[group] if group != "car" or label == "car" else label.capitalize()
-        body = f"{sub} · {cam_title}" if sub else f"{cam_title} camera"
-        self.record("camera", f"{what} at the {cam_title.lower()}", body, self._people(), ref=ref, image=image,
+        plain = f"{sub} · {cam_title}" if sub else f"{cam_title} camera"
+        empty = group == "person" and self.nobody_home()
+        line = sense.describe(e, cam_title, came_from=came, nobody_home=empty)
+        body = line or plain
+        self.record("camera", f"{what} at the {cam_title.lower()}", body, viewers, ref=ref, image=image,
                     key=f"cam:{cam}:{group}", gap=60, now=now, payload={"event_id": e["id"], "label": label, "camera": cam})
         away = None
         who = []
-        for p in self._people():
+        for p in viewers:
             pr = self.prefs(p["id"])
             if not pr["on"] or group not in (pr["cameras"].get(cam) or []):
                 continue
@@ -427,8 +436,21 @@ class Alerts:
         n = await self._deliver(who, title=title, body=body, cat="cameras", ref=ref, image=image,
                                 group=f"cam:{cam}", push_category=f"CAMERA_{group.upper()}", extra=extra)
         self._opened(e.get("id"), who, image=image, title=title, body=body, ref=ref, group=f"cam:{cam}",
-                     category=f"CAMERA_{group.upper()}", extra=extra)
+                     category=f"CAMERA_{group.upper()}", extra=extra, came_from=came, cam_title=cam_title,
+                     nobody_home=empty)
         return n
+
+    def _camera_people(self, cam: str) -> list[dict[str, Any]]:
+        """Grown-ups who may see this camera: a `cameras` deny or a camera.view deny for it keeps them out."""
+        out = []
+        for p in self._people():
+            try:
+                if self.hub.camera_sense.person_may_see(p, cam):
+                    out.append(p)
+            except Exception as exc:  # noqa: BLE001  a broken permission check must not drop the alert for all
+                log.warning("camera permission check for %s: %s", p.get("id"), exc)
+                out.append(p)
+        return out
 
     def _opened(self, event_id: str | None, who: list[tuple[dict[str, Any], dict[str, Any]]], **info: Any) -> None:
         if not event_id or not who:
@@ -447,6 +469,13 @@ class Alerts:
         if not info or not image or info.get("image"):
             return 0
         info["image"] = image
+        try:
+            line = self.hub.camera_sense.describe(e, info.get("cam_title") or "", came_from=info.get("came_from"),
+                                                 nobody_home=bool(info.get("nobody_home")))
+            if line and info.get("cam_title"):
+                info["body"] = line
+        except Exception as exc:  # noqa: BLE001  keep the first words
+            log.info("camera line on refresh: %s", exc)
         for pid, silent in info["people"]:
             await self.hub.notify.push_update(
                 pid, info["title"], info["body"], cat="cameras", level=info["level"], ref=info["ref"],
@@ -788,8 +817,9 @@ class Alerts:
         while True:
             await asyncio.sleep(30)
             n += 1
-            for name, job, every in (("garage check", self.check_garages, 1), ("Firewalla alarms", self.poll_firewalla, 2),
-                                     ("media ready", self.poll_media, 4)):
+            for name, job, every in (("garage check", self.check_garages, 1),
+                                     ("Firewalla alarms", self.poll_firewalla, 2), ("media ready", self.poll_media, 4),
+                                     ("overnight cameras", self.hub.camera_sense.morning, 2)):
                 if n % every:
                     continue
                 try:

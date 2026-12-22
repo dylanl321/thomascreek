@@ -104,14 +104,20 @@ class Frigate(Adapter):
         return out
 
     async def events(self, camera: str | None = None, limit: int = 25, before: float | None = None,
-                     label: str | None = None) -> list[dict[str, Any]]:
+                     label: str | None = None, *, after: float | None = None,
+                     sub_label: str | None = None) -> list[dict[str, Any]]:
+        """Newest first. `camera`, `label` and `sub_label` take one value or a comma-separated list."""
         params: dict[str, Any] = {"limit": limit, "include_thumbnails": 0}
         if camera:
             params["cameras"] = camera
         if before:
             params["before"] = before
+        if after:
+            params["after"] = after
         if label:
             params["labels"] = label
+        if sub_label:
+            params["sub_labels"] = sub_label
         return await self.get_json("/api/events", params=params)
 
     async def event(self, event_id: str) -> dict[str, Any]:
