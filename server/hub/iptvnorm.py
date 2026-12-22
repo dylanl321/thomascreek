@@ -50,6 +50,11 @@ class Parsed:
     quality: str | None
     year: int | None
 
+    @property
+    def loose(self) -> str:
+        """`key` with the spelling differences between providers set aside (`loose_key`)."""
+        return loose_key(self.key)
+
 
 def parse(name: str, year: object = None, language: str | None = None, titles: bool = False) -> Parsed:
     """The part of a title that is safe to compare, and the part that must stay distinct.
@@ -123,6 +128,22 @@ def parse(name: str, year: object = None, language: str | None = None, titles: b
     if dated and found_date:
         display = f"{display} ({found_date.group(0)})"  # the episode's own date, so each card says which one
     return Parsed(key, display, variant, region, lang, timeshift, quality, parsed_year)
+
+
+_ROMAN = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9", "x": "10"}
+_COUNT = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6"}
+
+
+def loose_key(key: str) -> str:
+    """A cleaned title with the ways providers spell one title differently set aside: spaces and hyphens
+    ("Spider-Man", "Spiderman"), "&" and "and", a leading "The" or "A", and numbers written as words or roman
+    numerals ("Rocky II", "Rocky 2"; "Dune Part Two", "Dune: Part 2"). Dec 22 2026: films were only ever compared
+    with a copy spelled exactly the same, so these stayed two titles."""
+    words = key.split()
+    if len(words) > 1 and words[0] in ("the", "a", "an"):
+        words = words[1:]
+    words = [_ROMAN.get(word, _COUNT.get(word, word)) for word in words if word != "and"]
+    return "".join(words) or key.replace(" ", "")
 
 
 def title_key(name: str) -> str:
@@ -217,18 +238,25 @@ def score(left: Parsed, right: Parsed, *, kind: str, left_ids: dict[str, str], r
         return 0.0
     if kind == "series" and _numbers_differ(left_episode, right_episode):
         return 0.0
-    if kind == "movie" and left.year and right.year and left.year != right.year:
+    apart = abs(left.year - right.year) if left.year and right.year else None
+    if kind == "movie" and apart is not None and apart > 1:
         return 0.0
     if not left.key or not right.key:
         return 0.0
-    if left.key == right.key:
-        both_years = kind == "movie" and left.year and right.year
-        base = 0.95 if (kind != "movie" or both_years) else 0.72
+    if left.key == right.key or left.loose == right.loose:
+        if kind == "movie":
+            # One year apart is how two providers often date one film (festival and release year): the model
+            # decides, with the plots and TMDB ids in hand. A remake is rarely a year later.
+            base = 0.95 if apart == 0 else 0.75 if apart == 1 else 0.72
+        else:
+            # A series reboot keeps the name ("Doctor Who", "Shogun", "Battlestar Galactica"); years far apart
+            # go to the model instead of folding.
+            base = 0.7 if apart is not None and apart > 2 else 0.95
     else:
-        ratio = SequenceMatcher(None, left.key, right.key).ratio()
+        if kind == "movie" and apart:
+            return 0.0  # a different spelling and a different year: two films
+        ratio = SequenceMatcher(None, left.loose, right.loose).ratio()
         if ratio < 0.9:
-            return 0.0
-        if kind == "movie" and left.year and right.year and left.year != right.year:
             return 0.0
         base = 0.7
     # Channel logos are shared across feeds, so a different one is a hint. Movie and show posters

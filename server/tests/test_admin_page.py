@@ -455,9 +455,9 @@ def test_catalog_is_one_ai_status_line_with_nothing_to_answer(hub, people, home_
     from hub.iptvcanon import keep_apart, merge, observe, search, unsure
     observe(hub.db, [
         {"provider": "p", "kind": "movie", "stream_id": "1", "name": "Star Wars", "year": 1977},
-        {"provider": "p", "kind": "movie", "stream_id": "2", "name": "Star Wars"},
+        {"provider": "p", "kind": "movie", "stream_id": "2", "name": "Star Wars", "year": 1978},
         {"provider": "p", "kind": "movie", "stream_id": "3", "name": "Gladiator", "year": 2000},
-        {"provider": "p", "kind": "movie", "stream_id": "4", "name": "Gladiator"},
+        {"provider": "p", "kind": "movie", "stream_id": "4", "name": "Gladiator", "year": 2001},
     ])
     stars, glad = sorted(unsure(hub.db)["unsure"], key=lambda row: row["title"], reverse=True)
     merge(hub.db, [glad["left"], glad["right"]])

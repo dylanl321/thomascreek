@@ -11,12 +11,14 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
+from difflib import SequenceMatcher
 from typing import Any
 
 from . import gentlejson
-from .iptvnorm import AUTO_MERGE, UNSURE, Parsed, logo_key, parse, score
+from .iptvnorm import AUTO_MERGE, UNSURE, Parsed, logo_key, loose_key, parse, score
 
 log = logging.getLogger("hub.iptvcanon")
 
@@ -30,7 +32,8 @@ KV_ASKED = "tv.catalog.ai.asked"
 # Bump when the matching rules change, so the next refresh compares every row again.
 # 5: dated titles keep their date; crowded groups split (Nov 19 2026)
 # 6: films and series are matched under the name their card shows (Nov 21 2026)
-FINGERPRINT_VERSION = 6
+# 7: loose spellings, TMDB ids across spellings, lone years, near spellings to the model (Dec 22 2026)
+FINGERPRINT_VERSION = 7
 SAME_PROVIDER_MAX = 8
 
 
@@ -362,10 +365,10 @@ class Index:
             titles: dict[tuple[str, str], list[dict[str, Any]]] = {}
             for item in self.items:
                 if item.get("kind") in ("movie", "series"):
-                    parsed = parse(str(item.get("title") or ""), titles=True).key
+                    parsed = parse(str(item.get("title") or ""), titles=True).loose
                     titles.setdefault((str(item["kind"]), parsed), []).append(item)
             self._titles = titles
-        return self._titles.get((kind, key)) or []
+        return self._titles.get((kind, loose_key(key))) or []
 
 
 _INDEX: dict[int, tuple[Any, Index]] = {}
@@ -633,9 +636,10 @@ SYSTEM = (
     "You decide whether two entries in an IPTV provider's catalog are the same movie, show, or channel. "
     "Each pair has the cleaned titles, years, and left_info/right_info: the provider's raw names, year, category, "
     "genre, rating, TMDB id, plot and running time for each copy, when known. Use all of it. "
-    "same is true when they are the same work (the same film in another quality, language category or folder "
-    "counts as the same). same is false for remakes, sequels, different years, different TMDB ids, or a "
-    "different plot. Use null when the information can't tell them apart. "
+    "same is true when they are the same work: the same film in another quality, language category or folder, "
+    "under its title in another language, spelled differently, or dated a year apart by two providers counts as "
+    "the same. same is false for remakes, reboots, sequels and other parts of a series, years more than one apart, "
+    "different TMDB ids, or a different plot. Use null when the information can't tell them apart. "
     "Reply with JSON only: {\"decisions\":[{\"id\":\"...\",\"same\":true}]}."
 )
 
@@ -779,54 +783,200 @@ def _rows_from_items(items: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
 def _group(rows: list[dict[str, Any]], fresh: list[dict[str, Any]], previous: dict[str, str],
            cache: dict[str, Any], overrides: dict[str, Any], auto: float,
            forced: set[str] | None = None) -> tuple[list[list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Rows that are one title, grouped. Only the buckets (kind and loose spelling, `_bucket`) a fresh row touches are
+    looked at, plus rows that share a TMDB or IMDb id with them. Inside that set:
+
+    - two rows of one bucket are scored (`iptvnorm.score`): above `auto`, or already answered "same", they are one;
+      between UNSURE and `auto` they wait for the model;
+    - rows of different buckets that carry the same TMDB or IMDb id and agree on the year are one (Dec 22 2026: a
+      film spelled "Spider-Man" by one provider and "Spiderman" or "El Hombre Araña" by another never met);
+    - a copy without a year joins the copies of its bucket when they all name one year;
+    - near spellings across buckets (`_near`) wait for the model, or join on its earlier "same";
+    - two rows with different TMDB ids never end up in one title (`_split_ids`)."""
     fresh_keys = {row["key"] for row in fresh}
     splits = set(overrides.get("split") or [])
-    touched = {_bucket(row) for row in fresh}
     held = forced or set()
-    buckets: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        bucket = _bucket(row)
-        if bucket not in touched and row["key"] not in fresh_keys and row["key"] not in held:
-            continue
-        buckets.setdefault(bucket, []).append(row)
-    groups: list[list[dict[str, Any]]] = []
+    touched = {_bucket(row) for row in fresh}
+    ids_of = {_hard_id(row, field) for row in fresh for field in ("tmdb", "imdb")} - {None}
+    near = {_near_block(row) for row in fresh} - {None}
+    picked = [row for row in rows if _bucket(row) in touched or row["key"] in fresh_keys or row["key"] in held
+              or any(_hard_id(row, field) in ids_of for field in ("tmdb", "imdb")) or _near_block(row) in near]
+    picked = [row for row in picked if row["key"] not in splits]
+    parent = list(range(len(picked)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def join(i: int, j: int) -> None:
+        parent[find(j)] = find(i)
+
     unsure_rows: list[dict[str, Any]] = []
-    for bucket in buckets.values():
-        parent = list(range(len(bucket)))
 
-        def find(i: int) -> int:
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
+    def wait(left: dict[str, Any], right: dict[str, Any], value: float, pair_id: str) -> None:
+        unsure_rows.append({
+            "id": pair_id, "left_key": left["key"], "right_key": right["key"],
+            "title": left["parsed"].display, "other": right["parsed"].display,
+            "score": round(value, 2), "kind": left["kind"],
+            "left_year": left["parsed"].year, "right_year": right["parsed"].year,
+        })
 
-        for i, left in enumerate(bucket):
-            for j in range(i + 1, len(bucket)):
-                right = bucket[j]
-                if left["key"] in splits or right["key"] in splits:
-                    continue
+    buckets: dict[str, list[int]] = {}
+    for i, row in enumerate(picked):
+        buckets.setdefault(_bucket(row), []).append(i)
+    for members in buckets.values():
+        for a, i in enumerate(members):
+            left = picked[i]
+            for j in members[a + 1:]:
+                right = picked[j]
                 if left["key"] not in fresh_keys and right["key"] not in fresh_keys:
                     if previous.get(left["key"]) and previous.get(left["key"]) == previous.get(right["key"]):
-                        parent[find(j)] = find(i)
+                        join(i, j)
                     continue
                 value = _pair_score(left, right)
                 pair_id = _pair_id(left, right)
                 if value >= auto or cache.get(pair_id) is True:
-                    parent[find(j)] = find(i)
+                    join(i, j)
                 elif UNSURE <= value < auto and pair_id not in cache:
-                    unsure_rows.append({
-                        "id": pair_id, "left_key": left["key"], "right_key": right["key"],
-                        "title": left["parsed"].display, "other": right["parsed"].display,
-                        "score": round(value, 2), "kind": left["kind"],
-                        "left_year": left["parsed"].year, "right_year": right["parsed"].year,
-                    })
-        made: dict[int, list[dict[str, Any]]] = {}
-        for i, row in enumerate(bucket):
-            if row["key"] in splits:
-                continue
-            made.setdefault(find(i), []).append(row)
-        groups.extend(made.values())
+                    wait(left, right, value, pair_id)
+        _lone_years(picked, members, join, find)
+    _by_hard_id(picked, join)
+    for i, j, value in _near(picked, fresh_keys):
+        pair_id = _pair_id(picked[i], picked[j])
+        if cache.get(pair_id) is True:
+            join(i, j)
+        elif pair_id not in cache and find(i) != find(j):
+            wait(picked[i], picked[j], value, pair_id)
+    made: dict[int, list[dict[str, Any]]] = {}
+    for i, row in enumerate(picked):
+        made.setdefault(find(i), []).append(row)
+    groups = [part for group in made.values() for part in _split_ids(group)]
     return _crowded(groups, held), unsure_rows
+
+
+def _hard_id(row: dict[str, Any], field: str) -> str | None:
+    value = row["ids"].get(field)
+    return f"{row['kind']}|{field}|{str(value).lower()}" if value and row["kind"] != "live" else None
+
+
+def _lone_years(picked: list[dict[str, Any]], members: list[int], join: Any, find: Any) -> None:
+    """A film copy without a year joins its bucket's copies when those all name one year: there is only one film it
+    can be. With two years in the bucket (a remake), it waits for the model as before."""
+    if len(members) < 2 or picked[members[0]]["kind"] != "movie":
+        return
+    yeared = [i for i in members if picked[i]["parsed"].year]
+    years = {picked[i]["parsed"].year for i in yeared}
+    if len(years) != 1:
+        return
+    lead = yeared[0]
+    for i in members:
+        if not picked[i]["parsed"].year and not _ids_clash(picked[i], picked[lead]):
+            join(lead, i)
+
+
+def _ids_clash(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    return any(left["ids"].get(f) and right["ids"].get(f)
+               and str(left["ids"][f]).lower() != str(right["ids"][f]).lower() for f in ("tmdb", "imdb"))
+
+
+def _by_hard_id(picked: list[dict[str, Any]], join: Any) -> None:
+    """Join rows of any spelling that carry the same TMDB or IMDb id, when their years agree (one apart at most, or
+    one has none). Some providers give a film another film's id (it played instead of "The Dark Knight"): a year
+    more than one apart, or a series against a film, keeps them apart."""
+    by_id: dict[str, list[int]] = {}
+    for i, row in enumerate(picked):
+        for field in ("tmdb", "imdb"):
+            key = _hard_id(row, field)
+            if key:
+                by_id.setdefault(key, []).append(i)
+    for members in by_id.values():
+        if len(members) < 2:
+            continue
+        lead = members[0]
+        for i in members[1:]:
+            a, b = picked[lead]["parsed"].year, picked[i]["parsed"].year
+            if a and b and abs(a - b) > 1:
+                continue
+            if picked[lead]["parsed"].variant != picked[i]["parsed"].variant:
+                continue  # dated episodes filed as films share the show's id
+            join(lead, i)
+
+
+def _near_block(row: dict[str, Any]) -> tuple[str, str] | None:
+    loose = row["parsed"].loose
+    if row["kind"] == "live" or len(loose) < 4 or row["parsed"].variant:
+        return None
+    return row["kind"], loose[:3]
+
+
+NEAR_RATIO = 0.88
+NEAR_BLOCK_MAX = 400
+
+
+def _near(picked: list[dict[str, Any]], fresh_keys: set[str]) -> list[tuple[int, int, float]]:
+    """Film and series rows of different buckets whose loose spellings are close ("Harry Potter and the Sorcerers
+    Stone" and "... Sorcerer's Stone", a typo, a dropped word) and whose years agree: the model is asked about these,
+    since a close spelling alone also fits a sequel ("Cars", "Cats"). Compared within a block of the same kind,
+    first three letters and year, and only where one side is fresh, so a refresh that changed little costs little."""
+    blocks: dict[tuple[str, str, int | None], list[int]] = {}
+    for i, row in enumerate(picked):
+        block = _near_block(row)
+        if block is not None:
+            blocks.setdefault((*block, row["parsed"].year), []).append(i)
+    out = []
+    for (kind, prefix, year), members in blocks.items():
+        if year is not None:
+            members = members + blocks.get((kind, prefix, None), [])  # a copy without a year may be any of them
+        if len(members) < 2 or len(members) > NEAR_BLOCK_MAX:
+            continue
+        for a, i in enumerate(members):
+            left = picked[i]
+            for j in members[a + 1:]:
+                right = picked[j]
+                if left["key"] not in fresh_keys and right["key"] not in fresh_keys:
+                    continue
+                if _bucket(left) == _bucket(right) or (year is not None and right["parsed"].year is None
+                                                       and left["parsed"].year is None):
+                    continue
+                x, y = left["parsed"].loose, right["parsed"].loose
+                if abs(len(x) - len(y)) > max(2, len(x) // 8):
+                    continue
+                matcher = SequenceMatcher(None, x, y)
+                if matcher.quick_ratio() < NEAR_RATIO:
+                    continue
+                ratio = matcher.ratio()
+                if ratio >= NEAR_RATIO and not _ids_clash(left, right) and not _numbers_change(x, y):
+                    out.append((i, j, round(min(0.85, ratio - 0.1), 2)))
+    return out
+
+
+def _numbers_change(left: str, right: str) -> bool:
+    """"Rocky 2" and "Rocky 3", "Toy Story" and "Toy Story 4": a different number is another film."""
+    return re.findall(r"\d+", left) != re.findall(r"\d+", right)
+
+
+def _split_ids(group: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """One group whose rows carry two TMDB ids is two titles (a copy without an id joined both by name). Rows without
+    an id go with the id whose spelling and year they share, else with the biggest part."""
+    ids = {str(row["ids"]["tmdb"]).lower() for row in group if row["ids"].get("tmdb")}
+    if len(ids) < 2:
+        return [group]
+    parts: dict[str, list[dict[str, Any]]] = {}
+    loose: list[dict[str, Any]] = []
+    for row in group:
+        tmdb = row["ids"].get("tmdb")
+        if tmdb:
+            parts.setdefault(str(tmdb).lower(), []).append(row)
+        else:
+            loose.append(row)
+    for row in loose:
+        same = [k for k, part in parts.items() if any(other["parsed"].loose == row["parsed"].loose
+                                                       and other["parsed"].year == row["parsed"].year for other in part)]
+        home = same[0] if len(same) == 1 else max(parts, key=lambda k: len(parts[k]))
+        parts[home].append(row)
+    return list(parts.values())
 
 
 def _crowded(groups: list[list[dict[str, Any]]], held: set[str]) -> list[list[dict[str, Any]]]:
@@ -890,7 +1040,9 @@ def _place(group: list[dict[str, Any]], items: dict[str, dict[str, Any]], previo
     forced = _forced(group, overrides, items)
     item_id = forced or (existing[0] if existing else _new_id(group[0]["kind"], group[0]))
     current = items.get(item_id)
-    if current and not forced and current.get("sources") and parse(str(current.get("title") or ""), titles=group[0]["kind"] != "live").key != group[0]["parsed"].key:
+    spellings = {row["parsed"].loose for row in group}
+    if current and not forced and current.get("sources") and parse(
+            str(current.get("title") or ""), titles=group[0]["kind"] != "live").loose not in spellings:
         # Another title already holds this id: providers give the wrong TMDB id to some films, and a
         # shared id must never pour a different film into this one (it played instead of "The Dark Knight").
         item_id = _new_id(group[0]["kind"], group[0], keyed=True)
@@ -904,8 +1056,7 @@ def _place(group: list[dict[str, Any]], items: dict[str, dict[str, Any]], previo
     sources = list(by_key.values())
     sources.sort(key=lambda source: (source["provider"], source["stream_id"]))
     parsed = group[0]["parsed"]
-    title = min((row["parsed"].display for row in group), key=len) or parsed.display
-    year = next((row["parsed"].year for row in group if row["parsed"].year), None)
+    title, year = _title_year(group)
     items[item_id] = {
         "id": item_id,
         "kind": group[0]["kind"],
@@ -918,6 +1069,25 @@ def _place(group: list[dict[str, Any]], items: dict[str, dict[str, Any]], previo
         "episode": next((row.get("episode") for row in group if row.get("episode")), None),
         "sources": sources,
     }
+
+
+def _title_year(group: list[dict[str, Any]]) -> tuple[str, int | None]:
+    """The name and year most copies give. The main provider's spelling breaks a tie, then the shorter name. A
+    group joined by a TMDB id may hold another language's name ("El Rey Leon"); before, the shortest name won."""
+    names: dict[str, list[int]] = {}
+    for row in group:
+        display = row["parsed"].display
+        if display:
+            score_ = names.setdefault(display, [0, 0, -len(display)])
+            score_[0] += 1
+            score_[1] = max(score_[1], int(row["provider"] == MAIN_PROVIDER))
+    title = max(names, key=lambda name: tuple(names[name])) if names else group[0]["parsed"].display
+    years: dict[int, int] = {}
+    for row in group:
+        if row["parsed"].year:
+            years[row["parsed"].year] = years.get(row["parsed"].year, 0) + 1
+    year = max(years, key=lambda y: (years[y], -y)) if years else None
+    return title, year
 
 
 def _pair_score(left: dict[str, Any], right: dict[str, Any]) -> float:
@@ -979,7 +1149,7 @@ def _public(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _bucket(row: dict[str, Any]) -> str:
-    return f"{row['kind']}|{row['parsed'].key}|{row['parsed'].variant or ''}|{row['parsed'].timeshift}"
+    return f"{row['kind']}|{row['parsed'].loose}|{row['parsed'].variant or ''}|{row['parsed'].timeshift}"
 
 
 def _pair_id(left: dict[str, Any], right: dict[str, Any]) -> str:
