@@ -991,11 +991,31 @@ async def tv_plex_episodes(item_id: str, c: Caller = Depends(caller), h: Hub = D
         rows = await h.plex.episodes(item_id)
     except AdapterError as exc:
         raise error(503, "unavailable", str(exc)) from None
-    episodes = [{
-        "id": row["id"], "season": row.get("season"), "episode": row.get("episode"),
-        "title": str(row.get("title") or "").split(": ", 1)[-1], "duration_s": row.get("duration_s"),
-        "offset_s": row.get("view_offset_s"),
-    } for row in rows if row.get("kind") == "episode" and row.get("season") is not None and row.get("episode") is not None]
+    art = getattr(h, "artwork", None)
+    notes: dict[str, dict[str, Any]] = {}
+    episodes = []
+    for row in rows:
+        if row.get("kind") != "episode" or row.get("season") is None or row.get("episode") is None:
+            continue
+        ep: dict[str, Any] = {
+            "id": row["id"], "season": row.get("season"), "episode": row.get("episode"),
+            "title": str(row.get("title") or "").split(": ", 1)[-1], "duration_s": row.get("duration_s"),
+            "offset_s": row.get("view_offset_s"),
+        }
+        # Optional, as a provider series sends them: the episode's description and its own picture (TV #229)
+        plot = str(row.get("summary") or "").strip()
+        if plot:
+            ep["plot"] = plot[:600]
+        key = f"ep:plex:{row['id']}"
+        still = art.public_url("still", key) if art is not None and row.get("still_path") else None
+        if still:
+            notes[key] = {"title": ep["title"], "plex_thumb": row["still_path"]}
+            ep["still_url"] = still
+        episodes.append(ep)
+    if notes and art is not None:
+        remember_many = getattr(art, "remember_many", None)
+        if remember_many is not None:
+            remember_many(notes)
     return {"episodes": episodes}
 
 

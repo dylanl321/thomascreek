@@ -182,3 +182,21 @@ def test_an_episode_line_uses_whatever_plex_knows():
     assert episode_line(None, 5, "The Name") == "E5 · The Name"
     assert episode_line(3, 1, "  ") == "S3 E1"
     assert episode_line(None, None, None) is None
+
+
+def test_episodes_carry_their_description_and_own_picture(plex, people):
+    """TV #229: a Plex series page listed its episodes with initials only. Each episode now has its plot and a
+    still through the hub's art route, as a provider series has; the Plex address never reaches the TV."""
+    plex.get(f"{PLEX}/library/metadata/70/allLeaves").mock(return_value=httpx.Response(200, json={"MediaContainer": {
+        "Metadata": [{"ratingKey": "702", "type": "episode", "title": "Hospital", "grandparentTitle": "Bluey",
+                      "parentIndex": 1, "index": 2, "duration": 420000, "summary": "Bluey plays doctor.",
+                      "thumb": "/library/metadata/702/thumb/9", "grandparentThumb": "/library/metadata/70/thumb/1"}]}}))
+    shot = plex.get(f"{PLEX}/photo/:/transcode").mock(
+        return_value=httpx.Response(200, content=b"\xff\xd8still", headers={"content-type": "image/jpeg"}))
+    dylan = people["phones"]["Dylan"]
+    eps = dylan.client.get("/v1/tv/plex/70/episodes", headers=dylan.h).json()["episodes"]
+    assert eps[0]["plot"] == "Bluey plays doctor." and eps[0]["still_url"] == "/v1/art/still/ep:plex:702"
+    assert "/library/" not in str(eps)
+    got = dylan.client.get(eps[0]["still_url"], headers=dylan.h)
+    assert got.status_code == 200 and got.content == b"\xff\xd8still"
+    assert shot.calls.last.request.url.params["url"] == "/library/metadata/702/thumb/9"  # the episode's, not the show's

@@ -433,8 +433,9 @@ class Artwork:
         return (fanart or {}).get("poster") or _tmdb_image(found.get("poster_path"), size) or local
 
     async def _owned_bytes(self, kind: str, key: str) -> tuple[bytes, str] | None:
-        """A Plex thumb or art. The hub fetches it; the TV only sees /v1/art/."""
-        if self.plex is None or kind not in ("poster", "backdrop"):
+        """A Plex thumb or art, or a Plex episode's own picture (`still`). The hub fetches it; the TV only sees
+        /v1/art/."""
+        if self.plex is None or kind not in ("poster", "backdrop", "still"):
             return None
         meta = self.note(key)
         path = meta.get("plex_art") if kind == "backdrop" else meta.get("plex_thumb")
@@ -443,7 +444,7 @@ class Artwork:
         if not isinstance(path, str) or not path.startswith("/library/"):
             return None
         try:
-            data, mime = await self.plex.art(path, width=780 if kind == "backdrop" else 500)
+            data, mime = await self.plex.art(path, width=780 if kind in ("backdrop", "still") else 500)
         except Exception:  # noqa: BLE001
             return None
         if not data:
