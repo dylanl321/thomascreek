@@ -796,15 +796,24 @@ async def phone_queue_change(body: QueueChange, c: Caller = Depends(caller), h: 
 @router.get("/segments")
 async def phone_segments(episode_id: str | None = None, movie_id: str | None = None, duration_s: int | None = None,
                          person: str | None = None, series_id: str | None = None,
-                         series_name: str | None = None, c: Caller = Depends(caller),
+                         series_name: str | None = None, plex_id: str | None = None, c: Caller = Depends(caller),
                          h: Hub = Depends(hub)) -> dict[str, Any]:
     """Where the recap, intro and credits of an episode (or the credits of a film) are, for the player's Skip
     button: `{"segments":[{"kind":"recap"|"intro"|"credits","start_s","end_s","guess"?}]}`, in play order and
     empty when nothing is known. An episode nobody marked the credits of gets a short guessed one at its end
     (`"guess": true`), so the "Next episode" card comes before the last seconds. The player asks once after the
     stream starts, with the length it measured (`duration_s`),
-    so a slow answer never delays the picture. The hub asks the outside service and keeps the answer."""
-    from ..playersegments import segments, with_credits_guess
+    so a slow answer never delays the picture. The hub asks the outside service and keeps the answer.
+
+    A Plex film or episode is asked for by `plex_id` (or as `movie_id=vod:plex:<id>`): Plex's own marks for that
+    file come first (`"source": "plex"`). A provider copy whose film or episode the house also has on Plex, at the
+    same length, gets Plex's marks too."""
+    from ..playersegments import merged, plex_twin, segments, with_credits_guess
+
+    if movie_id and movie_id.startswith("vod:plex:"):
+        plex_id, movie_id = movie_id.removeprefix("vod:plex:"), None
+    if plex_id is not None:
+        return await _plex_segments(h, c, plex_id, duration_s, person)
 
     if getattr(c.subject, "tv", False):
         kids_only, who = _media(h, c), c.subject.person_id
@@ -831,7 +840,53 @@ async def phone_segments(episode_id: str | None = None, movie_id: str | None = N
     async with _client(h, 6) as client:
         found = await segments(h, tmdb=str(tmdb) if tmdb else None, season=season, number=number,
                                duration_s=seconds, client=client)
+    marks = await plex_twin(h, tmdb=str(tmdb) if tmdb else None, season=season, number=number, duration_s=seconds)
+    found = merged(marks, found)
     return {"segments": with_credits_guess(found, seconds) if episode_id else found}
+
+
+async def _plex_segments(h: Hub, c: Caller, plex_id: str, duration_s: int | None,
+                         person: str | None) -> dict[str, Any]:
+    """The sections of one Plex film or episode: Plex's marks, then TheIntroDB for what Plex has none of."""
+    from ..playersegments import merged, plex_item, segments, with_credits_guess
+
+    if not plex_id.isdigit() or len(plex_id) > 12:
+        raise error(400, "bad_params", "Unknown title")
+    if not h.plex.enabled:
+        return {"segments": []}
+    from .tvguide import _plex_ok
+
+    narrowed = None
+    if person and not getattr(c.subject, "tv", False):
+        who, kids_only = watcher(h, c, person[:64])
+        narrowed = who if kids_only else None
+    item = await plex_item(h, plex_id)
+    if item is None:
+        return {"segments": []}
+    if not _plex_ok(h, c, item.get("rating"), narrowed):
+        raise error(404, "not_found", "That isn't in the library")
+    length = duration_s if duration_s and 0 < duration_s < 86400 else item.get("duration_s")
+    seconds = int(length) if isinstance(length, (int, float)) and length > 0 else None
+    found = list(item.get("segments") or [])
+    episode = item.get("kind") == "episode"
+    kinds = {s["kind"] for s in found}
+    # Plex has no recaps, and marks an intro only after it analysed the season: TheIntroDB fills the rest.
+    if "intro" not in kinds or episode:
+        tmdb = None
+        try:
+            doc = await h.plex_library.load()
+            want = item.get("show_id") if episode else plex_id
+            rows = doc.get("shows" if episode else "movies") or []
+            tmdb = next((r.get("tmdb") for r in rows if str(r.get("id")) == str(want)), None)
+        except Exception:  # noqa: BLE001  the Plex marks alone, then
+            tmdb = None
+        if tmdb:
+            async with _client(h, 6) as client:
+                more = await segments(h, tmdb=str(tmdb), season=item.get("season") if episode else None,
+                                      number=item.get("number") if episode else None, duration_s=seconds,
+                                      client=client)
+            found = merged(found, more)
+    return {"segments": with_credits_guess(found, seconds) if episode else found}
 
 
 def _level_allows(h: Hub, c: Caller, person: str | None, row: dict[str, Any]) -> bool:

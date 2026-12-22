@@ -8,7 +8,12 @@ Only plausible sections are kept (the same rules the Android TV used on its own)
 lasts 5 seconds to 3 or 4 minutes and sits early in the episode; credits start in its last quarter.
 
 An episode nobody marked the credits of gets a guessed one (`with_credits_guess`): the players offer the next
-episode when the credits start, and without a mark they could only do so in the last 20 seconds."""
+episode when the credits start, and without a mark they could only do so in the last 20 seconds.
+
+Plex marks intros and credits itself when it analyses a file (`plex_segments`). Those marks belong to the very
+file a Plex copy plays, so they win over TheIntroDB for a Plex title, and for a provider copy of the same film or
+episode when its length matches the Plex file's (`plex_twin`). TheIntroDB still fills what Plex has no mark for,
+such as a recap (`merged`)."""
 
 from __future__ import annotations
 
@@ -84,6 +89,115 @@ def parse(body: object, duration_ms: int) -> list[dict[str, Any]]:
                 out.append({"kind": kind, "start_s": round(kept[0] / 1000, 1), "end_s": round(kept[1] / 1000, 1)})
     out.sort(key=lambda s: s["start_s"])
     return out[:6]
+
+
+def merged(first: list[dict[str, Any]], rest: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`first`'s sections, plus those of `rest` of a kind `first` has none of, in play order."""
+    kinds = {s.get("kind") for s in first}
+    return sorted([*first, *(s for s in rest if s.get("kind") not in kinds)], key=lambda s: s["start_s"])[:6]
+
+
+def from_plex(raw: object, duration_ms: int) -> list[dict[str, Any]]:
+    """Plex's `Marker` list (`{"type":"intro"|"credits","startTimeOffset","endTimeOffset"}`, milliseconds) as our
+    sections. Commercial marks (recordings) and anything implausible are left out."""
+    out: list[dict[str, Any]] = []
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, dict) or row.get("type") not in ("intro", "credits"):
+            continue
+        kept = clean(str(row["type"]), row.get("startTimeOffset"), row.get("endTimeOffset"), duration_ms)
+        if kept:
+            out.append({"kind": row["type"], "start_s": round(kept[0] / 1000, 1), "end_s": round(kept[1] / 1000, 1),
+                        "source": "plex"})
+    out.sort(key=lambda s: s["start_s"])
+    return out[:6]
+
+
+PLEX_KEEP_FOUND_S = 7 * 86400
+PLEX_KEEP_EMPTY_S = 6 * 3600   # Plex marks a new file within hours of adding it
+TWIN_SLACK_S = 45             # a provider copy this close to the Plex file's length is the same cut
+
+
+async def plex_item(h: Any, plex_id: str, now: float | None = None) -> dict[str, Any] | None:
+    """`{"duration_s","segments","rating","kind","show_id","season","number"}` of one Plex film or episode, kept
+    for the house. None when Plex doesn't know it or didn't answer (then nothing is kept for long)."""
+    import asyncio
+
+    if not plex_id.isdigit() or len(plex_id) > 12:
+        return None
+    key = f"plex:{plex_id}"
+    now = time.time() if now is None else now
+    doc = await asyncio.to_thread(h.db.kv_get, KV)
+    row = doc.get(key) if isinstance(doc, dict) else None
+    if isinstance(row, dict) and isinstance(row.get("item"), dict) and float(row.get("until") or 0) > now:
+        return row["item"]
+    try:
+        raw = await h.plex.marked(plex_id)
+    except Exception:  # noqa: BLE001  Plex down: no marks this time, the player shows no button
+        return None
+    if not isinstance(raw, dict) or raw.get("type") not in ("movie", "episode"):
+        return None
+    duration_ms = int(raw["duration"]) if str(raw.get("duration") or "").isdigit() else 0
+    item = {
+        "kind": raw["type"], "rating": raw.get("contentRating"),
+        "duration_s": duration_ms // 1000 or None,
+        "segments": from_plex(raw.get("Marker"), duration_ms),
+        "show_id": str(raw["grandparentRatingKey"]) if raw.get("grandparentRatingKey") else None,
+        "season": raw.get("parentIndex") if isinstance(raw.get("parentIndex"), int) else None,
+        "number": raw.get("index") if isinstance(raw.get("index"), int) else None,
+    }
+
+    def keep() -> None:
+        kept = h.db.kv_get(KV)
+        kept = kept if isinstance(kept, dict) else {}
+        kept[key] = {"item": item, "until": now + (PLEX_KEEP_FOUND_S if item["segments"] else PLEX_KEEP_EMPTY_S)}
+        h.db.kv_set(KV, kept)
+    await asyncio.to_thread(keep)
+    return item
+
+
+async def plex_twin(h: Any, *, tmdb: str | None, season: int | None, number: int | None,
+                    duration_s: int | None) -> list[dict[str, Any]]:
+    """Plex's marks for the Plex copy of a provider film or episode, when the house has one of the same length.
+    Empty otherwise. Never raises."""
+    if not tmdb or not getattr(getattr(h, "plex", None), "enabled", False) or not duration_s:
+        return []
+    import asyncio
+
+    episode = bool(season and number)
+    # The answer is kept like TheIntroDB's, so a house without a Plex copy doesn't read Plex's episode list each time
+    key = f"twin:{'tv' if episode else 'movie'}:{tmdb}:{season or 0}:{number or 0}:{duration_s // 60}"
+    now = time.time()
+    cached = await asyncio.to_thread(_cached, h, key, now)
+    if cached is not None:
+        return cached
+    found = await _twin(h, str(tmdb), season, number, duration_s, episode)
+    if found is not None:
+        await asyncio.to_thread(_keep, h, key, found, PLEX_KEEP_FOUND_S if found else PLEX_KEEP_EMPTY_S, now)
+    return found or []
+
+
+async def _twin(h: Any, tmdb: str, season: int | None, number: int | None, duration_s: int,
+                episode: bool) -> list[dict[str, Any]] | None:
+    """None when Plex didn't answer (nothing is kept then)."""
+    try:
+        doc = await h.plex_library.load()
+    except Exception:  # noqa: BLE001
+        return None
+    match = next((r for r in doc.get("shows" if episode else "movies") or [] if str(r.get("tmdb") or "") == tmdb), None)
+    if match is None:
+        return []
+    plex_id = str(match.get("id") or "")
+    if episode:
+        try:
+            leaves = await h.plex.episodes(plex_id)
+        except Exception:  # noqa: BLE001
+            return None
+        plex_id = next((str(e["id"]) for e in leaves
+                        if e.get("kind") == "episode" and e.get("season") == season and e.get("episode") == number), "")
+    item = await plex_item(h, plex_id) if plex_id else None
+    if not item or not item.get("duration_s") or abs(int(item["duration_s"]) - duration_s) > TWIN_SLACK_S:
+        return []
+    return list(item["segments"])
 
 
 def _cached(h: Any, key: str, now: float) -> list[dict[str, Any]] | None:

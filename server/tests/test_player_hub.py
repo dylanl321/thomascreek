@@ -728,3 +728,41 @@ def test_a_series_page_that_fails_leaves_the_episode_unknown(hub, people, monkey
     r = dylan.client.get("/v1/tv/phone/next?episode_id=ep:thomas-creek:7700&series_id=series:thomas-creek:50",
                          headers=dylan.h)
     assert r.status_code == 404 and r.json()["error"] == "not_found"
+
+
+def test_a_provider_episode_takes_plex_marks_when_the_house_has_the_same_cut_on_plex(hub, people, monkeypatch):
+    import httpx
+    import respx
+
+    from hub.playersegments import API
+
+    plex = "http://plex.test"
+    hub.plex.cfg.enabled = True
+    hub.plex.cfg.url = plex
+    _library(hub)
+    _two_episodes(hub)
+    _with_tmdb(hub, monkeypatch)
+    dylan = people["phones"]["Dylan"]
+    leaf = {"ratingKey": "801", "type": "episode", "title": "Second", "grandparentTitle": "Cartoon Show",
+            "grandparentRatingKey": "80", "parentIndex": 1, "index": 2, "duration": 1510000}
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{plex}/library/sections").mock(return_value=httpx.Response(200, json={"MediaContainer": {
+            "Directory": [{"key": "2", "type": "show", "title": "TV"}]}}))
+        mock.get(f"{plex}/library/sections/2/all").mock(return_value=httpx.Response(200, json={"MediaContainer": {
+            "Metadata": [{"ratingKey": "80", "type": "show", "title": "Cartoon Show", "Guid": [{"id": "tmdb://1396"}]}]}}))
+        leaves = mock.get(f"{plex}/library/metadata/80/allLeaves").mock(
+            return_value=httpx.Response(200, json={"MediaContainer": {"Metadata": [leaf]}}))
+        mock.get(f"{plex}/library/metadata/801").mock(return_value=httpx.Response(200, json={"MediaContainer": {
+            "Metadata": [{**leaf, "Marker": [{"type": "intro", "startTimeOffset": 50000, "endTimeOffset": 110000}]}]}}))
+        mock.get(API).mock(return_value=httpx.Response(200, json={
+            "recap": [{"start_ms": 0, "end_ms": 45000}], "intro": [{"start_ms": 45000, "end_ms": 105000}]}))
+        url = "/v1/tv/phone/segments?episode_id=ep:thomas-creek:901&duration_s=1500"
+        got = dylan.client.get(url, headers=dylan.h).json()["segments"]
+        assert got[:2] == [{"kind": "recap", "start_s": 0.0, "end_s": 45.0},
+                           {"kind": "intro", "start_s": 50.0, "end_s": 110.0, "source": "plex"}]
+        assert got[2]["guess"] is True
+        dylan.client.get(url, headers=dylan.h)
+        assert leaves.call_count == 1                       # the Plex copy was looked up once for the house
+        # A cut of another length keeps TheIntroDB's times: Plex's marks belong to Plex's file.
+        other = dylan.client.get(url.replace("1500", "1800"), headers=dylan.h).json()["segments"]
+        assert other[1] == {"kind": "intro", "start_s": 45.0, "end_s": 105.0}
