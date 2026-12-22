@@ -145,8 +145,8 @@ def measure(items: list[dict[str, Any]], examples: int) -> dict[str, Any]:
             ids = {e[1]["id"] for e in entries}
             if len(ids) < 2:
                 continue
-            years = {e[0] for e in entries if e[0]}
-            if len(years) <= 1:  # one year (or none): one film the hub shows as several titles
+            seen_years = {e[0] for e in entries if e[0]}
+            if len(seen_years) <= 1:  # one year (or none): one film the hub shows as several titles
                 missed.append((key, sorted(ids), sorted({str(e[1].get("title")) for e in entries})))
         providers = Counter(s.get("provider") for i in mine for s in i.get("sources") or [])
         out[kind] = {
