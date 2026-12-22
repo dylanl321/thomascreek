@@ -30,6 +30,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "activity": ("/v1/activity", {"limit": "8"}),
     "search": ("/v1/search", {"q": "kitchen"}),
     "tv_explore": ("/v1/tv/explore", {}),
+    # Rows this person made by asking ("Ask for a row" on the For you page).
+    "tv_rows": ("/v1/tv/rows", {}),
     "tv_upnext": ("/v1/tv/upnext", {}),
     "tv_guide": ("/v1/tv/guide", {}),
     "tv_players": ("/v1/tv/players", {}),
@@ -103,6 +105,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
                                "title": "Pilot", "position_s": 80}, person=people["dylan"]["id"])
     for queued in ("vod:thomas-creek:101", "ep:thomas-creek:901"):
         assert ph.client.post("/v1/tv/phone/queue", headers=ph.h, json={"add": queued}).status_code == 200
+    assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():
         r = ph.client.get(path, params=query, headers=ph.h)

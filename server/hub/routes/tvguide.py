@@ -25,7 +25,7 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
-from .. import adultcontent, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import adultcontent, askrows, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
 from .deps import Caller, caller, error, hub, need
@@ -235,6 +235,7 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
         person = watching
     await asyncio.to_thread(tvpicks.warm_rows, h)  # the snapshot is read off the loop; the feed then finds it ready
     body = tvpicks.personal_feed(h, "kids" if kids else "adult", who)
+    body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
     return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
 
 
@@ -256,13 +257,17 @@ async def watchers(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[s
 class AskBody(BaseModel):
     text: str = Field(min_length=1, max_length=300)
     person: str | None = Field(default=None, max_length=64)
+    # The rules' answer at once, with `pending` true when asking again without `plain` may bring the model's. A
+    # screen sends both together and shows the first while the second thinks (Dylan: anything over a second is a bug).
+    plain: bool = False
 
 
 @router.post("/ask")
 async def ask_to_watch(body: AskBody, response: Response, c: Caller = Depends(caller),
                        h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Something to watch, asked in plain words ("something funny under 90 minutes"). {reply, items, by}: the
-    items are cards like Explore's, from the caller's own library, so a child only ever gets kids' titles."""
+    """Something to watch, asked in plain words ("something funny under 90 minutes", "the one where the guy ages
+    backwards"). {reply, items, by, title, pending}: the items are cards like Explore's, from the caller's own
+    library, so a child only ever gets kids' titles; `title` names a row of them (POST /v1/tv/rows keeps one)."""
     if getattr(c.subject, "tv", False):
         kids = _media(h, c) or tvexplore._profile(h, c.subject) == "kids"
         who = who_key(person=c.subject.person_id, tv=c.subject.tv_id)
@@ -272,9 +277,81 @@ async def ask_to_watch(body: AskBody, response: Response, c: Caller = Depends(ca
     t0 = time.monotonic()
     await _ready(h)
     timing = {"ready": round((time.monotonic() - t0) * 1000)}
-    answer = await tvask.ask(h, body.text, kids=kids, who=who, timing=timing)
+    answer = await tvask.ask(h, body.text, kids=kids, who=who, timing=timing, plain=body.plain)
+    if not kids:
+        answer["items"] = [card for card in answer["items"] if not adultcontent.row(card)]
     response.headers["Server-Timing"] = ", ".join(f"ask.{name};dur={ms}" for name, ms in timing.items())
     return _polished(_narrow(h, c, answer, body.person or c.subject.person_id) if kids else answer)
+
+
+def _row_owner(h: Hub, c: Caller, person: str | None) -> tuple[str, bool]:
+    """Whose asked-for rows these are, and whether they are kids-only: the same person rule as /explore. A TV
+    with nobody picked keeps its own; a grown-up's phone watching as a child keeps that child's."""
+    if getattr(c.subject, "tv", False):
+        kids = _media(h, c) or tvexplore._profile(h, c.subject) == "kids"
+        found = next((p for p in household(h.db) if p["id"] == person), None) if person else None
+        if found is not None and found.get("role") == "child":
+            kids = True
+        who = who_key(person=(found or {}).get("id") or c.subject.person_id, tv=c.subject.tv_id)
+    else:
+        watching, kids = watcher(h, c, person)
+        who = who_key(person=watching)
+    if not who:
+        raise error(409, "no_viewer", "Pick who is watching to keep rows")
+    return who, kids
+
+
+class RowBody(BaseModel):
+    text: str = Field(min_length=2, max_length=200)
+    person: str | None = Field(default=None, max_length=64)
+
+
+class RowRename(BaseModel):
+    title: str = Field(min_length=1, max_length=40)
+    person: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/rows")
+async def asked_rows(person: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The rows this viewer made by asking, as Home rows (the same ones /explore places on the page)."""
+    who, kids = _row_owner(h, c, person)
+    rows = [askrows.shown(r) for r in askrows.load(h, who) if bool(r.get("kids")) == kids]
+    body = {"rows": rows, "max": askrows.MAX_ROWS}
+    return _polished(_narrow(h, c, body, person) if kids else body)
+
+
+@router.post("/rows")
+async def make_row(body: RowBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """A row made by asking ("cozy Christmas movies for the kids"): asked once now, kept for this viewer, shown
+    on their Home on every screen and refreshed by itself. 422 with a sentence when nothing fits or the viewer
+    has the most rows already."""
+    who, kids = _row_owner(h, c, body.person)
+    await _ready(h)
+    try:
+        row = await askrows.make(h, who, body.text, kids=kids)
+    except ValueError as exc:
+        raise error(422, "no_row", str(exc)) from None
+    shown = {"row": askrows.shown(row)}
+    return _polished(_narrow(h, c, shown, body.person) if kids else shown)
+
+
+@router.patch("/rows/{row_id}")
+async def rename_row(row_id: str, body: RowRename, c: Caller = Depends(caller),
+                     h: Hub = Depends(hub)) -> dict[str, Any]:
+    who, _kids = _row_owner(h, c, body.person)
+    row = askrows.rename(h, who, row_id.removeprefix(askrows.PREFIX), body.title)
+    if row is None:
+        raise error(404, "not_found", "That row is gone")
+    return {"row": askrows.shown(row)}
+
+
+@router.delete("/rows/{row_id}")
+async def remove_row(row_id: str, person: str | None = None, c: Caller = Depends(caller),
+                     h: Hub = Depends(hub)) -> dict[str, Any]:
+    who, _kids = _row_owner(h, c, person)
+    if not askrows.remove(h, who, row_id.removeprefix(askrows.PREFIX)):
+        raise error(404, "not_found", "That row is gone")
+    return {"ok": True}
 
 
 @router.get("/pick")

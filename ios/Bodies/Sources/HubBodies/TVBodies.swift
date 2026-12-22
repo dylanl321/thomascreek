@@ -16,6 +16,15 @@ struct TVFeedRow: Decodable, Identifiable {
     var items: [TVFeedItem]
     /// The hub's one line on why this row is here for this person (hub #201); older hubs send none.
     var reason: String?
+    /// A row this person made by asking (`/v1/tv/rows`, Dec 2026): the words they used, and `mine` so the app can
+    /// offer Remove. Older hubs send neither.
+    var asked: String?
+    var mine: Bool?
+}
+
+/// `POST /v1/tv/rows`: the row just made by asking.
+struct TVAskedRow: Decodable {
+    var row: TVFeedRow
 }
 struct TVFeedItem: Decodable, Identifiable, Hashable {
     var kind: String?

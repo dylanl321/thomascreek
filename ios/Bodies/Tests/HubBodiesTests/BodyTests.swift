@@ -16,6 +16,7 @@ final class BodyTests: XCTestCase {
         "activity": { try self.decoder.decode(ActivityList.self, from: $0) },
         "search": { try self.decoder.decode(SearchResults.self, from: $0) },
         "tv_explore": { try self.decoder.decode(TVFeed.self, from: $0) },
+        "tv_rows": { try self.decoder.decode(TVFeed.self, from: $0) },
         "tv_upnext": { try (self.decoder.decode(TVFeed.self, from: $0), self.decoder.decode(UpNextPage.self, from: $0)) },
         "tv_guide": { try self.decoder.decode(TVGuidePage.self, from: $0) },
         "tv_players": { try self.decoder.decode(TVPlayerList.self, from: $0) },
