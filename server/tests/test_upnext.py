@@ -330,3 +330,36 @@ def test_an_episode_line_drops_the_show_name_and_its_own_number():
                           "series_name": "EN - Community"}) == "S2 E5 · Basic Genealogy"
     assert _episode_line({"season": 2, "number": 6, "title": "Community S02E06", "series_name": "Community"}) == "S2 E6"
     assert _episode_line({}) is None
+
+
+def test_continue_watching_keeps_a_shuffle_going(hub, people):
+    """Dec 22 2026: a show stopped mid-episode in a shuffle went on in order from Continue watching."""
+    _catalog(hub)
+    hub.tv_catalog.store_series({
+        "info": {"name": "Cartoon Show"},
+        "episodes": {"1": [
+            {"id": "900", "episode_num": 1, "title": "Pilot"},
+            {"id": "901", "episode_num": 2, "title": "Next"},
+            {"id": "902", "episode_num": 3, "title": "Third"},
+        ]},
+    }, "series:thomas-creek:50")
+    now = datetime.now(timezone.utc).timestamp()
+    order = ["ep:thomas-creek:902", "ep:thomas-creek:900", "ep:thomas-creek:901"]
+    remember(hub.db, "adult", {
+        "series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:902", "title": "Third",
+        "position_s": 600, "duration_s": 1300, "shuffle": {"order": order, "seasons": [1]},
+    }, now=now, person="p_dylan")
+
+    def resume():
+        rows = {row["id"]: row for row in shelf(hub, "adult", who="person:p_dylan")["rows"]}
+        return next(i for i in rows["continue"]["items"] if i.get("series_id") == "series:thomas-creek:50")
+
+    item = resume()
+    assert item["episode_id"] == "ep:thomas-creek:902" and item["position_s"] == 600
+    assert item["shuffle"] == {"order": order, "seasons": [1]}
+
+    # Played in order from the show page: the shuffle ends, and so does the card's promise.
+    remember(hub.db, "adult", {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
+                               "title": "Pilot", "position_s": 400, "duration_s": 1300}, now=now + 4000, person="p_dylan")
+    item = resume()
+    assert item["episode_id"] == "ep:thomas-creek:900" and "shuffle" not in item
