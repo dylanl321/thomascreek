@@ -136,10 +136,26 @@ def forget(db: Any, person: str, key: str | None = None) -> dict[str, Any]:
     return p
 
 
+_KEY_PREFIXES = ("movie_id:", "series_id:", "tmdb_id:", "recording_id:")
+
+
+def _plain_key(key: str) -> str:
+    """A screen's key as the hub's ids: "movie_id:vod:x:1" (Find's keys) -> "vod:x:1"."""
+    for prefix in _KEY_PREFIXES:
+        if key.startswith(prefix):
+            return key[len(prefix):]
+    return key
+
+
 def hide(db: Any, person: str, key: str, title: str | None, hidden: bool = True) -> dict[str, Any]:
+    from .tvnames import polish
+
     p = prefs(db, person)
+    key = _plain_key(key.strip())[:200]
     if hidden:
-        p["hidden"][key[:200]] = (title or "")[:200]
+        # A TV may send the provider's name ("EN - Heat (1995)"); the hub's cards carry the clean one.
+        name = polish(title)[0] if title else ""
+        p["hidden"][key] = (name or title or "")[:200]
         if len(p["hidden"]) > HIDDEN_LIMIT:
             for old in list(p["hidden"])[:len(p["hidden"]) - HIDDEN_LIMIT]:
                 p["hidden"].pop(old, None)

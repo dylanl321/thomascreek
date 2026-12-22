@@ -196,3 +196,18 @@ def test_a_tv_says_not_for_me_for_the_person_picked(hub, house, home_client):
     phone = house["phones"]["Avery"]
     r = home_client.post("/v1/tv/taste/hide", headers=phone.h, json={"person": avery, "key": "1"})
     assert r.status_code == 403
+
+
+def test_a_tv_may_send_a_provider_name_or_a_find_key(hub, house, home_client):
+    key = Key()
+    _enroll(home_client, key, TV_ID, "Living room")
+    hub.tv_app.set_tv(TV_ID, status="approved", room="living_room")
+    tv = _auth(_token(home_client, key, Clock())["access_token"])
+    avery = house["avery"]["id"]
+    home_client.post("/v1/tv/taste/hide", headers=tv,
+                     json={"person": avery, "key": "movie_id:vod:other:77", "title": "EN - Sicario (2015)"})
+    stored = taste.prefs(hub.db, avery)["hidden"]
+    assert stored == {"vod:other:77": "Sicario"}
+    named = home_client.get("/v1/tv/explore", headers=tv, params={"person": avery}).json()
+    assert named["hero"]["title"] != "Sicario"
+    assert "Sicario" not in {item["title"] for row in named["rows"] for item in row["items"]}
