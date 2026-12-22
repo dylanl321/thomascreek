@@ -106,7 +106,7 @@ struct ShowView: View {
                         Menu {
                             Button("Play now", systemImage: "play.fill") { model.run { try await LightsAPI.play(name) } }
                             Button("Remove", systemImage: "minus.circle", role: .destructive) { model.run { try await LightsAPI.unqueue(i) } }
-                        } label: { Image(systemName: "ellipsis.circle").foregroundStyle(.secondary) }
+                        } label: { Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).accessibilityLabel("More") }
                     }
                     .padding(.vertical, 4)
                 }

@@ -771,7 +771,7 @@ struct TVHomeView: View {
         if let channels, !channels.isEmpty {
             SectionHeader("On TV now")
             ForEach(channels.prefix(12)) { ch in
-                Button { playHere(TVPlayRequest(title: ch.now?.title ?? ch.name, channelKey: ch.key)) } label: {
+                Button { playHere(TVPlayRequest(title: ch.now?.title ?? ch.shown, channelKey: ch.key)) } label: {
                     HStack(spacing: 10) {
                         HubImage(path: ch.logoUrl ?? ch.logo) {
                             Image(systemName: "tv").foregroundStyle(Theme.dim)
@@ -779,8 +779,8 @@ struct TVHomeView: View {
                         }
                         .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(ch.now?.title ?? ch.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.fg).lineLimit(1)
-                            Text([ch.number.map { "\($0)" }, ch.name].compactMap { $0 }.joined(separator: " · "))
+                            Text(ch.now?.title ?? ch.shown).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.fg).lineLimit(1)
+                            Text([ch.number.map { "\($0)" }, ch.shown].compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
                         }
                         Spacer()

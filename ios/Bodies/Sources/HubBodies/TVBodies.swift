@@ -128,6 +128,10 @@ struct TVGuidePage: Decodable { var channels: [TVGuideChannel] }
 struct TVGuideChannel: Decodable, Identifiable {
     var key: String
     var name: String
+    /// The hub's cleaned name ("4K| SKY SPORTS 1 UHD" as "Sky Sports 1"); optional, older hubs leave it out.
+    var displayName: String?
+    /// What a screen shows: the hub's cleaned name, else the provider's.
+    var shown: String { displayName.flatMap { $0.isEmpty ? nil : $0 } ?? name }
     var number: Int?
     var logo: String?
     var logoUrl: String?
@@ -155,6 +159,10 @@ struct TVMoviePage: Decodable { var movies: [TVShow] }
 struct TVShow: Decodable, Identifiable {
     var id: String
     var name: String
+    /// The hub's cleaned name ("EN - #1 Happy Family USA (2025)" as "#1 Happy Family USA"); optional.
+    var displayName: String?
+    /// What a screen shows: the hub's cleaned name, else the provider's.
+    var shown: String { displayName.flatMap { $0.isEmpty ? nil : $0 } ?? name }
     var cover: String?
     var posterUrl: String?
     var year: String?

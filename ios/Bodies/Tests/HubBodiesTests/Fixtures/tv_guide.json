@@ -2,6 +2,7 @@
  "channels": [
   {
    "catchup_days": null,
+   "display_name": "CNN",
    "group": "News",
    "key": "xc:thomas-creek:10",
    "kids": false,
@@ -39,6 +40,7 @@
   },
   {
    "catchup_days": null,
+   "display_name": "Cartoon",
    "group": "Kids",
    "key": "xc:thomas-creek:11",
    "kids": true,

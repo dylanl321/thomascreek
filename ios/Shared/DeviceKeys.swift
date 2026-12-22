@@ -18,12 +18,20 @@ enum DeviceKeys {
         var errorDescription: String? {
             switch self {
             case .invalidated: "Face ID changed on this phone, so its key needs renewing at home."
-            case .create(let m): "Couldn't create this phone's key: \(m)"
+            // The system's own text is a dump of the key and its attributes (#481): one plain sentence, with only
+            // the short code kept for whoever reads a screenshot.
+            case .create(let m): "Couldn't make this phone's security key\(Self.shortCode(m)). Restart the phone and open the app again."
             case .missing: "This phone isn't set up with the hub yet."
             case .sign(let m): "Couldn't sign: \(m)"
             case .cancelled: "Cancelled."
             }
         }
+    }
+
+    /// " (code -34018)" when the system text carries a negative OSStatus, otherwise nothing.
+    static func shortCode(_ text: String) -> String {
+        guard let r = text.range(of: #"-\d{4,6}"#, options: .regularExpression) else { return "" }
+        return " (code \(text[r]))"
     }
 
     // MARK: public keys for enrollment (X9.63 uncompressed point, base64)

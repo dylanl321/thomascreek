@@ -117,7 +117,7 @@ struct TVFleetView: View {
         .navigationTitle("Thomas Creek TV").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { Task { await load(fresh: true) } } label: { Image(systemName: "arrow.clockwise") }.disabled(loading)
+                Button { Task { await load(fresh: true) } } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("Refresh") }.disabled(loading)
             }
         }
         .task {
@@ -283,7 +283,7 @@ private struct FleetRowView: View {
                 Button(title) { Task { working = true; await act(); working = false } }
                     .buttonStyle(.borderedProminent).tint(Theme.accent).buttonBorderShape(.capsule).controlSize(.small)
             } else if row.tvId != nil {
-                Button { Task { await act() } } label: { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.dim) }
+                Button { Task { await act() } } label: { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.dim).accessibilityLabel("Open") }
                     .buttonStyle(.plain)
             }
         }

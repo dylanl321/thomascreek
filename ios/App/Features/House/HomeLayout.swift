@@ -285,7 +285,7 @@ struct RoomEditView: View {
             }
             Spacer()
             if moved {
-                Button { moveBack(id) } label: { Image(systemName: "arrow.uturn.backward.circle") }
+                Button { moveBack(id) } label: { Image(systemName: "arrow.uturn.backward.circle").accessibilityLabel("Put back") }
                     .buttonStyle(.borderless).accessibilityLabel("Move \(title) back")
             }
             Button {

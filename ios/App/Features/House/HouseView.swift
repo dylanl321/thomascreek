@@ -135,6 +135,7 @@ struct SectionTile: View {
                     else { Image(systemName: symbol).font(.title3) }
                 }
                 .foregroundStyle(alert ? Theme.warn : Theme.accent)
+                .accessibilityHidden(true)   // the title says what the tile is
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.fg).lineLimit(1)
                     Text(detail).font(.caption).foregroundStyle(alert ? Theme.warn : Theme.dim).lineLimit(1)

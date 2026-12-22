@@ -94,6 +94,7 @@ struct StateTile: View {
                     .font(big ? .system(size: 30, weight: .semibold) : .title3)
                     .foregroundStyle(on ? (tint ?? Theme.warn) : Theme.dim)
                     .symbolEffect(.bounce, value: taps)
+                    .accessibilityHidden(true)   // VoiceOver read the symbol's name ("Two Hi-Fi Speakers, Filled", #481)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(big ? Theme.kidFont(20, .semibold) : .subheadline.weight(.semibold)).lineLimit(1)
                     Text(detail).font(big ? .body : .caption).foregroundStyle(on ? Theme.litFg.opacity(0.7) : Theme.dim).lineLimit(1)
@@ -119,6 +120,7 @@ struct IconBadge: View {
             .foregroundStyle(color)
             .frame(width: size, height: size)
             .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .accessibilityHidden(true)   // decoration beside a title; VoiceOver reads the title
     }
 }
 
@@ -157,7 +159,7 @@ struct InfoRow<Trailing: View>: View {
             }
             Spacer(minLength: 8)
             trailing()
-            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.dim) }
+            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.dim).accessibilityHidden(true) }
         }
         .contentShape(Rectangle())
         .padding(.vertical, 6)
@@ -252,7 +254,7 @@ struct ChipButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol) }
+                if let symbol { Image(systemName: symbol).accessibilityHidden(!title.isEmpty) }
                 if !title.isEmpty { Text(title).lineLimit(1) }
             }
             .font(.subheadline.weight(.semibold))
@@ -290,7 +292,11 @@ struct HubImage<Placeholder: View>: View {
         }
         do {
             var req: URLRequest
-            if path.hasPrefix("http") { req = URLRequest(url: URL(string: path)!) }
+            if path.hasPrefix("http") {
+                // A provider's artwork address can carry spaces or other characters URL refuses: no picture, no crash.
+                guard let url = URL(string: path) else { return }
+                req = URLRequest(url: url)
+            }
             else { req = try await HubClient.shared.authorizedRequest(path) }
             req.timeoutInterval = 15
             let (data, resp) = try await HubClient.session.data(for: req)
@@ -313,7 +319,7 @@ struct EmptyCard: View {
     var detail: String? = nil
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.title).foregroundStyle(Theme.dim)
+            Image(systemName: symbol).font(.title).foregroundStyle(Theme.dim).accessibilityHidden(true)
             Text(title).font(.headline)
             if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.dim).multilineTextAlignment(.center) }
         }

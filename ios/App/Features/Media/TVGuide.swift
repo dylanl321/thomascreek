@@ -100,7 +100,7 @@ struct TVGuideView: View {
                     HStack(spacing: 10) {
                         TVArt(url: channel.logoUrl ?? channel.logo, symbol: "tv")
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(channel.name).font(.headline)
+                            Text(channel.shown).font(.headline)
                             if let now = channel.now {
                                 Text(now.title).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(1)
                             }
@@ -135,7 +135,7 @@ struct TVGuideView: View {
                     start: item.catchup == true && !live ? item.start : nil)
             } label: {
                 HStack {
-                    TVArt(url: item.posterUrl ?? item.backdropUrl ?? item.icon, symbol: "film").frame(width: 36, height: 36)
+                    TVArt(url: item.posterUrl ?? item.backdropUrl ?? item.icon, symbol: "film", width: 36, height: 36)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.fg).lineLimit(1)
                         Text(live ? "On now" : (item.catchup == true ? "Start over · \(tvClock(item.start))" : tvClock(item.start)))
@@ -191,9 +191,9 @@ struct TVGuideView: View {
                     ForEach(items) { item in
                         Button { open(item) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                TVArt(url: item.posterUrl ?? item.cover ?? item.backdropUrl ?? item.backdrop, symbol: "film")
-                                    .frame(maxWidth: .infinity).frame(height: 150)
-                                Text(item.name).font(.caption.weight(.semibold)).lineLimit(2).foregroundStyle(Theme.fg)
+                                TVArt(url: item.posterUrl ?? item.cover ?? item.backdropUrl ?? item.backdrop, symbol: "film",
+                                      width: nil, height: 150)
+                                Text(item.shown).font(.caption.weight(.semibold)).lineLimit(2).foregroundStyle(Theme.fg)
                             }
                         }
                         .buttonStyle(.plain)
@@ -208,10 +208,10 @@ struct TVGuideView: View {
             if let channels = found.channels, !channels.isEmpty {
                 SectionHeader("Channels")
                 ForEach(channels) { channel in
-                    Button { play = TVPlayRequest(title: channel.now?.title ?? channel.name, channelKey: channel.key) } label: {
+                    Button { play = TVPlayRequest(title: channel.now?.title ?? channel.shown, channelKey: channel.key) } label: {
                         HStack {
                             TVArt(url: channel.logoUrl ?? channel.logo, symbol: "tv")
-                            Text(channel.name).foregroundStyle(Theme.fg)
+                            Text(channel.shown).foregroundStyle(Theme.fg)
                             Spacer()
                             Image(systemName: "play.tv").foregroundStyle(Theme.accent)
                         }
@@ -227,7 +227,7 @@ struct TVGuideView: View {
                                              channelKey: item.channelKey, start: item.catchup == true ? item.start : nil)
                     } label: {
                         HStack(spacing: 10) {
-                            TVArt(url: item.posterUrl ?? item.backdropUrl ?? item.icon, symbol: "film").frame(width: 36, height: 36)
+                            TVArt(url: item.posterUrl ?? item.backdropUrl ?? item.icon, symbol: "film", width: 36, height: 36)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.fg)
                                 Text([item.channelName, tvClock(item.start)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -295,12 +295,12 @@ struct TVSeriesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let show {
-                    header(show.name, show.plot, show.posterUrl ?? show.cover ?? show.backdropUrl ?? show.backdrop)
+                    header(show.shown, show.plot, show.posterUrl ?? show.cover ?? show.backdropUrl ?? show.backdrop)
                     ForEach(show.seasons ?? []) { season in
                         SectionHeader("Season \(season.number)")
                         ForEach(season.episodes) { episode in
                             Button {
-                                play = TVPlayRequest(title: episode.title ?? show.name, kind: "episode",
+                                play = TVPlayRequest(title: episode.title ?? show.shown, kind: "episode",
                                                      seriesId: show.id, episodeId: episode.id, kids: show.kids)
                             } label: {
                                 HStack(spacing: 10) {
@@ -317,10 +317,10 @@ struct TVSeriesView: View {
                             // Press and hold: the person's "Play next" queue on the hub
                             .contextMenu {
                                 if episode.id.hasPrefix("ep:") {
-                                    Button { addToPlayQueue(episode.id, title: episode.title ?? show.name, first: true, store: store) } label: {
+                                    Button { addToPlayQueue(episode.id, title: episode.title ?? show.shown, first: true, store: store) } label: {
                                         Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward")
                                     }
-                                    Button { addToPlayQueue(episode.id, title: episode.title ?? show.name, first: false, store: store) } label: {
+                                    Button { addToPlayQueue(episode.id, title: episode.title ?? show.shown, first: false, store: store) } label: {
                                         Label("Add to queue", systemImage: "text.badge.plus")
                                     }
                                 }
@@ -334,7 +334,7 @@ struct TVSeriesView: View {
             .padding(.top, 8).screen()
         }
         .background(Backdrop())
-        .navigationTitle(show?.name ?? "Show")
+        .navigationTitle(show?.shown ?? "Show")
         .topBar()
         .task { await load() }
         .sheet(item: $play) { PlayOnTVSheet(request: $0) }
@@ -357,18 +357,18 @@ struct TVMovieView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let movie {
-                    header(movie.name, movie.plot, movie.posterUrl ?? movie.cover ?? movie.backdropUrl ?? movie.backdrop)
-                    Button { play = TVPlayRequest(title: movie.name, kind: "movie", movieId: movie.id, kids: movie.kids) } label: {
+                    header(movie.shown, movie.plot, movie.posterUrl ?? movie.cover ?? movie.backdropUrl ?? movie.backdrop)
+                    Button { play = TVPlayRequest(title: movie.shown, kind: "movie", movieId: movie.id, kids: movie.kids) } label: {
                         Label("Play", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity, minHeight: 48)
                     }
                     .buttonStyle(.borderedProminent)
                     if movie.id.hasPrefix("vod:") {
                         HStack(spacing: 10) {
-                            Button { addToPlayQueue(movie.id, title: movie.name, first: true, store: store) } label: {
+                            Button { addToPlayQueue(movie.id, title: movie.shown, first: true, store: store) } label: {
                                 Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward")
                                     .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                             }
-                            Button { addToPlayQueue(movie.id, title: movie.name, first: false, store: store) } label: {
+                            Button { addToPlayQueue(movie.id, title: movie.shown, first: false, store: store) } label: {
                                 Label("Add to queue", systemImage: "text.badge.plus")
                                     .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                             }
@@ -382,7 +382,7 @@ struct TVMovieView: View {
             .padding(.top, 8).screen()
         }
         .background(Backdrop())
-        .navigationTitle(movie?.name ?? "Movie")
+        .navigationTitle(movie?.shown ?? "Movie")
         .topBar()
         .task { await load() }
         .sheet(item: $play) { PlayOnTVSheet(request: $0) }
@@ -547,13 +547,20 @@ struct MoveToSheet: View {
     }
 }
 
+/// A picture of `width` by `height` (nil width fills the space it is given). The size is set here, not by a frame
+/// around it: an outer frame only reserves the space, so a fixed 56-point picture spilled over the programme titles
+/// beside it in the guide (#481) and posters on the Movies and Shows grids stayed 56 points.
 private struct TVArt: View {
     var url: String?
     var symbol: String
+    var width: CGFloat? = 56
+    var height: CGFloat = 56
     var body: some View {
         HubImage(path: url) { placeholder }
-        .frame(width: 56, height: 56)
+        .frame(width: width, height: height)
+        .frame(maxWidth: width == nil ? .infinity : nil)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityHidden(true)
     }
     private var placeholder: some View {
         Image(systemName: symbol).font(.title3).foregroundStyle(Theme.dim)
@@ -563,7 +570,7 @@ private struct TVArt: View {
 
 private func header(_ title: String, _ plot: String?, _ art: String?) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-        TVArt(url: art, symbol: "film").frame(width: 120, height: 170)
+        TVArt(url: art, symbol: "film", width: 120, height: 170)
         Text(title).font(.title2.weight(.semibold))
         if let plot, !plot.isEmpty { Text(plot).font(.subheadline).foregroundStyle(Theme.dim) }
     }

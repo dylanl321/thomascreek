@@ -313,7 +313,7 @@ struct AssistantSheet: View {
             Text("Ask Thomas Creek").font(.headline)
             Spacer()
             if !model.lines.isEmpty {
-                Button { model.newConversation() } label: { Image(systemName: "square.and.pencil") }
+                Button { model.newConversation() } label: { Image(systemName: "square.and.pencil").accessibilityLabel("New conversation") }
                     .accessibilityLabel("New conversation")
             }
             Button { model.speakReplies.toggle() } label: {
