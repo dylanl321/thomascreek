@@ -29,6 +29,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "inbox": ("/v1/inbox", {}),
     "activity": ("/v1/activity", {"limit": "8"}),
     "search": ("/v1/search", {"q": "kitchen"}),
+    # The Ask panel's chips for the screen the person is on (AI off in the test house: only "do" chips).
+    "assistant_suggest": ("/v1/assistant/suggest", {"place": "house/room:kitchen"}),
     "tv_explore": ("/v1/tv/explore", {}),
     "tv_upnext": ("/v1/tv/upnext", {}),
     "tv_guide": ("/v1/tv/guide", {}),

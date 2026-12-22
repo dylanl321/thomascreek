@@ -20,6 +20,8 @@ struct AskReply {
     var steps: [Step]
     var confirms: [Confirm]
     var changed: Bool
+    /// Steps the assistant will do once the confirm cards are answered (the rest of a several-step ask).
+    var then: [String] = []
 }
 
 extension HubClient {
@@ -32,11 +34,12 @@ extension HubClient {
 
     /// One turn. Parsed by hand: confirm bodies are sent back to the hub byte-for-byte as JSON,
     /// so their keys must not go through the snake_case decoder.
-    func ask(_ text: String, conversation: String?, screen: String?,
+    func ask(_ text: String, conversation: String?, screen: String?, place: String? = nil,
              confirmed: [(id: String, ok: Bool, message: String?)] = []) async throws -> AskReply {
         var body: [String: Any] = ["text": text]
         if let conversation { body["conversation_id"] = conversation }
         if let screen { body["screen"] = screen }
+        if let place { body["place"] = place }
         if !confirmed.isEmpty {
             body["confirmed"] = confirmed.map { c -> [String: Any] in
                 var d: [String: Any] = ["id": c.id, "ok": c.ok]
@@ -59,7 +62,20 @@ extension HubClient {
                                     method: c["method"] as? String ?? "POST", path: path, query: q, body: b)
         }
         return AskReply(conversationID: j["conversation_id"] as? String ?? "", reply: j["reply"] as? String ?? "",
-                        steps: steps, confirms: confirms, changed: j["changed"] as? Bool ?? false)
+                        steps: steps, confirms: confirms, changed: j["changed"] as? Bool ?? false,
+                        then: j["then"] as? [String] ?? [])
+    }
+
+    /// What to ask or do on this screen (`tab/kind:id`). Works with the AI off: then only things the app can
+    /// do itself come back. Nil when home can't be reached.
+    func askSuggestions(place: String) async -> AskSuggestions? {
+        try? await get("/v1/assistant/suggest", ["place": place], timeout: 8)
+    }
+
+    /// A "do" chip, sent like the button it stands for (Face ID when the hub asks for it).
+    func perform(_ r: AskChipRequest) async throws {
+        let body = try r.body.map { try JSONSerialization.data(withJSONObject: $0.hubBody) }
+        _ = try await raw(r.method, r.path, body: body, confirm: r.summary)
     }
 
     /// Carry out a confirm card. Face ID is asked for when the hub wants it.

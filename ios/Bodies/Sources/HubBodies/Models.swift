@@ -941,6 +941,32 @@ extension Pipeline.Item {
     }
 }
 
+// MARK: - Ask on every screen (GET /v1/assistant/suggest)
+
+/// What the hub offers in the Ask panel for the screen the person is on. `ready` is false when the AI is off
+/// or out of budget: then only `do` and `open` chips come, and they work without it.
+struct AskSuggestions: Decodable, Hashable {
+    var ready: Bool
+    var about: String?
+    var chips: [AskChip]
+}
+
+struct AskChip: Decodable, Hashable, Identifiable {
+    var kind: String            // "ask" (a question for Ask), "do" (one hub request), "open" (a thomascreek:// link)
+    var text: String
+    var url: String?
+    var request: AskChipRequest?
+    var id: String { kind + "|" + text }
+}
+
+/// Sent by the app like a button press: Face ID or a confirm when the hub asks for one.
+struct AskChipRequest: Decodable, Hashable {
+    var method: String
+    var path: String
+    var summary: String
+    var body: JSONValue?
+}
+
 // MARK: - Search (GET /v1/search)
 
 struct SearchResults: Decodable, Hashable {
