@@ -49,7 +49,8 @@ class Plex(Adapter):
             "episode": m.get("index"),
             "episode_title": m.get("title") if kind == "episode" else None,
             # The episode's own picture (not the show's poster), for the TVs' episode lists through /v1/art/still
-            "still_path": m.get("thumb") if kind == "episode" and str(m.get("thumb") or "").startswith("/library/") else None,
+            "still_path": (m.get("thumb") if kind == "episode" and str(m.get("thumb") or "").startswith("/library/")
+                           else None),
             # The line under an episode's card: "S2 E5 · The Name", so Continue watching says which episode it is.
             "subtitle": (episode_line(m.get("parentIndex"), m.get("index"), m.get("title"))
                          if kind == "episode" else None),
