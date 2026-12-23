@@ -268,3 +268,61 @@ def test_an_ask_with_nothing_loaded_says_so_at_once(hub, people, monkeypatch):
     monkeypatch.setattr(hub.tv_catalog, "ensure", slow)
     body = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama movie"}).json()
     assert body["loading"] is True and body["items"] == [] and "still loading" in body["reply"]
+
+
+def test_asks_arriving_together_share_one_build_and_say_loading_meanwhile(hub, people, monkeypatch):
+    """Dec 23 2026 live: after a restart a plain and a full ask each built the library on its own (53 and 122 s)
+    and the TV's 31 s timeout failed both. One build runs for both; until it is done an ask says so at once."""
+    import threading
+    import time as clock
+
+    _library(hub)
+    hub.__dict__.pop("_tvask_cards", None)
+    builds: list[int] = []
+    gate = threading.Event()
+    real = tvask._cards
+
+    def slow(h, kids, **kw):
+        builds.append(1)
+        gate.wait(5)
+        return real(h, kids, **kw)
+
+    monkeypatch.setattr(tvask, "_cards", slow)
+    monkeypatch.setattr(tvask, "BUILD_WAIT_S", 0.05)
+    dylan = people["phones"]["Dylan"]
+    started = clock.monotonic()
+    first = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama movie", "plain": True}).json()
+    second = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama movie"}).json()
+    assert first["loading"] is True and second["loading"] is True and first["items"] == []
+    assert clock.monotonic() - started < 2
+    assert len(builds) == 1
+    gate.set()
+    for _ in range(100):
+        if hub.__dict__.get("_tvask_cards"):
+            break
+        clock.sleep(0.02)
+    body = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama movie", "plain": True}).json()
+    assert "Drama Movie" in _titles(body["items"]) and not body.get("loading")
+    assert len(builds) == 1
+
+
+def test_warm_waits_for_the_build_an_ask_started(hub, monkeypatch):
+    import threading
+
+    _library(hub)
+    hub.__dict__.pop("_tvask_cards", None)
+    builds: list[int] = []
+    gate = threading.Event()
+    real = tvask._cards
+
+    def slow(h, kids, **kw):
+        builds.append(1)
+        gate.wait(5)
+        return real(h, kids, **kw)
+
+    monkeypatch.setattr(tvask, "_cards", slow)
+    tvask.start_warm(hub)
+    assert tvask._cards_cached(hub, False, wait_s=0.0) is None
+    threading.Timer(0.1, gate.set).start()
+    tvask.warm(hub)
+    assert tvask._cards_cached(hub, False, wait_s=0.0) and len(builds) == 1
