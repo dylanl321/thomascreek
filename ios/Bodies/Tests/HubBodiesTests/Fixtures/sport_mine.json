@@ -1,0 +1,79 @@
+{
+ "at": 1797980038.6725552,
+ "game_push": true,
+ "games": [
+  {
+   "away": {
+    "abbr": "CIN",
+    "color": null,
+    "id": "4",
+    "logo": null,
+    "name": "Cincinnati Bengals",
+    "record": null,
+    "score": "10",
+    "short": "Bengals",
+    "winner": false
+   },
+   "broadcasts": [
+    "NBC"
+   ],
+   "channels": [
+    {
+     "key": "xc:thomas-creek:10",
+     "logo_url": null,
+     "name": "NBC 11",
+     "number": 11,
+     "show": null,
+     "why": "broadcast"
+    }
+   ],
+   "clock": "4:12",
+   "detail": "Q2 4:12",
+   "home": {
+    "abbr": "PIT",
+    "color": null,
+    "id": "23",
+    "logo": null,
+    "name": "Pittsburgh Steelers",
+    "record": null,
+    "score": "14",
+    "short": "Steelers",
+    "winner": false
+   },
+   "id": "NFL|401",
+   "kind": "team",
+   "league": "NFL",
+   "mine": true,
+   "note": "",
+   "period": 2,
+   "sport": "nfl",
+   "start": 1797978180.0,
+   "state": "live",
+   "status": "STATUS_IN_PROGRESS",
+   "title": "Cincinnati Bengals at Pittsburgh Steelers",
+   "venue": "Acrisure Stadium",
+   "watch": "xc:thomas-creek:10"
+  }
+ ],
+ "hide_scores": false,
+ "teams": [
+  {
+   "abbr": "PIT",
+   "color": "000000",
+   "id": "NFL|23",
+   "league": "NFL",
+   "logo": null,
+   "name": "Pittsburgh Steelers",
+   "short": "Steelers"
+  },
+  {
+   "abbr": "",
+   "color": null,
+   "id": "Formula 1|*",
+   "league": "Formula 1",
+   "logo": null,
+   "name": "Formula 1",
+   "short": "Formula 1"
+  }
+ ]
+}

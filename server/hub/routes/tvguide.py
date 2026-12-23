@@ -25,7 +25,8 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
-from .. import adultcontent, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import adultcontent, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import tvwho
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
 from .deps import Caller, caller, error, hub, need
@@ -277,17 +278,45 @@ async def ask_to_watch(body: AskBody, response: Response, c: Caller = Depends(ca
     return _polished(_narrow(h, c, answer, body.person or c.subject.person_id) if kids else answer)
 
 
+def tv_watcher(h: Hub, c: Caller, person: str | None) -> tuple[bool, str | None, str | None]:
+    """(kids, history bucket, person) for a personal list, the /explore rule: a TV names who sits there (a named
+    child narrows it to the kids' list; naming a grown-up never widens a kids' TV), a phone watches as its own person
+    or, from a grown-up's phone, a child."""
+    if getattr(c.subject, "tv", False):
+        kids = _media(h, c) or tvexplore._profile(h, c.subject) == "kids"
+        found = next((p for p in household(h.db) if p["id"] == person), None) if person else None
+        if found is not None and found.get("role") == "child":
+            kids = True
+        named = (found or {}).get("id") or c.subject.person_id
+        return kids, who_key(person=named, tv=c.subject.tv_id), named
+    watching, kids = watcher(h, c, person)
+    return kids, who_key(person=watching), watching
+
+
+@router.get("/like")
+async def more_like_this(movie_id: str | None = None, series_id: str | None = None, tmdb_id: str | None = None,
+                         title: str | None = None, kind: str | None = None, person: str | None = None,
+                         c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """"More like this" for a title page (hub/morelike.py): titles that share its genres, leaning to the person's
+    taste, kid-safe for a child. Answers a row: {id, title, reason, items}; an empty `items` says why in `reason`."""
+    from .. import morelike
+
+    if not any((movie_id, series_id, tmdb_id, title)):
+        raise error(400, "bad_request", "Name the title: movie_id, series_id, tmdb_id or title")
+    kids, who, person = tv_watcher(h, c, person)
+    await asyncio.to_thread(tvpicks.warm_rows, h)
+    body = morelike.more_like(h, profile="kids" if kids else "adult", who=who, movie_id=movie_id,
+                              series_id=series_id, tmdb_id=tmdb_id, title=(title or "")[:200] or None,
+                              kind=kind if kind in ("movie", "series") else None)
+    return _polished(_narrow(h, c, body, person) if kids else body)
+
+
 @router.get("/pick")
 async def pick_for_me(person: str | None = None, skip: str | None = None, c: Caller = Depends(caller),
                       h: Hub = Depends(hub)) -> dict[str, Any]:
     """"Pick for me": one title for right now with its reason, from this person's own hero and picks. `skip`
     (comma-separated keys from earlier answers) steps on to the next one."""
-    if getattr(c.subject, "tv", False):
-        kids = _media(h, c) or tvexplore._profile(h, c.subject) == "kids"
-        who = who_key(person=c.subject.person_id, tv=c.subject.tv_id)
-    else:
-        watching, kids = watcher(h, c, person)
-        who = who_key(person=watching)
+    kids, who, person = tv_watcher(h, c, person)
     skipped = [k for k in (skip or "").split(",") if k][:50]
     picked = tvask.pick(h, kids=kids, who=who, skip=skipped)
     return _polished(_narrow(h, c, picked, person or c.subject.person_id) if kids else picked)
@@ -531,7 +560,14 @@ async def sport(day: str | None = None, league: str | None = None, c: Caller = D
         note("sport: house location", exc)
         home = None
     body = await asyncio.to_thread(_sport_channels, h, games, home, kids, now)
-    return {"games": body, "leagues": names, "at": now, **extra}
+    # Follow my teams: the person on this screen sees their own games first (`mine`), and no scores if they hide them.
+    person = c.subject.person_id
+    if c.subject.tv and c.subject.tv_id:
+        person = tvwho.current(h, c.subject.tv_id, now).get("person_id")
+    ids, hide, _push = sportfollow.choices(h, person)
+    body = sportfollow.personalize(body, ids, hide)
+    return {"games": body, "leagues": names, "at": now, "following": sportfollow.following(ids),
+            "scores_hidden": hide, **extra}
 
 
 @router.get("/sport/espn")
@@ -548,6 +584,16 @@ async def sport_espn(url: str, c: Caller = Depends(caller), h: Hub = Depends(hub
     except tvsport.EspnError as exc:
         raise error(exc.status, "unavailable" if exc.status == 503 else "bad_request" if exc.status == 400
                     else "not_found", exc.message) from None
+    # Follow my teams: the person on this screen hides scores, so no score, clock or result leaves the hub.
+    person = c.subject.person_id
+    if c.subject.tv and c.subject.tv_id:
+        person = tvwho.current(h, c.subject.tv_id).get("person_id")
+    if sportfollow.spoils(url) and sportfollow.choices(h, person)[1]:
+        try:
+            body = json.dumps(sportfollow.scrub_espn(json.loads(body)), separators=(",", ":")).encode()
+        except ValueError:
+            raise error(503, "unavailable", "ESPN sent something the hub couldn't read") from None
+        return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
     return Response(body, media_type="application/json", headers={"Cache-Control": "private, max-age=30"})
 
 
@@ -991,11 +1037,31 @@ async def tv_plex_episodes(item_id: str, c: Caller = Depends(caller), h: Hub = D
         rows = await h.plex.episodes(item_id)
     except AdapterError as exc:
         raise error(503, "unavailable", str(exc)) from None
-    episodes = [{
-        "id": row["id"], "season": row.get("season"), "episode": row.get("episode"),
-        "title": str(row.get("title") or "").split(": ", 1)[-1], "duration_s": row.get("duration_s"),
-        "offset_s": row.get("view_offset_s"),
-    } for row in rows if row.get("kind") == "episode" and row.get("season") is not None and row.get("episode") is not None]
+    art = getattr(h, "artwork", None)
+    notes: dict[str, dict[str, Any]] = {}
+    episodes = []
+    for row in rows:
+        if row.get("kind") != "episode" or row.get("season") is None or row.get("episode") is None:
+            continue
+        ep: dict[str, Any] = {
+            "id": row["id"], "season": row.get("season"), "episode": row.get("episode"),
+            "title": str(row.get("title") or "").split(": ", 1)[-1], "duration_s": row.get("duration_s"),
+            "offset_s": row.get("view_offset_s"),
+        }
+        # Optional, as a provider series sends them: the episode's description and its own picture (TV #229)
+        plot = str(row.get("summary") or "").strip()
+        if plot:
+            ep["plot"] = plot[:600]
+        key = f"ep:plex:{row['id']}"
+        still = art.public_url("still", key) if art is not None and row.get("still_path") else None
+        if still:
+            notes[key] = {"title": ep["title"], "plex_thumb": row["still_path"]}
+            ep["still_url"] = still
+        episodes.append(ep)
+    if notes and art is not None:
+        remember_many = getattr(art, "remember_many", None)
+        if remember_many is not None:
+            remember_many(notes)
     return {"episodes": episodes}
 
 

@@ -84,7 +84,7 @@ def test_unsure_pairs_stay_apart_until_someone_says(hub):
     db = hub.db
     sources = [
         {"provider": "alpha", "kind": "movie", "stream_id": "1", "name": "Dune", "year": 2021},
-        {"provider": "beta", "kind": "movie", "stream_id": "2", "name": "Dune"},
+        {"provider": "beta", "kind": "movie", "stream_id": "2", "name": "Dune", "year": 2020},
     ]
     calls: list = []
     observe(db, sources)
@@ -95,7 +95,7 @@ def test_unsure_pairs_stay_apart_until_someone_says(hub):
     assert left and right
     pair_id = _pair_id(left, right)
     sent = ai_payload([{"id": pair_id, "kind": "movie", "left": "Dune", "right": "Dune", "left_year": 2021,
-                        "right_year": None, "logo": "https://user:pass@cdn.example/a.png"}])
+                        "right_year": 2020, "logo": "https://user:pass@cdn.example/a.png"}])
     assert "pass" not in json.dumps(sent) and "cdn.example" not in json.dumps(sent)
     observe(db, [
         {**sources[0], "name": "Dune (2021)"},
@@ -106,7 +106,7 @@ def test_unsure_pairs_stay_apart_until_someone_says(hub):
         {**sources[0], "name": "Dune (2021) HD"},
         sources[1],
     ], decisions={pair_id: False})
-    assert len(search(db, "dune")["items"]) == 1 and calls == []
+    assert len(search(db, "dune")["items"]) == 2 and calls == []  # a later "different" wins
 
 
 def test_an_admin_merge_wins_and_a_split_is_remembered(hub):
@@ -164,9 +164,9 @@ def test_waiting_pairs_name_real_titles_and_can_be_answered(hub):
     db = hub.db
     observe(db, [
         {"provider": "p", "kind": "movie", "stream_id": "1", "name": "Star Wars", "year": 1977},
-        {"provider": "p", "kind": "movie", "stream_id": "2", "name": "Star Wars"},
+        {"provider": "p", "kind": "movie", "stream_id": "2", "name": "Star Wars", "year": 1978},
         {"provider": "p", "kind": "movie", "stream_id": "3", "name": "The Whale", "year": 2022},
-        {"provider": "p", "kind": "movie", "stream_id": "4", "name": "The Whale"},
+        {"provider": "p", "kind": "movie", "stream_id": "4", "name": "The Whale", "year": 2023},
     ])
     rows = unsure(db)["unsure"]
     assert len(rows) == 2
@@ -186,11 +186,11 @@ async def test_the_model_sorts_waiting_pairs_with_more_than_the_title(hub):
     db = hub.db
     hub.tv_catalog.ingest(vod=[
         {"stream_id": 1, "name": "Heist (2001)", "category_id": "1", "genre": "Crime"},
-        {"stream_id": 2, "name": "Heist", "category_id": "2", "stream_icon": "https://u:p@cdn.example/h.jpg"},
+        {"stream_id": 2, "name": "Heist (2002)", "category_id": "2", "stream_icon": "https://u:p@cdn.example/h.jpg"},
         {"stream_id": 3, "name": "Seven Samurai", "year": "1954", "category_id": "1"},
-        {"stream_id": 4, "name": "Seven Samurai", "category_id": "2"},
+        {"stream_id": 4, "name": "Seven Samurai", "year": "1955", "category_id": "2"},
         {"stream_id": 5, "name": "Dancer In The Dark", "year": "2000"},
-        {"stream_id": 6, "name": "Dancer in the Dark"},
+        {"stream_id": 6, "name": "Dancer in the Dark", "year": "2001"},
     ], vod_categories=[{"category_id": "1", "category_name": "Movies"}, {"category_id": "2", "category_name": "4K"}],
         live=[], live_categories=[], series=[], series_categories=[])
     assert unsure(db)["total"] == 3
@@ -261,7 +261,7 @@ async def test_a_batch_of_model_answers_writes_the_state_once(hub, monkeypatch):
     rows = []
     for i in range(6):
         rows += [{"stream_id": 10 * i + 1, "name": f"Film {i} ({2000 + i})"},
-                 {"stream_id": 10 * i + 2, "name": f"Film {i}"}]
+                 {"stream_id": 10 * i + 2, "name": f"Film {i} ({2001 + i})"}]
     hub.tv_catalog.ingest(vod=rows, vod_categories=[], live=[], live_categories=[], series=[], series_categories=[])
     assert unsure(db)["total"] == 6
     writes = []
@@ -283,9 +283,11 @@ async def test_the_matcher_reads_the_saved_state_once_a_batch_not_once_a_pair(hu
     from hub import iptvcanon
     hub.tv_catalog.ingest(vod=[
         {"stream_id": 1, "name": "Heist (2001)", "category_id": "1"},
-        {"stream_id": 2, "name": "Heist", "category_id": "2"},
-        {"stream_id": 3, "name": "Seven Samurai", "year": "1954"}, {"stream_id": 4, "name": "Seven Samurai"},
-        {"stream_id": 5, "name": "Dancer In The Dark", "year": "2000"}, {"stream_id": 6, "name": "Dancer in the Dark"},
+        {"stream_id": 2, "name": "Heist (2002)", "category_id": "2"},
+        {"stream_id": 3, "name": "Seven Samurai", "year": "1954"},
+        {"stream_id": 4, "name": "Seven Samurai", "year": "1955"},
+        {"stream_id": 5, "name": "Dancer In The Dark", "year": "2000"},
+        {"stream_id": 6, "name": "Dancer in the Dark", "year": "2001"},
     ], vod_categories=[{"category_id": "1", "category_name": "Movies"}, {"category_id": "2", "category_name": "4K"}],
         live=[], live_categories=[], series=[], series_categories=[])
     iptvcanon.index(hub.db)

@@ -182,6 +182,7 @@ struct DestinationView: View {
         case .tvSeries(let id): TVSeriesView(seriesID: id)
         case .tvMovie(let id): TVMovieView(movieID: id)
         case .music: MusicView()
+        case .myTeams: MyTeamsView()
         case .watch: WatchView()
         case .requests: RequestsView()
         case .pipeline: PipelineView()

@@ -29,6 +29,10 @@ struct KidRatingsView: View {
                                 .pickerStyle(.segmented)
                                 .disabled(saving != nil)
                             }
+                            NavigationLink { TasteView(personID: kid.person) } label: {
+                                Label("What \(kid.name ?? "they") like\(kid.name == nil ? "" : "s") to watch", systemImage: "heart.text.square")
+                                    .font(.subheadline)
+                            }
                         }
                         .padding(.vertical, 4)
                     }

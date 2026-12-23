@@ -182,3 +182,95 @@ def test_an_episode_line_uses_whatever_plex_knows():
     assert episode_line(None, 5, "The Name") == "E5 · The Name"
     assert episode_line(3, 1, "  ") == "S3 E1"
     assert episode_line(None, None, None) is None
+
+
+MARKED_EP = {"MediaContainer": {"Metadata": [
+    {"ratingKey": "701", "type": "episode", "title": "Magic Xylophone", "grandparentTitle": "Bluey",
+     "grandparentRatingKey": "70", "parentIndex": 1, "index": 1, "duration": 420000, "contentRating": "TV-Y",
+     "Marker": [{"type": "intro", "startTimeOffset": 10000, "endTimeOffset": 40000},
+                {"type": "commercial", "startTimeOffset": 100000, "endTimeOffset": 160000},
+                {"type": "credits", "startTimeOffset": 400000, "endTimeOffset": 420000, "final": True}]},
+]}}
+
+
+def _marks(plex, body):
+    return plex.get(f"{PLEX}/library/metadata/{body['MediaContainer']['Metadata'][0]['ratingKey']}",
+                    params={"includeMarkers": "1"}).mock(return_value=httpx.Response(200, json=body))
+
+
+def test_a_plex_episode_skips_with_plex_marks_and_theintrodb_fills_the_recap(plex, people):
+    from hub.playersegments import API
+
+    marks = _marks(plex, MARKED_EP)
+    intro_db = plex.get(API).mock(return_value=httpx.Response(200, json={
+        "recap": [{"start_ms": 0, "end_ms": 9000}], "intro": [{"start_ms": 12000, "end_ms": 45000}]}))
+    dylan = people["phones"]["Dylan"]
+    got = dylan.client.get("/v1/tv/phone/segments?plex_id=701", headers=dylan.h)
+    assert got.status_code == 200, got.text
+    assert got.json()["segments"] == [
+        {"kind": "recap", "start_s": 0.0, "end_s": 9.0},
+        {"kind": "intro", "start_s": 10.0, "end_s": 40.0, "source": "plex"},
+        {"kind": "credits", "start_s": 400.0, "end_s": 420.0, "source": "plex"},
+    ]
+    assert dict(intro_db.calls.last.request.url.params) == {
+        "tmdb_id": "82728", "season": "1", "episode": "1", "duration_ms": "420000"}
+    # Kept for the house: a second player doesn't ask Plex again.
+    assert dylan.client.get("/v1/tv/phone/segments?plex_id=701", headers=dylan.h).json() == got.json()
+    assert marks.call_count == 1
+
+
+def test_apple_tv_asks_for_a_plex_film_by_its_movie_id_and_a_child_never_reads_an_adult_one(plex, people):
+    film = {"MediaContainer": {"Metadata": [{**MOVIES["MediaContainer"]["Metadata"][1], "ratingKey": "44",
+                                             "duration": 7000000,
+                                             "Marker": [{"type": "credits", "startTimeOffset": 6700000,
+                                                         "endTimeOffset": 7000000}]}]}}
+    _marks(plex, film)
+    plex.get("https://api.theintrodb.org/v3/media").mock(return_value=httpx.Response(404))
+    dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
+    got = dylan.client.get("/v1/tv/phone/segments?movie_id=vod:plex:44", headers=dylan.h).json()
+    assert got == {"segments": [{"kind": "credits", "start_s": 6700.0, "end_s": 7000.0, "source": "plex"}]}
+    assert theo.client.get("/v1/tv/phone/segments?plex_id=44", headers=theo.h).status_code == 404
+    assert dylan.client.get("/v1/tv/phone/segments?plex_id=4x3", headers=dylan.h).status_code == 400
+
+
+def test_a_plex_title_without_marks_or_plex_gives_an_empty_list(plex, people, hub):
+    bare = {"MediaContainer": {"Metadata": [{**MOVIES["MediaContainer"]["Metadata"][0], "ratingKey": "45"}]}}
+    _marks(plex, bare)
+    plex.get("https://api.theintrodb.org/v3/media").mock(return_value=httpx.Response(404))
+    dylan = people["phones"]["Dylan"]
+    assert dylan.client.get("/v1/tv/phone/segments?plex_id=45", headers=dylan.h).json() == {"segments": []}
+    hub.plex.cfg.enabled = False
+    assert dylan.client.get("/v1/tv/phone/segments?plex_id=99", headers=dylan.h).json() == {"segments": []}
+
+
+def test_plex_marks_skip_ads_and_implausible_rows():
+    from hub.playersegments import from_plex, merged
+
+    got = from_plex([{"type": "intro", "startTimeOffset": 0, "endTimeOffset": 2000},      # too short
+                     {"type": "intro", "startTimeOffset": 900000, "endTimeOffset": 960000},  # mid-episode
+                     {"type": "commercial", "startTimeOffset": 1000, "endTimeOffset": 90000},
+                     {"type": "credits", "startTimeOffset": 1300000, "endTimeOffset": 1380000},
+                     {"type": "credits", "startTimeOffset": 1400000}, "junk"], 1440000)
+    assert got == [{"kind": "credits", "start_s": 1300.0, "end_s": 1380.0, "source": "plex"},
+                   {"kind": "credits", "start_s": 1400.0, "end_s": 1440.0, "source": "plex"}]
+    assert merged(got, [{"kind": "intro", "start_s": 5.0, "end_s": 50.0},
+                        {"kind": "credits", "start_s": 1390.0, "end_s": 1440.0}])[0]["kind"] == "intro"
+    assert from_plex(None, 0) == []
+
+
+def test_episodes_carry_their_description_and_own_picture(plex, people):
+    """TV #229: a Plex series page listed its episodes with initials only. Each episode now has its plot and a
+    still through the hub's art route, as a provider series has; the Plex address never reaches the TV."""
+    plex.get(f"{PLEX}/library/metadata/70/allLeaves").mock(return_value=httpx.Response(200, json={"MediaContainer": {
+        "Metadata": [{"ratingKey": "702", "type": "episode", "title": "Hospital", "grandparentTitle": "Bluey",
+                      "parentIndex": 1, "index": 2, "duration": 420000, "summary": "Bluey plays doctor.",
+                      "thumb": "/library/metadata/702/thumb/9", "grandparentThumb": "/library/metadata/70/thumb/1"}]}}))
+    shot = plex.get(f"{PLEX}/photo/:/transcode").mock(
+        return_value=httpx.Response(200, content=b"\xff\xd8still", headers={"content-type": "image/jpeg"}))
+    dylan = people["phones"]["Dylan"]
+    eps = dylan.client.get("/v1/tv/plex/70/episodes", headers=dylan.h).json()["episodes"]
+    assert eps[0]["plot"] == "Bluey plays doctor." and eps[0]["still_url"] == "/v1/art/still/ep:plex:702"
+    assert "/library/" not in str(eps)
+    got = dylan.client.get(eps[0]["still_url"], headers=dylan.h)
+    assert got.status_code == 200 and got.content == b"\xff\xd8still"
+    assert shot.calls.last.request.url.params["url"] == "/library/metadata/702/thumb/9"  # the episode's, not the show's

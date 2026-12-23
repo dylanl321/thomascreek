@@ -86,3 +86,44 @@ def test_long_polls_are_waits_not_slow_answers():
     assert rows[1]["long_poll"] is True and rows[1]["over_1s"] == 0 and rows[1]["over_1s_total"] == 0
     assert "long_poll" not in rows[0] and rows[0]["over_1s"] == 1
     assert [s["route"] for s in t.slow()] == ["/v1/x"]
+
+
+def test_worker_pool_notes_the_wait_for_a_free_thread():
+    """#474: routes whose own work was small took over a second waiting for a worker thread; the pool says so."""
+    import asyncio
+    import threading
+
+    from hub.timings import POOL_WAIT, MeasuredPool
+
+    pool = MeasuredPool(max_workers=4)
+    gate = threading.Event()
+
+    async def go() -> dict[str, float]:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(pool)
+        held = [asyncio.to_thread(gate.wait) for _ in range(4)]  # every thread busy
+        tasks = [asyncio.ensure_future(h) for h in held]
+        await asyncio.sleep(0.05)
+        bucket: dict[str, float] = {}
+        token = POOL_WAIT.set(bucket)
+        try:
+            late = asyncio.ensure_future(asyncio.to_thread(lambda: 7))
+        finally:
+            POOL_WAIT.reset(token)
+        await asyncio.sleep(0.15)
+        gate.set()
+        assert await late == 7
+        await asyncio.gather(*tasks)
+        return bucket
+
+    bucket = asyncio.run(go())
+    pool.shutdown()
+    assert bucket["ms"] >= 100  # the late job waited for one of the four
+    out = pool.summary()
+    assert out["threads"] == 4 and out["n"] == 5 and out["queued"] == 0 and out["busy"] == 0
+    assert out["wait_max_ms"] >= 100 and out["waits_over_100ms"] == 1 and out["peak_busy"] == 4
+
+
+def test_pool_wait_is_in_server_timing_only_when_there_was_one(home_client):
+    res = home_client.get("/v1/ping")
+    assert "pool;dur=" not in res.headers["server-timing"]  # nothing waited for a thread

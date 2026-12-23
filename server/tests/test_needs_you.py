@@ -147,3 +147,29 @@ def test_overview_still_lists_the_same_things(hub, people, home_client):
     _sign_in(home_client, people)
     page = home_client.get("/admin").text
     assert "Needs you" in page and "Kids&#x27; room: home screen differs" in page
+
+
+def test_a_tv_an_agent_let_in_is_on_the_card_but_never_pushed(hub, people, home_client):
+    _netflix_only(hub, people, home_client)
+    tvs = hub.tv_app.tvs()
+    tvs[TV_ID]["approved_by"] = "agent:test"
+    hub.tv_app._save_tvs(tvs)
+    tv = [i for i in needsyou.items(hub) if i["key"].startswith("tv:")]
+    assert [i["kind"] for i in tv] == ["tv_test"]
+    t = 1_000_000.0
+    hub.needs_you.due(tv, t)
+    assert hub.needs_you.due(tv, t + needsyou.WARN_FOR_S + 1) == []
+
+
+def test_a_long_list_says_how_many_more_and_the_status_line_agrees(hub, people, home_client, monkeypatch):
+    many = [{"kind": "key_missing", "key": f"k{n}", "level": "warn", "title": f"Thing {n}", "why": "",
+             "ref": "thomascreek://hubweb", "short": "Check soon", "name": f"Thing {n}"} for n in range(8)]
+    broken = {**many[0], "key": "svc", "kind": "service", "level": "bad", "title": "Camera feeds is down",
+              "name": "Camera feeds is down"}
+    hub.needs_you.latest, hub.needs_you.checked_at = [broken, *many], 1.0
+    dylan = subj(hub, people["dylan"], people["phones"]["Dylan"])
+    card = next(c for c in hub.smart.cards(dylan) if c["rule"] == "needs_you")
+    assert card["title"] == "9 things need you, 1 broken"
+    assert len(card["items"]) == 7 and card["items"][-1]["title"] == "And 3 more"
+    status = hub.home.snapshot(dylan)["status"]
+    assert status["level"] == "attention" and "Camera feeds is down" in status["line"]
