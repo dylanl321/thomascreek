@@ -906,6 +906,69 @@
     "school_day": "family_day",
     "dinner": "dinner"
    }
+  },
+  "all_tiles": {
+   "id": "all_tiles",
+   "name": "All tiles (for testing)",
+   "room": null,
+   "theme": "calm_dark",
+   "layout": [
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 2,
+     "params": {
+      "target": "school_bus"
+     }
+    },
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 2,
+     "w": 4,
+     "h": 2,
+     "params": {
+      "target": "first_kid_bedtime"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 4
+    },
+    {
+     "tile": "energy",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 4
+    },
+    {
+     "tile": "cameras",
+     "x": 0,
+     "y": 4,
+     "w": 8,
+     "h": 4
+    },
+    {
+     "tile": "tree",
+     "x": 8,
+     "y": 4,
+     "w": 4,
+     "h": 3
+    },
+    {
+     "tile": "ask",
+     "x": 8,
+     "y": 7,
+     "w": 4,
+     "h": 1
+    }
+   ]
   }
  },
  "behaviour": {
@@ -918,7 +981,7 @@
     "distance_m": 2,
     "show": "idle",
     "brightness": 1.0,
-    "glance": "hub picks one line (e.g. 'Bus in 22 min \u00b7 coat and boots')",
+    "glance": "hub picks one line (e.g. 'Bus in 22 min · coat and boots')",
     "light": {
      "level_boost": 0.3,
      "ms": 800
