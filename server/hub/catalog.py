@@ -155,7 +155,8 @@ TYPE_SYMBOL = {"dishwasher": "dishwasher.fill", "washer": "washer.fill", "dryer"
                "vacuum": "fan.fill", "water_heater": "water.waves", "appliance": "powerplug.fill"}
 # A smart plug, leak sensor or switch named after an appliance is not the appliance.
 NOT_APPLIANCE = re.compile(r"leak|water sensor|plug|outlet|socket|switch|relay|light|motion|contact|"
-                           r"temperature sensor|humidity|meter|energy|power strip|button|remote", re.I)
+                           r"temperature sensor|humidity|meter|energy|power strip|button|remote|smoke|alarm|"
+                           r"detector|overhead|dimmer", re.I)
 STATUS_WORDS = re.compile(r"cycle|operation|status|state|phase|program|activity|mode", re.I)
 IDLE = {"off", "idle", "standby", "docked", "ready", "none", "unavailable", "unknown", "", "complete", "finished",
         "done", "clean", "end", "paused", "sleeping", "charging"}
@@ -180,6 +181,10 @@ def appliance_type(dev: dict[str, Any], states: dict[str, dict[str, Any]]) -> st
     domains = {e.split(".", 1)[0] for e in ents}
     known = dev.get("integration") in APPLIANCE_INTEGRATIONS or "vacuum" in domains or "water_heater" in domains
     if not known and (NOT_APPLIANCE.search(head) or not head):
+        return None
+    # A Z-Wave part in the laundry (a dimmer, a smoke alarm) is named after the room, and its radio's "Alive" or
+    # "Asleep" is no cycle.
+    if not known and any(re.search(r"node.?status", f"{e} {n}", re.I) for e, n in zip(ents, names, strict=True)):
         return None
     for t, rx in TYPES:
         if rx.search(head):
