@@ -87,6 +87,25 @@ async def media_map(request: Request, h: Hub = Depends(hub)) -> Response:
     return _json(await mediamap.snapshot(h, fresh=request.query_params.get("fresh") == "1"))
 
 
+@pages.get("/admin/media/poster/{key:path}")
+async def media_poster(key: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    """A title's poster for the page (the /v1 poster route wants a device bearer, which images never send)."""
+    if not _claims(request, h):
+        return Response(status_code=401, headers={"Cache-Control": "no-store"})
+    d = mediamap.detector(h)
+    got = None
+    if d is not None and hasattr(d, "poster"):
+        try:
+            got = await _await(d.poster(key[:80]))
+        except Exception as exc:  # noqa: BLE001 - the card draws its placeholder
+            log.info("media poster failed: %s", type(exc).__name__)
+    if not got:
+        # 204, not 404: the page's image check falls back to its placeholder without a red console line.
+        return Response(status_code=204, headers={"Cache-Control": "private, max-age=600"})
+    data, media = got
+    return Response(content=data, media_type=media, headers={"Cache-Control": "private, max-age=86400"})
+
+
 @pages.get("/admin/media/title.json")
 async def media_title(request: Request, h: Hub = Depends(hub)) -> Response:
     if not _claims(request, h):

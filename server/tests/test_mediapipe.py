@@ -293,3 +293,57 @@ def test_title_issues_carry_evidence_lines():
     titles, _ = build(reads, {}, NOW)
     issues = issues_for(reads, titles, NOW)
     assert issues["seedbox-stalled"]["evidence"] and issues["seedbox-stalled"]["evidence"][0].startswith("Cliff Booth")
+
+
+def test_nothing_finished_for_hours_is_said_plainly():
+    """Dec 23: nothing finished on the seedbox after 6:50 PM Eastern the day before, while 25 downloads crawled."""
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("America/New_York")
+    last = NOW - 20 * HOUR
+    reads = Reads(radarr_queue=[crawling(3061, "Cliff Booth", 8.5e9, "29.08:04:19", 8.5e9), healthy(919, "Evil Dead")],
+                  enabled={"radarr": True, "seedbox": True}, tz=tz,
+                  seedbox_torrents=[{"name": "Old.Film.2026.1080p", "completion_on": last},
+                                    {"name": "Older.Film", "completion_on": last - HOUR},
+                                    {"name": "Crawling", "completion_on": 0}])
+    reads.last_done = mediapipe.last_done(reads.seedbox_torrents)
+    titles, _ = build(reads, {}, NOW)
+    issues = issues_for(reads, titles, NOW)
+    it = issues["nothing-finishing"]
+    assert it["severity"] == "bad" and it["step"] == "fetch" and it["count"] == 1  # the fresh one waits
+    assert it["title"].startswith("Nothing has finished downloading since ") and "yesterday" in it["title"]
+    assert it["evidence"][0] == "Last finished: Old.Film.2026.1080p"
+    body = mediapipe.compose(reads, titles, issues, NOW, {}, [])
+    assert body["headline"] == it["title"]
+    fetch = next(s for s in body["steps"] if s["id"] == "fetch")
+    assert fetch["last_done"]["at"] == last and fetch["issues"][0] == "nothing-finishing"
+    # Something finished an hour ago: no issue.
+    reads.last_done = {"at": NOW - HOUR, "name": "x", "source": "seedbox"}
+    assert "nothing-finishing" not in issues_for(reads, build(reads, {}, NOW)[0], NOW)
+
+
+def test_without_the_seedbox_login_the_hub_still_notices_nothing_leaving_the_seedbox(hub):
+    mp = hub.mediapipe
+    reads = Reads(radarr_queue=[crawling(3061, "Cliff Booth", 8.5e9, "29.08:04:19", 8.5e9)], enabled={"radarr": True})
+    mp.apply(reads, NOW)
+    assert mp._last_fetch_exit(NOW + HOUR) is None  # too soon to say anything
+    ld = mp._last_fetch_exit(NOW + 7 * HOUR)
+    assert ld is not None and ld["watching"] and ld["at"] == NOW
+    later = Reads(radarr_queue=reads.radarr_queue, enabled={"radarr": True}, last_done=ld)
+    it = issues_for(later, build(later, {}, NOW + 7 * HOUR)[0], NOW + 7 * HOUR)["nothing-finishing"]
+    assert it["severity"] == "warn" and "seedbox login" in it["evidence"][0]
+    # A download that left the seedbox is the newer answer.
+    done = dict(reads.radarr_queue[0], sizeleft=0, status="completed", trackedDownloadState="importPending",
+                timeleft=None)
+    mp.apply(Reads(radarr_queue=[done], enabled={"radarr": True}), NOW + 2 * HOUR)
+    ld = mp._last_fetch_exit(NOW + 7 * HOUR)
+    assert ld is not None and ld["at"] == NOW + 2 * HOUR and ld["name"] == "Cliff Booth"
+
+
+def test_a_quiet_day_or_a_fresh_download_never_raises_nothing_finishing():
+    old = {"at": NOW - 20 * HOUR, "name": "Old.Film", "source": "seedbox"}
+    quiet = Reads(radarr_queue=[], enabled={"radarr": True, "seedbox": True}, last_done=old)
+    assert "nothing-finishing" not in issues_for(quiet, build(quiet, {}, NOW)[0], NOW)
+    fresh = Reads(radarr_queue=[healthy(919, "Evil Dead")], enabled={"radarr": True, "seedbox": True}, last_done=old)
+    issues = issues_for(fresh, build(fresh, {}, NOW)[0], NOW)
+    assert "nothing-finishing" not in issues

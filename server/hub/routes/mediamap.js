@@ -75,14 +75,27 @@
     for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
     return null;
   }
+  var posterOk = {};
+  function loadPoster(url, done) {
+    // A poster is shown only once it has loaded; a missing one keeps the placeholder and is not asked for again.
+    if (posterOk[url] === true) return done();
+    if (posterOk[url] === false) return;
+    var img = new Image();
+    img.onload = function () { posterOk[url] = true; done(); };
+    img.onerror = function () { posterOk[url] = false; };
+    img.src = url;
+  }
   function posterStyle(div, t) {
-    if (t.poster) {
-      div.style.backgroundImage = "linear-gradient(180deg,transparent 55%,rgba(0,0,0,.55)),url(\"" + t.poster.replace(/["\\]/g, "") + "\")";
-    } else {
-      var h = hue(t.name || "");
-      div.style.backgroundImage = "linear-gradient(150deg,hsl(" + h + " 55% 42%),hsl(" + ((h + 40) % 360) + " 60% 20%))";
-      div.appendChild(document.createTextNode(initial(t.name)));
-    }
+    var h = hue(t.name || "");
+    div.style.backgroundImage = "linear-gradient(150deg,hsl(" + h + " 55% 42%),hsl(" + ((h + 40) % 360) + " 60% 20%))";
+    var letter = document.createTextNode(initial(t.name));
+    div.appendChild(letter);
+    if (!t.poster) return;
+    var url = t.poster.replace(/["\\]/g, "");
+    loadPoster(url, function () {
+      div.style.backgroundImage = "linear-gradient(180deg,transparent 55%,rgba(0,0,0,.55)),url(\"" + url + "\")";
+      if (letter.parentNode) letter.parentNode.removeChild(letter);
+    });
   }
 
   /* ---------- layout ---------- */
@@ -264,15 +277,19 @@
         var face = sv("circle", {r: 11, "class": "face"}, g);
         var label = sv("text", {}, g);
         sv("circle", {r: 11, "class": "edge"}, g);
+        var h = hue(t.name);
+        face.setAttribute("fill", "hsl(" + h + " 55% 40%)");
+        label.textContent = initial(t.name);
         if (t.poster) {
-          var pid = "pp" + Math.random().toString(36).slice(2, 9);
-          var pat = sv("pattern", {id: pid, patternUnits: "objectBoundingBox", width: 1, height: 1}, defs);
-          sv("image", {href: t.poster, width: 22, height: 33, x: 0, y: -5, preserveAspectRatio: "xMidYMid slice"}, pat);
-          face.setAttribute("fill", "url(#" + pid + ")");
-        } else {
-          var h = hue(t.name);
-          face.setAttribute("fill", "hsl(" + h + " 55% 40%)");
-          label.textContent = initial(t.name);
+          (function (face, label, url) {
+            loadPoster(url, function () {
+              var pid = "pp" + Math.random().toString(36).slice(2, 9);
+              var pat = sv("pattern", {id: pid, patternUnits: "objectBoundingBox", width: 1, height: 1}, defs);
+              sv("image", {href: url, width: 22, height: 33, x: 0, y: -5, preserveAspectRatio: "xMidYMid slice"}, pat);
+              face.setAttribute("fill", "url(#" + pid + ")");
+              label.textContent = "";
+            });
+          })(face, label, t.poster);
         }
         var start = t._idx - (t._parked ? 0.6 : 0.2);
         d = dots[t.key] = {g: g, u: Math.max(0, start), ox: 0, oy: 0, phase: Math.random() * 6.28, t: t, born: performance.now()};

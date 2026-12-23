@@ -6,13 +6,18 @@ GET    /v1/scans/{id}                  {scan}
 GET    /v1/scans/{id}/plan.svg         the floor plan, 404 until ready
 PUT    /v1/scans/{id}/doors            {links: [{room_index, door_id, leads_to}]} -> {scan}; converts again
 DELETE /v1/scans/{id}                  admin only
+GET    /v1/scans/house                 every ready scan joined into one house:
+                                       {house: {rooms, stories, notes, scans}, plan_url}
+GET    /v1/scans/house/plan.svg        the whole-house floor plan, 404 until a scan is ready
 
 The house app's device bearer; admins and adults only (a child, a guest, a pending device or a TV gets 403).
 
-GET /v1/agent/scans, /v1/agent/scans/{id}/zip, /v1/agent/scans/{id}/result.zip: an agent login with the
+GET /v1/agent/scans, /v1/agent/scans/{id}/zip, /v1/agent/scans/{id}/result.zip, /v1/agent/scans/house,
+/v1/agent/scans/house/plan.svg: an agent login with the
 `scans.read` scope (hub/agentlogins.py), home network only, every read logged. For the Mac tools.
 
-GET /admin/scans/{id}/plan.svg: the plan for the admin page's "Room scans" card (admin web sign-in).
+GET /admin/scans/{id}/plan.svg and /admin/scans/house/plan.svg: the plans for the admin page's "Room scans" card
+(admin web sign-in).
 """
 
 from __future__ import annotations
@@ -68,7 +73,7 @@ def _later(h: Hub, background: BackgroundTasks, sid: str) -> None:
 
 
 def _resume(h: Hub, background: BackgroundTasks) -> None:
-    for sid in scans.stuck(h):
+    for sid in scans.stuck(h) + scans.stale(h):
         _later(h, background, sid)
 
 
@@ -120,6 +125,35 @@ async def list_scans(background: BackgroundTasks, c: Caller = Depends(caller),
     _grown_up(c)
     _resume(h, background)
     return {"scans": [scans.public(r) for r in scans.records(h)]}
+
+
+async def _house(h: Hub) -> dict[str, Any]:
+    """The joined house; built on first ask when scans were ready before it existed."""
+    whole = scans.house(h)
+    if whole.get("built_at") is None and any(r.get("status") == "ready" for r in scans.records(h)):
+        whole = await scans.rebuild_house(h)
+    return {"house": whole, "plan_url": "/v1/scans/house/plan.svg" if whole.get("rooms") else None}
+
+
+async def _house_svg(h: Hub) -> Response:
+    await _house(h)
+    path = scans.house_plan_path(h)
+    if path is None:
+        raise error(404, "not_ready", "There's no whole-house plan yet. It's made once a scan is ready.")
+    return FileResponse(path, media_type="image/svg+xml", headers=SVG_HEADERS)
+
+
+# Before /v1/scans/{sid}, so "house" isn't read as a scan id.
+@router.get("/v1/scans/house")
+async def whole_house(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    return await _house(h)
+
+
+@router.get("/v1/scans/house/plan.svg")
+async def whole_house_svg(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    _grown_up(c)
+    return await _house_svg(h)
 
 
 @router.get("/v1/scans/{sid}")
@@ -180,6 +214,7 @@ async def delete_scan(sid: str, c: Caller = Depends(caller), h: Hub = Depends(hu
     _scan(h, sid)
     scans.remove(h, sid)
     await asyncio.to_thread(shutil.rmtree, scans.scan_dir(h, sid), True)
+    await scans.rebuild_house(h)
     h.db.log("scans.delete", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=sid)
     return {"ok": True}
 
@@ -200,6 +235,18 @@ def _agent(request: Request, h: Hub) -> dict[str, Any]:
 async def agent_scans(request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
     _agent(request, h)
     return {"scans": [scans.public(r) for r in scans.records(h)]}
+
+
+@router.get("/v1/agent/scans/house")
+async def agent_house(request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+    _agent(request, h)
+    return await _house(h)
+
+
+@router.get("/v1/agent/scans/house/plan.svg")
+async def agent_house_svg(request: Request, h: Hub = Depends(hub)) -> Response:
+    _agent(request, h)
+    return await _house_svg(h)
 
 
 @router.get("/v1/agent/scans/{sid}/zip")
@@ -226,6 +273,14 @@ async def agent_result(sid: str, request: Request, h: Hub = Depends(hub)) -> Res
 
 
 # -- admin page -------------------------------------------------------------------------------------------------------
+@router.get("/admin/scans/house/plan.svg", include_in_schema=False)
+async def admin_house_plan(request: Request, h: Hub = Depends(hub)) -> Response:
+    _home_only(request, h)
+    if not _session(request, h):
+        raise error(401, "unauthorized", "Sign in to the hub's admin page first")
+    return await _house_svg(h)
+
+
 @router.get("/admin/scans/{sid}/plan.svg", include_in_schema=False)
 async def admin_plan(sid: str, request: Request, h: Hub = Depends(hub)) -> Response:
     _home_only(request, h)

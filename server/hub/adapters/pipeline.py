@@ -178,17 +178,25 @@ class SeedSync(Adapter):
     ping_path = "/server/status"
 
     USER_SECRET = "seedsync.username"
+    API_KEY_SECRET = "seedsync.api_key"
 
     def auth_headers(self) -> dict[str, str]:
-        """SeedSync has no login of its own; when it sits behind one (a basic-auth proxy), the user name and
-        password are saved on the hub's Connections page."""
-        pw = self.secret(self.cfg.password_secret)
+        """SeedSync (Dylan's fork) locks every /server route with an API key once Settings, Web, API key is set
+        (Dec 23 2026: the hub got 401 "API key required"). The key is saved on the hub's Connections page and
+        sent as X-Api-Key. A user name and password are still sent as basic auth when SeedSync sits behind a
+        login proxy instead."""
+        headers: dict[str, str] = {}
+        if self.vault.has(self.API_KEY_SECRET):
+            key = self.secret(self.API_KEY_SECRET)
+            if key:
+                headers["X-Api-Key"] = key
+        pw = self.secret(self.cfg.password_secret) if self.vault.has(self.cfg.password_secret or "") else None
         user = self.cfg.username or (self.secret(self.USER_SECRET) if self.vault.has(self.USER_SECRET) else None)
         if pw and user:
             import base64
 
-            return {"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
-        return {}
+            headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+        return headers
 
     async def status(self) -> dict[str, Any]:
         return dict(await self.get_json("/server/status") or {})
