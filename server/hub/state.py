@@ -84,6 +84,9 @@ class Hub:
         from .downloadwatch import DownloadWatch
 
         self.download_watch = DownloadWatch(self)
+        from .mediapipe import MediaPipe
+
+        self.mediapipe = MediaPipe(self)  # every title from "asked for" to "ready to watch" (hub/mediapipe.py)
         self.plex = Plex(config.plex, vault)
         self.jellyseerr = Jellyseerr(config.jellyseerr, vault)
         self.sonarr = Arr("sonarr", config.sonarr, vault)
@@ -459,6 +462,7 @@ class Hub:
         self.frigate_watch.start()
         self.needs_you.start()
         self.download_watch.start()
+        self.mediapipe.start()
         self._prober = asyncio.create_task(self._probe_services())
         self.app_update.start()
         self.tv_app.start()
@@ -822,6 +826,7 @@ class Hub:
         await self.frigate_watch.stop()
         await self.needs_you.stop()
         await self.download_watch.stop()
+        await self.mediapipe.stop()
         await self.metrics.stop()
         for a in self.adapters:
             await a.close()

@@ -64,7 +64,7 @@ def shape_event(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | None
         if s.is_child_like and (ev.get("data") or {}).get("profile") not in (None, "kids"):
             return None
         return ev
-    if ev.get("type") == "tv_pair":
+    if ev.get("type") in ("tv_pair", "pipeline"):
         if s.role != "admin":
             return None
         return ev

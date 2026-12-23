@@ -228,7 +228,10 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
         add("devices", "devices_pending", "warn",
             f"{waiting} device{'s' if waiting != 1 else ''} waiting for you to say whose", "/admin/people")
     dw = getattr(h, "download_watch", None)
-    stuck = dw.attention() if dw is not None else None
+    mp = getattr(h, "mediapipe", None)
+    # The pipeline counts titles and leaves out rows for titles already on disk (hub/mediapipe.py); the row count
+    # (downloadwatch) is the fallback until its first pass.
+    stuck = mp.attention() if mp is not None and mp.ready else dw.attention() if dw is not None else None
     if stuck:  # downloads that stopped behind an "OK" Radarr/Sonarr (hub/downloadwatch.py)
         add(stuck["kind"], stuck["key"], stuck["level"], stuck["text"], stuck["link"])
     from .. import metrics

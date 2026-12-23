@@ -1,0 +1,40 @@
+{
+ "detail": "New.York.Minute.2004.DVDRip-CHAKRA",
+ "downloads": 1,
+ "downloads_detail": [
+  {
+   "episode": null,
+   "eta_s": null,
+   "note": "Finished on the seedbox; filing it",
+   "progress": 1.0,
+   "release": "New.York.Minute.2004.DVDRip-CHAKRA",
+   "stale": false,
+   "status": "moving",
+   "step": "file"
+  }
+ ],
+ "events": [],
+ "fixes": [],
+ "issues": [],
+ "journey": [
+  {
+   "at": 1798034222.7030928,
+   "note": "Finished on the seedbox; filing it",
+   "status": "moving",
+   "step": "file"
+  }
+ ],
+ "key": "radarr:1695",
+ "kind": "movie",
+ "name": "New York Minute",
+ "note": "Finished on the seedbox; filing it",
+ "poster": "/v1/pipeline/poster/radarr:1695",
+ "progress": 1.0,
+ "release": "New.York.Minute.2004.DVDRip-CHAKRA",
+ "since": 1798034222.7030928,
+ "size_bytes": 6000000000,
+ "status": "moving",
+ "step": "file",
+ "tmdb_id": 101695,
+ "year": 2004
+}
