@@ -80,6 +80,10 @@ struct RoomDetailView: View {
                         }
                     }
                 }
+
+                if let notes = loaded?.voiceNotes, !notes.isEmpty {
+                    VoiceNotesList(notes: notes, roomNames: loaded?.manifest.rooms.map(\.name) ?? [])
+                }
             }
             .padding()
         }

@@ -115,6 +115,12 @@ private struct ScanningScreen: View {
     @State private var areaText = ""
     @State private var confirmingCancel = false
 
+    /// Voice notes keep listening between rooms; they stop once the scan is done or failed.
+    private var voiceAllowed: Bool {
+        if case .failed = controller.phase { return false }
+        return true
+    }
+
     var body: some View {
         ZStack {
             RoomCaptureContainer(controller: controller)
@@ -167,6 +173,7 @@ private struct ScanningScreen: View {
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                     Button("Close", action: onCancel).buttonStyle(.borderedProminent)
                 }
+                VoiceNotesBar(voice: controller.voice, enabled: voiceAllowed)
                 Button {
                     areaText = ""
                     askingArea = true
