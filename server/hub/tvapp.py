@@ -180,7 +180,7 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
                             "command": None if command is None else command.get("id")}, source="tv")
         if playing:
             remember(self.db, "kids" if tv.get("profile") == "kids" else "adult", playing, now,
-                     person=watcher, tv=install_id)
+                     person=watcher, tv=install_id, together=self._together(tv, watcher, now))
         event = self.watch_event(install_id)
         if command is not None:
             event["command"] = command
@@ -219,6 +219,20 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         if person is None or (kids and person["role"] != "child"):
             return None
         return raw
+
+    def _together(self, tv: dict[str, Any], watcher: str | None, now: float) -> list[str]:
+        """Who the TV's fresh claim names as watching together with [watcher], when [watcher] is one of that group
+        (hub/tvwho.py): household people allowed on this TV. [] for one person."""
+        claim = tv.get("watching")
+        if not watcher or not isinstance(claim, dict) or not claim.get("with"):
+            return []
+        group = [str(claim.get("person_id") or ""), *[str(pid) for pid in claim.get("with") or []]]
+        if watcher not in group or now - float(claim.get("at") or 0) > WATCHING_CLAIM_S:
+            return []
+        kids = tv.get("profile") == "kids"
+        roles = {p["id"]: p["role"] for p in _household(self.db)}
+        return [pid for pid in dict.fromkeys(group)
+                if pid in roles and pid != watcher and (not kids or roles[pid] == "child")]
 
     def _playing(self, raw: object) -> dict[str, Any] | None:
         if raw is None:

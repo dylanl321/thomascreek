@@ -11,6 +11,11 @@ screen. The TV's "Who's watching?" picker opens on the hub's guess, so most of t
 
 Kids first: a kids' TV is only ever a child's. A child can claim a TV for themselves only when that does not
 take over a grown-up's show, and never names anyone else. Naming a child on a grown-up TV only narrows it.
+
+Watching together: a claim may name companions (`with`) beside the person who picked. Then the TV's page is for the
+group (hub/together.py): the history it reads and writes is the group's own bucket (`group:<ids>`), so nobody's
+private viewing shows on a shared screen. A child in the group leads it (the strictest child's level), so the TV signs
+in as that child and every screen narrows to what the youngest may see.
 """
 
 from __future__ import annotations
@@ -21,11 +26,13 @@ from typing import Any
 from .tvlauncher import view as launcher_view
 
 CLAIM_S = 4 * 3600
+GROUP_MAX = 4   # people on one TV at once, the picker's person included
 REASONS = {
     "pinned": "This TV is set up for {name}",
     "claimed": "{name} is watching",
     "phone": "{name} sent something to this TV",
     "home": "{name} is the only one home",
+    "together": "{name} are watching together",
 }
 _ROLES = ("admin", "adult", "child")
 
@@ -92,12 +99,64 @@ def current(h: Any, install_id: str, now: float | None = None,
     everyone = {p["id"]: p for p in (people(h) if household is None else household)}
     found = _guess(tv, everyone, now)
     if found is None:
-        return {"person_id": None, "name": None, "role": None, "reason": None, "line": None, "since": None}
+        return {"person_id": None, "name": None, "role": None, "reason": None, "line": None, "since": None,
+                "with": []}
     person, reason, since = found
+    companions = _companions(tv, person, everyone, now) if reason in ("claimed", "phone") else []
+    line = REASONS[reason].format(name=person["name"])
+    if companions:
+        line = REASONS["together"].format(name=names([person, *companions]))
     return {
         "person_id": person["id"], "name": person["name"], "role": person["role"], "reason": reason,
-        "line": REASONS[reason].format(name=person["name"]), "since": since,
+        "line": line, "since": since,
+        "with": [{"id": p["id"], "name": p["name"], "role": p["role"]} for p in companions],
     }
+
+
+def names(group: list[dict[str, Any]]) -> str:
+    """"Avery", "Avery and Dylan", "Avery, Dylan and Theo": grown-ups first, then by name, so the same people
+    always read the same way whoever picked first."""
+    ordered = sorted(group, key=lambda p: (p.get("role") == "child", str(p.get("name") or "").casefold()))
+    first = [str(p.get("name") or "") for p in ordered if p.get("name")]
+    if len(first) <= 1:
+        return "".join(first)
+    return ", ".join(first[:-1]) + " and " + first[-1]
+
+
+def _companions(tv: dict[str, Any], person: dict[str, Any], everyone: dict[str, dict[str, Any]],
+                now: float) -> list[dict[str, Any]]:
+    """Who the TV's fresh claim names beside [person], still in the household and allowed on this TV."""
+    claim = tv.get("watching")
+    if not isinstance(claim, dict) or str(claim.get("person_id") or "") != person["id"]:
+        return []
+    if now - float(claim.get("at") or 0) >= CLAIM_S:
+        return []
+    out = []
+    for pid in claim.get("with") or []:
+        p = everyone.get(str(pid))
+        if p is not None and p["id"] != person["id"] and allowed_on(tv, p) and p not in out:
+            out.append(p)
+    return out[:GROUP_MAX - 1]
+
+
+def group(h: Any, install_id: str | None, person_id: str | None, now: float | None = None) -> list[dict[str, Any]]:
+    """Everyone watching together on this TV, [person_id] first, when its fresh claim names companions for that
+    person; [] when it is one person or nobody. What the TV's page, Continue watching and history follow."""
+    if not install_id or not person_id:
+        return []
+    now = time.time() if now is None else now
+    tv = h.tv_app.tvs().get(install_id) or {}
+    everyone = {p["id"]: p for p in people(h)}
+    person = everyone.get(str(person_id))
+    if person is None or not allowed_on(tv, person):
+        return []
+    raw = tv.get("watching")
+    claim: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    if claim.get("person_id") != person["id"] and person["id"] in (claim.get("with") or []):
+        # Named one of the group, not its lead (an older TV build keeps whoever was picked first).
+        person = everyone.get(str(claim.get("person_id") or "")) or person
+    companions = _companions(tv, person, everyone, now)
+    return [person, *companions] if companions else []
 
 
 def _guess(tv: dict[str, Any], everyone: dict[str, dict[str, Any]], now: float):
@@ -123,8 +182,10 @@ def _guess(tv: dict[str, Any], everyone: dict[str, dict[str, Any]], now: float):
 
 
 def claim(h: Any, install_id: str, person_id: str | None, *, by: str, caller: dict[str, Any] | None = None,
-          now: float | None = None) -> dict[str, Any]:
+          now: float | None = None, with_ids: list[str] | None = None) -> dict[str, Any]:
     """Name who is watching. `by` is tv (the picker), phone ("I'm watching") or play (a phone sent a show).
+    `with_ids` names who watches together with them: [] is just them, None keeps the companions the TV already had
+    for this same person (a phone sending a show to the group doesn't break it up).
 
     `caller` is the phone's person when the phone asks; None for the TV itself. Raises WhoError when the
     person can't be named here."""
@@ -141,24 +202,71 @@ def claim(h: Any, install_id: str, person_id: str | None, *, by: str, caller: di
             raise WhoError(404, "not_found", "That person isn't in the household")
         if not allowed_on(tv, person):
             raise WhoError(403, "kids_tv", f"{tv.get('name') or 'This TV'} is a kids' TV")
+    old = tv.get("watching") if isinstance(tv.get("watching"), dict) else {}
+    asked = bool(with_ids)
+    if with_ids is None:
+        kept = person is not None and old.get("person_id") == person["id"]
+        with_ids = [pid for pid in old.get("with") or [] if pid in everyone] if kept else []
+    companions = _with(tv, everyone, person, with_ids)
+    if person is not None and companions:
+        person, companions = lead(h, [person, *companions])
     if caller is not None:
         _check_caller(tv, everyone, caller, person, now)
-    old = tv.get("watching") if isinstance(tv.get("watching"), dict) else {}
+        if asked and caller.get("role") not in ("admin", "adult"):
+            raise WhoError(403, "forbidden", "Ask a grown-up to say who's watching together")
     same = old.get("person_id") == (person["id"] if person else None)
+    together = [p["id"] for p in companions]
+    regrouped = sorted(old.get("with") or []) != sorted(together)
     tv["watching"] = {
         "person_id": person["id"] if person else None,
         "by": by,
         "at": now,
         "since": old.get("since") if same and old.get("since") else now,
     }
+    if together:
+        tv["watching"]["with"] = together
     tvs[install_id] = tv
     h.tv_app._save_tvs(tvs)
     shown = current(h, install_id, now)
-    if not same:
+    if not same or regrouped:
         h.db.log("tv.watching", "ok", person_id=(caller or {}).get("id"), device_id=f"tv:{install_id}",
-                 target=install_id, params={"person": shown["person_id"], "by": by}, source="tv" if by == "tv" else "app")
+                 target=install_id, params={"person": shown["person_id"], "by": by, "with": len(together)},
+                 source="tv" if by == "tv" else "app")
         announce(h, install_id, shown, by=by)
     return shown
+
+
+def lead(h: Any, group: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Who a group watches as. With a child in it, the child with the strictest rating level leads: the TV signs in
+    as that child, so every screen (Home, Live TV, the guide, search) keeps to what the youngest may see."""
+    from .kidratings import allowed_at, level_of
+
+    children = [p for p in group if p.get("role") == "child"]
+    if not children:
+        return group[0], group[1:]
+    first = min(children, key=lambda p: len(allowed_at(level_of(h, p))))
+    return first, [p for p in group if p is not first]
+
+
+def _with(tv: dict[str, Any], everyone: dict[str, dict[str, Any]], person: dict[str, Any] | None,
+          with_ids: list[str] | None) -> list[dict[str, Any]]:
+    """The companions a claim names, checked: household people allowed on this TV, beside a named person."""
+    if not with_ids:
+        return []
+    if person is None:
+        raise WhoError(400, "bad_request", "Say who picked first, then who watches with them")
+    out: list[dict[str, Any]] = []
+    for pid in with_ids:
+        p = everyone.get(str(pid))
+        if p is None:
+            raise WhoError(404, "not_found", "That person isn't in the household")
+        if not allowed_on(tv, p):
+            raise WhoError(403, "kids_tv", f"{tv.get('name') or 'This TV'} is a kids' TV")
+        if p["id"] != person["id"] and p not in out:
+            out.append(p)
+    if len(out) > GROUP_MAX - 1:
+        raise WhoError(400, "bad_request", f"Up to {GROUP_MAX} people can watch together")
+    return out
 
 
 def refresh(h: Any, install_id: str, person_id: str | None, now: float | None = None) -> None:
@@ -175,7 +283,8 @@ def refresh(h: Any, install_id: str, person_id: str | None, now: float | None = 
     if person is None or not allowed_on(tv, person):
         return
     old = tv.get("watching") if isinstance(tv.get("watching"), dict) else {}
-    if old.get("person_id") == person["id"]:
+    if old.get("person_id") == person["id"] or person["id"] in (old.get("with") or []):
+        # The same person, or someone in the group watching together: keep the claim (and the group) fresh.
         old["at"] = now
         tv["watching"] = old
         tvs[install_id] = tv
@@ -218,7 +327,8 @@ def _check_caller(tv: dict[str, Any], everyone: dict[str, dict[str, Any]], calle
 
 def announce(h: Any, install_id: str, shown: dict[str, Any], *, by: str) -> None:
     """Tell the TV (so its picker and token follow) and the phones (so the Now playing card does)."""
-    data = {"install_id": install_id, "by": by, **{k: shown[k] for k in ("person_id", "name", "role", "reason", "line")}}
+    data = {"install_id": install_id, "by": by,
+            **{k: shown.get(k) for k in ("person_id", "name", "role", "reason", "line", "with")}}
     h.bus.publish({"type": "tv_watching", "data": data}, device_id=f"tv:{install_id}")
     try:
         h.bus.publish({"type": "tv", "data": {**h.tv_app.watch_event(install_id), "watching": shown}})

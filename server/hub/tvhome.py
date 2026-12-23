@@ -33,9 +33,10 @@ DEVICE_BLOCKS = ("tiles", "continue", "favch", "chnow", "mylist", "history")
 
 # The page, top to bottom. Personal rows sit high, the way a streaming home puts "Because you watched" near the top;
 # genre rows go where `genres` is. A row the feed doesn't have this time is left out.
-LAYOUT = ("tiles", "continue", "top10", "because", "picks", "chnow", "favch", "new", "library", "popular", "moment",
-          "season", "mylist", "new_movies", "acclaimed", "new_series", "anniversary", "top_movies", "top_series",
-          "genres", "rewatch", "history")
+# "together" is the group's row when two or more people are picked (hub/together.py).
+LAYOUT = ("tiles", "continue", "together", "top10", "because", "picks", "chnow", "favch", "new", "library", "popular",
+          "moment", "season", "mylist", "new_movies", "acclaimed", "new_series", "anniversary", "top_movies",
+          "top_series", "genres", "rewatch", "history")
 
 # A sports match or event the provider lists as a film or a series stays out of the "new" rows (the TVs' rule,
 # HomeRows.event in :tc-shared, moved here).
