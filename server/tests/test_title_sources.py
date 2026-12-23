@@ -28,7 +28,7 @@ def _two_providers(hub):
         {"provider": "thomas-creek", "kind": "movie", "stream_id": "101", "tmdb": "88", "year": 2020,
          "name": "Kids Movie"},
     ])
-    hub.db.kv_set("iptv.provider_names", {"thomas-creek": "Eagle", "beta": "Beta TV"})
+    hub.db.kv_set("iptv.provider_names", {"thomas-creek": "Alpha TV", "beta": "Beta TV"})
     hub.db.kv_set(PLEX_INDEX, [{"kind": "movie", "id": "9", "title": "Drama Movie", "year": 2020, "tmdb": 77,
                                 "rating": "R"},
                                {"kind": "movie", "id": "10", "title": "Kids Movie", "year": 2020, "tmdb": 88,
