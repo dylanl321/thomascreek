@@ -23,8 +23,8 @@ final class ThermalWatch: ObservableObject {
     /// One line for the scan screen, or nil while the phone is fine.
     var warning: String? {
         switch state {
-        case .serious: return "Phone is getting hot. Finish this room soon."
-        case .critical: return "Phone is too hot. Tap Done now to keep what's scanned."
+        case .serious: return "Phone is getting hot: fewer photos until it cools. Finish this room soon."
+        case .critical: return "Phone is too hot: photos stopped. Tap Done now to keep what's scanned."
         default: return nil
         }
     }
