@@ -165,3 +165,41 @@ def test_one_providers_copies_under_many_tags_are_one_film(hub):
     tags = ["AL", "BG", "DUB", "EX", "GR", "HDR", "IR", "KU", "LA", "PL", "SC", "SE", "SO-IN"]
     observe(hub.db, [_film("Strong", str(n), f"{tag} - Kung Fu Panda 3 (2016)") for n, tag in enumerate(tags)])
     assert _titles(hub.db) == [("Kung Fu Panda 3", 2016, 13)]
+
+
+def test_sports_events_of_one_year_stay_apart_and_films_with_vs_still_fold(hub):
+    """Dec 23 2026 biggest-groups check: 26 boxing fights of 2019 were one "Boxing (2019)"."""
+    observe(hub.db, [
+        _film("Strong", "1", "SPT - Boxing (2019) 11 09 KSI Vs Logan Paul"),
+        _film("Strong", "2", "SPT - Boxing (2019) 12 07 Andy Ruiz Jr Vs Anthony Joshua"),
+        _film("thomas-creek", "3", "Kramer vs. Kramer (1979)"),
+        _film("Strong", "4", "EN - Kramer vs. Kramer (1979) DUSTIN HOFFMAN"),
+    ])
+    films = _titles(hub.db)
+    assert sum(1 for title, _y, _n in films if title.startswith("Boxing")) == 2
+    assert ("Kramer vs. Kramer", 1979, 2) in films
+
+
+def test_a_leading_the_alone_waits_for_the_model(hub):
+    """"Strays" and "The Strays" (2023) are two films; so are "Twisters" and The Asylum's "The Twisters"."""
+    observe(hub.db, [
+        _film("thomas-creek", "1", "Strays (2023)"),
+        _film("Strong", "2", "EN - Strays (2023)"),
+        _film("Strong", "3", "EN - The Strays (2023)"),
+    ])
+    films = _titles(hub.db)
+    assert ("Strays", 2023, 2) in films and ("The Strays", 2023, 1) in films
+    assert unsure(hub.db)["total"] == 1
+
+
+def test_series_two_years_apart_split_unless_one_tmdb_id_holds_them(hub):
+    observe(hub.db, [
+        {"provider": "Strong", "kind": "series", "stream_id": "1", "name": "EN - What If...? (2021)"},
+        {"provider": "Strong", "kind": "series", "stream_id": "2", "name": "EN - WHAT / IF (2019)"},
+        {"provider": "Strong", "kind": "series", "stream_id": "3", "name": "WHAT / IF"},
+        {"provider": "Strong", "kind": "series", "stream_id": "4", "name": "Beat Bugs (2016)", "tmdb": "7"},
+        {"provider": "other", "kind": "series", "stream_id": "5", "name": "Beat Bugs (2018)", "tmdb": "7"},
+    ])
+    shows = _titles(hub.db, kind="series")
+    assert sum(1 for title, _y, _n in shows if title.lower().startswith("what")) == 2
+    assert sum(1 for title, _y, _n in shows if title == "Beat Bugs") == 1

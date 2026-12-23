@@ -34,7 +34,9 @@ KV_ASKED = "tv.catalog.ai.asked"
 # 6: films and series are matched under the name their card shows (Nov 21 2026)
 # 7: loose spellings, any short provider tag, TMDB ids across spellings, lone years, near spellings to the model
 # (Dec 22 2026)
-FINGERPRINT_VERSION = 7
+# 8: sports events keep their whole name, a leading "The" alone goes to the model, series years 2 apart split
+# (Dec 23 2026)
+FINGERPRINT_VERSION = 8
 SAME_PROVIDER_MAX = 8
 
 
@@ -973,8 +975,11 @@ def _split_apart(group: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     parts = [group]
     if group[0]["kind"] == "series":
         parts = [p for part in parts for p in _split_by(part, lambda row: row["parsed"].region)]
-    gap = 1 if group[0]["kind"] == "movie" else 2
-    return [p for part in parts for p in _split_years(part, gap)]
+    # Series too: two years apart is another show of the same name more often than one show dated twice (Dec 23
+    # 2026: Marvel's "What If...?" 2021 held Netflix's "WHAT / IF" 2019; Eden 2019/2021). One TMDB id keeps it whole.
+    if len({str(row["ids"]["tmdb"]).lower() for row in group if row["ids"].get("tmdb")}) == 1:
+        return parts
+    return [p for part in parts for p in _split_years(part, 1)]
 
 
 def _split_by(group: list[dict[str, Any]], key: Any) -> list[list[dict[str, Any]]]:

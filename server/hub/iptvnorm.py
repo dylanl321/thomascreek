@@ -222,9 +222,35 @@ def _parse_title(name: str, year: object, language: str | None) -> Parsed:
     again = tvnames.title(display)
     found_year = shown_year or again["year"]
     key = title_key(str(again["name"] or display))
+    tail = _event_tail(text, original)
+    if tail:
+        # "SPT - Boxing (2019) 11 09 KSI Vs Logan Paul": the name before the year is the sport, the fight comes after
+        # it. Dec 23 2026: 26 fights of 2019 were one "Boxing (2019)". Each event keeps its whole name.
+        display = f"{display} {tail}"
+        key = title_key(display)
     if dated and found_date:
         display = f"{display} ({found_date.group(0)})"  # the episode's own date, so each card says which one
     return Parsed(key, display, dated, region, lang, 0, quality, found_year or _as_year(year))
+
+
+_YEAR_MARK = re.compile(r"\(\s*(?:19|20)\d{2}\s*\)|\b(?:19|20)\d{2}\b")
+_VERSUS = re.compile(r"\bvs?\.?\s", re.IGNORECASE)
+_SPORT_TAG = re.compile(r"^\s*SPT\s*[-\u2013|:]", re.IGNORECASE)
+
+
+def _event_tail(text: str, original: str) -> str | None:
+    """The part of a sports event's name written after its year ("11 09 KSI Vs Logan Paul"), or None for a film or
+    show. Only a "vs" after the year, or anything after the year under the provider's sport tag, counts, so
+    "Kramer vs. Kramer (1979) DUSTIN HOFFMAN" is still one film."""
+    found = _YEAR_MARK.search(text)
+    if not found:
+        return None
+    tail = _SPACE.sub(" ", text[found.end():]).strip(" -\u2013|")
+    if not re.search(r"[^\W_]", tail):
+        return None
+    if _VERSUS.search(tail + " ") or _SPORT_TAG.match(original):
+        return tail
+    return None
 
 
 _DATE = re.compile(r"\b(?:(\d{1,2})[/.](\d{1,2})[/.]((?:19|20)\d{2})|((?:19|20)\d{2})-(\d{1,2})-(\d{1,2}))\b")
@@ -278,6 +304,11 @@ def score(left: Parsed, right: Parsed, *, kind: str, left_ids: dict[str, str], r
     if not left.key or not right.key:
         return 0.0
     if left.key == right.key or left.loose == right.loose:
+        if kind != "live" and _article_differs(left.key, right.key):
+            # "Strays" and "The Strays", "Twisters" and "The Twisters" (Dec 23 2026: both pairs from one year folded
+            # into one title). A leading "The" is often how two providers spell one title, and sometimes the only
+            # difference between two: the model decides, or a shared TMDB id.
+            return 0.72
         if kind == "movie":
             # One year apart is how two providers often date one film (festival and release year): the model
             # decides, with the plots and TMDB ids in hand. A remake is rarely a year later.
@@ -285,7 +316,7 @@ def score(left: Parsed, right: Parsed, *, kind: str, left_ids: dict[str, str], r
         else:
             # A series reboot keeps the name ("Doctor Who", "Shogun", "Battlestar Galactica"); years far apart
             # go to the model instead of folding.
-            base = 0.7 if apart is not None and apart > 2 else 0.95
+            base = 0.7 if apart is not None and apart > 1 else 0.95
     else:
         if kind == "movie" and apart:
             return 0.0  # a different spelling and a different year: two films
@@ -298,6 +329,12 @@ def score(left: Parsed, right: Parsed, *, kind: str, left_ids: dict[str, str], r
     if kind == "live" and left_logo and right_logo and left_logo != right_logo:
         base -= 0.2
     return max(0.0, min(1.0, base))
+
+
+def _article_differs(left: str, right: str) -> bool:
+    """Only one of the two names starts with "the", "a" or "an"."""
+    articles = ("the ", "a ", "an ")
+    return left != right and left.startswith(articles) != right.startswith(articles)
 
 
 def _hard(left: dict[str, str], right: dict[str, str]) -> int | None:
