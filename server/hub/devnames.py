@@ -42,8 +42,18 @@ FEATURE = aiusage.register("device_names", "Plain device names",
 KV_PENDING = "devices.tidy"          # {id: {current, suggested, why, source, at, key}}
 KV_DONE = "devices.tidy_done"        # {id: {old, new, shown_before, at, by}}
 KV_DISMISSED = "devices.tidy_dismissed"  # {id: name it was dismissed for}
+KV_AI = "devices.tidy_ai"            # {at, used, error}: the last time the model was asked, for the admin's view
+KIND_WORDS = {"light": "Light", "switch": "Switch", "fan": "Fan", "climate": "Thermostat", "media": "Player",
+              "speaker": "Speaker", "lock": "Lock", "garage": "Garage door", "vacuum": "Vacuum", "oven": "Oven",
+              "sensor": "Sensor", "camera": "Camera", "valve": "Valve", "select": "Setting"}
+
+
+def has_word(name: str) -> bool:
+    """A name says what a thing is when it keeps at least one real word (3+ letters, not a code)."""
+    return any(len(w) >= 3 and w.isalpha() for w in re.split(r"[\s\-']+", name or ""))
 MAX_LEN = 24
 AI_BATCH = 40
+AI_RETRY_S = 6 * 3600  # names the rules made are offered to the model again this often (it may have been off)
 
 _CODE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9\-]{5,}$")
 _HEX = re.compile(r"^(?:[0-9a-fA-F]{2}[:\-]?){4,}$|^[0-9a-fA-F]{8,}$")
@@ -97,7 +107,7 @@ def _case(words: list[str]) -> str:
     return " ".join(out)
 
 
-def clean(name: str | None, *, manufacturer: str | None = None, model: str | None = None) -> str:
+def clean(name: str | None, *, manufacturer: str | None = None, model: str | None = None, cut: bool = True) -> str:
     """The mechanical plain name: codes, underscores, repeated words and the maker out; sentence case."""
     raw = (name or "").strip()
     if "." in raw and " " not in raw:  # an entity id
@@ -120,9 +130,9 @@ def clean(name: str | None, *, manufacturer: str | None = None, model: str | Non
     if not kept:
         return ""
     text = _case(kept)
-    if len(text) > MAX_LEN + 8:  # long names keep their first words; a person can edit before approving
-        cut = text[:MAX_LEN + 8].rsplit(" ", 1)[0]
-        text = cut or text[:MAX_LEN + 8]
+    if cut and len(text) > MAX_LEN + 8:  # long names keep their first words; a person can edit before approving
+        short = text[:MAX_LEN + 8].rsplit(" ", 1)[0]
+        text = short or text[:MAX_LEN + 8]
     return text
 
 
@@ -226,11 +236,13 @@ class DeviceNames:
         dismissed = self._kv(KV_DISMISSED)
         keep: dict[str, Any] = {}
         todo: dict[str, dict[str, Any]] = {}
+        last_ai = self.hub.db.kv_get(KV_AI) or {}
+        retry_rules = use_ai and time.time() - float((last_ai or {}).get("at") or 0) >= AI_RETRY_S
         for k, f in cands.items():
             if dismissed.get(k) == f["current"]:
                 continue
             old = pending.get(k)
-            if old and old.get("key") == self._key(f):
+            if old and old.get("key") == self._key(f) and not (retry_rules and old.get("source") == "rules"):
                 keep[k] = old
             else:
                 todo[k] = f
@@ -239,8 +251,10 @@ class DeviceNames:
             for k, f in todo.items():
                 name, why, source = f["cleaned"], "Model number taken out", "rules"
                 got = words.get(k)
-                if got and acceptable(got[0], f["current"]):
+                if got and acceptable(got[0], f["current"]) and has_word(got[0]):
                     name, why, source = " ".join(got[0].split()), got[1] or why, "ai"
+                if name and not has_word(name):  # "546a" says nothing: "Light 546a"
+                    name = f"{KIND_WORDS.get(f['kind'] or '', 'Device')} {name}"
                 if not name or name == f["current"]:
                     continue
                 keep[k] = {"current": f["current"], "suggested": name, "why": why, "source": source,
@@ -263,6 +277,10 @@ class DeviceNames:
             log.info("device name suggestions failed: %s", type(exc).__name__)
             return {}
         data = t.data if isinstance(t.data, dict) else {}
+        err = getattr(t, "error", None)
+        if err:
+            log.info("device name suggestions fell back to the rules: %s", err)
+        self.hub.db.kv_set(KV_AI, {"at": time.time(), "used": bool(data.get("names")), "error": err})
         out: dict[str, tuple[str, str]] = {}
         for row in data.get("names") or []:
             if isinstance(row, dict) and row.get("id") in todo and isinstance(row.get("name"), str):
