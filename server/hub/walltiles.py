@@ -67,7 +67,7 @@ class TileError(Exception):
 
 
 def key(tile: dict[str, Any]) -> str:
-    return f"{tile['tile']}@{tile['x']},{tile['y']}"
+    return tile.get("data") or f"{tile['tile']}@{tile['x']},{tile['y']}"
 
 
 def _first(name: Any) -> str:

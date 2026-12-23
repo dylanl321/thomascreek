@@ -101,7 +101,8 @@ tree, energy, ask, steam, countdown`
 ## What the hub's own tiles show
 
 `GET /v1/wall/data?id=` answers `{"tiles": {"<tile>@<x>,<y>": {...}}}` for the screen the tablet shows (every
-page and the screensaver). Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
+page and the screensaver). A tile with `data` (the same kind in the same place on two pages, set up
+differently) is found at that key instead. Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
 plain words to show when there is nothing else (one that fails never takes the others down).
 
 | tile | body | presses |

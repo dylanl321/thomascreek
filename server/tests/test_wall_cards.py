@@ -240,3 +240,14 @@ def test_games_hide_scores_when_one_person_asked_for_that(tablet, hub, monkeypat
     assert _show(hub, tablet, {"tile": "games"})["games"]["card"]["rows"][0]["value"] == "3–7"
     monkeypatch.setattr(sportfollow, "choices", lambda h, pid: ([], True, False))
     assert _show(hub, tablet, {"tile": "games"})["games"]["card"]["rows"][0]["value"] == "Live"
+
+
+def test_the_same_tile_in_the_same_place_on_two_pages_keeps_its_own_words(tablet, hub):
+    note = {"tile": "note", "x": 0, "y": 0, "w": 3, "h": 2}
+    hub.wall.save_screen("test", {"layout": [{**note, "params": {"text": "One"}}],
+                                  "pages": [{"name": "Two", "layout": [{**note, "params": {"text": "Two"}}]}]})
+    hub.wall.assign(tablet.device_id, "test")
+    screen = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]
+    tiles = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]
+    assert "data" not in screen["layout"][0] and tiles["note@0,0"]["card"]["text"] == "One"
+    assert tiles[screen["pages"][0]["layout"][0]["data"]]["card"]["text"] == "Two"

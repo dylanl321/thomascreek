@@ -572,6 +572,8 @@ class WallScreens:
             self._pictures(p)
         if cards and any(p["layout"] for p in pages):
             screen["pages"] = [p for p in pages if p["layout"]]
+        self._data_keys([screen["layout"], (screen.get("idle") or {}).get("layout") or [],
+                         *(p["layout"] for p in screen.get("pages") or [])])
         screen.pop("updated_at", None)
         # What this screen opens (a pill on the top strip); a screen opened that way links nowhere, it goes back.
         names = self.screens()
@@ -594,6 +596,17 @@ class WallScreens:
             return True
         got = [int(n) for n in re.findall(r"\d+", str(d.get("app_version") or ""))[:3]]
         return not got or tuple(got) >= CARDS_FROM
+
+    @staticmethod
+    def _data_keys(layouts: list[list[dict[str, Any]]]) -> None:
+        """Two pages may hold the same kind of tile in the same place, set up differently (a note, a photo frame). The
+        second says where its own data is (`data`); every other tile's is at `tile@x,y`."""
+        seen: dict[str, Any] = {}
+        for n, layout in enumerate(layouts):
+            for t in layout:
+                k = f"{t['tile']}@{t['x']},{t['y']}"
+                if seen.setdefault(k, t.get("params") or {}) != (t.get("params") or {}):
+                    t["data"] = f"{k}#{n}"
 
     def _pictures(self, part: dict[str, Any]) -> None:
         """Where the tablet reads a background's photos. An album with none chosen is every photo."""
