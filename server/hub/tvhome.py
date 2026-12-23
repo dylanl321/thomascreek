@@ -244,7 +244,8 @@ def edit(h: Any, body: dict[str, Any], who: str | None, subject: Any = None, *, 
         shown = editor.edit(items, ctx)
         order = [i["id"] for i in shown]
         # The quick tiles and Continue watching open the page whatever else moved.
-        head = [rid for rid in ("tiles", "continue") if rid in order]
+        # A group's own picks (watching together) sit right under them.
+        head = [rid for rid in ("tiles", "continue", "together") if rid in order]
         out = dict(body)
         out["layout"] = head + [rid for rid in order if rid not in head]
         out["layout_complete"] = True

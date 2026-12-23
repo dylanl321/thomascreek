@@ -49,7 +49,7 @@ TV_MIN = 8
 # A row whose titles are mostly in rows above it says nothing new.
 TV_OVERLAP = 0.5
 # Rows a TV must keep: what the person was in the middle of, and the rows they made themselves.
-TV_KEEP = {"tiles", "continue"}
+TV_KEEP = {"tiles", "continue", "together"}  # together: picks for the group on the sofa
 # The busy rows a calm page (wind-down, bedtime, a kids' calm mode) leaves out.
 TV_BUSY = {"top10", "popular", "acclaimed", "top_movies", "top_series", "new", "library", "anniversary"}
 
