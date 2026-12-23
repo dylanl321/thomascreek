@@ -134,7 +134,9 @@ def test_one_fix_per_cause_with_plain_words(hub):
     ge = causes["missing:ge_home"]
     assert ge["title"] == "Add GE Home (SmartHQ) back to Home Assistant"
     assert ge["names"] == ["Lower oven", "Fridge"]  # sensors aren't named, model numbers are gone
-    assert len(ge["entities"]) == 3 and ge["watched"]  # a fridge the house can't watch
+    # The fridge's temperature sensor is hidden too but isn't a separate thing to fix
+    assert len(ge["entities"]) == 2 and ge["watched"]  # a fridge the house can't watch
+    assert hub.devsweep.hidden("sensor.vv142830_fridge_temp")
     assert "may be fine" in ge["why"] and "Add integration" in ge["fix"]
     # Master has no working copy: pair it again, never delete it. Upstairs has one: the old entry is a leftover.
     assert causes["unpaired:homekit_controller"]["entities"] == ["climate.master"]
@@ -149,6 +151,40 @@ def test_one_fix_per_cause_with_plain_words(hub):
     assert items["devices:missing:ge_home"]["urgency"] == "soon"
     assert items["devices:offline:dev_porch"]["urgency"] == "fyi"
     assert all(i["where"] == ["upkeep"] for i in items.values())
+
+
+def test_many_offline_devices_of_one_integration_are_one_job_and_noise_is_left_out(hub):
+    now = time.time()
+    _house(hub, now)
+    old = now - 5 * DAY
+    home = hub.home
+    for i in range(4):
+        eid = f"light.govee_{i}"
+        home.states[eid] = _dead(eid, f"H608B_{i}A{i}F", old, restored=False)
+        home.entity_area[eid] = "living_room"
+        home.entity_meta[eid] = {"platform": "govee_light_local", "device_id": f"dev_g{i}"}
+    unnamed = "light.0xa4c138a3d254e82e"
+    home.states[unnamed] = _dead(unnamed, "", old, restored=False)
+    home.entity_area[unnamed] = "kitchen"
+    home.entity_meta[unnamed] = {"platform": "mqtt", "device_id": "dev_z"}
+    phone = "sensor.iphone_sim_2"
+    home.states[phone] = _dead(phone, "iPhone SIM 2", old, restored=False)
+    home.entity_meta[phone] = {"platform": "mobile_app", "device_id": "dev_phone"}
+    long = "light.outdoor_left"
+    home.states[long] = _dead(long, "Outdoor left up lighting do not turn off ever please", old, restored=False)
+    home.entity_area[long] = "front"
+    home.entity_meta[long] = {"platform": "wled", "device_id": "dev_w"}
+    for dom in ("govee_light_local", "mqtt", "wled", "mobile_app"):
+        hub.devsweep.entries[f"e_{dom}"] = {"entry_id": f"e_{dom}", "domain": dom, "state": "loaded"}
+    hub.devsweep.sweep(now)
+    causes = {c["key"]: c for c in hub.devsweep.causes()}
+    many = causes["offline_many:govee_light_local"]
+    assert many["title"] == "4 Govee devices aren't answering" and len(many["entities"]) == 4
+    assert not any(k.startswith("offline:dev_g") for k in causes)
+    assert causes["offline:dev_z"]["title"] == "An unnamed light isn't answering"
+    assert causes["offline:dev_w"]["title"].startswith("Outdoor left up lighting do not turn off ever please")
+    assert not any("dev_phone" in k for k in causes)  # a phone's own sensors aren't house devices
+    assert hub.devsweep.hidden(phone)  # still hidden
 
 
 def test_integration_that_cannot_sign_in_is_one_sign_in_job(hub):
@@ -263,3 +299,12 @@ def test_only_admins_see_device_fixes_and_names(hub, people, home_client):
 
 def test_dead_after_is_three_days():
     assert DEAD_AFTER_S == 3 * DAY
+
+
+def test_a_name_with_nothing_left_gets_its_kind(hub):
+    home = hub.home
+    home.states["light.h608b_546a"] = {"entity_id": "light.h608b_546a", "state": "off",
+                                       "attributes": {"friendly_name": "H608B_546A"}}
+    home.entity_area["light.h608b_546a"] = "living_room"
+    rows = {r["id"]: r for r in asyncio.run(hub.devnames.refresh(use_ai=False))}
+    assert rows["light.h608b_546a"]["suggested"] == "Light 546a"
