@@ -1312,3 +1312,74 @@ async def tv_plex_progress(item_id: str, body: PlexProgress, c: Caller = Depends
     except AdapterError as exc:
         raise error(503, "unavailable", str(exc)) from None
     return {"ok": True}
+
+
+_LIVE_BASE: dict[Any, Any] = {}
+
+
+def _live_base(h: Hub, kids: bool) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, str]]:
+    """The lineup with health, and tvlive.base for it, kept per lineup, health and labels."""
+    from .. import tvlive
+    from ..channelhealth import KV as HEALTH_KV
+
+    key = (kids, h.tv_catalog.lineup_stamp(kids), h.db.kv_stamp(HEALTH_KV), h.db.kv_stamp(tvlive.GENRE_KV))
+    hit = _LIVE_BASE.get(kids)
+    if hit is not None and hit[0] == key and key[1] is not None:
+        return hit[1]
+    lineup = h.tv_catalog.lineup(kids_only=kids) or {"channels": []}
+    channels = lineup.get("channels") or []
+    h.source_health.annotate(channels)
+    have = tvlive.learned(h.db)
+    built = (channels, tvlive.base(channels, have), have)
+    _LIVE_BASE[kids] = (key, built)
+    return built
+
+
+def _starred(h: Hub, person: str | None) -> list[str]:
+    from ..tvlineup import valid_key
+
+    if not person:
+        return []
+    try:
+        row = h.db.one("SELECT value FROM person_settings WHERE person_id=? AND key=?", [person, "fav.media"])
+    except Exception:  # noqa: BLE001
+        return []
+    value = (row or {}).get("value")
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(value, list):
+        return []
+    return [str(i["id"]) for i in value if isinstance(i, dict) and isinstance(i.get("id"), str) and valid_key(i["id"])]
+
+
+@router.get("/live")
+async def live_page(response: Response, person: str | None = None, c: Caller = Depends(caller),
+                    h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Live TV cleaned for the person watching (hub/tvlive.py): up to six categories of channel keys, without dead,
+    duplicate or foreign-language copies, and `start`, the category and channel the guide opens on. A TV names who
+    is watching with `person`; a phone watches as its own person or, from a grown-up's phone, a child. The keys are
+    the lineup's (`/v1/tv/lineup`); a screen draws them from the lineup it already holds."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from .. import tvlive
+    from ..upnext import _history
+
+    kids, who, named = tv_watcher(h, c, person)
+    began = time.perf_counter()
+    channels, prepared, have = await asyncio.to_thread(_live_base, h, kids)
+    built = time.perf_counter()
+    history = (_history(h, who) if who else {}) or {}
+    try:
+        hour = datetime.now(ZoneInfo(h.config.hub.timezone)).hour
+    except Exception:  # noqa: BLE001
+        hour = datetime.now().hour
+    body = tvlive.plan(channels, history=history, favorites=_starred(h, named), kids=kids, hour=hour,
+                       learned=have, prepared=prepared)
+    tvlive.maybe_label(h, channels)
+    response.headers["Server-Timing"] = (f"base;dur={round((built - began) * 1000, 1)}, "
+                                         f"plan;dur={round((time.perf_counter() - built) * 1000, 1)}")
+    return body
