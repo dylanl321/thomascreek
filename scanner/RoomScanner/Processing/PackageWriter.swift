@@ -18,6 +18,7 @@ enum PackageError: LocalizedError {
 ///   photos/*.jpg         auto-captured frames; photos.json has transform + intrinsics per photo
 ///   colors.json          sampled hex color per wall/floor/door/window/opening/object id
 ///   worldmap.arworldmap  ARWorldMap for relocalizing future scans
+///   voicenotes.json      spoken notes with what the phone pointed at; voice/*.m4a holds the clips
 ///   thumbnail.png        dollhouse preview render
 enum PackageWriter {
     @MainActor
@@ -91,6 +92,31 @@ enum PackageWriter {
             photos: records)
         try encoder.encode(photosFile).write(to: folder.appendingPathComponent(PackageFormat.photosFile))
 
+        // Voice notes (optional): clips into voice/, then voicenotes.json.
+        var voiceNotesFile: String?
+        if !output.voiceNotes.isEmpty {
+            var notes = output.voiceNotes
+            if let source = output.voiceDirectory {
+                let voiceDir = folder.appendingPathComponent(PackageFormat.voiceFolder, isDirectory: true)
+                try fm.createDirectory(at: voiceDir, withIntermediateDirectories: true)
+                for i in notes.indices {
+                    guard let clip = notes[i].audioFile else { continue }
+                    let name = (clip as NSString).lastPathComponent
+                    if (try? fm.moveItem(at: source.appendingPathComponent(name), to: voiceDir.appendingPathComponent(name))) == nil {
+                        notes[i].audioFile = nil
+                    }
+                }
+                try? fm.removeItem(at: source)
+            } else {
+                for i in notes.indices { notes[i].audioFile = nil }
+            }
+            let file = VoiceNotesFile(convention: VoiceNotesFile.conventionText, notes: notes)
+            try encoder.encode(file).write(to: folder.appendingPathComponent(PackageFormat.voiceNotesFile))
+            voiceNotesFile = PackageFormat.voiceNotesFile
+        } else if let source = output.voiceDirectory {
+            try? fm.removeItem(at: source)
+        }
+
         // Colors.
         let rooms = output.rooms
         let samples = output.photos.map(\.sample)
@@ -139,6 +165,7 @@ enum PackageWriter {
             thumbnailFile: thumbnailFile,
             reviewFile: nil,
             areas: output.areas.isEmpty ? nil : output.areas,
+            voiceNotesFile: voiceNotesFile,
             files: files.sorted())
         try encoder.encode(manifest).write(to: folder.appendingPathComponent(PackageFormat.manifestFile))
 
@@ -192,6 +219,7 @@ struct LoadedScan {
     var rooms: [CapturedRoom]
     var colors: ColorsFile?
     var manifest: Manifest
+    var voiceNotes: [VoiceNote] = []
 
     static func load(_ scan: ScanSummary) throws -> LoadedScan {
         let decoder = PackageFormat.decoder
@@ -200,6 +228,9 @@ struct LoadedScan {
             try decoder.decode(CapturedRoom.self, from: Data(contentsOf: scan.folder.appendingPathComponent($0.capturedRoomFile)))
         }
         let colors = try? decoder.decode(ColorsFile.self, from: Data(contentsOf: scan.folder.appendingPathComponent(manifest.colorsFile)))
-        return LoadedScan(rooms: rooms, colors: colors, manifest: manifest)
+        let voice = manifest.voiceNotesFile.flatMap {
+            try? decoder.decode(VoiceNotesFile.self, from: Data(contentsOf: scan.folder.appendingPathComponent($0)))
+        }
+        return LoadedScan(rooms: rooms, colors: colors, manifest: manifest, voiceNotes: voice?.notes ?? [])
     }
 }

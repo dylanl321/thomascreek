@@ -13,6 +13,8 @@ enum PackageFormat {
     static let structureUSDZFile = "structure.usdz"
     static let thumbnailFile = "thumbnail.png"
     static let photosFolder = "photos"
+    static let voiceNotesFile = "voicenotes.json"
+    static let voiceFolder = "voice"
 
     /// Room 1 uses the plain names; extra rooms from "Next room" get a numeric suffix.
     static func capturedRoomFile(index: Int) -> String { index == 0 ? "capturedroom.json" : "capturedroom_\(index + 1).json" }
@@ -81,6 +83,8 @@ struct Manifest: Codable {
     var reviewFile: String?
     /// Spots marked during the scan ("Mark area"): named parts of a shared space, or "not this room".
     var areas: [AreaMarker]?
+    /// Spoken notes during the scan (voicenotes.json, clips in voice/). Missing means none.
+    var voiceNotesFile: String?
     var files: [String]
 }
 

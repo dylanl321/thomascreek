@@ -24,11 +24,14 @@ struct ScanOutput {
     var photoDirectory: URL
     var worldMap: ARWorldMap?
     var areas: [AreaMarker]
+    /// Spoken notes (VoiceNotes.swift) and the folder holding their audio clips.
+    var voiceNotes: [VoiceNote] = []
+    var voiceDirectory: URL?
 }
 
 /// Drives one RoomPlan session: the standard coaching UI, automatic photos, optional
 /// "Next room" (same AR session, so rooms line up for StructureBuilder), area markers, and RoomBuilder.
-final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate {
+final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
     enum Phase: Equatable {
         case scanning
         case processing
@@ -46,8 +49,14 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
     private(set) lazy var captureView: RoomCaptureView = {
         let view = RoomCaptureView(frame: .zero, arSession: arSession)
         view.delegate = self
+        view.captureSession.delegate = self
         return view
     }()
+
+    /// Optional spoken notes, pinned to what the phone points at.
+    let voice = VoiceRecorder()
+    /// RoomPlan's live model of the room being scanned, for working out what a voice note points at.
+    private var liveRoom: CapturedRoom?
 
     var onComplete: ((ScanOutput) -> Void)?
 
@@ -64,6 +73,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
     init(description: String) {
         descriptions = [description]
         super.init()
+        voice.sample = { [weak self] in self?.poseSample() }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -80,6 +90,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
     func nextRoom(description: String) {
         guard phase == .scanning else { return }
         descriptions.append(description)
+        liveRoom = nil
         continueAfterProcessing = true
         phase = .processing
         // No photos while walking to the next room: they would count against the room just finished.
@@ -92,6 +103,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
         continueAfterProcessing = false
         phase = .processing
         photos.stop()
+        voice.stop()
         // Save the world map before the session pauses, for relocalizing later scans.
         arSession.getCurrentWorldMap { [weak self] map, _ in
             DispatchQueue.main.async {
@@ -106,6 +118,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
         cancelled = true
         photos.stop()
         photos.discardAll()
+        voice.discardAll()
         captureView.captureSession.stop()
     }
 
@@ -118,6 +131,20 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
                                 position: [p.x, p.y, p.z], roomIndex: rooms.count, exclude: exclude,
                                 timestamp: frame.timestamp))
         areaCount = areas.count
+    }
+
+    /// Where the phone is and what it points at, for the voice note being spoken.
+    private func poseSample() -> PoseSample? {
+        guard let frame = arSession.currentFrame else { return nil }
+        let camera = frame.camera.transform
+        return PoseSample(time: frame.timestamp, camera: camera, roomIndex: rooms.count,
+                          target: phase == .scanning ? TargetFinder.find(room: liveRoom, camera: camera) : .none)
+    }
+
+    // MARK: RoomCaptureSessionDelegate
+
+    func captureSession(_ session: RoomCaptureSession, didUpdate room: CapturedRoom) {
+        DispatchQueue.main.async { [weak self] in self?.liveRoom = room }
     }
 
     // MARK: RoomCaptureViewDelegate
@@ -139,7 +166,9 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
                 areas.removeAll { $0.roomIndex == index }
                 areas = areas.map { var a = $0; if a.roomIndex > index { a.roomIndex -= 1 }; return a }
                 areaCount = areas.count
+                voice.dropRoom(index)
                 if rooms.isEmpty && !continueAfterProcessing {
+                    voice.stop()
                     phase = .failed("RoomPlan couldn't build the room: \(error.localizedDescription)")
                     return
                 }
@@ -147,6 +176,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
             }
             if continueAfterProcessing {
                 continueAfterProcessing = false
+                liveRoom = nil
                 photos.beginRoom(rooms.count)
                 captureView.captureSession.run(configuration: RoomCaptureSession.Configuration())
                 phase = .scanning
@@ -162,7 +192,9 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
         let output = ScanOutput(rooms: rooms, descriptions: Array(descriptions.prefix(rooms.count)),
                                 photos: photos.photos.filter { $0.record.roomIndex < rooms.count },
                                 photoDirectory: photos.directory, worldMap: worldMap,
-                                areas: areas.filter { $0.roomIndex < rooms.count })
+                                areas: areas.filter { $0.roomIndex < rooms.count },
+                                voiceNotes: voice.collect().filter { $0.roomIndex < rooms.count },
+                                voiceDirectory: voice.directory)
         onComplete?(output)
     }
 }
