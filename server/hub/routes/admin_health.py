@@ -231,7 +231,10 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
     stuck = dw.attention() if dw is not None else None
     if stuck:  # downloads that stopped behind an "OK" Radarr/Sonarr (hub/downloadwatch.py)
         add(stuck["kind"], stuck["key"], stuck["level"], stuck["text"], stuck["link"])
-    from .. import metrics
+    from .. import mediafix, metrics
+
+    for m in mediafix.attention(h):  # an automatic pipeline fix that stopped itself after repeated misses
+        add(m["kind"], m["key"], m["level"], m["text"], m["link"])
 
     out.extend(metrics.attention(h))  # an app crashed or froze today (told once per problem)
     return out

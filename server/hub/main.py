@@ -32,6 +32,7 @@ from .routes import taste as taste_routes
 from .routes import familyread as familyread_routes
 from .routes import phonelogs, phoneproviders, tvpress
 from .routes import sport as sport_routes
+from .routes import mediafix as mediafix_routes
 from .routes import routines as routines_routes
 from .routes import ai as ai_routes
 from .routes import ai_web
@@ -349,6 +350,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(metrics_routes.router)  # app usage, errors, crashes and timings (hub/metrics.py)
     app.include_router(metrics_routes.pages)
     app.include_router(sport_routes.router)  # follow my teams (hub/sportfollow.py)
+    app.include_router(mediafix_routes.router)  # pipeline fixes (hub/mediafix.py)
     app.include_router(taste_routes.router)  # each person's taste profile (hub/taste.py)
     app.include_router(routines_routes.router)  # suggested routines and the daily digest
     app.include_router(familyread_routes.router)  # photo to board/list/recipe drafts, dinner ideas (hub/familyread.py)

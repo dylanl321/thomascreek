@@ -84,10 +84,18 @@ class Hub:
         from .downloadwatch import DownloadWatch
 
         self.download_watch = DownloadWatch(self)
+        from .mediafix import MediaFix
+
+        self.media_fix = MediaFix(self)
         self.plex = Plex(config.plex, vault)
         self.jellyseerr = Jellyseerr(config.jellyseerr, vault)
         self.sonarr = Arr("sonarr", config.sonarr, vault)
         self.radarr = Arr("radarr", config.radarr, vault)
+        from .adapters.pipeline import Prowlarr, Seedbox, SeedSync
+
+        self.prowlarr = Prowlarr(config.prowlarr, vault)
+        self.seedbox = Seedbox(config.seedbox, vault)
+        self.seedsync = SeedSync(config.seedsync, vault)
         self.truenas = TrueNAS(config.truenas, vault)
         self.mealie = Mealie(config.mealie, vault)
         self.homebox = Homebox(config.homebox, vault)
@@ -236,7 +244,8 @@ class Hub:
     @property
     def adapters(self) -> list[Any]:
         return [self.ha, self.frigate, self.plex, self.jellyseerr, self.sonarr, self.radarr, self.truenas, self.mealie,
-                self.homebox, self.family_board, self.trek, self.show_player, self.tree_lights, self.firewalla]
+                self.homebox, self.family_board, self.trek, self.show_player, self.tree_lights, self.firewalla,
+                self.prowlarr, self.seedbox, self.seedsync]
 
     def health(self) -> list[dict[str, Any]]:
         return [a.health() for a in self.adapters] + self.workshop.health()
@@ -459,6 +468,7 @@ class Hub:
         self.frigate_watch.start()
         self.needs_you.start()
         self.download_watch.start()
+        self.media_fix.start()
         self._prober = asyncio.create_task(self._probe_services())
         self.app_update.start()
         self.tv_app.start()
@@ -822,6 +832,7 @@ class Hub:
         await self.frigate_watch.stop()
         await self.needs_you.stop()
         await self.download_watch.stop()
+        await self.media_fix.stop()
         await self.metrics.stop()
         for a in self.adapters:
             await a.close()
