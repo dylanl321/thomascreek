@@ -289,7 +289,9 @@ def card_state(h: Hub, c: Card, services: dict[str, dict[str, Any]]) -> dict[str
                 "why": f"Add the {names}" + (f": until then {c.without}" if c.without else ".")}
     if down:
         s = down[0]
-        return {"state": "bad", "pill": "Not answering", "why": f"{s['title']}: {s['error']}"}
+        err = str(s["error"])
+        why = err if err.startswith(str(s["title"])) else f"{s['title']}: {err}"  # no "Prowlarr: Prowlarr refused"
+        return {"state": "bad", "pill": "Not answering", "why": why}
     if warn:
         k, st = warn[0]
         return {"state": "warn", "pill": "Check soon", "why": f"{label(k)}: {st.get('detail') or st['state']}"}

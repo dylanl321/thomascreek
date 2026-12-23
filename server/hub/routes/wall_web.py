@@ -339,7 +339,7 @@ def label(screens: dict[str, dict[str, Any]], sid: str | None) -> str:
     sc = screens.get(sid or "") or {}
     name = str(sc.get("name") or sid or "")
     twins = [k for k, v in screens.items() if str(v.get("name") or k) == name]
-    return f"{name} ({sid})" if len(twins) > 1 else name
+    return f"{name} ({str(sid).replace('_', ' ').capitalize()})" if len(twins) > 1 else name
 
 
 def _state_dot(state: str) -> str:

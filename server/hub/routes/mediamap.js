@@ -231,7 +231,8 @@
       nd.word.setAttribute("class", "word " + s.status);
       var l = wrap2(s.headline, 24);
       nd.line.textContent = l[0]; nd.line2.textContent = l[1];
-      var c = s.counts || {}, n = c.stuck || (c.waiting || 0) + (c.moving || 0) || titlesAt(s.id).length;
+      // Every title at the step, slow ones too, so the badge agrees with the issue cards and the Overview.
+      var c = s.counts || {}, n = (c.stuck || 0) + (c.slow || 0) + (c.waiting || 0) + (c.moving || 0) || titlesAt(s.id).length;
       nd.badge.style.display = n ? "" : "none";
       nd.badge.setAttribute("class", "badge " + s.status);
       var txt = n > 999 ? Math.round(n / 100) / 10 + "k" : String(n);
@@ -395,9 +396,9 @@
     sub.appendChild(when);
     if (m.source === "fallback") sub.appendChild(document.createTextNode(" · basic view until the full pipeline reading is installed"));
     var c = m.counts || {};
-    if (c.moving || c.stuck || c.done_24h) {
-      sub.appendChild(document.createTextNode(" · " + (c.moving || 0) + " moving, " + (c.stuck || 0) + " stuck, " + (c.done_24h || 0) + " ready today"));
-    }
+    var parts = [[c.stuck, "stuck"], [c.slow, "slow"], [c.waiting, "waiting"], [c.moving, "moving"], [c.done_24h, "ready today"]]
+      .filter(function (p) { return p[0]; }).map(function (p) { return p[0] + " " + p[1]; });
+    if (parts.length) sub.appendChild(document.createTextNode(" · " + parts.join(", ")));
     root.classList.toggle("demo", state.demo);
     demoBtn.classList.toggle("on", state.demo);
     demoBtn.textContent = state.demo ? "Back to live" : "Show an example";

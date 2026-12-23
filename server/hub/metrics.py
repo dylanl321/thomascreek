@@ -482,8 +482,8 @@ class Metrics:
         day0 = now - 86400
         tiles = q("SELECT COUNT(DISTINCT CASE WHEN app<>'hub' THEN device END) AS devices,"
                   " SUM(kind='play') AS plays, SUM(kind='play' AND ok=0) AS play_fails,"
-                  " SUM(kind IN ('crash','anr')) AS crashes, SUM(kind='error') AS errors"
-                  " FROM events WHERE ts>=?", [day0])[0]
+                  " SUM(kind IN ('crash','anr')) AS crashes, SUM(kind='error') AS errors,"
+                  " SUM(kind='error' AND app='hub') AS hub_errors FROM events WHERE ts>=?", [day0])[0]
         start = [r["ms"] for r in q("SELECT ms FROM events WHERE kind='start' AND ms IS NOT NULL AND ts>=?", [since])]
         firstpic = [r["ms"] for r in q("SELECT ms FROM events WHERE kind='play' AND ok=1 AND ms IS NOT NULL AND ts>=?",
                                        [since])]

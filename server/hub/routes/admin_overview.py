@@ -124,8 +124,11 @@ def _loose(b: dict[str, Any]) -> str:
         return ""
     rows = "".join(
         f"<div class=item><span class='sev {e(r['level'])}'></span><div class=grow><div class=t>{e(r['text'])}</div>"
-        f"<div class=s>{e(r['next'])}</div></div></div>" for r in lo["top"])
-    more = lo["n"] - len(lo["top"])
+        f"<div class=s>{e(r['next'])}</div></div>"
+        + (f"<a class='btn light small' href='{e(r['page'])}'>Open</a>"
+           if r.get("page", "").startswith("/admin") else "")
+        + "</div>" for r in lo["top"])
+    more = lo["n"] - len(lo["top"])  # the same count as How it connects
     return (f"<section id=loose class=sec><div class=sechead><h2>Loose ends</h2><span class=dim>Things that don't line "
             f"up between pages.</span></div><div class='card list'>{rows}<div class=item><div class=grow></div>"
             f"<a class='btn light small' href='/admin/links'>{'See all ' + str(lo['n']) if more > 0 else 'Open'}"
@@ -155,23 +158,31 @@ def _tv_card(t: dict[str, Any] | None) -> str:
 
 
 def _service_card(s: dict[str, Any] | None) -> str:
+    """The Connections page's own cards and states: one segment each."""
     if s is None:
-        return _card("/admin/connections", "Connections", "", "Couldn't read the services just now.", [])
-    segs = "".join(f"<i class='{'ok' if x['ok'] else 'bad'}' title='{e(x['name'])}"
-                   f"{' · ' + str(x['ms']) + ' ms' if x.get('ms') is not None else ''}"
-                   f"{'' if x['ok'] else ' · not answering'}'></i>" for x in s["bars"])
-    up = len(s["bars"]) - len(s["down"])
-    line = f"{up} of {len(s['bars'])} services answering · {s['keys']} keys tested"
-    if s["down"]:
-        line += " · <b class=badtxt>" + e(", ".join(s["down"][:3])) + (" …" if len(s["down"]) > 3 else "") + " down</b>"
+        return _card("/admin/connections", "Connections", "", "Couldn't read the connections just now.", [])
+    segs = "".join(f"<i class='{e(x['level'])}' title='{e(x['name'])}: {e(x['pill'] or x['level'])}'></i>"
+                   for x in s["bars"])
+    line = f"{s['ok']} of {s['total']} connections working"
+    if s["bad"]:
+        line += (" · <b class=badtxt>" + e(", ".join(s["bad"][:3])) + (" …" if len(s["bad"]) > 3 else "")
+                 + " not working</b>")
     chips = []
-    if s["keys_bad"]:
-        chips.append(_chip("bad", f"{s['keys_bad']} key{'s' if s['keys_bad'] != 1 else ''} refused"))
-    if s["keys_warn"]:
-        chips.append(_chip("warn", f"{s['keys_warn']} to check"))
-    if not chips and not s["down"]:
-        chips.append(_chip("ok", "All answering"))
+    if s["needs_you"]:
+        n = s["needs_you"]
+        chips.append(_chip("bad" if s["bad"] else "warn", f"{n} need{'s' if n == 1 else ''} you"))
+    else:
+        chips.append(_chip("ok", "All working"))
     return _card("/admin/connections", "Connections", f"<div class=segs>{segs}</div>", line, chips)
+
+
+# Whole words that fit under a step on the small card, instead of names cut at nine letters ("Downloadi").
+SHORT_STEP = {"ask": "Asked", "find": "Finding", "fetch": "Download", "bring": "Home", "file": "Filing",
+              "library": "Plex", "watch": "Ready"}
+
+
+def _short(s: dict[str, Any]) -> str:
+    return SHORT_STEP.get(str(s.get("id")), str(s.get("name") or "")[:9])
 
 
 def _pipe_card(p: dict[str, Any] | None) -> str:
@@ -184,7 +195,7 @@ def _pipe_card(p: dict[str, Any] | None) -> str:
         x = 12 + i * (276 / max(1, w - 1)) if w > 1 else 150
         cls = STEP_CLASS.get(s["status"], "off")
         nodes.append(f"<g class='{cls}'><title>{e(s['name'] or '')}: {e(s['headline'])}</title>"
-                     f"<circle cx='{x:.1f}' cy=14 r=7 /><text x='{x:.1f}' y=38>{e((s['name'] or '')[:9])}</text></g>")
+                     f"<circle cx='{x:.1f}' cy=14 r=7 /><text x='{x:.1f}' y=38>{e(_short(s))}</text></g>")
     svg = (f"<svg class=pipe viewBox='0 0 300 44' preserveAspectRatio='xMidYMid meet' role=img "
            f"aria-label='Media pipeline steps'><line x1=12 y1=14 x2=288 y2=14 />{''.join(nodes)}</svg>")
     c = p["counts"]

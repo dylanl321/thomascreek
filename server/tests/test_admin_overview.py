@@ -159,6 +159,16 @@ def test_loose_ends_show_when_the_links_page_is_there(hub, found, monkeypatch):
                                   "next": "Check its Wi-Fi"}, {"ref": "x", "level": "na", "text": "ignored"}]
     monkeypatch.setitem(sys.modules, "hub.links", fake)
     b = overview.build(hub)
-    assert b["loose"]["n"] == 1 and b["loose"]["top"][0]["text"].startswith("Den TV")
+    assert b["loose"]["n"] == 2 and b["loose"]["top"][0]["text"].startswith("Den TV")  # as How it connects counts
     html = admin_overview._loose(b)
-    assert "Loose ends" in html and "/admin/links" in html and "ignored" not in html
+    assert "Loose ends" in html and "/admin/links" in html
+
+
+def test_connections_count_matches_the_connections_page_and_the_menu_badge(hub, found):
+    from hub.routes import admin_web, connections_web
+
+    s = overview.build(hub)["areas"]["services"]
+    sm = connections_web.summary(hub)
+    assert s["total"] == sm["total"] and s["needs_you"] == sm["needs_you"] and len(s["bars"]) == sm["total"]
+    badge = admin_web._counts(hub).get("/admin/connections", (0, ""))[0]
+    assert badge == sm["needs_you"]

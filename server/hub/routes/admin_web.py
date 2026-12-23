@@ -530,11 +530,12 @@ def _count_now(h: Hub) -> dict[str, tuple[int, str]]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        keys = [r for r in h.keychecks.summary() if r["ready"] and r["state"] in ("bad", "warn")]
-        down = [s for s in admin_health.service_rows(h) if s.get("error")]
-        n = len(keys) + len(down)
+        from . import connections_web  # the page's own count, so the badge, the page and the Overview agree
+
+        rows = connections_web.cards(h)
+        n = sum(1 for _, st in rows if st["state"] in ("bad", "wanted", "warn"))
         if n:
-            out["/admin/connections"] = (n, "bad" if down or any(r["state"] == "bad" for r in keys) else "warn")
+            out["/admin/connections"] = (n, "bad" if any(st["state"] == "bad" for _, st in rows) else "warn")
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -947,7 +948,13 @@ def _iptv_providers_html(h: Hub, csrf: str) -> str:
         role = ("The hub loads the guide, films and series from this provider." if p["main"]
                 else "The TVs get this provider's channels and films as their own list.")
         addresses = _iptv_addresses_html(p)
-        if any(a["state"] == "down" for a in p.get("addresses") or []):
+        states = [a["state"] for a in p.get("addresses") or []]
+        if states and all(s == "down" for s in states):
+            # The same words as the Playlists Health view (Dec 23 2026: one said "an address is down", one "doesn't
+            # answer on any address", for one provider).
+            summary_pill = summary_pill.replace("<span class=pill-ok>", "<span class=pill-miss>", 1).replace(
+                "</span>", " · not answering on any address</span>", 1)
+        elif "down" in states:
             summary_pill = summary_pill.replace("<span class=pill-ok>", "<span class=pill-miss>", 1).replace(
                 "</span>", " · an address is down</span>", 1)
         backups_text = e("\n".join(p.get("backups") or []))

@@ -432,8 +432,9 @@ def _schema() -> dict[str, Any]:
                            "type": {"type": "string", "enum": list(TYPES)},
                            "room": {"type": ["string", "null"]}, "owner": {"type": ["string", "null"]},
                            "why": {"type": "string"}},
-            "required": ["k", "name", "type", "why"]}}},
-        "required": ["devices"],
+            # Structured output refuses an object schema without additionalProperties: false (BadRequestError).
+            "required": ["k", "name", "type", "why"], "additionalProperties": False}}},
+        "required": ["devices"], "additionalProperties": False,
     }
 
 

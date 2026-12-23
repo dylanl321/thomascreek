@@ -155,7 +155,7 @@ def page_html(h: Hub, claims: dict[str, Any], days: int, sig: str | None, msg: s
         ("Devices today", str(t["devices"]), "sent anything in the last 24 h"),
         ("Plays today", str(t["plays"]), f"{t['play_fail_pct']}% failed" if t["plays"] else "none yet"),
         ("Crashes and freezes", str(t["crashes"]), "last 24 h"),
-        ("Errors", str(t["errors"]), "last 24 h, apps and hub"),
+        ("Errors", str(t["errors"]), f"last 24 h · {t.get('hub_errors') or 0} of them from the hub"),
         ("App start", _ms(t["start_p50_ms"]), f"typical · worst {_ms(t['start_p95_ms'])}"),
         ("First picture", _ms(t["first_picture_p50_ms"]), f"typical · worst {_ms(t['first_picture_p95_ms'])}"),
     ]
@@ -166,7 +166,7 @@ def page_html(h: Hub, claims: dict[str, Any], days: int, sig: str | None, msg: s
         f"<div class='card pad'><div class=dim>{label} · 30 days</div><b>{sum(x[key] for x in trend)}</b>"
         f"<div class=bars>{_bars(trend, key, fail)}</div></div>"
         for label, key, fail in (("Plays", "plays", "play_fails"), ("Failed plays", "play_fails", None),
-                                 ("Crashes and freezes", "crashes", None), ("Errors", "errors", None),
+                                 ("Crashes and freezes", "crashes", None), ("App errors", "errors", None),
                                  ("Active devices", "devices", None)))
     app_rows = "".join(
         f"<tr><td><b>{e(a['label'])}</b>"

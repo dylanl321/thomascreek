@@ -122,6 +122,25 @@ def _ago(ts: float, now: float) -> str:
     return f"{s // 86400} days ago"
 
 
+TEST_WORDS = ("claude", "simulator", "test", "emulator")
+
+
+def _test_tv(tv: dict[str, Any]) -> bool:
+    """A Mac simulator, an emulator or a TV an agent let in for testing: never on the network list as a TV, so it
+    stays out of the loose ends (Dec 23 2026: five of eight loose ends were test TVs)."""
+    try:
+        from . import tvstate
+
+        if tvstate.is_mac(tv, {}):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    if str(tv.get("approved_by") or "").startswith("agent:"):
+        return True
+    words = " ".join(str(tv.get(k) or "") for k in ("name", "model")).lower()
+    return any(w in words for w in TEST_WORDS)
+
+
 def build(h: Any, now: float | None = None) -> Graph:
     now = time.time() if now is None else now
     g = Graph()
@@ -233,9 +252,12 @@ def build(h: Any, now: float | None = None) -> Graph:
             facts.append(("Playing", str(st["playing"])))
         if st.get("last_text"):
             facts.append(("Last heard", str(st["last_text"])))
+        test = _test_tv(tv)
+        if test:
+            facts.append(("Test", "A simulator or an agent's test TV; left out of loose ends"))
         n = g.add(f"tv:{i}", str(tv.get("name") or "TV"), sub=str(st.get("label") or ""), state=state, facts=facts,
                   profile=str(tv.get("profile") or "adult"), playing=st.get("playing"), on=state != "off",
-                  ip=str(tv.get("ip") or ""))
+                  ip=str(tv.get("ip") or ""), test=test)
         r = _room_ref(g, rooms, tv.get("room"))
         if r:
             g.link(n["ref"], r, "in")
@@ -369,12 +391,31 @@ def linked(g: Graph, ref: str, kind: str | None = None) -> list[dict[str, Any]]:
     return sorted(out, key=lambda x: (ORDER.index(x["kind"]) if x["kind"] in ORDER else 9, str(x["name"]).lower()))
 
 
+def _child_suggestions(h: Any) -> dict[str, str]:
+    """MAC -> child's name, for network devices the tidy-up suggests belong to a child (not yet accepted)."""
+    nd = getattr(h, "netdevices", None)
+    if nd is None:
+        return {}
+    try:
+        people = {p["id"]: p for p in (h.db.people() or []) if p.get("role") == "child"}
+        out = {}
+        for mac, sg in (nd.suggestions() or {}).items():
+            owner = (sg or {}).get("owner")
+            if owner in people:
+                out[str(mac)] = str(people[owner].get("name") or "a child")
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def loose_ends(h: Any) -> list[dict[str, str]]:
     """Joins that look wrong across pages, each with the ref to open and a plain next step."""
     g = house(h)
     out: list[dict[str, str]] = []
     for n in g.nodes.values():
         k, ref = n["kind"], n["ref"]
+        if k == "tv" and n.get("test"):
+            continue
         if k == "tv":
             nets = linked(g, ref, "net")
             logins = linked(g, ref, "login")
@@ -409,6 +450,14 @@ def loose_ends(h: Any) -> list[dict[str, str]]:
         elif k == "login" and n["state"] == "bad":
             out.append({"ref": ref, "level": "bad", "text": f"{n['sub']}: {n['name']} can't play",
                         "next": "Open Playlists to see why (expired, refused or every address down)."})
+    kids = _child_suggestions(h)
+    if kids:
+        names = sorted({str(x) for x in kids.values()})
+        out.append({"ref": "", "page": "/admin/network/devices", "level": "warn",
+                    "text": f"{len(kids)} device{'s' if len(kids) != 1 else ''} look like "
+                            f"{', '.join(names)}'s but aren't assigned",
+                    "next": "Accept them on Network devices. Until then Kids online has nothing to show for them "
+                            "and their internet rules don't follow them."})
     rank = {"bad": 0, "warn": 1, "na": 2}
     out.sort(key=lambda e: (rank.get(e["level"], 3), e["text"]))
     return out
