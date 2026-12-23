@@ -386,8 +386,27 @@ def _marker_name(markers: List[AreaMarker], source: str) -> Optional[str]:
     return name[:1].upper() + name[1:]
 
 
-def _door_names(pkg: ScanPackage, pieces: List[Piece], links: Iterable[Dict]) -> Dict[int, str]:
-    """A door link from one separated room names the room on the other side of that door."""
+def _came_from(pkg: ScanPackage, capture: int, door: Element, when: Optional[float],
+               pieces: List[Piece], sides: List[int]) -> Optional[int]:
+    """Which side of a door the walker came from when they marked it: the side holding the last photo
+    taken before the marker, at least 0.6 m from the door. Photos share the marker's AR clock."""
+    if when is None:
+        return None
+    trail = [ph for ph in pkg.photos if ph.room_index == capture and ph.timestamp is not None and ph.timestamp < when
+             and g.dist((ph.position[0], ph.position[2]), door.xz) >= 0.6]
+    for ph in sorted(trail, key=lambda ph: ph.timestamp or 0.0, reverse=True):
+        at = (ph.position[0], ph.position[2])
+        holding = [k for k in sides if g.point_in_polygon(at, pieces[k].room.outline or [])]
+        if len(holding) == 1:
+            return holding[0]
+    return None
+
+
+def _door_names(pkg: ScanPackage, pieces: List[Piece], links: Iterable[Dict],
+                undecided: Optional[List[Tuple[List[int], str]]] = None) -> Dict[int, str]:
+    """A door link from one separated room names the room on the other side of that door. The other
+    side is the one the walker didn't come from (photo trail before the marker), else the one the
+    marker isn't standing in. Links that can't tell go to `undecided` as (both sides, name)."""
     out: Dict[int, str] = {}
     for lk in links or []:
         target = str(lk.get("leads_to") or "").strip()
@@ -405,10 +424,18 @@ def _door_names(pkg: ScanPackage, pieces: List[Piece], links: Iterable[Dict]) ->
         sides = [k for k in mine if any(e.id == door.id for e in pieces[k].room.doors + pieces[k].room.openings)]
         if len(sides) != 2:
             continue
+        label = target[:1].upper() + target[1:]
+        came = _came_from(pkg, int(cap or 0), door, lk.get("timestamp"), pieces, sides)
+        if came is not None:
+            out.setdefault(next(k for k in sides if k != came), label)
+            continue
         if at is not None:
             far = [k for k in sides if not g.point_in_polygon(at, pieces[k].room.outline or [])]
             if len(far) == 1:
-                out.setdefault(far[0], target[:1].upper() + target[1:])
+                out.setdefault(far[0], label)
+                continue
+        if undecided is not None:
+            undecided.append((sides, label))
     return out
 
 
@@ -440,7 +467,8 @@ def _name_pieces(pkg: ScanPackage, pieces: List[Piece], links: Iterable[Dict]) -
     """Name rooms split from one capture, first hint that has something wins: a door link from the next
     room, an area marker, a voice name, the pass's own name (for the room it started in), the RoomPlan
     section, what stands in it. A capture that stayed one room keeps its own name."""
-    by_door = _door_names(pkg, pieces, links)
+    undecided: List[Tuple[List[int], str]] = []
+    by_door = _door_names(pkg, pieces, links, undecided)
     starts: Dict[int, Optional[Pt]] = {}
     for k, p in enumerate(pieces):
         r = p.room
@@ -461,6 +489,16 @@ def _name_pieces(pkg: ScanPackage, pieces: List[Piece], links: Iterable[Dict]) -
         ]
         name, how = next(((n, h) for n, h in tries if n), ("", "number"))
         r.name, p.named_by = name, how
+    # A door picked in the Doors list (no position, no time) between two rooms of one pass: when one
+    # side already has a name the person gave (marker, voice, the pass name), the link names the other.
+    given = ("door link", "marker", "voice", "start")
+    for sides, label in undecided:
+        a, b = sides
+        if norm_name(pieces[a].room.name) == norm_name(label) or norm_name(pieces[b].room.name) == norm_name(label):
+            continue
+        weak = [k for k in sides if pieces[k].named_by not in given]
+        if len(weak) == 1:
+            pieces[weak[0]].room.name, pieces[weak[0]].named_by = label, "door link"
 
 
 def _section_name(r: ScannedRoom) -> Optional[str]:
