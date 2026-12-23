@@ -123,8 +123,9 @@ async def _ready(h: Hub, *, index_ok: bool = False) -> None:
 ENSURE_AFTER_PAGE_S = 5.0
 
 
-async def _ensure_quietly(h: Hub) -> None:
-    await asyncio.sleep(ENSURE_AFTER_PAGE_S)
+async def _ensure_quietly(h: Hub, *, wait: bool = True) -> None:
+    if wait:
+        await asyncio.sleep(ENSURE_AFTER_PAGE_S)
     try:
         await h.tv_catalog.ensure()
     except TvAppError as exc:
@@ -313,13 +314,45 @@ async def ask_to_watch(body: AskBody, response: Response, c: Caller = Depends(ca
         watching, kids = watcher(h, c, body.person)
         who = who_key(person=watching)
     t0 = time.monotonic()
-    await _ready(h)
+    cold = await _ready_for_ask(h)
     timing = {"ready": round((time.monotonic() - t0) * 1000)}
-    answer = await tvask.ask(h, body.text, kids=kids, who=who, timing=timing, plain=body.plain)
+    if cold == "loading":
+        answer = tvask.loading(body.text)
+    else:
+        answer = await tvask.ask(h, body.text, kids=kids, who=who, timing=timing, plain=body.plain,
+                                 cold=cold == "index")
     if not kids:
         answer["items"] = [card for card in answer["items"] if not adultcontent.row(card)]
     response.headers["Server-Timing"] = ", ".join(f"ask.{name};dur={ms}" for name, ms in timing.items())
     return _polished(_narrow(h, c, answer, body.person or c.subject.person_id) if kids else answer)
+
+
+# How long an ask waits for the snapshot's first parse after a start before it answers without it.
+ASK_READY_WAIT_S = 1.0
+
+
+async def _ready_for_ask(h: Hub) -> str:
+    """"ready" once the snapshot is parsed (the usual case, at once). After a start the parse takes a minute on the
+    NAS (Dec 23 2026 live: an ask waited 61 s and the phone gave up), so an ask doesn't wait for it: "index" answers
+    from catalog.db while the parse runs on, and "loading" says the library is still loading when neither is there
+    after a short wait."""
+    cat = h.tv_catalog
+    if cat.parsed():
+        await _ready(h)
+        return "ready"
+    running = getattr(cat, "_ensure_task", None)
+    if running is None or running.done():
+        running = asyncio.create_task(_ensure_quietly(h, wait=False))
+        cat.__dict__["_ensure_task"] = running  # kept, so it is not collected
+    if tvask.index_ready(h):
+        return "index"
+    try:
+        await asyncio.wait_for(asyncio.shield(running), ASK_READY_WAIT_S)
+    except asyncio.TimeoutError:
+        return "index" if tvask.index_ready(h) else "loading"
+    if not cat.parsed():
+        await _ready(h)  # the provider isn't set up, or the parse failed: the usual error
+    return "ready"
 
 
 def tv_watcher(h: Hub, c: Caller, person: str | None) -> tuple[bool, str | None, str | None]:
