@@ -22,4 +22,5 @@ def dumps(v, ind: int = 0, inline_depth: int = 4) -> str:
         return "{ " + ", ".join(f"{json.dumps(k)}: {dumps(x, ind + 1, inline_depth)}" for k, x in v.items()) + " }"
     if not v:
         return "{}"
-    return "{\n" + ",\n".join(f"{sp * (ind + 1)}{json.dumps(k)}: {dumps(x, ind + 1, inline_depth)}" for k, x in v.items()) + "\n" + sp * ind + "}"
+    body = ",\n".join(f"{sp * (ind + 1)}{json.dumps(k)}: {dumps(x, ind + 1, inline_depth)}" for k, x in v.items())
+    return "{\n" + body + "\n" + sp * ind + "}"

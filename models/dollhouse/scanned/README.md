@@ -7,7 +7,8 @@ writes one folder per room here (`<room>/plan.json`, `plan.svg`, `photos/`), and
 `src/scanned_room.js` builds a room from its `plan.json` with the shared kit (`../kitchen/src/common.js`):
 the 0.30 m slab, walls with cream cut tops and real holes for doors and windows, open doors swung into
 the room, and soft low-poly furniture by RoomPlan category (sofa, bed, table, storage, TV, appliances,
-sink, toilet, tub, stairs). Sampled colours only nudge the style palette. A room view leaves the walls
+sink, toilet, tub, stairs). Stairs are solid steps with a nose on each tread and a stringer, climbing
+the way the plan's `up` says. Sampled colours only nudge the style palette. A room view leaves the walls
 nearest the camera out, like every other room. The house view cuts every wall at 1.2 m, and a wall two
 rooms share is drawn half from each side.
 

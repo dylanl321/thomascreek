@@ -261,12 +261,32 @@ export function buildFurniture(obj, parent, outline) {
       break;
     }
     case 'stairs': {
-      const steps = Math.max(2, Math.round(h / 0.19)); const along = w >= d ? 'x' : 'z'; const run = along === 'x' ? w : d;
+      // A flight from the plan: the long side is the run, `up` (room frame) says which end is the top.
+      const along = w >= d ? 'x' : 'z', run = along === 'x' ? w : d, across = along === 'x' ? d : w;
+      const steps = obj.steps || Math.max(2, Math.round(h / 0.19));
+      const yaw = obj.yaw2d || 0;
+      const axis = along === 'x' ? [Math.cos(yaw), Math.sin(yaw)] : [-Math.sin(yaw), Math.cos(yaw)];
+      const up = obj.up || axis;
+      const dir = (up[0] * axis[0] + up[1] * axis[1]) < 0 ? -1 : 1;   // +1: rises toward local +along
+      const len = run / steps, tread = std(nudge(obj.color, PALETTE.stairs, 0.35), 0.6), riser = std(STYLE.plaster, 0.9);
       for (let i = 0; i < steps; i++) {
-        const sh = (h * (i + 1)) / steps, s0 = -run / 2 + (run * i) / steps, len = run / steps;
-        if (along === 'x') box(n(`step_${i + 1}`), g, wood, len, sh, d, s0 + len / 2, sh / 2, 0, 0.004);
-        else box(n(`step_${i + 1}`), g, wood, w, sh, len, 0, sh / 2, s0 + len / 2, 0.004);
+        const sh = (h * (i + 1)) / steps, s0 = dir * (-run / 2 + len * (i + 0.5));
+        // each step is a solid block down to the floor, with a light nose so the treads read from above
+        if (along === 'x') {
+          box(n(`step_${i + 1}`), g, riser, len, sh - 0.03, across, s0, (sh - 0.03) / 2, 0, 0.004);
+          box(n(`tread_${i + 1}`), g, tread, len + 0.02, 0.03, across, s0 + dir * 0.01, sh - 0.015, 0, 0.004);
+        } else {
+          box(n(`step_${i + 1}`), g, riser, across, sh - 0.03, len, 0, (sh - 0.03) / 2, s0, 0.004);
+          box(n(`tread_${i + 1}`), g, tread, across, 0.03, len + 0.02, 0, sh - 0.015, s0 + dir * 0.01, 0.004);
+        }
       }
+      // a plain stringer on the open side
+      const sl = Math.hypot(run, h), ang = Math.atan2(h, run) * dir;
+      const stringer = along === 'x'
+        ? box(n('stringer'), g, wood, sl, 0.06, 0.04, 0, h / 2, across / 2 + 0.02, 0.006)
+        : box(n('stringer'), g, wood, 0.04, 0.06, sl, across / 2 + 0.02, h / 2, 0, 0.006);
+      if (along === 'x') stringer.rotation.z = ang; else stringer.rotation.x = -ang;
+      g.userData.stairs = { up: dir, steps, to_story: obj.to_story ?? null };
       break;
     }
     default:
