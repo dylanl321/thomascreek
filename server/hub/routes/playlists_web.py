@@ -20,7 +20,8 @@ from .. import iptvplay, pipeline, playlistsview, provgrade, streamtest, titlela
 from ..state import Hub
 from .admin_health import ago
 from . import admin_ui as ui, iptvread_html, playlists_health as draw
-from .admin_web import (_csrf, _form_session, _headers, _home_only, _iptv_section_html, _login_page, _nav, _page, _session)
+from .admin_web import (_csrf, _form_session, _headers, _home_only, _iptv_section_html, _login_page, _nav, _page,
+                        _session)
 from .deps import hub
 
 pages = APIRouter(tags=["admin-web"], include_in_schema=False)
@@ -155,10 +156,12 @@ _WAIT = ("The hub counts the playlists in the background, about a minute after a
 
 _FILTER = """<div class=pl-filter><label for=plq class=dim>Filter</label><input id=plq type=search
 placeholder='A tag, category or country' autocomplete=off><span class=s id=plqn></span></div>
-<script>(function(){var q=document.getElementById('plq'),n=document.getElementById('plqn');q.addEventListener('input',function(){
+<script>(function(){var q=document.getElementById('plq'),n=document.getElementById('plqn');
+q.addEventListener('input',function(){
 var t=q.value.trim().toLowerCase(),shown=0;document.querySelectorAll('#plnames tbody tr').forEach(function(r){
 var on=!t||r.textContent.toLowerCase().indexOf(t)>=0;r.hidden=!on;if(on)shown++});
-document.querySelectorAll('#plnames details').forEach(function(d){if(t)d.open=!!d.querySelector('tbody tr:not([hidden])')});
+document.querySelectorAll('#plnames details').forEach(function(d){
+if(t)d.open=!!d.querySelector('tbody tr:not([hidden])')});
 n.textContent=t?shown+' rows':''})})()</script>"""
 
 
@@ -192,7 +195,8 @@ def _health_html(h: Hub, csrf: str) -> str:
     card = iptvread_html.card(h, csrf)
     cards = "".join(draw.provider_card(p) for p in view["providers"])
     return (f"{draw.tiles(view)}{draw.attention(view)}"
-            f"{ui.section('Providers', 'grade, streams, coverage and addresses for each')}<div class=pl-grid>{cards}</div>"
+            f"{ui.section('Providers', 'grade, streams, coverage and addresses for each')}"
+            f"<div class=pl-grid>{cards}</div>"
             f"{draw.playing(view)}{ui.section('Lists and guide', 'read every provider again now')}"
             f"<div class=card>{card}</div>")
 
@@ -212,7 +216,8 @@ def _coverage_html(h: Hub) -> str:
     order = [p["id"] for p in providers]
     return (f"<p class=dim>Every title the providers carry, and who carries it, from the last read of each list. A "
             f"provider with few titles of its own adds little; one with many is worth keeping.</p>"
-            f"<h2>Who carries what</h2><div class=card style='padding:14px 16px'>{draw.overlap(report, names, order)}</div>"
+            f"<h2>Who carries what</h2>"
+            f"<div class=card style='padding:14px 16px'>{draw.overlap(report, names, order)}</div>"
             f"<h2>Providers side by side</h2>{_providers(report, names)}"
             f"<h2>How each list is processed</h2><p class=dim>Each provider's rows go through the same steps; each bar "
             f"is the count after that step against what was read.</p>"
@@ -388,7 +393,8 @@ def _grades_html(h: Hub, csrf: str) -> str:
         tag = " <span class=tag>Main</span>" if g["main"] else ""
         rows.append([f"<b>{e(g['name'])}</b>{tag}<div class=s>last test {ago(g.get('last_at'))}</div>",
                      f"<span class={cls} style='font-size:15px'>{letter}</span><div class=s>{why}</div>",
-                     f"<div style='min-width:150px'>{draw.spark(playlistsview.trend(list(hist.get(g['id']) or []), now=now), width=160)}</div>",
+                     f"<div style='min-width:150px'>"
+                     f"{draw.spark(playlistsview.trend(list(hist.get(g['id']) or []), now=now), width=160)}</div>",
                      f"{g['played']} of {g['plays']}", start, _share_pct(g.get("hd_share")),
                      str(g.get("mislabelled") or 0), _share_pct(g.get("steady_share"))])
     legend = ("<p class=dim>The line is the score at the end of each of the last 14 days (dashed: a B). A grade needs "

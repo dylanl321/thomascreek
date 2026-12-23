@@ -148,7 +148,8 @@ def health(h: Any, now: float | None = None) -> dict[str, Any]:
                            "max": int(u.get("max_connections") or 1), "expires": u.get("expires"), "days_left": left})
             if status in ("expired", "disabled"):
                 attention.append({"level": "bad", "provider": pid,
-                                  "text": f"{name} {label.lower()} has {'expired' if status == 'expired' else 'been turned off'}."})
+                                  "text": f"{name} {label.lower()} has "
+                                          f"{'expired' if status == 'expired' else 'been turned off'}."})
             elif left is not None and 0 <= left <= EXPIRY_WARN_DAYS:
                 attention.append({"level": "warn", "provider": pid,
                                   "text": f"{name} {label.lower()} runs out in {left} {'day' if left == 1 else 'days'} "
@@ -163,7 +164,8 @@ def health(h: Any, now: float | None = None) -> dict[str, Any]:
         problem = rec.get("why") if rec.get("state") in ("failed", "partly") else None
         if problem:
             attention.append({"level": "bad" if rec.get("state") == "failed" else "warn", "provider": pid,
-                              "text": f"{name}: the last read {'failed' if rec.get('state') == 'failed' else 'was partial'}"
+                              "text": f"{name}: the last read "
+                                      f"{'failed' if rec.get('state') == 'failed' else 'was partial'}"
                                       f" ({problem})."})
         guide = _coverage(live, "guide_id")
         if guide is not None and guide < GUIDE_LOW and count["channels"] >= 50:
@@ -202,7 +204,7 @@ def health(h: Any, now: float | None = None) -> dict[str, Any]:
                         "login": labels.get((pid, lid), "a login"), "since": _epoch(s.get("since")),
                         "ref": f"{kind}:{who.split(':', 1)[1] if kind == 'phone' else who}",
                         "login_ref": f"login:{pid}/{lid}"})
-    playing.sort(key=lambda r: ({"tv": 0, "phone": 1}.get(r["kind"], 2), r["who"]))
+    playing.sort(key=lambda r: ({"tv": 0, "phone": 1}.get(str(r["kind"]), 2), str(r["who"])))
 
     expiring = [(lg["days_left"], r["name"], lg["label"], lg["expires"]) for r in rows for lg in r["logins"]
                 if lg["days_left"] is not None and lg["days_left"] >= 0]
@@ -226,7 +228,8 @@ def health(h: Any, now: float | None = None) -> dict[str, Any]:
             "providers": len(rows), "answering": sum(1 for r in rows if r["answering"]),
             "logins": len(all_logins), "logins_ok": sum(1 for lg in all_logins if lg["status"] in ("ok", "full")),
             "playing": sum(r["slots_used"] for r in rows), "slots": sum(r["slots"] for r in rows),
-            "cards": {"channels": cards.get("live", 0), "films": cards.get("movie", 0), "series": cards.get("series", 0)},
+            "cards": {"channels": cards.get("live", 0), "films": cards.get("movie", 0),
+                      "series": cards.get("series", 0)},
             "next_expiry": ({"days": soonest[0], "provider": soonest[1], "login": soonest[2], "day": soonest[3]}
                             if soonest else None),
             "report_at": (report or {}).get("built_at"),
