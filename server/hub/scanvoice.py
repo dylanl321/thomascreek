@@ -184,21 +184,45 @@ def nearby(note: dict[str, Any], doors: list[Door]) -> list[dict[str, Any]]:
 
 
 # -- words ------------------------------------------------------------------------------------------------------------
-_DOORISH = r"(?:door|doors|doorway|opening|archway|entrance|exit|gate)"
+# Tuned against the phone's on-device transcripts (Dec 23 2026): sentence case, a full stop at the end, fillers kept
+# ("Um, this is the mud room."), and two thoughts in one note when there was no pause ("This is the entryway, and
+# these are two glass doors.").
+_FILLER = r"(?:(?:ok(?:ay)?|so|and|now|um+|uh+|alright|all right|well|right|hey)[,\s]+)*"
+_DOORISH = r"(?:door|doors|doorway|opening|archway|entrance|exit|gate|hallway|hall)"
 _FEATURE = r"(?:doors?|doorways?|openings?|archways?|gates?|windows?)"
+_GO = r"(?:leads?|goes|go|opens|heads?|takes\s+you)"
 _LEADS = [
-    re.compile(rf"\b{_DOORISH}\s+(?:that\s+|which\s+)?(?:leads?|goes|opens|heads?)\s+(?:in|out|up|down)?\s*"
+    re.compile(rf"\b{_DOORISH}\s+(?:that\s+|which\s+)?{_GO}\s+(?:in|out|up|down|back)?\s*"
                r"(?:to|into|onto)\s+(?P<x>.+)", re.I),
-    re.compile(rf"\b{_DOORISH}\s+(?:to|into)\s+(?P<x>.+)", re.I),
-    re.compile(r"\b(?:leads?|goes|opens)\s+(?:in|out|up|down)?\s*(?:to|into|onto)\s+(?P<x>.+)", re.I),
+    re.compile(rf"\b{_DOORISH}\s+(?:is\s+|goes\s+)?(?:to|into)\s+(?P<x>.+)", re.I),
+    re.compile(rf"\b{_GO}\s+(?:in|out|up|down|back)?\s*(?:to|into|onto)\s+(?P<x>.+)", re.I),
+    # "Through this door is the laundry room", "Behind here is the pantry", "Through here's the kitchen"
+    re.compile(rf"^{_FILLER}(?:through|behind|past|beyond)\s+(?:this|that|the|here|there)(?:\s+{_DOORISH})?"
+               r"(?:\s+here|\s+there)?\s*(?:is|are|'s|you\s+get\s+to|goes\s+to)\s+(?P<x>.+)", re.I),
 ]
-_THIS_IS = re.compile(r"^(?:ok(?:ay)?[,\s]+|so[,\s]+|and[,\s]+|now[,\s]+)*(?:this|here)\s*(?:is|'s)\s+(?P<x>.+)", re.I)
-_THESE_ARE = re.compile(r"^(?:ok(?:ay)?[,\s]+|so[,\s]+|and[,\s]+)*(?:these|those|this|that)\s*(?:are|is|'s|'re)\s+"
-                        r"(?P<x>.+)", re.I)
+# "The laundry room is through here", "Kitchen's through this door"
+_IS_THROUGH = re.compile(rf"^{_FILLER}(?P<x>.+?)\s*(?:is|are|'s)\s+(?:through|behind|past|beyond)\s+"
+                         rf"(?:this|that|the|here|there)(?:\s+{_DOORISH})?(?:\s+here|\s+there)?$", re.I)
+_OUTSIDE = re.compile(rf"\b{_GO}\s+(?:out(?:side|doors)?|to\s+the\s+outside)(?:\s+(?:to|onto|into)\s+(?P<x>.+))?", re.I)
+_THIS_IS = re.compile(rf"^{_FILLER}(?:this|here|that)\s*(?:is|'s)\s+(?P<x>.+)", re.I)
+_IN_ROOM = re.compile(rf"^{_FILLER}(?:(?:we're|we\s+are|i'm|i\s+am|now)\s+in|this\s+room\s+is|"
+                      r"this\s+(?:space|area|part)\s+is|welcome\s+to)\s+(?P<x>.+)", re.I)
+_THESE_ARE = re.compile(rf"^{_FILLER}(?:these|those|this|that)\s*(?:are|is|'s|'re)\s+(?P<x>.+)", re.I)
+# "This door is the basement door", "That window is the one that sticks"
+_DOOR_IS = re.compile(rf"^{_FILLER}(?:this|that|the)\s+{_FEATURE}\s+(?:is|are)\s+(?P<x>.+)", re.I)
 _DESCRIBES_DOOR = re.compile(rf"\b{_FEATURE}\b|\b(?:french|sliding|pocket|barn|double)\b", re.I)
-_NOT_A_NAME = re.compile(rf"\b{_FEATURE}\b|\b(?:stairs|stairway|staircase|steps)\b", re.I)
+# Things that are in a room, not the room's name: those notes go to the model rather than naming the room "Fireplace".
+_NOT_A_NAME = re.compile(rf"\b{_FEATURE}\b|\b(?:stairs|stairway|staircase|steps|fireplace|island|counters?|couch|"
+                         r"sofa|tv|television|table|bed|desk|cabinets?|shelf|shelves|wall|ceiling|sink|toilet|tub|"
+                         r"shower|fridge|oven|stove|light|lamp)\b", re.I)
 _LEAD_WORDS = re.compile(r"^(?:the|a|an|our|my|your)\s+", re.I)
 _TRAIL = re.compile(r"[\s.,!?;:]+$")
+# Two thoughts said without a pause: split at sentence ends and at ", and this/these ...".
+_CLAUSES = re.compile(r"(?<=[.!?;])\s+|,?\s+(?:and|then|also)\s+(?=(?:this|these|that|those|here|it|through|behind)\b)",
+                      re.I)
+OUTSIDE = "Outside"
+# "These stairs go down to the basement": stairs aren't a door, so leave it to the stair markers and the model.
+_STAIRS_SUBJECT = re.compile(rf"^{_FILLER}(?:these|those|the|this|our)?\s*(?:stairs|stairway|staircase|steps)\b", re.I)
 
 
 def clean_name(x: str) -> str:
@@ -211,20 +235,41 @@ def clean_name(x: str) -> str:
     return x[:1].upper() + x[1:] if x else ""
 
 
+def _note_text(x: str) -> str:
+    note = _TRAIL.sub("", " ".join(x.split()))
+    note = re.sub(r"^the\s+", "", note, flags=re.I)[:120]
+    return note[:1].upper() + note[1:]
+
+
 def classify(text: str) -> tuple[str, str] | None:
-    """("link", place) | ("name", name) | ("note", description) | None for words the patterns don't know."""
+    """One thought: ("link", place) | ("name", name) | ("note", description) | None for words the patterns don't
+    know. A link to outside is ("link", "Outside") or, with a place ("goes out to the deck"), ("link", "Deck")."""
     t = _TRAIL.sub("", text.strip())
+    if _STAIRS_SUBJECT.match(t):
+        return None
+    m = _OUTSIDE.search(t)
+    if m:
+        return "link", (clean_name(m.group("x")) if m.group("x") else "") or OUTSIDE
     for rx in _LEADS:
         m = rx.search(t)
         if m:
             place = clean_name(m.group("x"))
             if place:
                 return "link", place
+    m = _IS_THROUGH.match(t)
+    if m:
+        place = clean_name(m.group("x"))
+        if place and not _NOT_A_NAME.search(place):
+            return "link", place
+    m = _DOOR_IS.match(t)
+    if m:
+        note = _note_text(m.group("x"))
+        return ("note", note) if note else None
     m = _THESE_ARE.match(t)
     if m and _DESCRIBES_DOOR.search(m.group("x")):
-        note = _TRAIL.sub("", " ".join(m.group("x").split()))[:120]
-        return ("note", note[:1].upper() + note[1:]) if note else None
-    m = _THIS_IS.match(t)
+        note = _note_text(m.group("x"))
+        return ("note", note) if note else None
+    m = _IN_ROOM.match(t) or _THIS_IS.match(t)
     if m and not _NOT_A_NAME.search(m.group("x")):
         name = clean_name(m.group("x"))
         if name:
@@ -232,35 +277,49 @@ def classify(text: str) -> tuple[str, str] | None:
     return None
 
 
+def classify_all(text: str) -> list[tuple[str, str]]:
+    """Every thought in a note, in order. Empty when none was understood."""
+    parts = [p for p in _CLAUSES.split(text.strip()) if p and p.strip()]
+    found = [c for c in (classify(p) for p in parts) if c is not None]
+    if not found:
+        whole = classify(text)
+        return [whole] if whole else []
+    return found
+
+
 def read(notes: list[dict[str, Any]], doors: list[Door]) -> Reading:
-    """The plain reading of every note. Notes whose words match but have no door in sight are unread too, so the
-    model may still place them (it sees the same doors)."""
+    """The plain reading of every note. A note with two thoughts ("this is the entryway, and these are two glass
+    doors") gives both. Notes whose words match but have no door in sight are unread too, so the model may still
+    place them (it sees the same doors)."""
     out = Reading(links=[], names=[], notes=[], unread=[])
     for n in notes:
-        what = classify(n["text"])
-        if what is None:
-            out.unread.append(n)
-            continue
-        kind, value = what
-        if kind == "name":
-            if n.get("position") is None:
-                out.unread.append(n)
+        thoughts = classify_all(n["text"])
+        placed = 0
+        for kind, value in thoughts:
+            if kind == "name":
+                if n.get("position") is None:
+                    continue
+                out.names.append({"room_index": n["room_index"], "position": list(n["position"]), "name": value})
+                placed += 1
                 continue
-            out.names.append({"room_index": n["room_index"], "position": list(n["position"]), "name": value})
-            continue
-        door = pick_door(n, doors, LINKABLE if kind == "link" else ("door", "opening", "window"))
-        if door is None:
+            door = pick_door(n, doors, LINKABLE if kind == "link" else ("door", "opening", "window"))
+            if door is None:
+                continue
+            if kind == "link":
+                out.links.append(_link(door, value))
+            else:
+                out.notes.append({"room_index": door.room_index, "door_id": door.id, "note": value})
+            placed += 1
+        if placed < len(thoughts) or not thoughts:
             out.unread.append(n)
-            continue
-        if kind == "link":
-            out.links.append(_link(door, value))
-        else:
-            out.notes.append({"room_index": door.room_index, "door_id": door.id, "note": value})
     return out
 
 
 def _link(door: Door, place: str) -> dict[str, Any]:
-    return {"room_index": door.room_index, "door_id": door.id, "leads_to": place, "source": "voice"}
+    link: dict[str, Any] = {"room_index": door.room_index, "door_id": door.id, "leads_to": place, "source": "voice"}
+    if place.lower() in ("outside", "outdoors", "the outside"):
+        link["outside"] = True
+    return link
 
 
 # -- the model --------------------------------------------------------------------------------------------------------

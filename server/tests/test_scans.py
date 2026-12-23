@@ -333,9 +333,40 @@ def _note(text, pos=(2.0, 1.4, 2.0), fwd=(1.0, 0.0, 0.0), target=None, nid="n"):
     ("This is a big bay window.", ("note", "A big bay window")),
     ("This is the basement stairs.", None),
     ("Hmm, the light is weird.", None),
+    # tuned against the phone's transcripts
+    ("Um, this is the mud room.", ("name", "Mud room")),
+    ("That's the pantry.", ("name", "Pantry")),
+    ("We're in the living room.", ("name", "Living room")),
+    ("This room is the office.", ("name", "Office")),
+    ("This is the fireplace.", None),
+    ("This door goes outside.", ("link", "Outside")),
+    ("This goes outside to the deck.", ("link", "Deck")),
+    ("This opening is to the kitchen.", ("link", "Kitchen")),
+    ("Through here is the kitchen.", ("link", "Kitchen")),
+    ("Behind this door is the laundry room.", ("link", "Laundry room")),
+    ("Laundry room is through here.", ("link", "Laundry room")),
+    ("This door is the basement door.", ("note", "Basement door")),
+    ("This is the front door.", ("note", "Front door")),
+    ("These stairs go down to the basement.", None),
 ])
 def test_the_plain_patterns(text, want):
     assert scanvoice.classify(text) == want
+
+
+def test_two_thoughts_in_one_note_are_both_read():
+    assert scanvoice.classify_all("This is the entryway, and these are two glass doors.") == [
+        ("name", "Entryway"), ("note", "Two glass doors")]
+    assert scanvoice.classify_all("This is the entryway. This door leads to the basement stairs.") == [
+        ("name", "Entryway"), ("link", "Basement stairs")]
+    doors = _doors()
+    r = scanvoice.read([_note("This is the hall, and this door leads to the garage.", nid="b")], doors)
+    assert [x["name"] for x in r.names] == ["Hall"]
+    assert [x["leads_to"] for x in r.links] == ["Garage"] and not r.unread
+
+
+def test_a_door_to_outside_is_marked_outside():
+    r = scanvoice.read([_note("This door goes outside.")], _doors())
+    assert r.links[0]["leads_to"] == "Outside" and r.links[0]["outside"] is True
 
 
 def test_a_door_phrase_lands_on_the_door_in_sight():
@@ -419,7 +450,8 @@ def test_a_conversion_asks_the_model_once_and_never_fails_on_it(hub, people, tmp
     _, pkg = _package(tmp_path, name="probe")
     door = _door(pkg)
     pos, fwd = _facing(door.center)
-    voice = [{"id": "q1", "roomIndex": 0, "text": "Basement is through here.", "position": pos, "forward": fwd}]
+    text = "You get to the basement down there somewhere."
+    voice = [{"id": "q1", "roomIndex": 0, "text": text, "position": pos, "forward": fwd}]
     fake = FakeModel({"notes": [{"i": 0, "kind": "door_link", "door_id": door.id, "name": "Basement",
                                  "note": None}]})
     _ai_on(hub, fake)
