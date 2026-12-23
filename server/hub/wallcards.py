@@ -410,9 +410,10 @@ class WallCards:
             if not eid.startswith("light.") or st.get("state") != "on" or eid not in home.entity_area:
                 continue
             area = home.entity_area[eid]
-            rows.append({"icon": "💡", "name": str((st.get("attributes") or {}).get("friendly_name") or eid),
+            rows.append({"icon": "💡", "name": str((st.get("attributes") or {}).get("friendly_name") or eid).strip(),
                          "sub": (home.areas.get(area) or {}).get("name"),
-                         "buttons": [{"title": "Off", "action": "light.set", "target": eid, "params": {"on": False}}]})
+                         "buttons": [{"title": "Turn off", "action": "light.set", "target": eid,
+                                      "params": {"on": False}}]})
         rows.sort(key=lambda r: r["name"])
         if not rows:
             return {"line": "Every light is off", "card": {}}
