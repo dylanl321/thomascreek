@@ -347,3 +347,10 @@ def test_a_quiet_day_or_a_fresh_download_never_raises_nothing_finishing():
     fresh = Reads(radarr_queue=[healthy(919, "Evil Dead")], enabled={"radarr": True, "seedbox": True}, last_done=old)
     issues = issues_for(fresh, build(fresh, {}, NOW)[0], NOW)
     assert "nothing-finishing" not in issues
+
+
+def test_an_issue_is_never_older_than_the_hub_has_seen_it():
+    """Live: a no-release issue read 'for 406 days' from a film's old add date."""
+    it = {"count": 0, "title_keys": [], "titles": []}
+    mediapipe._add_title(it, {"key": "radarr:1", "name": "Old", "since": NOW - 406 * 86400, "first_seen": NOW - HOUR})
+    assert it["since"] == NOW - HOUR
