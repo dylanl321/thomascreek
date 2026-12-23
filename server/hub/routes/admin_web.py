@@ -76,7 +76,7 @@ DESCRIPTIONS = {
     "seedbox.url": "Seedbox qBittorrent web address",
     "seedbox.username": "Seedbox qBittorrent user name",
     "seedbox.password": "Seedbox qBittorrent password",
-    "seedsync.api_key": "SeedSync API key (SeedSync: Settings, Web, API key)",
+    "seedsync.api_key": "SeedSync API key (only when SeedSync has one set)",
     "seedsync.username": "SeedSync login user name (only when it sits behind a login)",
     "seedsync.password": "SeedSync login password (only when it sits behind a login)",
     "truenas.api_key": "TrueNAS API key",
@@ -572,7 +572,7 @@ SECTIONS: list[dict[str, Any]] = [
         ("seedbox.username", "Seedbox qBittorrent user name", "text", "The user name for that page."),
         ("seedbox.password", "Seedbox qBittorrent password", "text", "The password for that page."),
         ("seedsync.api_key", "SeedSync API key", "text",
-         "SeedSync: Settings, Web, API key. The same key SeedSync's page asks for."),
+         "Only if SeedSync has an API key set (Settings, Web, API key). Leave empty when it has none."),
     ]},
     {"title": "NAS (storage and apps)", "service": "truenas", "fields": [
         ("truenas.api_key", "TrueNAS API key", "text", "TrueNAS: user menu (top right), API Keys, Add."),

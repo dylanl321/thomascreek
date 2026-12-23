@@ -433,3 +433,24 @@ async def test_rows_whose_film_was_imported_after_the_grab_count_as_leftovers(hu
     assert p["preview"]["count"] == 43
     r.on_disk = set()
     assert (await mediafix.run(hub, "queue_clear_stale", dry_run=True))["preview"]["nothing"]
+
+
+async def test_seedsync_restart_redeploys_the_nas_app_not_its_own_restart(hub, monkeypatch):
+    """SeedSync's own restart command ran it out of file descriptors; the fix redeploys the NAS app."""
+    hub.truenas.cfg.enabled, hub.truenas.cfg.url = True, "wss://nas.invalid"
+    restarted: list[str] = []
+    own: list[bool] = []
+
+    async def restart_app(name: str) -> None:
+        restarted.append(name)
+
+    async def own_restart() -> None:
+        own.append(True)
+
+    monkeypatch.setattr(hub.truenas, "restart_app", restart_app)
+    monkeypatch.setattr(hub.seedsync, "restart", own_restart)
+    fix = mediafix.FIXES["seedsync_restart"]
+    ctx = mediafix.Ctx(hub, fix, None, None, {})
+    msg = await mediafix._do_sync_restart(ctx, mediafix.Preview("Restart SeedSync's copier."))
+    assert restarted == ["seedsync"] and not own
+    assert "NAS" in msg
