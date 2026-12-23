@@ -636,7 +636,8 @@ def _photos_for(pkg: ScanPackage, room: ScannedRoom, frame: Frame, walls: List[D
             px, pz = ph["position"][0], ph["position"][2]
             lx, lz = ph["look"][0], ph["look"][2]
             ll = math.hypot(lx, lz) or 1.0
-            facing = -(lx * n[0] + lz * n[1]) / ll
+            # wall normals point out of the room; a camera inside looking at the wall looks along it
+            facing = (lx * n[0] + lz * n[1]) / ll
             to = (mid[0] - px, mid[1] - pz)
             tl = math.hypot(*to) or 1.0
             aim = (to[0] * lx + to[1] * lz) / (tl * ll)
