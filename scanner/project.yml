@@ -33,6 +33,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Room Scanner uses the camera and LiDAR to measure your room and take reference photos for its dollhouse model.
+        NSMicrophoneUsageDescription: Room Scanner listens while you scan only when you turn on Voice notes, so you can say what a door or room is.
+        NSSpeechRecognitionUsageDescription: Your voice notes are turned into text on the iPhone so the scan knows which door leads where and what each room is called.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         AppGroup: $(APP_GROUP)

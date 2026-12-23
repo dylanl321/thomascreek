@@ -25,11 +25,17 @@ struct ScanOutput {
     var photoDirectory: URL
     var worldMap: ARWorldMap?
     var areas: [AreaMarker]
+    /// Spoken notes (VoiceNotes.swift) and the folder holding their audio clips.
+    var voiceNotes: [VoiceNote] = []
+    var voiceDirectory: URL?
+    /// Names of rooms RoomPlan couldn't build; they were left out of the package.
+    var skippedRooms: [String] = []
 }
 
 /// Drives one RoomPlan session: the standard coaching UI, automatic photos, optional
 /// "Next room" (same AR session, so rooms line up for StructureBuilder), area markers, and RoomBuilder.
-final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate {
+@MainActor
+final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
     enum Phase: Equatable {
         case scanning
         case processing
@@ -42,13 +48,23 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
     @Published var areaCount = 0
     /// Shown briefly after a room RoomPlan couldn't build was skipped.
     @Published var notice: String?
+    /// Shown until tapped: something the person must not miss (a lost room, a paused scan).
+    @Published var alertNotice: String?
+    /// Names of rooms RoomPlan couldn't build, reported once the scan is saved.
+    @Published private(set) var skippedRooms: [String] = []
 
     let arSession = ARSession()
     private(set) lazy var captureView: RoomCaptureView = {
         let view = RoomCaptureView(frame: .zero, arSession: arSession)
         view.delegate = self
+        view.captureSession.delegate = self
         return view
     }()
+
+    /// Optional spoken notes, pinned to what the phone points at.
+    let voice = VoiceRecorder()
+    /// RoomPlan's live model of the room being scanned, for working out what a voice note points at.
+    private var liveRoom: CapturedRoom?
 
     var onComplete: ((ScanOutput) -> Void)?
 
@@ -65,10 +81,11 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
     init(description: String) {
         descriptions = [description]
         super.init()
+        voice.sample = { [weak self] in self?.poseSample() }
     }
 
-    required init?(coder: NSCoder) { nil }
-    func encode(with coder: NSCoder) {}
+    nonisolated required init?(coder: NSCoder) { nil }
+    nonisolated func encode(with coder: NSCoder) {}
 
     func start() {
         guard !started else { return }
@@ -81,6 +98,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
     func nextRoom(description: String) {
         guard phase == .scanning else { return }
         descriptions.append(description)
+        liveRoom = nil
         continueAfterProcessing = true
         phase = .processing
         // No photos while walking to the next room: they would count against the room just finished.
@@ -93,6 +111,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
         continueAfterProcessing = false
         phase = .processing
         photos.stop()
+        voice.stop()
         // Save the world map before the session pauses, for relocalizing later scans.
         arSession.getCurrentWorldMap { [weak self] map, _ in
             DispatchQueue.main.async {
@@ -105,14 +124,22 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
 
     func cancel() {
         cancelled = true
+        continueAfterProcessing = false
         photos.stop()
         photos.discardAll()
+        voice.discardAll()
         captureView.captureSession.stop()
     }
 
     /// Mark the spot the phone is standing in as a named area of the room being scanned.
     func markArea(name: String, exclude: Bool) {
-        guard phase == .scanning, let frame = arSession.currentFrame else { return }
+        guard phase == .scanning else { return }
+        // A spot marked while tracking is lost can land metres away; ask again instead.
+        guard let frame = arSession.currentFrame, case .normal = frame.camera.trackingState else {
+            notice = "Hold still a moment, then mark again."
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
         let p = frame.camera.transform.columns.3
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = trimmed.isEmpty ? (exclude ? "Not this room" : "Area \(areas.count + 1)") : trimmed
@@ -133,6 +160,21 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
             + "and point the phone at every wall and the floor."
     }
 
+    /// Where the phone is and what it points at, for the voice note being spoken.
+    private func poseSample() -> PoseSample? {
+        guard let frame = arSession.currentFrame else { return nil }
+        let camera = frame.camera.transform
+        return PoseSample(time: frame.timestamp, camera: camera, roomIndex: rooms.count,
+                          target: phase == .scanning ? TargetFinder.find(room: liveRoom, camera: camera) : .none)
+    }
+
+    // MARK: RoomCaptureSessionDelegate
+
+    // RoomPlan calls this off the main thread; hop over before touching state.
+    nonisolated func captureSession(_ session: RoomCaptureSession, didUpdate room: CapturedRoom) {
+        Task { @MainActor [weak self] in self?.liveRoom = room }
+    }
+
     // MARK: RoomCaptureViewDelegate
 
     func captureView(shouldPresent roomDataForProcessing: CapturedRoomData, error: Error?) -> Bool {
@@ -142,10 +184,15 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
             do {
                 let builder = RoomBuilder(options: [.beautifyObjects])
                 let room = try await builder.capturedRoom(from: roomDataForProcessing)
+                // Cancel tapped while RoomPlan was building: drop the room, don't save or rescan.
+                guard !cancelled else { return }
                 rooms.append(room)
                 roomCount = rooms.count
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
+                guard !cancelled else { return }
+                let name = index < descriptions.count ? RoomLibrary.roomName(from: descriptions[index]) : "Room \(index + 1)"
+                skippedRooms.append(name)
                 // Drop everything that belonged to the room that failed: its description (not the
                 // next room's), its photos and its area markers, so later rooms keep their own labels.
                 if index < descriptions.count { descriptions.remove(at: index) }
@@ -153,15 +200,19 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
                 areas.removeAll { $0.roomIndex == index }
                 areas = areas.map { var a = $0; if a.roomIndex > index { a.roomIndex -= 1 }; return a }
                 areaCount = areas.count
+                voice.dropRoom(index)
                 if rooms.isEmpty && !continueAfterProcessing {
+                    voice.stop()
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
                     phase = .failed(Self.friendly(error))
                     return
                 }
-                notice = "Skipped a room RoomPlan couldn't build."
+                alertNotice = "RoomPlan couldn't build \(name), so it was left out. "
+                    + (continueAfterProcessing ? "Keep scanning the next room, or scan \(name) again later." : "The other rooms are saved.")
             }
             if continueAfterProcessing {
                 continueAfterProcessing = false
+                liveRoom = nil
                 photos.beginRoom(rooms.count)
                 captureView.captureSession.run(configuration: RoomCaptureSession.Configuration())
                 phase = .scanning
@@ -173,11 +224,22 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
         return false
     }
 
+    /// The app came back from the background: if the capture stopped meanwhile, say how to keep what's done.
+    func returnedToForeground() {
+        guard phase == .scanning, started else { return }
+        if let frame = arSession.currentFrame, case .normal = frame.camera.trackingState { return }
+        alertNotice = "The scan paused while the app was away. Point at the room to pick up again, or tap Done to keep the rooms so far."
+    }
+
     private func complete() {
+        photos.stop()
         let output = ScanOutput(rooms: rooms, descriptions: Array(descriptions.prefix(rooms.count)),
                                 photos: photos.photos.filter { $0.record.roomIndex < rooms.count },
                                 photoDirectory: photos.directory, worldMap: worldMap,
-                                areas: areas.filter { $0.roomIndex < rooms.count })
+                                areas: areas.filter { $0.roomIndex < rooms.count },
+                                voiceNotes: voice.collect().filter { $0.roomIndex < rooms.count },
+                                voiceDirectory: voice.directory,
+                                skippedRooms: skippedRooms)
         onComplete?(output)
     }
 }

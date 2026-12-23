@@ -142,6 +142,7 @@ class Photo:
     fy: float
     cx: float
     cy: float
+    timestamp: Optional[float] = None  # AR frame time, same clock as markers and door links
 
     @property
     def position(self) -> Tuple[float, float, float]:
@@ -336,7 +337,8 @@ def load_package(path: str) -> ScanPackage:
                             transform=[float(v) for v in t],
                             width=int(p.get("imageWidth", 0)), height=int(p.get("imageHeight", 0)),
                             fx=float(p.get("fx", 0)), fy=float(p.get("fy", 0)),
-                            cx=float(p.get("cx", 0)), cy=float(p.get("cy", 0))))
+                            cx=float(p.get("cx", 0)), cy=float(p.get("cy", 0)),
+                            timestamp=_opt_float(p.get("timestamp"))))
     areas: List[AreaMarker] = []
     for a in manifest.get("areas") or []:
         pos = a.get("position") or [0, 0, 0]
@@ -356,6 +358,13 @@ def _vec3(v) -> Optional[Tuple[float, float, float]]:
         except (TypeError, ValueError):
             return None
     return None
+
+
+def _opt_float(v) -> Optional[float]:
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _int(v, default: int = 0) -> int:
@@ -409,7 +418,8 @@ def _door_links(reader: _Reader, manifest: Dict) -> List[Dict]:
                     "leads_to_room_index": _int(lri) if lri is not None else None,
                     "outside": bool(lk.get("outside", False)),
                     "position": list(_vec3(lk.get("position")) or []) or None,
-                    "source": str(lk.get("source") or "user")})
+                    "source": str(lk.get("source") or "user"),
+                    "timestamp": _opt_float(lk.get("timestamp"))})
     return out
 
 

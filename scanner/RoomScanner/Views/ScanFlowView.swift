@@ -11,6 +11,8 @@ struct ScanFlowView: View {
     @State private var controller: ScanController?
     @State private var saving = false
     @State private var errorText: String?
+    @State private var skippedText: String?
+    @State private var savedSummary: ScanSummary?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -35,6 +37,11 @@ struct ScanFlowView: View {
             Button("OK") { onDone(nil) }
         } message: {
             Text(errorText ?? "")
+        }
+        .alert("Some rooms were left out", isPresented: Binding(get: { skippedText != nil }, set: { if !$0 { skippedText = nil } })) {
+            Button("OK") { onDone(savedSummary) }
+        } message: {
+            Text(skippedText ?? "")
         }
     }
 
@@ -94,7 +101,14 @@ struct ScanFlowView: View {
                 do {
                     let summary = try await PackageWriter.write(output, library: library)
                     saving = false
-                    onDone(summary)
+                    if output.skippedRooms.isEmpty {
+                        onDone(summary)
+                    } else {
+                        // The save overlay hid the notice; say it now, before showing the result.
+                        savedSummary = summary
+                        skippedText = "RoomPlan couldn't build \(output.skippedRooms.joined(separator: ", ")). "
+                            + "Scan \(output.skippedRooms.count == 1 ? "it" : "them") again as a new scan."
+                    }
                 } catch {
                     saving = false
                     errorText = error.localizedDescription
@@ -114,6 +128,14 @@ private struct ScanningScreen: View {
     @State private var askingArea = false
     @State private var areaText = ""
     @State private var confirmingCancel = false
+    @StateObject private var heat = ThermalWatch()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Voice notes keep listening between rooms; they stop once the scan is done or failed.
+    private var voiceAllowed: Bool {
+        if case .failed = controller.phase { return false }
+        return true
+    }
 
     var body: some View {
         ZStack {
@@ -144,6 +166,25 @@ private struct ScanningScreen: View {
                         .background(.ultraThinMaterial, in: Capsule())
                 }
                 .padding()
+                if let alert = controller.alertNotice {
+                    Button { controller.alertNotice = nil } label: {
+                        Label(alert, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .multilineTextAlignment(.leading)
+                            .padding(12)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal)
+                    .accessibilityHint("Tap to dismiss")
+                }
+                if let warning = heat.warning {
+                    Label(warning, systemImage: "thermometer.high")
+                        .font(.footnote)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.orange.opacity(0.85), in: Capsule())
+                        .foregroundStyle(.white)
+                }
                 if let notice = controller.notice {
                     Text(notice)
                         .font(.footnote)
@@ -167,6 +208,7 @@ private struct ScanningScreen: View {
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                     Button("Close", action: onCancel).buttonStyle(.borderedProminent)
                 }
+                VoiceNotesBar(voice: controller.voice, enabled: voiceAllowed)
                 Button {
                     areaText = ""
                     askingArea = true
@@ -207,6 +249,9 @@ private struct ScanningScreen: View {
             UIApplication.shared.isIdleTimerDisabled = true
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { controller.returnedToForeground() }
+        }
         .confirmationDialog("Throw away this scan?", isPresented: $confirmingCancel, titleVisibility: .visible) {
             Button("Throw away", role: .destructive, action: onCancel)
             Button("Keep scanning", role: .cancel) {}
