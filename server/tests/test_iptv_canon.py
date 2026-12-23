@@ -350,50 +350,45 @@ def test_sequels_fold_with_their_own_copies_and_not_with_each_other(hub):
     assert by_title["One of Us Is Lying"] == ["4"] and by_title["One of Is Lying"] == ["5"]
 
 
-def test_the_sure_rule_folds_waiting_look_alikes_and_records_them(hub):
-    """Dec 23 2026: a waiting pair with one spelling and one year is folded without the model, recorded, and
-    Separate undoes it. Another year, or two TMDB ids, stays waiting."""
+
+STRAYS = [
+    {"provider": "alpha", "kind": "movie", "stream_id": "1", "name": "Strays (2023)"},
+    {"provider": "beta", "kind": "movie", "stream_id": "2", "name": "The Strays (2023)"},
+]
+
+
+async def test_a_leading_the_waits_for_the_model_and_the_sure_rule_is_taken_back(hub):
+    """Two films of 2023. A rule folded such pairs for a few hours on Dec 23 2026: the next list read undoes it."""
     from hub import iptvcanon
 
     db = hub.db
-    observe(db, [
-        {"provider": "alpha", "kind": "movie", "stream_id": "1", "name": "The Office (2005)"},
-        {"provider": "beta", "kind": "movie", "stream_id": "2", "name": "Office (2005)"},
-        {"provider": "beta", "kind": "movie", "stream_id": "3", "name": "Office (2005) FHD"},
-        {"provider": "alpha", "kind": "movie", "stream_id": "4", "name": "The Wolf (2019)", "tmdb": "11"},
-        {"provider": "beta", "kind": "movie", "stream_id": "5", "name": "Wolf (2019)", "tmdb": "22"},
-        {"provider": "alpha", "kind": "movie", "stream_id": "6", "name": "The Hunt (2020)"},
-        {"provider": "beta", "kind": "movie", "stream_id": "7", "name": "Hunt (2012)"},
-    ])
-    before = unsure(db, None)["total"]
-    assert iptvcanon.settle_sure(db, now=100.0) == 1
-    office = [i for i in search(db, "office", "movie")["items"]]
-    assert len(office) == 1 and len(office[0]["sources"]) == 3
-    assert len(search(db, "wolf", "movie")["items"]) == 2 and len(search(db, "hunt", "movie")["items"]) == 2
-    assert unsure(db, None)["total"] == before - 1
-    record = db.kv_get(iptvcanon.KV_AUTO)
-    assert record[0]["title"] and record[0]["year"] == 2005 and record[0]["why"] == "same name and year"
-    assert iptvcanon.settle_sure(db) == 0  # nothing new
-    alpha = next(s for s in office[0]["sources"] if s["provider"] == "alpha")
-    assert split(db, office[0]["id"], "alpha", alpha["stream_id"])["ok"]
-    assert len(search(db, "office", "movie")["items"]) == 2
+    observe(db, STRAYS)
 
+    async def ask(_hub, _pairs):
+        return {}
 
-def test_a_separated_copy_is_never_folded_back_by_the_sure_rule(hub):
-    """A second waiting pair that names the separated copy opens again after Separate; the admin's answer wins."""
-    from hub import iptvcanon
-
-    db = hub.db
-    observe(db, [
-        {"provider": "alpha", "kind": "movie", "stream_id": "1", "name": "The Office (2005)"},
-        {"provider": "beta", "kind": "movie", "stream_id": "2", "name": "Office (2005)"},
-    ])
+    await iptvcanon.settle(hub, ask=ask, force=True)
+    rows = search(db, "strays", "movie")["items"]
+    assert len(rows) == 2
+    kept = merge(db, [rows[0]["id"], rows[1]["id"]])["id"]  # what the rule did
+    db.kv_set(iptvcanon.KV_AUTO, [{"keep": kept, "other": rows[1]["id"]}])
     state = db.kv_get(iptvcanon.KV)
-    pair = state["unsure"][0]
-    state["unsure"].append({**pair, "id": "another-spelling"})
+    state["fingerprints"] = {}  # the version bump: every copy is compared again
     iptvcanon._put_state(db, state)
-    assert iptvcanon.settle_sure(db) == 1
-    item = search(db, "office", "movie")["items"][0]
-    assert split(db, item["id"], "alpha", "1")["ok"]
-    assert iptvcanon.settle_sure(db) == 0
-    assert len(search(db, "office", "movie")["items"]) == 2
+    observe(db, STRAYS)
+    assert len(search(db, "strays", "movie")["items"]) == 2 and unsure(db)["total"] == 1
+    assert db.kv_get(iptvcanon.KV_AUTO) == []
+
+
+def test_the_waiting_pairs_past_the_cap_are_still_counted(hub, monkeypatch):
+    from hub import iptvcanon
+
+    monkeypatch.setattr(iptvcanon, "UNSURE_MAX", 1)
+    observe(hub.db, STRAYS + [
+        {"provider": "alpha", "kind": "movie", "stream_id": "3", "name": "Wolf (2019)"},
+        {"provider": "beta", "kind": "movie", "stream_id": "4", "name": "The Wolf (2019)"},
+        {"provider": "beta", "kind": "movie", "stream_id": "5", "name": "Wolf (2019) FHD"}])
+    iptvcanon.index(hub.db).by_title("movie", "wolf")
+    assert iptvcanon.settled(hub.db) is not None
+    assert iptvcanon.fold_counts(hub.db) == {"titles": 4, "copies": 5, "left": 2}
+    assert [i["title"] for i in iptvcanon.find_titles(hub.db, "FHD", "movie")] == ["Wolf"]

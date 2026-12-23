@@ -9,6 +9,8 @@ address.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 from . import iptvcanon, iptvnorm, iptvplay, playlists
@@ -72,7 +74,7 @@ def find(h: Any, q: str, *, kind: str | None = None, limit: int = MAX_RESULTS) -
     if len(q) < 2:
         return out
     catalog = h.tv_catalog
-    found = iptvcanon.search(h.db, q, kind if kind in KIND_WORDS else None, last_built=True)["items"]
+    found = iptvcanon.find_titles(h.db, q, kind if kind in KIND_WORDS else None)
     needle = q.casefold()
 
     def rank(item: dict[str, Any]) -> tuple[int, int, int, str]:
@@ -81,11 +83,11 @@ def find(h: Any, q: str, *, kind: str | None = None, limit: int = MAX_RESULTS) -
         return (0 if title == needle else 1 if title.startswith(needle) else 2, -carried,
                 len(title), title)
 
-    found = [item for item in found if item.get("season") is None]  # whole titles, not single episodes
     found.sort(key=rank)
     out["more"] = max(0, len(found) - limit)
     main_doc = catalog.load() or {}
-    for item in found[:limit]:
+
+    def build(item: dict[str, Any]) -> dict[str, Any]:
         k = str(item.get("kind"))
         by_provider: dict[str, list[dict[str, Any]]] = {}
         for source in item.get("sources") or []:
@@ -95,11 +97,15 @@ def find(h: Any, q: str, *, kind: str | None = None, limit: int = MAX_RESULTS) -
         # A provider the fold still has rows from (removed since) is shown under its id.
         rows += [{"id": pid, "name": names.get(pid, pid), "main": False, "copies": copies}
                  for pid, copies in by_provider.items()]
-        out["results"].append({
+        return {
             "id": item["id"], "kind": k, "kind_word": KIND_WORDS.get(k, k), "title": item.get("title"),
             "year": item.get("year"), "carried_by": sum(1 for r in rows if r["copies"]),
             "copies": sum(len(r["copies"]) for r in rows), "providers": rows,
-        })
+        }
+
+    out["results"] = [build(item) for item in found[:limit]]
+    # For `add_plex`: a Plex film past the limit is shown with its providers, never as "only in Plex".
+    out["rest"], out["build"] = found[limit:], build
     return out
 
 
@@ -112,6 +118,7 @@ def find(h: Any, q: str, *, kind: str | None = None, limit: int = MAX_RESULTS) -
 PLEX = "plex"
 
 
+@lru_cache(maxsize=30000)  # a search compares the whole Plex library's names
 def _loose(title: object) -> str:
     return iptvnorm.loose_key(iptvnorm.title_key(iptvnorm.strip_tags(str(title or ""))))
 
@@ -168,48 +175,115 @@ def summary(copies: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _plex_label(resolution: object) -> str | None:
-    text = str(resolution or "").lower()
-    return {"4k": "4K", "1080": "1080P", "720": "720P", "sd": "SD", "480": "SD", "576": "SD"}.get(text) or (
-        text.upper() or None)
+    text = str(resolution or "").lower().removesuffix("p")
+    return {"4k": "4K", "2160": "4K", "1080": "1080P", "720": "720P", "sd": "SD", "480": "SD", "576": "SD"}.get(
+        text) or (text.upper() or None)
 
 
-def add_plex(found: dict[str, Any], rows: list[dict[str, Any]] | None, *, kind: str | None = None) -> dict[str, Any]:
-    """Join Plex's search answer to the results: a Plex film or show goes with the folded title it matches (TMDB id,
-    else the loose name and a year within one), or becomes a result of its own. `rows` None means Plex is off or
-    didn't answer; the results then say nothing about Plex."""
-    if rows is None:
+def plex_rows(doc: dict[str, Any], q: str) -> list[dict[str, Any]]:
+    """The films and shows of the hub's kept Plex library (hub/tvplex.py) whose name holds `q`."""
+    needle, loose = q.strip().casefold(), _loose(q)
+    return [row for row in (doc.get("movies") or []) + (doc.get("shows") or [])
+            if needle in str(row.get("title") or "").casefold() or (len(loose) > 3 and loose in _loose(row["title"]))]
+
+
+def _plain(title: object) -> str:
+    return "".join(ch for ch in str(title or "").casefold() if ch.isalnum())
+
+
+def _near_year(left: object, right: object) -> bool:
+    a, b = _year(left), _year(right)
+    return a is None or b is None or abs(a - b) <= 1
+
+
+def _plex_probe(row: dict[str, Any]) -> dict[str, Any] | None:
+    """A Plex row in the shape of a result, with Plex as its one source. None for anything but a film or show."""
+    kind = {"movie": "movie", "show": "series", "series": "series"}.get(str(row.get("kind")))
+    if kind is None:
+        return None
+    copy = {"name": row.get("title"), "quality": _plex_label(row.get("resolution")), "language": None,
+            "ref": str(row.get("id") or ""), "category": "Plex library", "tmdb": row.get("tmdb"),
+            "year": row.get("year"), "art": ["poster"] if row.get("poster_url") or row.get("thumb") else []}
+    return {"id": f"{PLEX}:{row.get('id')}", "kind": kind, "kind_word": KIND_WORDS[kind], "title": row.get("title"),
+            "year": row.get("year"), "carried_by": 1, "copies": 1, "providers": [{"copies": [copy]}]}
+
+
+def _best_fit(fits: list[dict[str, Any]], probe: dict[str, Any]) -> dict[str, Any]:
+    """The title a Plex row belongs to: a shared TMDB id, then the same year, then the one with most copies."""
+    ids, year = _tmdbs(probe), _year(probe["year"])
+    return min(fits, key=lambda r: (not (_tmdbs(r) & ids), year not in _years(r), -int(r.get("copies") or 0)))
+
+
+def add_plex(found: dict[str, Any], rows: list[dict[str, Any]] | None, *, kind: str | None = None,
+             limit: int = MAX_RESULTS) -> dict[str, Any]:
+    """Join Plex's rows to the results: a Plex film or show goes with the folded title it matches (TMDB id, else the
+    loose name and a year within one). The closest `limit` others become results of their own, with their providers
+    when a title past the page's limit is the same one; the rest are counted in `more`. `rows` None means Plex is off
+    or didn't answer; the results then say nothing about Plex."""
+    rest: list[dict[str, Any]] = found.pop("rest", [])
+    build: Callable[[dict[str, Any]], dict[str, Any]] | None = found.pop("build", None)
+    if rows is None or kind == "live":
         return found
     found["plex"] = True
-    want = {"movie": "movie", "series": "show"}.get(kind or "", None)
-    if kind == "live":
-        return found
-    names = [{"id": p["id"], "name": p["name"], "main": p["main"], "copies": []} for p in found.get("providers") or []]
-    for row in rows:
-        rkind = row.get("kind")
-        if rkind not in ("movie", "show") or (want and rkind != want):
-            continue
-        fkind = "movie" if rkind == "movie" else "series"
-        copy = {"name": row.get("title"), "quality": _plex_label(row.get("resolution")), "language": None,
-                "ref": str(row.get("id") or ""), "category": "Plex library", "tmdb": row.get("tmdb"),
-                "year": row.get("year"), "art": ["poster"] if row.get("poster_url") or row.get("thumb") else []}
-        probe = {"kind": fkind, "title": row.get("title"), "year": row.get("year"),
-                 "providers": [{"copies": [copy]}]}
-        fits = [r for r in found["results"] if r["kind"] == fkind and not str(r["id"]).startswith(PLEX + ":")
-                and _same(r, probe)]
-        # The best fit: a shared TMDB id, then the same year, then the title with most copies.
-        fits.sort(key=lambda r: (not (_tmdbs(r) & _tmdbs(probe)), _year(row.get("year")) not in _years(r),
-                                 -int(r.get("copies") or 0)))
-        home = fits[0] if fits else None
-        if home is None:
-            home = {"id": f"{PLEX}:{row.get('id')}", "kind": fkind, "kind_word": KIND_WORDS.get(fkind, fkind),
-                    "title": row.get("title"), "year": row.get("year"), "carried_by": 0, "copies": 0,
-                    "providers": [dict(n, copies=[]) for n in names]}
-            found["results"].append(home)
+    shown = list(found["results"])
+    ids = {(r["kind"], t) for r in shown for t in _tmdbs(r)}
+    looses = {(r["kind"], _loose(r.get("title"))) for r in shown}
+    alone: list[dict[str, Any]] = []
+
+    def put(home: dict[str, Any], probe: dict[str, Any]) -> None:
         source = next((p for p in home["providers"] if p["id"] == PLEX), None)
         if source is None:
             source = {"id": PLEX, "name": "Plex", "main": False, "plex": True, "copies": []}
             home["providers"].append(source)
-        source["copies"].append(copy)
+        source["copies"] += probe["providers"][0]["copies"]
+
+    for row in rows:
+        probe = _plex_probe(row)
+        if probe is None or (kind and probe["kind"] != kind):
+            continue
+        fits = []
+        if (probe["kind"], str(row.get("tmdb"))) in ids or (probe["kind"], _loose(probe["title"])) in looses:
+            fits = [r for r in shown if _same(r, probe)]
+        if not fits:
+            alone.append(probe)
+            continue
+        put(_best_fit(fits, probe), probe)
+    needle = str(found.get("query") or "").casefold()
+
+    def rank(probe: dict[str, Any]) -> tuple[int, int, str]:
+        title = str(probe["title"] or "").casefold()
+        return 0 if title == needle else 1 if title.startswith(needle) else 2, len(title), title
+
+    alone.sort(key=rank)
+    found["more"] = int(found.get("more") or 0) + max(0, len(alone) - limit)
+    alone = alone[:limit]
+    wanted = {(p["kind"], _plain(p["title"])) for p in alone}
+    past: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in rest if wanted else []:
+        key = (str(item.get("kind")), _plain(item.get("title")))
+        if key in wanted:
+            past.setdefault(key, []).append(item)
+    built: dict[str, dict[str, Any]] = {}
+    for probe in alone:
+        near = [i for i in past.get((probe["kind"], _plain(probe["title"])), [])
+                if _near_year(i.get("year"), probe["year"])]
+        near.sort(key=lambda i: i.get("year") != probe["year"])
+        home = None
+        for item in near[:3] if build else []:
+            got = built.get(item["id"]) or build(item)  # type: ignore[misc]
+            if _same(got, probe):
+                home = got
+                if item["id"] not in built:
+                    built[item["id"]] = got
+                    found["results"].append(got)
+                    found["more"] -= 1
+                break
+        if home is None:
+            home = {**probe, "providers": [
+                {"id": p["id"], "name": p["name"], "main": p["main"], "copies": []}
+                for p in found.get("providers") or []]}
+            found["results"].append(home)
+        put(home, probe)
     for r in found["results"]:
         if not any(p["id"] == PLEX for p in r["providers"]):
             r["providers"].append({"id": PLEX, "name": "Plex", "main": False, "plex": True, "copies": []})
