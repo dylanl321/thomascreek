@@ -117,7 +117,6 @@ plain words to show when there is nothing else (one that fails never takes the o
 | `cameras` | `style, lead, cameras[{id, name, online, snapshot_url, frame_url, every_s, active, seen}]` | see Cameras |
 | `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
 | `energy` | `watts` (whole house, or null), `rows[{name, watts}]` | |
-| `ask` | `ready, chips[text]` | the phone's `POST /v1/assistant` |
 | `media` | `title, media{now, items[]}` | see Watch |
 | `ask` | `ready, chips[text], voice` | the phone's `POST /v1/assistant`; with `voice` a microphone button (below) |
 
