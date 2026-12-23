@@ -120,6 +120,19 @@ class Frigate(Adapter):
             params["sub_labels"] = sub_label
         return await self.get_json("/api/events", params=params)
 
+    async def events_summary(self, timezone: str | None = None) -> list[dict[str, Any]]:
+        """Frigate's count of events per day, camera, label (and zones), for everything it still keeps."""
+        params = {"timezone": timezone} if timezone else None
+        return await self.get_json("/api/events/summary", params=params)
+
+    async def recordings_summary(self, camera: str, timezone: str | None = None) -> list[dict[str, Any]]:
+        """Per day and hour, how much recording Frigate keeps for a camera."""
+        params = {"timezone": timezone} if timezone else None
+        return await self.get_json(f"/api/{quote(camera)}/recordings/summary", params=params)
+
+    async def recording_clip(self, camera: str, start: float, end: float) -> httpx.Response:
+        return await self.request("GET", f"/api/{quote(camera)}/start/{start:.0f}/end/{end:.0f}/clip.mp4")
+
     async def event(self, event_id: str) -> dict[str, Any]:
         return await self.get_json(f"/api/events/{quote(event_id)}")
 
@@ -127,8 +140,11 @@ class Frigate(Adapter):
         """Send the event to Frigate+ as a false positive (needs Frigate+ and a snapshot)."""
         await self.request("PUT", f"/api/events/{quote(event_id)}/false_positive")
 
-    async def event_snapshot(self, event_id: str) -> bytes:
-        return (await self.request("GET", f"/api/events/{quote(event_id)}/snapshot.jpg", params={"bbox": 1})).content
+    async def event_snapshot(self, event_id: str, height: int | None = None) -> bytes:
+        params: dict[str, Any] = {"bbox": 1}
+        if height:
+            params["height"] = height
+        return (await self.request("GET", f"/api/events/{quote(event_id)}/snapshot.jpg", params=params)).content
 
     async def latest_jpg(self, camera: str, height: int = 360) -> bytes:
         return (await self.request("GET", f"/api/{quote(camera)}/latest.jpg", params={"h": height})).content

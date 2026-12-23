@@ -451,6 +451,8 @@ class Alerts:
                          cam_title=cam_title)
             if who:
                 self.timings.done(trace)
+            if n:
+                sense.see_soon(e, cam_title)
             return n
         group = next((g for g, labels in LABEL_GROUPS.items() if label in labels), None)
         if not group:
@@ -488,6 +490,7 @@ class Alerts:
         self._cam_last[f"cam:{cam}"] = {"event": str(e.get("id") or ""), "people": [p["id"] for p, _ in who],
                                         "at": now, "ended": None}
         self.timings.done(trace)
+        sense.see_soon(e, cam_title)
         return n
 
     async def frigate_ended(self, e: dict[str, Any], now: float | None = None) -> bool:
@@ -509,6 +512,9 @@ class Alerts:
             if cur is not last:  # someone newer arrived: their alert stays
                 return
             self._cam_last.pop(group, None)
+            info = self._frigate_open.get(cur["event"])
+            if info is not None:
+                info["cleared"] = True  # a late picture or Claude's words must not bring it back
             await self.hub.notify.clear_group(group, cur["people"], reason="left")
 
         self._later(LEFT_S, clear)
@@ -540,15 +546,17 @@ class Alerts:
         """The same detection grew a snapshot. Replace the push; don't start another alert."""
         info = self._frigate_open.get(str(e.get("id") or ""))
         image = push_image(e)
-        if not info or not image or info.get("image"):
+        if not info or not image or info.get("image") or info.get("cleared"):
             return 0
         info["image"] = image
         tr = self.timings.get(str(e.get("id") or ""))
         if tr is not None:
             tr.mark("picture")
         try:
-            line = self.hub.camera_sense.describe(e, info.get("cam_title") or "", came_from=info.get("came_from"),
-                                                 nobody_home=bool(info.get("nobody_home")))
+            sense = self.hub.camera_sense
+            line = None if info.get("seen") else sense.describe(e, info.get("cam_title") or "",
+                                                                 came_from=info.get("came_from"),
+                                                                 nobody_home=bool(info.get("nobody_home")))
             if line and info.get("cam_title"):
                 info["body"] = line
         except Exception as exc:  # noqa: BLE001  keep the first words
@@ -557,6 +565,24 @@ class Alerts:
         await asyncio.gather(*(self.hub.notify.push_update(
             pid, info["title"], info["body"], cat="cameras", level=info["level"], ref=info["ref"],
             group_key=info["group"], category=info["category"], silent=True, image=image,
+            interruption="passive", extra=info["extra"],
+        ) for pid, _silent in info["people"]), return_exceptions=True)
+        return len(info["people"])
+
+    async def retell_frigate(self, event_id: str, line: str) -> int:
+        """Claude's words for the picture arrived: replace the alert's second line in place (same push group) and
+        in the history. Nothing new rings."""
+        info = self._frigate_open.get(str(event_id))
+        self.hub.db.execute("UPDATE alert_log SET body=? WHERE payload LIKE ?",
+                            [line, f'%"event_id": {json.dumps(event_id)}%'])
+        if not info:
+            return 0
+        info["body"], info["seen"] = line, True
+        if info.get("cleared"):  # the person already left and the alert was taken away: don't bring it back
+            return 0
+        await asyncio.gather(*(self.hub.notify.push_update(
+            pid, info["title"], line, cat="cameras", level=info["level"], ref=info["ref"],
+            group_key=info["group"], category=info["category"], silent=True, image=info.get("image"),
             interruption="passive", extra=info["extra"],
         ) for pid, _silent in info["people"]), return_exceptions=True)
         return len(info["people"])

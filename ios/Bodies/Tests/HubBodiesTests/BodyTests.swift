@@ -29,6 +29,9 @@ final class BodyTests: XCTestCase {
         "tree": { try self.decoder.decode(TreeLights.self, from: $0) },
         "cameras_search": { try self.decoder.decode(CameraSearch.self, from: $0) },
         "cameras_overnight": { try self.decoder.decode(CameraOvernight.self, from: $0) },
+        "cameras_events": { try self.decoder.decode(CameraEvents.self, from: $0) },
+        "cameras_days": { try self.decoder.decode(CameraDays.self, from: $0) },
+        "cameras_recordings": { try self.decoder.decode(CameraRecordings.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {
@@ -90,6 +93,12 @@ final class BodyTests: XCTestCase {
         let night = try decoder.decode(CameraOvernight.self, from: data("cameras_overnight"))
         XCTAssertNotNil(night.summary)
         XCTAssertFalse(night.visits?.isEmpty ?? true)
+        let days = try decoder.decode(CameraDays.self, from: data("cameras_days")).days
+        XCTAssertEqual(days.first?.day, "2026-11-17")
+        XCTAssertNotNil(days.first?.date)
+        let rec = try decoder.decode(CameraRecordings.self, from: data("cameras_recordings"))
+        XCTAssertEqual(rec.days.first?.hours.first?.minutes, 60)
+        XCTAssertEqual(CameraEvent.kind(of: "Truck"), "car")
         // A person with no cameras gets no summary
         XCTAssertNil(try decoder.decode(CameraOvernight.self, from: Data(#"{"day":"2026-11-17","summary":null,"visits":[]}"#.utf8)).summary)
     }

@@ -104,18 +104,47 @@ async def cameras(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[st
 
 @router.get("/events")
 async def all_events(limit: int = 30, before: float | None = None, camera: str | None = None,
-                     label: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Every camera's events, newest first. `before` is the previous page's next_before."""
+                     label: str | None = None, after: float | None = None, kind: str | None = None,
+                     c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Every camera's events, newest first. `before` is the previous page's next_before; `after` and `before`
+    make a day. `kind` is person, car, package or animal. Only the cameras this person may see."""
+    from ..camerasense import KIND_LABELS, frigate_description, sentence
+
     need(h, c, "cameras")
+    allowed = h.camera_sense.allowed_cameras(c.subject) if h.frigate._info else None
     if camera:
         _camera_entity(h, camera)
+        if allowed is not None and camera not in allowed:
+            raise error(404, "not_found", "No such camera")
+    elif allowed is not None and allowed != set(h.camera_sense.cameras()):
+        camera = ",".join(sorted(allowed)) or "none"
+    if kind:
+        if kind not in KIND_LABELS:
+            raise error(400, "bad_kind", "Kind is person, car, package or animal")
+        label = ",".join(KIND_LABELS[kind])
     limit = max(1, min(limit, 100))
     try:
-        rows = await h.frigate.events(camera, limit, before=before, label=label)
+        rows = await h.frigate.events(camera, limit, before=before, label=label, after=after)
     except AdapterError as exc:
         raise error(503, "unavailable", str(exc)) from None
-    return {"items": [event_item(h, e) for e in rows],
-            "next_before": _cursor(rows, limit)}
+    rows = h.camera_sense.lines([e for e in rows if allowed is None or e.get("camera") in allowed])
+    items = []
+    for e in rows:
+        it = event_item(h, e)
+        it["line"] = frigate_description(e) or sentence(e, it["camera_name"])
+        items.append(it)
+    return {"items": items, "next_before": _cursor(rows, limit)}
+
+
+@router.get("/days")
+async def days(camera: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Each day Frigate still keeps events for, newest first, with counts by kind (person, car, package,
+    animal) and by camera. Only this person's cameras."""
+    need(h, c, "cameras")
+    try:
+        return {"days": await h.camera_sense.days(c.subject, camera)}
+    except AdapterError as exc:
+        raise error(503, "unavailable", f"The cameras aren't answering right now ({exc})") from None
 
 
 @router.get("/search")
@@ -274,6 +303,39 @@ async def webrtc(cam: str, body: Offer, request: Request, h: Hub = Depends(hub))
     except AdapterError as exc:
         raise error(502, "unavailable", str(exc)) from None
     return {"type": "answer", "sdp": answer}
+
+
+def _allowed_camera(h: Hub, c: Caller, cam: str) -> None:
+    _camera_entity(h, cam)
+    if h.frigate._info and cam not in h.camera_sense.allowed_cameras(c.subject):
+        raise error(404, "not_found", "No such camera")
+
+
+@router.get("/{cam}/recordings")
+async def recordings(cam: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The days and hours Frigate keeps recordings for on this camera, newest first, to scrub through."""
+    need(h, c, "cameras")
+    _allowed_camera(h, c, cam)
+    try:
+        return {"camera": cam, "days": await h.camera_sense.recordings(cam)}
+    except AdapterError as exc:
+        raise error(503, "unavailable", f"The recordings aren't answering right now ({exc})") from None
+
+
+@router.get("/{cam}/recording.mp4")
+async def recording(cam: str, start: float, seconds: int = 60, c: Caller = Depends(caller),
+                    h: Hub = Depends(hub)) -> Response:
+    """A piece of this camera's recording from `start` (epoch seconds), up to three minutes."""
+    from ..camerasense import CLIP_MAX_S
+
+    need(h, c, "cameras")
+    _allowed_camera(h, c, cam)
+    seconds = max(5, min(int(seconds), CLIP_MAX_S))
+    try:
+        resp = await h.frigate.recording_clip(cam, start, start + seconds)
+    except AdapterError:
+        raise error(404, "not_found", "No recording then. Frigate may not keep that far back.") from None
+    return Response(resp.content, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/{cam}/snapshot.jpg")
