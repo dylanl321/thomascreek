@@ -59,12 +59,12 @@ async def test_the_detector_wins_when_it_is_there(hub):
             return {"version": "7", "steps": [{"id": "bring", "status": "slow", "headline": "29 waiting"}],
                     "history": [{"at": 1, "steps": {"bring": {"status": "slow", "moving": 1, "stuck": 0}}}]}
 
-        async def check(self):
-            calls.append("check")
+        async def check(self, slow=False):
+            calls.append("check" + (" slow" if slow else ""))
 
     hub.mediapipe = Fake()
     m = await mediamap.snapshot(hub, fresh=True)
-    assert calls == ["check"] and m["version"] == "7" and m["steps"][3]["status"] == "slow"
+    assert calls == ["check slow"] and m["version"] == "7" and m["steps"][3]["status"] == "slow"
     assert m["history"][0]["steps"]["bring"] == "slow"
 
 

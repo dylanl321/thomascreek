@@ -139,11 +139,8 @@ async def _run_fix(h: Hub, fix: str, issue: str, title: str | None, dry: bool, b
             return {"ok": False, "message": "Neither Radarr nor Sonarr took the request."}
         left = (h.download_watch.latest or {}).get("stuck", 0)
         return {"ok": True, "message": f"Asked {' and '.join(sorted(sent)).title()} to look again. {left} still stuck."}
-    d = mediamap.detector(h)
-    if d is not None and hasattr(d, "check"):
-        res = d.check()
-        if inspect.isawaitable(res):
-            await res
+    if mediamap.detector(h) is not None:
+        await mediamap.snapshot(h, fresh=True)
     else:
         await h.download_watch.check()
     return {"ok": True, "message": "Read everything again."}
@@ -208,9 +205,10 @@ async def media_fixes(request: Request, h: Hub = Depends(hub)) -> Response:
     mediafix = _fixer()
     if mediafix is None:
         return _json({"installed": False, "fixes": [], "runs": []})
-    fixes = await _await(mediafix.catalog(h)) if hasattr(mediafix, "catalog") else []
+    cat = await _await(mediafix.catalog(h)) if hasattr(mediafix, "catalog") else []
+    fixes, master = (cat.get("fixes") or [], cat.get("auto")) if isinstance(cat, dict) else (cat or [], None)
     runs = await _await(mediafix.recent_runs(h, limit=30)) if hasattr(mediafix, "recent_runs") else []
-    return _json({"installed": True, "fixes": fixes or [], "runs": runs or []})
+    return _json({"installed": True, "fixes": fixes, "auto": master, "runs": runs or []})
 
 
 @pages.post("/admin/media/auto")
@@ -227,9 +225,9 @@ async def media_auto(request: Request, h: Hub = Depends(hub)) -> Response:
     mediafix = _fixer()
     if mediafix is None or not hasattr(mediafix, "set_auto"):
         return _json({"ok": False, "message": "Fixes that run by themselves aren't installed yet."})
-    fix = str(body.get("fix") or "")[:60]
+    fix = str(body.get("fix") or "")[:60] or None
     on = bool(body.get("on"))
     await _await(mediafix.set_auto(h, fix, on))
     h.db.log("media.auto", "on" if on else "off", person_id=claims.get("per"), device_id=claims.get("dev"),
-             target=fix)
+             target=fix or "all")
     return _json({"ok": True, "message": f"{'Runs by itself now' if on else 'Waits for you now'}."})

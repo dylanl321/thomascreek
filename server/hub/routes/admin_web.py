@@ -427,7 +427,8 @@ def _counts(h: Hub) -> dict[str, tuple[int, str]]:
     try:
         mp = getattr(h, "mediapipe", None)
         m = mp.map() if mp is not None and hasattr(mp, "map") else None
-        issues = [i for i in (m or {}).get("issues") or [] if isinstance(i, dict)]
+        issues = [i for i in (m or {}).get("issues") or []
+                  if isinstance(i, dict) and i.get("status") in ("stuck", "slow")]
         if issues:
             out["/admin/media"] = (len(issues), "bad" if any(i.get("status") == "stuck" for i in issues) else "warn")
     except Exception:  # noqa: BLE001

@@ -189,3 +189,6 @@
 @keyframes pmrise{from{opacity:0;transform:translateY(8px)}}
 @media (prefers-reduced-motion:reduce){#pm *{animation:none!important;transition:none!important}}
 @media (max-width:760px){#pm .tools input{width:100%}#pm .rrow{grid-template-columns:84px 1fr}#pm .raxis{margin-left:96px}}
+#pm .nr{display:inline-flex;flex-direction:column;gap:3px;max-width:100%}#pm .nr small{font-size:11.5px;color:var(--faint)}
+#pm .fix.notready{background:var(--off-soft);border-color:var(--line);color:var(--off);cursor:not-allowed}
+#pm .arow.notready b{color:var(--dim)}

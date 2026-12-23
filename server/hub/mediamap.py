@@ -139,7 +139,10 @@ async def snapshot(h: "Hub", fresh: bool = False) -> dict[str, Any]:
     if d is not None:
         try:
             if fresh and hasattr(d, "check"):
-                await _maybe(d.check())
+                try:
+                    await _maybe(d.check(slow=True))
+                except TypeError:
+                    await _maybe(d.check())
             out = await _maybe(d.map())
             if isinstance(out, dict) and out.get("steps"):
                 return normalize(out)

@@ -381,11 +381,24 @@
     var b = el("button", cls);
     b.appendChild(document.createTextNode(f.label));
     if (f.risk !== "safe") b.appendChild(el("span", "risk", f.risk === "danger" ? "removes" : "asks first"));
+    var cat = fixInfo(f.id);
+    if (f.ready === false || (cat && cat.ready === false)) {
+      b.disabled = true; b.classList.add("notready");
+      b.title = f.not_ready || (cat && cat.not_ready) || "This fix can't run yet.";
+      var wrap = el("span", "nr");
+      wrap.appendChild(b); wrap.appendChild(el("small", null, b.title));
+      return wrap;
+    }
     b.addEventListener("click", function () { pressFix(issue, f, titleKey, b); });
     return b;
   }
+  function fixInfo(id) {
+    var l = (state.fixes && state.fixes.fixes) || [];
+    for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
+    return null;
+  }
   function paintIssues() {
-    var list = state.map.issues || [];
+    var list = (state.map.issues || []).filter(function (i) { return i.status === "stuck" || i.status === "slow"; });
     issuesBox.textContent = "";
     secFix.note.textContent = list.length ? list.length + " thing" + (list.length === 1 ? "" : "s") + " to look at, worst first" : "";
     if (!list.length) {
@@ -545,14 +558,30 @@
       return;
     }
     secAuto.note.textContent = "Safe fixes can run on their own; anything that removes waits for you";
+    if (f.auto != null) {
+      var mrow = el("div", "arow"), mg = el("div", "grow");
+      mg.appendChild(el("b", null, "Let the hub fix things by itself"));
+      mg.appendChild(el("small", null, f.auto ? "On: the fixes switched on below run when their problem shows up" : "Off: every fix waits for a press"));
+      mrow.appendChild(mg);
+      var msw = el("button", "switch" + (f.auto ? " on" : ""));
+      msw.setAttribute("role", "switch"); msw.setAttribute("aria-checked", f.auto ? "true" : "false");
+      msw.setAttribute("aria-label", "Let the hub fix things by itself");
+      msw.addEventListener("click", function () { setAuto({id: null}, !f.auto, msw); });
+      mrow.appendChild(msw);
+      autoBox.appendChild(mrow);
+    }
     (f.fixes || []).forEach(function (x) {
-      var row = el("div", "arow"), g = el("div", "grow");
+      var row = el("div", "arow" + (x.ready === false ? " notready" : "")), g = el("div", "grow");
       g.appendChild(el("b", null, x.label || x.id));
       var bits = [];
       var st = x.step && stepById(x.step);
       if (st) bits.push(st.name);
       var lr = x.last_run || x.last;
-      if (lr && (lr.at || lr.finished_at)) bits.push("last ran " + ago(lr.at || lr.finished_at) + (lr.message ? ": " + lr.message : ""));
+      var lt = lr && (lr.ended || lr.started || lr.at);
+      if (lt) bits.push("last ran " + ago(lt) + (lr.auto ? " by itself" : lr.by ? " by " + lr.by : "") + (lr.message ? ": " + lr.message : ""));
+      if (x.ready === false && x.not_ready) bits.push(x.not_ready);
+      if (x.paused) bits.push("paused");
+      if (x.auto_runs_24h) bits.push(x.auto_runs_24h + " run" + (x.auto_runs_24h === 1 ? "" : "s") + " by itself today");
       g.appendChild(el("small", null, bits.join(" · ")));
       row.appendChild(g);
       row.appendChild(el("span", "risk-" + (x.risk || "asks"), x.risk === "safe" ? "safe" : x.risk === "danger" ? "removes data" : "asks first"));
@@ -572,7 +601,7 @@
       var box = el("div", "runs");
       var hd = el("div"); hd.appendChild(el("b", null, "Recent fixes")); box.appendChild(hd);
       runs.slice(0, 8).forEach(function (r) {
-        var line = (r.label || r.fix || "") + " · " + (r.by || (r.auto ? "ran by itself" : "")) + " · " + ago(r.at || r.started_at) + " · " + (r.message || r.state || "");
+        var line = (r.label || r.fix || "") + " · " + (r.auto ? "ran by itself" : r.by || "") + " · " + ago(r.ended || r.started || r.at) + " · " + (r.message || r.state || "") + (r.verified ? " ✓" : "");
         box.appendChild(el("div", null, line));
       });
       autoBox.appendChild(box);
@@ -581,7 +610,7 @@
   function setAuto(x, on, sw) {
     post("/admin/media/auto", {fix: x.id, on: on}).then(function (r) {
       say(r.message, r.ok);
-      if (r.ok) { x.auto = on; sw.classList.toggle("on", on); loadFixes(); }
+      if (r.ok) { sw.classList.toggle("on", on); loadFixes(); }
     });
   }
 
