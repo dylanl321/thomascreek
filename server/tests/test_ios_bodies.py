@@ -42,6 +42,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_phone_segments": ("/v1/tv/phone/segments", {"episode_id": "ep:thomas-creek:900", "duration_s": "1200"}),
     # The Christmas tree screen (a fake WLED controller shaped like the real one).
     "tree": ("/v1/tree", {}),
+    # Dinner's ready: what a tap would do (hub/dinnercall.py).
+    "dinner": ("/v1/dinner", {}),
 }
 
 

@@ -1,0 +1,39 @@
+{
+ "active": null,
+ "lights": [
+  "Kitchen"
+ ],
+ "live": false,
+ "phrases": [
+  {
+   "emoji": "\ud83c\udf7d\ufe0f",
+   "id": "dinner",
+   "text": "Dinner's ready! Please come to the table."
+  },
+  {
+   "emoji": "\ud83e\udd5e",
+   "id": "breakfast",
+   "text": "Breakfast is ready! Come and eat."
+  },
+  {
+   "emoji": "\ud83e\udd6a",
+   "id": "lunch",
+   "text": "Lunch is ready! Come to the table."
+  },
+  {
+   "emoji": "\u23f0",
+   "id": "five",
+   "text": "Dinner in five minutes. Time to wash your hands."
+  }
+ ],
+ "players": [],
+ "rooms": [],
+ "speakers": 0,
+ "summary": "Pauses 1 TV and flashes 1 light, and sends a push to everyone at home.",
+ "tvs": [
+  {
+   "name": "Living room",
+   "title": "Newsroom"
+  }
+ ]
+}

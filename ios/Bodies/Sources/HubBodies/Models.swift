@@ -1145,3 +1145,36 @@ struct TreeLights: Codable, Hashable {
         var name: String
     }
 }
+
+/// GET /v1/dinner: what "Dinner's ready" would do right now, and the call in progress (grown-ups only).
+/// POST /v1/dinner {text?} rings it; POST /v1/dinner/over starts again what it paused.
+struct DinnerCall: Codable, Hashable {
+    var phrases: [Phrase]
+    var tvs: [Screen]
+    var players: [Screen]
+    var speakers: Int
+    var rooms: [String]
+    var lights: [String]
+    var summary: String
+    var active: Active?
+    var live: Bool?
+
+    struct Phrase: Codable, Hashable, Identifiable { var id: String; var emoji: String; var text: String }
+    struct Screen: Codable, Hashable { var name: String; var title: String? }
+    struct Active: Codable, Hashable {
+        var at: String?
+        var by: String?
+        var text: String?
+        var tvs: [String]
+        var players: [String]
+        var dryRun: Bool?
+    }
+}
+
+/// The answer to ringing dinner or finishing it.
+struct DinnerReply: Codable, Hashable {
+    var ok: Bool
+    var dryRun: Bool?
+    var message: String
+    var resumed: [String]?
+}
