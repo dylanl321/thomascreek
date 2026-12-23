@@ -57,13 +57,15 @@ struct HouseModePicker: View {
                 } footer: {
                     Text("A mode changes what Home, notifications and the TVs show. It never touches locks, heating or lights by itself.")
                 }
-                Section("Pick a mode") {
+                Section {
                     Button { pick("auto") } label: {
                         row("Automatic", symbol: "wand.and.stars", on: !mode.picked)
                     }
                     ForEach(mode.choices ?? []) { c in
                         Button { pick(c.id) } label: { row(c.name, symbol: c.symbol ?? "house", on: mode.picked && c.id == mode.id) }
                     }
+                } header: {
+                    Text("Pick a mode")
                 } footer: {
                     Text("A pick holds for 3 hours. Bedtime holds until morning, and Away until someone is home.")
                 }
