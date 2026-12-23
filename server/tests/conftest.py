@@ -200,6 +200,16 @@ def _no_real_adb():
 
 
 @pytest.fixture(autouse=True)
+def _menu_badges_count_every_page():
+    """The live hub keeps the admin menu's badges 20 s; tests change state between pages and check each one."""
+    from hub.routes import admin_web
+    saved = admin_web._COUNTS_TTL_S
+    admin_web._COUNTS_TTL_S = 0.0
+    yield
+    admin_web._COUNTS_TTL_S = saved
+
+
+@pytest.fixture(autouse=True)
 def _fold_index_rebuilds_at_once():
     """The live hub rebuilds the folded-title index at most every few minutes; tests check each rebuild. (Not
     through `monkeypatch`: an autouse request would make its undo run after other fixtures' teardown.)"""

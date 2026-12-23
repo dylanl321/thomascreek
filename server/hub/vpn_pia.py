@@ -171,7 +171,7 @@ class Pia:
         if not self.cfg.enabled:
             return "off"
         if not self.configured:
-            return "waiting for the PIA login (Private VPN row below, or the 1Password item PIA)"
+            return "waiting for the PIA login (Connections, Private VPN, or the 1Password item PIA)"
         if self.last_error:
             return f"error: {self.last_error}"
         if self.login_source == "1Password" and (self.vault.has(self.cfg.admin_username_secret)

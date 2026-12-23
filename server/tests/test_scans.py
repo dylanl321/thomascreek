@@ -518,6 +518,13 @@ def test_scans_from_an_older_converter_are_converted_again(hub, people, tmp_path
     assert scans.stale(hub) == []
     avery.client.get("/v1/scans", headers=avery.h)
     assert len(fake_convert) == 2
+    # Reading one scan, the house or the agent list starts it too (the app polls one scan, not the list).
+    scans._update(hub, sid, converter=None)
+    avery.client.get(f"/v1/scans/{sid}", headers=avery.h)
+    assert len(fake_convert) == 3
+    scans._update(hub, sid, converter=None)
+    avery.client.get("/v1/scans/house", headers=avery.h)
+    assert len(fake_convert) == 4
 
 # -- the whole house --------------------------------------------------------------------------------------------------
 def _one_room_scan(tmp_path, phone, name, poly, doors, world, client_id):

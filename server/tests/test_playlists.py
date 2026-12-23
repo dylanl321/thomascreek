@@ -143,14 +143,14 @@ def test_the_endpoint_is_for_admins_and_the_page_draws_the_stored_report(hub, pe
     # The page reads the stored report only: building one on a request would be the bug.
     monkeypatch.setattr(playlists, "build", lambda *a, **k: (_ for _ in ()).throw(AssertionError("built on a request")))
     started = time.monotonic()
-    page = home_client.get("/admin/playlists").text
+    page = home_client.get("/admin/playlists?tab=names").text
     assert time.monotonic() - started < 1.0
     assert "Playlists" in page and "QQ" in page and "Left in names" in page and "USA | SPORTS" in page
     assert "/admin/playlists" in home_client.get("/admin/watching").text
     # Signed out, the page is the sign-in page and shows nothing.
     home_client.cookies.clear()
     # Markers a random sign-in code can't contain ("QQ" once matched one, Nov 21 2026).
-    signed_out = home_client.get("/admin/playlists").text
+    signed_out = home_client.get("/admin/playlists?tab=names").text
     assert "Left in names" not in signed_out and "USA | SPORTS" not in signed_out
 
 

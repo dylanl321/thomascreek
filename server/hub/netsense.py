@@ -27,7 +27,7 @@ import logging
 import statistics
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import aiusage
@@ -517,6 +517,34 @@ def view(hub: Any, w: World, scope: Scope, *, all_flags: list[dict[str, Any]] | 
         "partial": bool(w.pic.partial),
         "known_kid_devices": sum(1 for pid in w.owners.values() if scope.kind == "kids" or pid == scope.id),
     }
+
+
+def daily(hub: Any, scope: Scope, n: int = 14) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+    """Each day's use for the children in this view, oldest first, for the admin chart: ([{day, label, <child id>:
+    GB}], [(child id, first name)]). Re-checked against who owns what today, so a device given to a grown-up since
+    drops out of every past day too."""
+    people = {p["id"]: p for p in hub.db.people()}
+    owners = _owners(hub)
+    kids = {m: pid for m, pid in owners.items() if m in kid_macs(people, owners)
+            and (scope.kind == "kids" or (scope.person is not None and pid == scope.person["id"]))}
+    stored = hub.db.kv_get(DAILY_KV) or {}
+    try:
+        today = date.fromisoformat(_today(hub))
+    except ValueError:
+        today = datetime.now().date()
+    who: dict[str, str] = {}
+    out = []
+    for i in range(n - 1, -1, -1):
+        day = today - timedelta(days=i)
+        row: dict[str, Any] = {"day": day.isoformat(), "label": day.strftime("%a %-d")}
+        for mac, vals in (stored.get(day.isoformat()) or {}).items():
+            pid = kids.get(mac)
+            if pid is None:
+                continue
+            row[pid] = round(row.get(pid, 0) + vals[0] / GB, 2)
+            who[pid] = _first(people[pid]["name"])
+        out.append(row)
+    return out, sorted(who.items(), key=lambda x: x[1])
 
 
 # -- words -----------------------------------------------------------------------

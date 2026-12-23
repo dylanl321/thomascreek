@@ -1,0 +1,12 @@
+.cx-sum{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}.cx-sum button{background:var(--card);color:var(--fg);
+border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px}.cx-sum button.on{border-color:var(--acc);
+color:var(--acc);font-weight:600}.cx-todo .row{align-items:flex-start}.cx-todo b{font-weight:600}
+.cx-card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:0 0 10px;padding:14px 16px}
+.cx-card.bad{border-left:4px solid var(--bad)}.cx-card.wanted,.cx-card.warn{border-left:4px solid var(--warn)}
+.cx-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}.cx-head h3{all:unset;font-weight:650;font-size:16px}
+.cx-for{color:var(--dim);margin:2px 0 0}.cx-why{margin:8px 0 0;font-size:14px}.cx-card.bad .cx-why{color:var(--bad)}
+.cx-card.wanted .cx-why,.cx-card.warn .cx-why{color:var(--warn)}.cx-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:13px}
+.cx-keys{margin-top:10px;border-top:1px solid var(--line)}.cx-k dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;
+margin:4px 0 8px;font-size:14px}.cx-k dt{color:var(--dim)}.cx-k dd{margin:0}.cx-note{font-size:13px;color:var(--dim);margin-top:8px}
+.pill-dim{font-size:12px;padding:2px 8px;border-radius:999px;white-space:nowrap;background:color-mix(in srgb,var(--dim) 14%,transparent);color:var(--dim)}
+.savebar:not(.dirty){display:none}

@@ -120,7 +120,7 @@ def test_the_page_has_refresh_buttons_and_follows_a_read(hub, people, home_clien
     started = []
     monkeypatch.setattr(cat, "read_now",
                         lambda what="all": (started.append(what), (True, "Reading that provider's lists now."))[1])
-    page = home_client.get("/admin/watching").text
+    page = home_client.get("/admin/playlists").text  # on the Playlists page since Dec 23 2026, not Watching
     assert "Lists and guide" in page and "Refresh all now" in page and page.count(">Refresh now<") == 2
     r = home_client.post("/admin/iptv/read", data={"csrf": csrf, "what": "Beta-TV"},
                          headers={"referer": "http://testserver/admin/playlists"}, follow_redirects=False)

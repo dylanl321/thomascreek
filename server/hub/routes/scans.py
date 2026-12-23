@@ -145,8 +145,10 @@ async def _house_svg(h: Hub) -> Response:
 
 # Before /v1/scans/{sid}, so "house" isn't read as a scan id.
 @router.get("/v1/scans/house")
-async def whole_house(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+async def whole_house(background: BackgroundTasks, c: Caller = Depends(caller),
+                      h: Hub = Depends(hub)) -> dict[str, Any]:
     _grown_up(c)
+    _resume(h, background)
     return await _house(h)
 
 
@@ -161,7 +163,7 @@ async def one_scan(sid: str, background: BackgroundTasks, c: Caller = Depends(ca
                    h: Hub = Depends(hub)) -> dict[str, Any]:
     _grown_up(c)
     rec = _scan(h, sid)
-    if sid in scans.stuck(h):
+    if sid in scans.stuck(h) or sid in scans.stale(h):
         _later(h, background, sid)
     return {"scan": scans.public(rec)}
 
@@ -232,14 +234,16 @@ def _agent(request: Request, h: Hub) -> dict[str, Any]:
 
 
 @router.get("/v1/agent/scans")
-async def agent_scans(request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+async def agent_scans(request: Request, background: BackgroundTasks, h: Hub = Depends(hub)) -> dict[str, Any]:
     _agent(request, h)
+    _resume(h, background)
     return {"scans": [scans.public(r) for r in scans.records(h)]}
 
 
 @router.get("/v1/agent/scans/house")
-async def agent_house(request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+async def agent_house(request: Request, background: BackgroundTasks, h: Hub = Depends(hub)) -> dict[str, Any]:
     _agent(request, h)
+    _resume(h, background)
     return await _house(h)
 
 

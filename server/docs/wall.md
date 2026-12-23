@@ -104,3 +104,11 @@ hub with the same ids.
 
 Three tablets (Kitchen, Master, Basement main room), landscape, assume 1280x800 at about 160 dpi and weak GPUs: no
 blur, no video backgrounds, still images only. One grid cell is about 106 x 100 dp at 1280x800.
+
+## Hub web page
+
+`/admin/wall` (hub/routes/wall_web.py) shows every wall tablet with its room, app version, last call and reported
+problems, the screen it shows right now and why (its own, a house-mode rule, the AI, or a screen's moment), drawn from
+this body in its theme. It lists the tablets still on Fully Kiosk (read from Home Assistant), gives setup steps while
+none run our app, draws every screen, and edits screens (tiles, theme, night, idle; saved through the same checks as
+`PUT /v1/wall/screens`) and themes. The drawings are the layout the hub sends; tablet cameras are never used.

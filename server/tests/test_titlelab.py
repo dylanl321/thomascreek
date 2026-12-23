@@ -63,7 +63,7 @@ def test_the_find_tab_draws_the_table_for_a_signed_in_admin_only(hub, people, ho
     _setup(hub, monkeypatch)
     _sign_in(people, home_client)
     page = home_client.get("/admin/playlists?tab=find&q=gladiator").text
-    assert "One title everywhere" in page and "carried by 2 of 2 providers" in page
+    assert "Find and test" in page and "carried by 2 of 2 providers" in page
     assert "MOVIES | ACTION" in page and "Not carried" in page and "pw-beta" not in page and "beta.test" not in page
     assert "Lists and guide" in home_client.get("/admin/playlists").text
     home_client.cookies.clear()

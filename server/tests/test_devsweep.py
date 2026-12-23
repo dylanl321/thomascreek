@@ -333,3 +333,57 @@ def test_a_device_with_several_parts_is_named_once_and_the_schema_is_strict(hub)
     assert rules_why("NTZ100487Q Oven") == "Model number taken out"
     assert rules_why("Office Voice Assistant Assistant") == "Repeated word taken out"
     assert rules_why("KITCHEN LIGHTS") == "Capitals evened out"
+
+
+def test_rules_rows_go_back_to_the_ai_after_a_failed_call(hub, monkeypatch):
+    home = hub.home
+    home.states["light.office_lamp_lamp"] = {"entity_id": "light.office_lamp_lamp", "state": "off",
+                                             "attributes": {"friendly_name": "Office Lamp Lamp"}}
+    home.entity_area["light.office_lamp_lamp"] = "office"
+    eid = "light.office_lamp_lamp"
+
+    class Thought:
+        data: dict[str, Any] = {}
+        error = "BadRequestError"
+
+    class Router:
+        calls = 0
+
+        async def think(self, **kw):
+            Router.calls += 1
+            return Thought()
+
+    monkeypatch.setattr(hub.brain, "router", Router())
+    rows = {r["id"]: r for r in asyncio.run(hub.devnames.refresh())}
+    assert rows[eid]["source"] == "rules" and rows[eid]["why"] == "Repeated word taken out"
+    # An older build's "why" is brought up to date on the next pass, without another call
+    pending = hub.db.kv_get("devices.tidy")
+    pending[eid]["why"] = "Model number taken out"
+    hub.db.kv_set("devices.tidy", pending)
+    rows = {r["id"]: r for r in asyncio.run(hub.devnames.refresh())}
+    assert rows[eid]["why"] == "Repeated word taken out"
+    assert Router.calls == 1
+    # The AI answers now; a pull to refresh asks it again for the row it never answered
+    Thought.error = None
+    Thought.data = {"names": [{"id": eid, "name": "Office lamp", "why": "Repeated word out"}]}
+    rows = {r["id"]: r for r in asyncio.run(hub.devnames.refresh(force=True))}
+    assert Router.calls == 2
+    assert rows[eid]["source"] == "ai" and rows[eid]["suggested"] == "Office lamp"
+
+
+def test_a_restored_entity_its_working_integration_dropped_is_gone_not_unpaired(hub):
+    now = time.time()
+    _house(hub, now)
+    home = hub.home
+    st = _dead("camera.back_drive", "Back drive", now - 5 * DAY)
+    home.states["camera.back_drive"] = st
+    home.entity_area["camera.back_drive"] = "front"
+    home.entity_meta["camera.back_drive"] = {"platform": "frigate"}
+    hub.devsweep.entries["e_fr"] = {"entry_id": "e_fr", "domain": "frigate", "state": "loaded"}
+    hub.devsweep.sweep(now)
+    causes = {c["key"]: c for c in hub.devsweep.causes()}
+    assert "unpaired:frigate" not in causes
+    gone = causes["gone:frigate"]
+    assert gone["title"].endswith("no longer has Back drive")
+    assert "renamed, replaced or removed" in gone["why"]
+    assert causes["unpaired:homekit_controller"]["title"] == "Pair Master with Home Assistant again"

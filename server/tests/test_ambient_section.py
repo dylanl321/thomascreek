@@ -195,7 +195,7 @@ def test_the_web_page_searches_stars_and_schedules(hub, people, home_client, awa
     csrf = _sign_in(home_client, people)
     page = home_client.get("/admin/ambiance")
     assert page.status_code == 200 and "Holiday cabin" in page.text and "Plan again now" in page.text
-    assert "<a href=/admin/watching class=on>" in page.text
+    assert "<a href=/admin/ambiance class=on" in page.text
     assert "href=/admin/ambiance" in home_client.get("/admin/watching").text
     _fake_youtube(hub, {"aquarium": [_result("fishTank001", "Night Aquarium 3 hours")]})
     found = home_client.get("/admin/ambiance", params={"q": "aquarium", "long": "1"})

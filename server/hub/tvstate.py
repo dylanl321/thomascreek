@@ -192,6 +192,82 @@ def _playing(tv: dict[str, Any]) -> str | None:
     return str(p.get("title") or p.get("name") or p.get("channel_name") or p.get("channel_key") or "Something") or None
 
 
+KIND_WORDS = {"live": "Live TV", "catchup": "Catch-up", "movie": "Film", "episode": "Episode"}
+
+
+def now_playing(tv: dict[str, Any], names: dict[str, str]) -> dict[str, Any] | None:
+    """What the TV last said it was playing, as the page shows it: title, kind, channel number and how far in."""
+    title = _playing(tv)
+    p = tv.get("playing")
+    if not title or not isinstance(p, dict):
+        return None
+    kind = str(p.get("kind") or ("live" if p.get("channel_key") and not p.get("movie_id") else ""))
+    out: dict[str, Any] = {"title": title, "kind": KIND_WORDS.get(kind, ""), "number": p.get("number"),
+                           "progress": None, "left": None, "watcher": names.get(str(tv.get("watcher") or "")) or None}
+    pos, dur = p.get("position_s"), p.get("duration_s")
+    if isinstance(pos, (int, float)) and isinstance(dur, (int, float)) and dur > 0 and kind != "live":
+        out["progress"] = max(0, min(100, int(pos / dur * 100)))
+        left = int((dur - pos) // 60)
+        out["left"] = f"{left} min left" if left > 0 else "Ending"
+    return out
+
+
+# What tvOS reports as the model, said the way people know the box (Apple's own model identifiers).
+APPLE_MODELS = {"appletv5,3": "Apple TV HD", "appletv6,2": "Apple TV 4K (1st gen)",
+                "appletv11,1": "Apple TV 4K (2nd gen)", "appletv14,1": "Apple TV 4K (3rd gen)"}
+CONTROL_WORDS = {"basic": "Basic: the app only", "owner": "Device owner: installs, home screen and lock-down",
+                 "root": "Full (rooted): also shell commands"}
+
+
+def model_name(model: Any) -> str | None:
+    if not model:
+        return None
+    return APPLE_MODELS.get(str(model).lower().replace(" ", ""), str(model))
+
+
+def room_name(h: Any, room: Any) -> str | None:
+    if not room:
+        return None
+    areas = getattr(getattr(h, "home", None), "areas", None) or {}
+    area = areas.get(room) if isinstance(areas, dict) else None
+    name = (area or {}).get("name") if isinstance(area, dict) else None
+    return str(name or str(room).replace("_", " ").capitalize())
+
+
+def _people_names(h: Any) -> dict[str, str]:
+    try:
+        return {str(p.get("id")): str(p.get("name") or "") for p in tvlauncher._people(h)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def device_facts(report: dict[str, Any]) -> dict[str, Any]:
+    """The device report's numbers, ready to draw. Missing values stay None; nothing is guessed."""
+    def pct(block: Any) -> int | None:
+        if not isinstance(block, dict):
+            return None
+        used, total = block.get("used_mb"), block.get("total_mb")
+        if not isinstance(used, (int, float)) or not isinstance(total, (int, float)) or total <= 0:
+            return None
+        return max(0, min(100, round(used / total * 100)))
+
+    raw_net = report.get("network")
+    net: dict[str, Any] = raw_net if isinstance(raw_net, dict) else {}
+    rssi = net.get("rssi_dbm")
+    bars = None
+    if isinstance(rssi, (int, float)):
+        bars = 4 if rssi >= -55 else 3 if rssi >= -65 else 2 if rssi >= -75 else 1
+    raw_storage = report.get("storage")
+    storage: dict[str, Any] = raw_storage if isinstance(raw_storage, dict) else {}
+    free_mb = None
+    if isinstance(storage.get("used_mb"), (int, float)) and isinstance(storage.get("total_mb"), (int, float)):
+        free_mb = max(0, int(storage["total_mb"] - storage["used_mb"]))
+    return {"cpu": report.get("cpu_pct"), "ram": pct(report.get("ram")), "storage": pct(storage), "free_mb": free_mb,
+            "temperature": report.get("temperature_c"), "ping": report.get("ping_ms"), "android": report.get("android"),
+            "uptime_s": report.get("uptime_s"), "remote_battery": report.get("remote_battery_pct"),
+            "net_kind": net.get("kind"), "ssid": net.get("ssid"), "rssi": rssi, "bars": bars}
+
+
 def _tc(value: Any) -> int | None:
     m = re.search(r"tc\.(\d+)", str(value or ""))
     return int(m.group(1)) if m else None
@@ -211,12 +287,18 @@ def behind(h: Any, tv: dict[str, Any], apple: bool) -> int:
     return newest - have
 
 
-def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now: float) -> dict[str, Any]:
+def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now: float,
+        names: dict[str, str] | None = None) -> dict[str, Any]:
     apple = is_apple(tv, report)
     sig = signals(h, tv, report, apple, now)
     home = None if apple else home_screen(tv)
     late = behind(h, tv, apple)
-    playing = _playing(tv)
+    names = _people_names(h) if names is None else names
+    # A TV only plays while its app checks in. Once the app is quiet, what it said last is history, not "on screen"
+    # (Dec 23 2026: an off TV still listed ESPN as on screen).
+    live = sig["app"]["state"] == "ok"
+    shown = now_playing(tv, names)
+    playing = shown["title"] if shown and live else None
     last = max(float(tv.get("state_at") or 0), float(tv.get("last_seen_at") or 0), float(report.get("seen") or 0))
     health = fleet_health(h, report, last, now) if report else "ok"
     on = sig["app"]["state"] == "ok" or sig["report"]["state"] == "ok"
@@ -248,6 +330,12 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
         "state": state, "label": label, "why": why, "signals": sig, "home": home,
         "playing": playing, "foreground": bool(tv.get("foreground", True)), "last": last, "last_text": ago(last, now),
         "capability": report.get("capability") or "basic",
+        # Additive fields for the TVs pages (Dec 23 2026 redesign).
+        "now": shown if live else None, "last_played": None if live or not shown else shown["title"],
+        "room_name": room_name(h, tv.get("room")), "model_name": model_name(model),
+        "control": "Apple TV app" if apple else CONTROL_WORDS.get(str(report.get("capability") or "basic"), "Basic"),
+        "device": device_facts(report) if report else {}, "health": health, "kids": tv.get("profile") == "kids",
+        "picked": names.get(str(tv.get("picked") or "")) or None,
     }
 
 
@@ -255,7 +343,8 @@ def rows(h: Any, now: float | None = None) -> list[dict[str, Any]]:
     """Every approved TV, worst state first, then by name."""
     now = time.time() if now is None else now
     reports = fleet_rows(h)
-    out = [row(h, i, tv, reports.get(i) or {}, now) for i, tv in (h.tv_app.tvs() or {}).items()
+    names = _people_names(h)
+    out = [row(h, i, tv, reports.get(i) or {}, now, names) for i, tv in (h.tv_app.tvs() or {}).items()
            if tv.get("status") == "approved"]
     out.sort(key=lambda r: (RANK.get(r["state"], 9), str(r["name"]).lower()))
     return out

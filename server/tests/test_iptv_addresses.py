@@ -149,7 +149,7 @@ def test_admin_page_saves_and_shows_backup_addresses(hub, people, home_client):
         "backups": "http://strong2.test:8080\nhttp://strong3.test"}, follow_redirects=False)
     assert "Added%20Strong" in r.headers["location"]
     assert iptvaddr.backups(hub.db, "thomas-creek") == ["http://strong2.test:8080", "http://strong3.test"]
-    page = home_client.get("/admin/watching").text
+    page = home_client.get("/admin/playlists?tab=providers").text
     assert "http://strong3.test" in page and "Backup addresses" in page and "Main address" in page
     r = home_client.post("/admin/iptv/provider/save", data={
         "csrf": csrf, "provider": "thomas-creek", "name": "Strong", "server": "http://strong.test:8080",

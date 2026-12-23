@@ -318,7 +318,7 @@ def test_test_button_waits_for_a_check_already_running_and_tests_again(hub):
 def test_save_all_saves_every_changed_key_at_once_and_tests_each_once(hub, people, home_client, monkeypatch):
     _plex_on(hub)
     csrf = _sign_in(people, home_client)
-    page = home_client.get("/admin/watching").text
+    page = home_client.get("/admin/connections").text
     # Text key rows have no Save button of their own; they belong to the one Save all form.
     assert "form=saveall name='v:plex.token'" in page and "id=saveall" in page and "Save all" in page
     runs = []
@@ -371,7 +371,7 @@ def test_iptv_providers_and_logins_listed_added_and_removed(hub, people, home_cl
     got = {(lg["provider"], lg["login"]): lg["server"] for lg in logins(hub)}
     assert got == {("Strong", "one"): "http://strong.test:8080", ("Strong", "two"): "http://strong.test:8080",
                    ("Other", "main"): "http://other.test"}
-    page = home_client.get("/admin/watching").text
+    page = home_client.get("/admin/playlists?tab=providers").text
     assert "2 logins" in page and "1 login " in page and "pw-1" not in page and "iptv.Strong.one.password" not in page
     # A new provider needs its server; bad names are refused.
     r = home_client.post("/admin/iptv/login", data={"csrf": csrf, "provider": "New", "login": "x", "username": "u",
@@ -401,7 +401,7 @@ def test_one_provider_with_a_name_address_and_every_login(hub, people, home_clie
     # The same username again only changes its password.
     home_client.post("/admin/iptv/provider/login", data={"csrf": csrf, "provider": "thomas-creek", "username": "u2", "password": "new"})
     assert len(iptvplay.logins(hub)) == 3 and hub.vault.get("iptv.thomas-creek.2.password") == "new"
-    page = home_client.get("/admin/watching").text
+    page = home_client.get("/admin/playlists?tab=providers").text
     assert ">Strong<" in page and "3 logins" in page and "pw-1" not in page and "Xtream username" not in page
     # A new address moves every login with it.
     home_client.post("/admin/iptv/provider/save", data={"csrf": csrf, "provider": "thomas-creek", "name": "Strong TV",
@@ -421,7 +421,7 @@ def test_one_provider_with_a_name_address_and_every_login(hub, people, home_clie
     home_client.post("/admin/iptv/login", data={"csrf": csrf, "provider": "Dup", "server": "http://new.test", "login": "one",
                                                 "username": "u9", "password": "pw-9"})
     assert next(p for p in iptvplay.providers(hub) if p["id"] == "Dup")["same_as_main"]
-    assert "Move to Strong TV" in home_client.get("/admin/watching").text
+    assert "Move to Strong TV" in home_client.get("/admin/playlists?tab=providers").text
     home_client.post("/admin/iptv/provider/merge", data={"csrf": csrf, "provider": "Dup"})
     assert {(lg["provider"], lg["username"]) for lg in iptvplay.logins(hub)} == {
         ("thomas-creek", "u2"), ("thomas-creek", "u3"), ("thomas-creek", "u9")}
@@ -441,8 +441,9 @@ def test_pia_refusal_says_what_to_fix():
 
 def test_metadata_sources_section_and_key_checks(hub, people, home_client):
     csrf = _sign_in(people, home_client)
-    page = home_client.get("/admin/watching").text
-    assert "Metadata sources (artwork, ratings, subtitles)" in page
+    page = home_client.get("/admin/connections").text
+    assert "Artwork, ratings and subtitles" in page
+    assert "Edit on Connections" in home_client.get("/admin/watching").text
     for name in ("tmdb.api_key", "fanart.api_key", "omdb.api_key", "opensubtitles.api_key", "subdl.api_key"):
         assert f"name='v:{name}'" in page
     home_client.post("/admin/secrets/bulk", data={"csrf": csrf, "v:tmdb.api_key": "a" * 32, "v:omdb.api_key": "om1",
