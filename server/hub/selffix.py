@@ -277,6 +277,8 @@ def _has_key(h: "Hub", item: dict[str, Any]) -> bool:
 
 
 def _is_frigate(h: "Hub", item: dict[str, Any]) -> bool:
+    if item.get("kind") == "camera":  # one dark camera while Frigate is fine: restarting Frigate wouldn't help
+        return False
     svc = (_svc(h, item) or {}).get("title", "") if item.get("kind") in ("service", "key_check") else ""
     return bool(getattr(getattr(h, "frigate_watch", None), "enabled", False)) and (
         svc in ("Camera feeds", "Frigate") or "camera" in str(item.get("title") or "").lower())
