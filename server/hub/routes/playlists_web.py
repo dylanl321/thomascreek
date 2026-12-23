@@ -11,15 +11,16 @@ import html
 from typing import Any
 
 import asyncio
+import time
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import iptvplay, pipeline, provgrade, streamtest, titlelab
+from .. import iptvplay, pipeline, playlistsview, provgrade, streamtest, titlelab
 from ..state import Hub
 from .admin_health import ago
-from . import iptvread_html
-from .admin_web import _csrf, _form_session, _headers, _home_only, _login_page, _nav, _page, _session
+from . import iptvread_html, playlists_health as draw
+from .admin_web import (_csrf, _form_session, _headers, _home_only, _iptv_section_html, _login_page, _nav, _page, _session)
 from .deps import hub
 
 pages = APIRouter(tags=["admin-web"], include_in_schema=False)
@@ -98,21 +99,6 @@ def _cleaning(report: dict[str, Any], names: dict[str, str]) -> str:
                    "Films named differently for matching", "Series named differently for matching"], rows)
 
 
-def _overlap(report: dict[str, Any], names: dict[str, str]) -> str:
-    e = html.escape
-    out = []
-    for kind, word in KIND_WORDS.items():
-        rows = []
-        for row in (report.get("overlap") or {}).get(kind) or []:
-            who = " + ".join(e(names.get(pid, pid)) for pid in row.get("providers") or [])
-            only = " only" if len(row.get("providers") or []) == 1 else ""
-            rows.append([f"{who}{only}", _n(row.get("count"))])
-        by = "by folded name" if kind == "live" else "by TMDB id (rows without one aren't counted)"
-        out.append(f"<h3>{word} <span class=dim style='font-weight:400'>{by}</span></h3>"
-                   + _table(["Carried by", word], rows))
-    return "".join(out)
-
-
 def _tags(report: dict[str, Any], names: dict[str, str]) -> str:
     e = html.escape
     out = []
@@ -164,30 +150,77 @@ def _examples(report: dict[str, Any], names: dict[str, str]) -> str:
     return _table(["Provider", "As the provider writes it", "Shown as", "Matched as"], rows)
 
 
+_WAIT = ("The hub counts the playlists in the background, about a minute after a provider is first read. "
+         "Reload the page shortly. With no provider added yet there is nothing to count.")
+
+_FILTER = """<div class=pl-filter><label for=plq class=dim>Filter</label><input id=plq type=search
+placeholder='A tag, category or country' autocomplete=off><span class=s id=plqn></span></div>
+<script>(function(){var q=document.getElementById('plq'),n=document.getElementById('plqn');q.addEventListener('input',function(){
+var t=q.value.trim().toLowerCase(),shown=0;document.querySelectorAll('#plnames tbody tr').forEach(function(r){
+var on=!t||r.textContent.toLowerCase().indexOf(t)>=0;r.hidden=!on;if(on)shown++});
+document.querySelectorAll('#plnames details').forEach(function(d){if(t)d.open=!!d.querySelector('tbody tr:not([hidden])')});
+n.textContent=t?shown+' rows':''})})()</script>"""
+
+
+def _empty(text: str = _WAIT) -> str:
+    return f"<div class=card style='padding:18px 16px'><p class=dim style='margin:0'>{text}</p></div>"
+
+
 def _body(h: Hub, building: bool) -> str:
+    """The Names and categories view: how well names are cleaned, the tags, the categories, shown vs matched."""
     report = h.tv_catalog.playlist_report()
     names = {p["id"]: p["name"] for p in iptvplay.providers(h)}
     if not report:
-        wait = ("The hub counts the playlists in the background, about a minute after a provider is first read. "
-                "Reload the page shortly. With no provider added yet under Watching there is nothing to count.")
-        return f"<div class=card style='padding:18px 16px'><p class=dim style='margin:0'>{wait}</p></div>"
+        return _empty()
     note = " A newer count is being made now; reload in a minute." if building else ""
     took = html.escape(str(report.get("took_s")))
     return f"""<p class=dim>Counted {ago(report.get('built_at'))} in {took} s, from the lists the hub last read.
-Nothing on this page changes what the TVs or phones show.{note}</p>
-<h2>Providers</h2>{_providers(report, names)}
+Nothing on this page changes what the TVs or phones show.{note}</p>{_FILTER}<div id=plnames>
 <h2>How well names are cleaned</h2>
 <p class=dim>A tag is what a provider writes in front of a name ("EN - ", "[US] ", "TOP | "). "Shown with a tag"
 counts rows where it is still there after the hub cleaned the name. "Named differently for matching" counts titles
 where the name used to match copies together isn't the name on the card.</p>{_cleaning(report, names)}
 <h2>Tags</h2><p class=dim>The tags left in the most names come first.</p>{_tags(report, names)}
-<h2>Who carries what</h2>{_overlap(report, names)}
 <h2>Categories</h2>{_categories(report, names)}
-<h2>Shown name and matched name</h2>{_examples(report, names)}"""
+<h2>Shown name and matched name</h2>{_examples(report, names)}</div>"""
 
 
-TABS = (("overview", "Overview"), ("pipeline", "How lists are processed"), ("find", "One title everywhere"),
-        ("test", "Stream test"), ("grades", "Provider grades"))
+def _health_html(h: Hub, csrf: str) -> str:
+    view = playlistsview.health(h)
+    if not view["providers"]:
+        return _empty("No IPTV provider yet. Add one under Providers and logins: its name, address and a login.")
+    card = iptvread_html.card(h, csrf)
+    cards = "".join(draw.provider_card(p) for p in view["providers"])
+    return (f"{draw.tiles(view)}{draw.attention(view)}<h2>Providers</h2><div class=pl-grid>{cards}</div>"
+            f"{draw.playing(view)}<h2>Lists and guide</h2><div class=card>{card}</div>")
+
+
+def _coverage_html(h: Hub) -> str:
+    report = h.tv_catalog.playlist_report()
+    if not report:
+        return _empty()
+    providers = iptvplay.providers(h)
+    names = {p["id"]: p["name"] for p in providers}
+    order = [p["id"] for p in providers]
+    return (f"<p class=dim>Every title the providers carry, and who carries it, from the last read of each list. A "
+            f"provider with few titles of its own adds little; one with many is worth keeping.</p>"
+            f"<h2>Who carries what</h2><div class=card style='padding:14px 16px'>{draw.overlap(report, names, order)}</div>"
+            f"<h2>Providers side by side</h2>{_providers(report, names)}"
+            f"<h2>How each list is processed</h2><p class=dim>Each provider's rows go through the same steps; each bar "
+            f"is the count after that step against what was read.</p>"
+            f"{draw.funnel(pipeline.view(h.db, report), names)}")
+
+
+def _providers_tab(h: Hub, csrf: str) -> str:
+    return ("<p class=dim>One provider is one IPTV service: its name, its addresses and every login you have with it. "
+            "Open one to change it. Passwords are saved in the hub's vault and never shown again.</p>"
+            f"<div class=card>{_iptv_section_html(h, csrf)}</div>")
+
+
+TABS = (("health", "Health"), ("providers", "Providers and logins"), ("coverage", "Who carries what"),
+        ("names", "Names and categories"), ("find", "Find and test"), ("grades", "Grades"))
+# Tab names from before Dec 23 2026, kept so old links and bookmarks still open the right view.
+OLD_TABS = {"overview": "names", "pipeline": "coverage", "test": "find"}
 
 
 def _tabs(active: str, q: str = "") -> str:
@@ -195,10 +228,11 @@ def _tabs(active: str, q: str = "") -> str:
 
     out = []
     for tab, word in TABS:
-        href = "/admin/playlists" + ("" if tab == "overview" else f"?tab={tab}" + (f"&q={quote(q)}" if q else ""))
-        cls = "btn small" if tab == active else "btn light small"
-        out.append(f"<a class='{cls}' href='{href}'{' aria-current=page' if tab == active else ''}>{word}</a>")
-    return f"<div style='display:flex;gap:6px;flex-wrap:wrap;margin:14px 0'>{''.join(out)}</div>"
+        href = "/admin/playlists" + ("" if tab == "health" else f"?tab={tab}"
+                                     + (f"&q={quote(q)}" if q and tab == "find" else ""))
+        on = " aria-current=page class=on" if tab == active else ""
+        out.append(f"<a href='{href}'{on}>{word}</a>")
+    return f"<nav class=pl-tabs aria-label='Playlists views'>{''.join(out)}</nav>"
 
 
 def _copy_cells(kind: str, copies: list[dict[str, Any]]) -> list[str]:
@@ -318,35 +352,6 @@ var d=document.createElement('div');d.innerHTML=x;var n=d.querySelector('#stream
 el.innerHTML=n.innerHTML;if(n.getAttribute('data-running')!=='1')clearInterval(t)}).catch(function(){})},2500)})()</script>"""
 
 
-_STEPS = (("read", "Read"), ("cleaned", "Names cleaned"), ("matched", "Matched"), ("folded", "Folded into cards"),
-          ("shown", "Shown with"))
-
-
-def _pipeline_html(h: Hub) -> str:
-    e = html.escape
-    report = h.tv_catalog.playlist_report()
-    if not report:
-        return _body(h, False)
-    names = {p["id"]: p["name"] for p in iptvplay.providers(h)}
-    out = ["<p class=dim>Every provider's rows go through the same steps. Each box is the count after that step, "
-           "from the last read and the last fold; under it, what changed it. The Overview tab has the tags and "
-           "categories behind the cleaning.</p>"]
-    for p in pipeline.view(h.db, report):
-        rows = []
-        for k in p["kinds"]:
-            cells = [f"<b>{k['word']}</b>"]
-            for key, _word in _STEPS:
-                cells.append(f"<div style='font-size:18px;font-weight:600'>{_n(k[key])}</div>"
-                             f"<div class=s>{e(k[key + '_note'])}</div>")
-            rows.append(cells)
-        tag = " <span class=tag>Main</span>" if p["main"] else ""
-        out.append(f"<h3>{e(names.get(p['id'], p['id']))}{tag} <span class=dim style='font-weight:400'>read "
-                   f"{ago(p.get('fetched_at'))}</span></h3>" + _table([""] + [w for _k, w in _STEPS], rows))
-    examples = _examples(report, names)
-    out.append(f"<h3>Shown name and matched name</h3>{examples}")
-    return "".join(out)
-
-
 def _share_pct(v: Any) -> str:
     return f"{round(v * 100)}%" if v is not None else ""
 
@@ -362,7 +367,10 @@ def _grades_html(h: Hub, csrf: str) -> str:
             f"<form method=post action=/admin/playlists/sample class=inline><input type=hidden name=csrf value={csrf}>"
             f"<button{off}>Run a sample check now</button></form></div>")
     rows = []
-    for g in provgrade.grades(h):
+    hist = h.db.kv_get(streamtest.KV_HISTORY) or {}
+    hist = hist if isinstance(hist, dict) else {}
+    now = time.time()
+    for g in provgrade.grades(h, now=now):
         letter = g.get("grade") or "–"
         cls = {"A": "pill-ok", "B": "pill-ok", "C": "pill-warn", "D": "pill-warn", "F": "pill-miss"}.get(letter, "dim")
         why = e(str(g.get("why") or (f"score {g['score']}" if g.get("score") is not None else "")))
@@ -372,10 +380,13 @@ def _grades_html(h: Hub, csrf: str) -> str:
         tag = " <span class=tag>Main</span>" if g["main"] else ""
         rows.append([f"<b>{e(g['name'])}</b>{tag}<div class=s>last test {ago(g.get('last_at'))}</div>",
                      f"<span class={cls} style='font-size:15px'>{letter}</span><div class=s>{why}</div>",
+                     f"<div style='min-width:150px'>{draw.spark(playlistsview.trend(list(hist.get(g['id']) or []), now=now), width=160)}</div>",
                      f"{g['played']} of {g['plays']}", start, _share_pct(g.get("hd_share")),
                      str(g.get("mislabelled") or 0), _share_pct(g.get("steady_share"))])
-    return head + _table(["Provider", "Grade", "Played", "Median start", "1080p or better", "Mislabelled",
-                          "Live without a stall"], rows)
+    legend = ("<p class=dim>The line is the score at the end of each of the last 14 days (dashed: a B). A grade needs "
+              f"{provgrade.MIN_PLAYS} plays in 7 days.</p>")
+    return head + _table(["Provider", "Grade", "14 days", "Played", "Median start", "1080p or better", "Mislabelled",
+                          "Live without a stall"], rows) + legend
 
 
 @pages.post("/admin/playlists/sample")
@@ -425,30 +436,40 @@ async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
     claims = _session(request, h)
     if not claims:
         return HTMLResponse(_login_page(), headers=_headers())
-    tab = request.query_params.get("tab") or "overview"
-    tab = tab if tab in dict(TABS) else "overview"
+    tab = request.query_params.get("tab") or "health"
+    tab = OLD_TABS.get(tab, tab)
+    tab = tab if tab in dict(TABS) else "health"
     q = (request.query_params.get("q") or "").strip()[:80]
     m = request.query_params.get("m")
     flash = f"<div class=flash>{html.escape(m)}</div>" if m else ""
+    csrf = _csrf(claims)
     if tab == "find":
-        kind = request.query_params.get("kind") or ""
-        kind = kind if kind in titlelab.KIND_WORDS else ""
-        found = await asyncio.to_thread(titlelab.find, h, q, kind=kind or None)
-        body = _find_html(found, kind, _csrf(claims))
-    elif tab == "pipeline":
-        body = await asyncio.to_thread(_pipeline_html, h)
-    elif tab == "grades":
-        body = await asyncio.to_thread(_grades_html, h, _csrf(claims))
-    elif tab == "test":
         import json
 
+        kind = request.query_params.get("kind") or ""
+        kind = kind if kind in titlelab.KIND_WORDS else ""
         item_id = (request.query_params.get("id") or streamtest.running() or "")[:120]
-        body = await asyncio.to_thread(_test_html, h, item_id) + _POLL % json.dumps(item_id).replace("<", "\\u003c")
-    else:
+        found = await asyncio.to_thread(titlelab.find, h, q, kind=kind or None)
+        body = _find_html(found, kind, csrf)
+        if item_id:
+            results = await asyncio.to_thread(_test_html, h, item_id)
+            body = (f"<h2>Stream test</h2>{results}" + _POLL % json.dumps(item_id).replace("<", "\\u003c")
+                    + f"<h2>Find another title</h2>{body}")
+        else:
+            body += await asyncio.to_thread(_test_html, h, "")
+    elif tab == "coverage":
+        body = await asyncio.to_thread(_coverage_html, h)
+    elif tab == "grades":
+        body = await asyncio.to_thread(_grades_html, h, csrf)
+    elif tab == "providers":
+        body = await asyncio.to_thread(_providers_tab, h, csrf)
+    elif tab == "names":
         building = h.tv_catalog.playlist_report_soon()
-        card = await asyncio.to_thread(iptvread_html.card, h, _csrf(claims), open_=True)
-        body = f"<div class=card style='margin-top:12px'>{card}</div>{_body(h, building)}"
+        body = await asyncio.to_thread(_body, h, building)
+    else:
+        body = await asyncio.to_thread(_health_html, h, csrf)
     return HTMLResponse(_page("Playlists", f"""
-{_nav("/admin/playlists", h)}
-<h1>Playlists</h1><div class=dim>Every provider side by side, and what the hub makes of their names</div>
+{_nav("/admin/playlists", h)}{draw.STYLE}
+<div class=head><div><h1>Playlists</h1><p class=lede>Every IPTV provider: is it working, who is watching, what it
+carries, and how the hub cleans and matches it.</p></div></div>
 {flash}{_tabs(tab, q)}{body}"""), headers=_headers())
