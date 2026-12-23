@@ -203,7 +203,7 @@
    ]
   }
  ],
- "generated_at": "2026-12-23T15:01:01.125416+00:00",
+ "generated_at": "2026-12-23T15:04:02.980541+00:00",
  "house_mode": {
   "by": null,
   "can_set": true,
@@ -267,19 +267,19 @@
  "people": [
   {
    "avatar": null,
-   "id": "per_d73764c8374848eca770",
+   "id": "per_e74b50d1ac5d4bb3b003",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_8be5878c7232479e93d5",
+   "id": "per_8119b21594ad425cb4d2",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_2cc60f1604564880921a",
+   "id": "per_9c98edf22fed4a2ba6bf",
    "name": "Child",
    "role": "child"
   }
