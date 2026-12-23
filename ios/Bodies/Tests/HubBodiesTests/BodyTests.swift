@@ -35,6 +35,7 @@ final class BodyTests: XCTestCase {
         "sport_teams_league": { try self.decoder.decode(SportTeamList.self, from: $0) },
         "sport_mine": { try self.decoder.decode(MySport.self, from: $0) },
         "taste": { try self.decoder.decode(TasteProfile.self, from: $0) },
+        "use": { try self.decoder.decode(UseProfile.self, from: $0) },
         "cameras_search": { try self.decoder.decode(CameraSearch.self, from: $0) },
         "cameras_overnight": { try self.decoder.decode(CameraOvernight.self, from: $0) },
         "cameras_events": { try self.decoder.decode(CameraEvents.self, from: $0) },

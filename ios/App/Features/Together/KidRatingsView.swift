@@ -33,6 +33,10 @@ struct KidRatingsView: View {
                                 Label("What \(kid.name ?? "they") like\(kid.name == nil ? "" : "s") to watch", systemImage: "heart.text.square")
                                     .font(.subheadline)
                             }
+                            NavigationLink { UseView(personID: kid.person) } label: {
+                                Label("What the house learned from \(kid.name ?? "them")", systemImage: "hand.tap")
+                                    .font(.subheadline)
+                            }
                         }
                         .padding(.vertical, 4)
                     }

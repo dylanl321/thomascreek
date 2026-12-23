@@ -53,10 +53,36 @@ async def take(body: Batch, c: Caller = Depends(caller), h: Hub = Depends(hub)) 
     version = body.version if not body.build else f"{body.version or ''} ({body.build})".strip()
     import asyncio
 
+    uses = [e for e in body.events if isinstance(e, dict) and e.get("kind") == "use"]
+    others = [e for e in body.events if not (isinstance(e, dict) and e.get("kind") == "use")]
+    learned = _learn(h, c, uses) if uses else 0
     got = await asyncio.to_thread(
         h.metrics.ingest, app=body.app, version=version, device=_device(c), person=c.subject.person_id,
-        child=c.subject.is_child_like, events=body.events, session=body.session, os_name=body.os, model=body.model)
-    return {"ok": True, **got}
+        child=c.subject.is_child_like, events=others, session=body.session, os_name=body.os, model=body.model)
+    return {"ok": True, **got, "kept": int(got.get("kept") or 0) + learned}
+
+
+def _learn(h: Hub, c: Caller, uses: list[dict[str, Any]]) -> int:
+    """`use` events go to the use log (hub/uselog.py), not to metrics: what a person taps is theirs. Whose log comes
+    from the sign-in; a TV may name who is watching (attrs.person), the /explore rule. View as logs nothing."""
+    if c.viewer is not None or getattr(h, "uselog", None) is None:
+        return 0
+    from .tvguide import tv_watcher
+
+    by_owner: dict[str | None, list[dict[str, Any]]] = {}
+    for e in uses:
+        got = e.get("attrs")
+        attrs: dict[str, Any] = got if isinstance(got, dict) else {}
+        named = attrs.get("person") if isinstance(attrs.get("person"), str) else None
+        try:
+            _kids, owner, _who = tv_watcher(h, c, named if c.subject.tv else None)
+        except Exception:  # noqa: BLE001 - an unknown person: log for the caller itself
+            _kids, owner, _who = tv_watcher(h, c, None)
+        by_owner.setdefault(owner, []).append({"key": e.get("name"), "ev": attrs.get("ev") or "press",
+                                               "screen": attrs.get("screen"), "label": attrs.get("label"),
+                                               "t": e.get("t")})
+    now = time.time()
+    return sum(h.uselog.record_many(owner, evs, now=now) for owner, evs in by_owner.items())
 
 
 def _admin(c: Caller) -> None:

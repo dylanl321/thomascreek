@@ -30,6 +30,7 @@ from .state import Hub
 from .timings import HOST_EVERY_S, HostLoad, MeasuredPool, TimingMiddleware, Timings
 from .routes import sends as sends_routes
 from .routes import metrics as metrics_routes
+from .routes import uselog as uselog_routes
 from .routes import taste as taste_routes
 from .routes import familyread as familyread_routes
 from .routes import phonelogs, phoneproviders, tvpress
@@ -352,6 +353,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
 
     app.include_router(mcp_routes.router)  # MCP for outside AI apps, and its OAuth sign-in
     app.include_router(sends_routes.router)  # films and shows sent to the kids' iPads
+    app.include_router(uselog_routes.router)  # what each person taps, so screens learn from use (hub/uselog.py)
     app.include_router(metrics_routes.router)  # app usage, errors, crashes and timings (hub/metrics.py)
     app.include_router(metrics_routes.pages)
     app.include_router(sport_routes.router)  # follow my teams (hub/sportfollow.py)

@@ -49,6 +49,7 @@ struct ProfileView: View {
                     if store.me?.style != .little {
                         NavigationLink { SuggestionsView() } label: { Label("Suggestions on Home", systemImage: "sparkles") }
                         NavigationLink { TasteView() } label: { Label("What you like to watch", systemImage: "heart.text.square") }
+                        NavigationLink { UseView() } label: { Label("What the house learned", systemImage: "hand.tap") }
                     }
                     if store.me?.style != .little {
                         NavigationLink { RoutinesView() } label: {

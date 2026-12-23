@@ -172,9 +172,11 @@ async def seen(body: Seen, c: Caller = Depends(caller), h: Hub = Depends(hub)) -
     pid = _person(c)
     group = body.group
     if body.inbox_id:
-        row = h.db.one("SELECT group_key FROM inbox WHERE id=? AND person_id=?", [body.inbox_id, pid])
+        row = h.db.one("SELECT group_key, cat FROM inbox WHERE id=? AND person_id=?", [body.inbox_id, pid])
         if row is None:
             raise error(404, "not_found", "That notice is gone")
+        if c.viewer is None and getattr(h, "uselog", None) is not None and row.get("cat"):
+            h.uselog.record(f"person:{pid}"[:80], f"notify:{row['cat']}", "press", screen="push")
         group = row.get("group_key") or group
         if not group:
             h.db.update("inbox", "id", body.inbox_id, {"acked_at": time.time()})

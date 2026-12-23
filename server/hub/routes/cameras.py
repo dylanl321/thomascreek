@@ -22,6 +22,7 @@ from ..crypto import CryptoError
 from ..home import iso
 from ..policy import Target
 from ..state import Hub
+from ..upnext import who_key
 from .deps import Caller, caller, error, hub, need, require_confirm
 
 router = APIRouter(prefix="/v1/cameras", tags=["cameras"])
@@ -211,6 +212,8 @@ async def camera_pass(cam: str, request: Request, c: Caller = Depends(caller), h
     token, exp = h.tokens.issue_scoped({"aud": PASS_AUD, "cam": cam, "dev": c.device["id"]}, PASS_TTL_S)
     h.db.log("camera.view", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=eid,
              params={"away": not c.subject.at_home})
+    if c.viewer is None and getattr(h, "uselog", None) is not None:
+        h.uselog.record(who_key(person=c.subject.person_id), f"camera:{cam}", "press", screen="cameras")
     return {"player_url": f"/v1/cameras/{cam}/player?pass={token}", "expires_at": iso(exp)}
 
 

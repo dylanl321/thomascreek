@@ -926,6 +926,8 @@ class ActionRunner:
             raise ActionError(status, code, message) from exc
         db.log(plan.action, outcome, person_id=s.person_id, device_id=s.device_id,
                target=plan.target.entity_id, params=_safe(plan.params), detail=detail, source=source)
+        if outcome == "ok" and source in ("app", "tv"):
+            _learn(self.hub, s, plan)
         if live and plan.target.entity_id and not plan.action.startswith("printer.") and \
                 (plan.custom is not None or not replied):
             self.hub.bus.publish({"type": "device", "entity_id": self.hub.home.event_id(plan.target.entity_id)})
@@ -1136,3 +1138,21 @@ def friendly_failure(plan: Plan, exc: BaseException, name_of: Any = None) -> tup
         return 502, "failed", (f"{label} didn't answer, even after the hub tried to reconnect. Check it's plugged in "
                                "and on Wi-Fi, then try again.")
     return 502, "failed", f"The house didn't respond: {exc}"
+
+
+def _learn(hub: Any, s: Any, plan: Any) -> None:
+    """A person (or a TV with nobody picked) used something by hand: the use log learns it (hub/uselog.py)."""
+    use = getattr(hub, "uselog", None)
+    if use is None:
+        return
+    from .upnext import who_key
+
+    owner = who_key(person=s.person_id, tv=getattr(s, "tv_id", None) if getattr(s, "tv", False) else None)
+    if not plan.target.entity_id:
+        return
+    if plan.action == "mode.run":
+        key = f"scene:{plan.target.entity_id}"   # a mode's target is the mode's own id
+    else:
+        key = f"device:{plan.target.entity_id}"
+    use.record(owner, key, "press", screen="action")
+

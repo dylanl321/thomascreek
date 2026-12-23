@@ -55,6 +55,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "sport_mine": ("/v1/sport/mine", {}),
     # What the hub learned this person likes to watch (hub/taste.py).
     "taste": ("/v1/me/taste", {}),
+    # What the house learned from this person's taps, with one "Quiet it?" offer (hub/uselog.py).
+    "use": ("/v1/me/use", {}),
     # The Cameras screen: search in plain words and last night's note (a fake Frigate, hub/camerasense.py).
     "cameras_search": ("/v1/cameras/search", {"q": "when did the package arrive"}),
     "cameras_overnight": ("/v1/cameras/overnight", {}),
@@ -229,6 +231,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     hub.mediapipe.apply(dec23_reads(), _time.time())
     _upkeep(hub)
     _fake_network(hub, people, monkeypatch)
+    _uses(hub, people)
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():
@@ -236,6 +239,19 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
         assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"
         out[name] = scrub(r.json())
     return out
+
+
+def _uses(hub, people) -> None:
+    import time as _time
+
+    owner = f"person:{people['dylan']['id']}"
+    now = _time.time()
+    for i in range(3):
+        hub.uselog.record(owner, "device:light.kitchen", "press", now=now - i * 60, label="Kitchen lights")
+    hub.uselog.answer(owner, "card:wx_banner", True, now=now)
+    for d in range(6):
+        for _ in range(2):
+            hub.uselog.record(owner, "card:digest", "shown", now=now - d * 86400, label="Evening digest")
 
 
 def test_the_phone_fixtures_match_what_the_hub_sends(hub, people, home_client, monkeypatch):

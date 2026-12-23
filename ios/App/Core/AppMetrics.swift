@@ -79,6 +79,16 @@ final class AppMetrics: NSObject {
         add(Event(t: Self.now(), kind: "screen", name: String(clean)))
     }
 
+    /// Something this person used, for the hub's use log (hub/uselog.py): `key` is `kind:id` ("room:kitchen",
+    /// "card:left_on"), `ev` is press, shown or dismiss. Unlike the rest of this file it names which thing, and
+    /// the hub keeps it as the person's own (never in the app metrics).
+    func use(_ key: String, _ ev: String = "press", label: String? = nil) {
+        guard key.contains(":"), key.count <= 100 else { return }
+        var attrs = ["ev": ev]
+        if let label, !label.isEmpty { attrs["label"] = String(label.prefix(60)) }
+        add(Event(t: Self.now(), kind: "use", name: String(key.prefix(100)), attrs: attrs))
+    }
+
     func action(_ name: String) { add(Event(t: Self.now(), kind: "action", name: String(name.prefix(60)))) }
 
     func error(_ name: String, code: String? = nil, message: String? = nil) {
