@@ -203,6 +203,9 @@ class Hub:
         from .tvboxnames import TvNames
 
         self.tv_names = TvNames(self)  # real names for TVs that join as "Apple TV" (hub/tvboxnames.py)
+        from .netdevices import NetDevices
+
+        self.netdevices = NetDevices(self)  # the network's device list, named and owned (hub/netdevices.py)
         from .tvinstall import Installer
 
         self.tv_installer = Installer(self)
@@ -454,6 +457,7 @@ class Hub:
         self.smart.start()
         self.alerts.start()
         self.household.start()
+        self.netdevices.start()
         self.brain.start()
         self.digests.start()
         self.routines.start()
@@ -826,6 +830,7 @@ class Hub:
         await self.forecasts.close()
         await self.alerts.stop()
         await self.household.stop()
+        await self.netdevices.stop()
         await self.brain.stop()
         await self.digests.stop()
         await self.routines.stop()

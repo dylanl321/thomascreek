@@ -401,7 +401,7 @@ AREAS = (("/admin", "Overview"), ("/admin/devices", "TVs"), ("/admin/people", "P
 AREA_PATHS = {path for path, _ in AREAS}
 CSS = CSS + SUITE_CSS
 # Pages that sit under an area in the menu.
-UNDER = {"/admin/ambiance": "/admin/watching", "/admin/downloads": "/admin/watching", "/admin/playlists": "/admin/watching", "/admin/cloud": "/admin/watching"}
+UNDER = {"/admin/network/devices": "/admin/network", "/admin/ambiance": "/admin/watching", "/admin/downloads": "/admin/watching", "/admin/playlists": "/admin/watching", "/admin/cloud": "/admin/watching"}
 
 
 def _counts(h: Hub) -> dict[str, tuple[int, str]]:

@@ -149,6 +149,12 @@ class WifiPresence:
             if d.get("ip") and online:
                 by_ip[str(d["ip"])] = mac
         self.devices, self.by_ip, self.polled_at, self.last_error = devices, by_ip, now, None
+        nd = getattr(self.hub, "netdevices", None)
+        if nd is not None:
+            try:
+                nd.observe(rows, now)  # 15-minute on/off slots: which devices come and go together
+            except Exception as exc:  # noqa: BLE001  presence never fails for it
+                log.info("wifi presence: device slots not noted (%s)", type(exc).__name__)
         # A child's devices, by the same rule as their network alerts: linked by the hub, a Firewalla
         # group named after them, or a device named "Theo's iPad".
         kids: dict[str, set[str]] = {}
@@ -202,6 +208,12 @@ class WifiPresence:
 
     def macs_for(self, p: dict[str, Any]) -> set[str]:
         out = {str(v.get("mac")).upper() for v in (self._load().get(p["id"]) or {}).values() if v.get("mac")}
+        try:
+            from .netdevices import owned
+
+            out |= owned(self.hub, p["id"], ("phone",))  # phones given to them on the network device list
+        except Exception:  # noqa: BLE001
+            pass
         if p.get("role") == "child":
             out |= self.kid_macs.get(p["id"], set())
             for r in self.hub.db.all("SELECT mac FROM network_rules WHERE person_id=?", [p["id"]]):

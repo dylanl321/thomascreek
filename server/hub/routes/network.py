@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from .. import netdevices
 from ..adapters.base import AdapterError
 from ..home import iso
 from ..state import Hub
@@ -60,9 +61,102 @@ async def devices(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[st
     except AdapterError as exc:
         raise error(503, "unavailable", str(exc)) from None
     owner = {r["mac"]: r["person_id"] for r in h.db.all("SELECT mac, person_id FROM network_rules")}
+    tidy = h.netdevices.state()
     for r in rows:
         r["linked_to"] = owner.get(r["mac"])
+        t = tidy.get(r["mac"]) or {}
+        # Optional, from the tidied list (hub/netdevices.py): the clear name, what it is, whose it is.
+        r["display_name"] = t.get("name") or r.get("name")
+        r["kind"] = t.get("type") or netdevices.kind_of(r)
+        r["owner"] = t.get("owner") or owner.get(r["mac"])
+        r["hidden"] = bool(t.get("hidden"))
+        for k in ("vendor", "type", "network", "ip_reserved"):
+            r.pop(k, None)
     return {"devices": rows}
+
+
+# -- the tidied device list (hub/netdevices.py) ------------------------------------------------------------------
+
+@router.get("/tidy")
+async def tidy(fresh: bool = False, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Admin: every device with its clear name, kind, owner and room, and what the hub suggests changing."""
+    need(h, c, "people")
+    _fw(h)
+    nd = h.netdevices
+    if fresh or not nd.rows:
+        try:
+            await nd.sweep(ai=False)
+        except AdapterError as exc:
+            raise error(503, "unavailable", str(exc)) from None
+    out = nd.listing()
+    for d in out["devices"]:
+        d.pop("network", None)
+    return out
+
+
+class TidyBody(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=300)
+    fields: list[str] | None = None
+
+
+@router.post("/tidy/accept")
+async def tidy_accept(body: TidyBody, request: Request, c: Caller = Depends(caller),
+                      h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Admin: take the hub's suggestions for these devices. A child owner adds that child's internet pause, so that
+    needs Face ID."""
+    need(h, c, "people")
+    sugg = h.netdevices.suggestions()
+    kids = {p["id"] for p in h.db.people_with_role("child")}
+    if any((sugg.get(i) or {}).get("owner") in kids for i in body.ids):
+        await require_confirm(request, h, c, "admin")
+    res = await h.netdevices.accept(body.ids, by=c.subject.person_id or "admin", fields=body.fields)
+    return {"ok": True, **res}
+
+
+@router.post("/tidy/dismiss")
+async def tidy_dismiss(body: TidyBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    need(h, c, "people")
+    return {"ok": True, "dismissed": h.netdevices.dismiss(body.ids, by=c.subject.person_id or "admin")}
+
+
+class EditBody(BaseModel):
+    name: str | None = Field(default=None, max_length=32)
+    type: str | None = None
+    owner: str | None = None
+    room: str | None = Field(default=None, max_length=60)
+    hidden: bool | None = None
+
+
+@router.patch("/tidy/{device_id}")
+async def tidy_edit(device_id: str, body: EditBody, request: Request, c: Caller = Depends(caller),
+                    h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Admin: change a device by hand. A person's change is kept over anything the hub suggests later."""
+    need(h, c, "people")
+    fields = body.model_dump(exclude_unset=True)
+    p = h.db.person(fields["owner"]) if fields.get("owner") else None
+    if p and p.get("role") == "child":
+        await require_confirm(request, h, c, "admin")
+    try:
+        changed = await h.netdevices.edit(device_id, fields, by=c.subject.person_id or "admin")
+    except ValueError as exc:
+        raise error(400, "bad_request", str(exc)) from None
+    return {"ok": True, "changed": changed}
+
+
+class UndoBody(BaseModel):
+    change: str | None = None
+    all_hub: bool = False
+
+
+@router.post("/tidy/undo")
+async def tidy_undo(body: UndoBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    need(h, c, "people")
+    who = c.subject.person_id or "admin"
+    if body.all_hub:
+        return {"ok": True, "undone": await h.netdevices.undo_all_hub(by=who)}
+    if not body.change or not await h.netdevices.undo(body.change, by=who):
+        raise error(404, "not_found", "That change can't be undone (already undone or not found)")
+    return {"ok": True, "undone": 1}
 
 
 class LinkBody(BaseModel):
