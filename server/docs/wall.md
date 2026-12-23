@@ -69,6 +69,8 @@ tree, energy, ask, steam, countdown`
 - `rooms_bar`: room chips with a short state; a tap opens that room's panel.
 
 - `room`: `params.area` (HA area id): lights, climate and scenes of one room.
+  Scenes that hold the steam shower are left out on a wall tablet and refused there (403); a switch Home Assistant files as
+  a device's own setting is in no room unless the person starred it.
 - `alerts`: a full-width strip; house mode, the doorbell and safety items take it over. Put it at the top row.
 - Every tile comes back with `access`, from the caller's own rights. Dylan chose **full control** on the wall tablets
   (Dec 23 2026): our wall app (enrolled with `platform: "android-wall"`, given to a "Shared tablet" person, calling

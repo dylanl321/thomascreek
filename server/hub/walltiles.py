@@ -115,6 +115,10 @@ class WallTiles:
         device = self.hub.db.device(s.device_id) if s.device_id else None
         return s.wall or (device or {}).get("platform") == WALL_PLATFORM
 
+    def on_tablet(self, s: Subject) -> bool:
+        """A shared tablet, or a wall tablet whose record is still a grown-up's own."""
+        return s.role == "tablet" or self._at_wall(s)
+
     def _steam_ask(self) -> dict[str, Any] | None:
         """The last ask from a wall while it still counts: waiting for an answer, or just turned down."""
         ask = self.hub.db.kv_get(KV_STEAM_ASK)
@@ -167,6 +171,12 @@ class WallTiles:
         off there, not on."""
         name = str(((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("friendly_name") or "").lower()
         return eid.split(".")[0] in ("climate", "switch") and any(w in name for w in STEAM["heaters"])
+
+    def scene_heats_steam(self, eid: str) -> bool:
+        """A Home Assistant scene that holds the steam shower or its generator (a scene lists what it sets, not to what,
+        so one that switches the steam off counts too: Stop on the steam screen does that)."""
+        held = ((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("entity_id") or []
+        return any(self.heats_steam(str(e)) for e in ([held] if isinstance(held, str) else held))
 
     def steam(self, s: Subject, tile: dict[str, Any] | None = None) -> dict[str, Any]:
         eid = self._steam_climate()

@@ -380,7 +380,8 @@ class HomeModel:
                 if r.get("entity"):
                     self.entity_meta = {e["entity_id"]: {"platform": e.get("platform"), "device_id": e.get("device_id"),
                                                          "config_entry_id": e.get("config_entry_id"),
-                                                         "name": e.get("name")}
+                                                         "name": e.get("name"),
+                                                         "category": e.get("entity_category")}
                                         for e in r["entity"] if e.get("entity_id")}
                 if r.get("area") or r.get("entity"):
                     self._install_areas(areas_from(r), floors_from(r), media_links_from(r, self.states),
@@ -611,6 +612,11 @@ class HomeModel:
                 return False
         return True
 
+    def setting_switch(self, eid: str) -> bool:
+        """A switch Home Assistant files as a device's own setting (a light strip's "Sync send", a light's "Do
+        not disturb"), not something a room is controlled with."""
+        return eid.startswith("switch.") and bool((self.entity_meta.get(eid) or {}).get("category"))
+
     def camera_light(self, eid: str) -> bool:
         """A doorbell's or camera's own status or ring light is not a room light: it never counts as "lights on" or
         shows in a room's lights, on any screen. A camera's floodlight or spotlight is a real light people switch, so
@@ -704,8 +710,11 @@ class HomeModel:
         cfg = self.hub.config
         policy = self.hub.policy
         starred = set(self.hub.settings.favorite_ids(s, "room"))
-        # Only devices in a room reach Home: an entity with no area is skipped before its actions are decided.
+        kept = set(self.hub.settings.favorite_ids(s, "device"))
+        # Only devices in a room reach Home: an entity with no area is skipped before its actions are decided. A
+        # device's own settings stay out too, unless this person starred one.
         devices = [d for eid in list(self.states) if self.entity_area.get(eid)
+                   and (eid in kept or not self.setting_switch(eid))
                    and (d := self.device(eid, s)) is not None and d["room_id"]]
         lap("devices")
         vis = self.visible_areas(s)
@@ -818,6 +827,8 @@ class HomeModel:
                 continue
             if not self.hub.policy.decide(s, "scene.run", Target(entity_id=eid, area=area_id, kind="scene"), {}).allowed:
                 continue
+            if self.hub.wall_tiles.scene_heats_steam(eid) and self.hub.wall_tiles.on_tablet(s):
+                continue  # the hub refuses it from a wall tablet (hub/actions.py), so it isn't offered there
             item = {"id": eid, "name": st.get("attributes", {}).get("friendly_name") or eid,
                     "icon": st.get("attributes", {}).get("icon")}
             if include_hidden:
