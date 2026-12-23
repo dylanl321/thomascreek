@@ -20,7 +20,7 @@ enum DeviceKeys {
             case .invalidated: "Face ID changed on this phone, so its key needs renewing at home."
             // The system's own text is a dump of the key and its attributes (#481): one plain sentence, with only
             // the short code kept for whoever reads a screenshot.
-            case .create(let m): "Couldn't make this phone's security key\(Self.shortCode(m)). Restart the phone and open the app again."
+            case .create(let m): "Couldn't make this phone's security key\(DeviceKeys.shortCode(m)). Restart the phone and open the app again."
             case .missing: "This phone isn't set up with the hub yet."
             case .sign(let m): "Couldn't sign: \(m)"
             case .cancelled: "Cancelled."
