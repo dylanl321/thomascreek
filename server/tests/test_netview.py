@@ -114,7 +114,12 @@ def test_a_slow_part_is_left_out_not_waited_for(fw, hub, monkeypatch):
 def test_pages(fw, hub, people, home_client, away_client):
     assert away_client.get("/admin/network").status_code == 403
     _sign_in(home_client, people)
-    page = home_client.get("/admin/network")
+    first = home_client.get("/admin/network")             # nothing read yet: a placeholder, not a wait
+    assert first.status_code == 200 and "data-src='/admin/network/part'" in first.text
+    assert "Needs you" not in first.text
+    part = home_client.get("/admin/network/part")
+    assert part.status_code == 200 and "Needs you" in part.text and "<html" not in part.text
+    page = home_client.get("/admin/network")               # now straight from the snapshot
     assert page.status_code == 200, page.text
     t = page.text
     assert "Kids' internet" in t and "Internet paused" in t and "Needs you" in t and "<svg class=nv-chart" in t
@@ -128,6 +133,17 @@ def test_pages(fw, hub, people, home_client, away_client):
     assert old.status_code == 307 and old.headers["location"].startswith("/admin/network/kids?")
     fresh = home_client.get("/admin/network?fresh=1", follow_redirects=False)
     assert fresh.status_code == 303
+    assert "Open to the internet" in home_client.get("/admin/network/security/part").text
+    away = home_client.__class__(home_client.app, base_url=str(home_client.base_url))
+    assert away.get("/admin/network/part").status_code in (401, 403)
+
+
+def test_page_never_waits_on_a_slow_firewalla(fw, hub, people, home_client):
+    _sign_in(home_client, people)
+    fw["delay"] = 1.0
+    started = time.monotonic()
+    r = home_client.get("/admin/network")
+    assert r.status_code == 200 and time.monotonic() - started < 0.8
 
 
 def test_devices_page_has_search_filters_and_one_dialog(fw, hub, people, home_client):

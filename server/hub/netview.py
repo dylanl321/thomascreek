@@ -27,6 +27,7 @@ log = logging.getLogger("hub.netview")
 TTL_S = 120.0
 STALE_S = 1800.0
 ALARM_LIMIT = 500
+WARM_FIRST_S = 45.0
 CALL_S = 4.0
 DAY = 86400
 NEW_S = 3 * DAY
@@ -293,18 +294,58 @@ async def _call(name: str, coro: Any, errors: dict[str, str]) -> Any:
 async def snapshot(hub: Any, *, fresh: bool = False) -> dict[str, Any]:
     """The overview's facts. Fresh for two minutes; up to half an hour old it is shown at once while a new read
     runs behind it, so the page never waits on the Firewalla except the very first time (or on Read again)."""
-    cache = getattr(hub, "_netview_cache", None)
-    now = time.time()
-    if cache and not fresh:
-        age = now - cache["at"]
-        if age < TTL_S:
-            return cache
-        if age < STALE_S:
-            task = getattr(hub, "_netview_task", None)
-            if task is None or task.done():
-                hub._netview_task = asyncio.create_task(_read(hub))
-            return cache
+    if not fresh:
+        snap = peek(hub)
+        if snap is not None:
+            return snap
+        task = getattr(hub, "_netview_task", None)
+        if task is not None and not task.done():
+            return await asyncio.shield(task)   # a read is already on its way: wait for that one
     return await _read(hub)
+
+
+def peek(hub: Any) -> dict[str, Any] | None:
+    """The last snapshot if it is under half an hour old, at once. Older than two minutes, a new read starts behind
+    it. None when there is nothing to show yet (the page then shows a placeholder that fills itself)."""
+    hub._netview_seen = time.time()
+    cache = getattr(hub, "_netview_cache", None)
+    if not cache:
+        return None
+    age = time.time() - cache["at"]
+    if age >= STALE_S:
+        return None
+    if age >= TTL_S:
+        refresh(hub)
+    return cache
+
+
+def refresh(hub: Any, *, drop: bool = False) -> asyncio.Task[dict[str, Any]]:
+    """Start a read behind the page unless one is already running. drop=True forgets the old snapshot first."""
+    if drop:
+        hub._netview_cache = None
+    task = getattr(hub, "_netview_task", None)
+    if task is None or task.done():
+        task = asyncio.create_task(_read(hub))
+        hub._netview_task = task
+    return task
+
+
+async def warm_loop(hub: Any) -> None:
+    """Keep the snapshot warm: every two minutes while someone looked in the last half hour, else every ten, so
+    the first look after a quiet spell is still instant."""
+    await asyncio.sleep(WARM_FIRST_S)
+    while True:
+        try:
+            await refresh(hub)
+        except Exception as exc:  # noqa: BLE001 - try again next time
+            log.warning("netview: warm read failed (%s)", type(exc).__name__)
+        seen = getattr(hub, "_netview_seen", 0.0) or 0.0
+        await asyncio.sleep(TTL_S if time.time() - seen < STALE_S else 600.0)
+
+
+def start(hub: Any) -> None:
+    if getattr(hub, "_netview_warm", None) is None and hub.firewalla.enabled:
+        hub._netview_warm = asyncio.create_task(warm_loop(hub))
 
 
 async def _read(hub: Any) -> dict[str, Any]:
@@ -364,4 +405,5 @@ def badge(hub: Any) -> tuple[int, str] | None:
     return len(items), "bad" if any(n["level"] == "bad" for n in items) else "warn"
 
 
-__all__ = ["snapshot", "badge", "alarm_rows", "needs", "ALARMS", "TARGET_WORDS", "ACTION_WORDS"]
+__all__ = ["snapshot", "peek", "refresh", "start", "badge", "alarm_rows", "needs", "ALARMS", "TARGET_WORDS",
+           "ACTION_WORDS"]
