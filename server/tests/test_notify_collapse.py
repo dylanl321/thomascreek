@@ -17,6 +17,14 @@ from hub.push import APNs, PushResult, collapse_identifier
 T = time.time()  # event start times near now: an event heard long after it started is never pushed
 
 
+@pytest.fixture(autouse=True)
+def _now():
+    """T is taken again for each test: the whole suite runs for minutes, and an event that started before
+    STALE_S is never pushed, so a T from collection time would make these alerts look stale."""
+    global T
+    T = time.time()
+
+
 def test_collapse_identifier_fits_the_header():
     assert collapse_identifier(None) is None
     assert collapse_identifier("") is None
