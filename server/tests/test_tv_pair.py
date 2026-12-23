@@ -143,3 +143,23 @@ def test_a_revoked_tv_on_a_set_up_box_is_not_approved_again(hub, home_client):
     hub.tv_app.set_tv(INSTALL, status="revoked")
     hub.tv_app.db.kv_set("tvapp.boxes", {"192.168.1.50": {"name": "Shield", "setup": True}})
     assert home_client.post("/v1/tv/pair", json=_body(key)).json()["status"] == "pending"
+
+
+def test_held_rejoin_says_why_in_the_log():
+    """An approved TV that asks again says which check failed, so a TV that asks on every launch is traced from the
+    log (Dec 22 2026: the basement Apple TV, an unsigned old build or a wrong clock could not be told apart)."""
+    from hub.tvpair import _why_not_proven
+
+    key = Key()
+    install = "tv_basement_0123456789"
+    tv = {"public_key": normalize_public_key(key.pub)}
+    now = 1_800_000_000
+    assert _why_not_proven(tv, install, {}, now) == "not signed: an app build that does not sign its rejoin"
+    late = now - 900
+    assert _why_not_proven(tv, install, {"ts": late, "signature": key.sign(f"tvpair:{install}:{late}".encode())},
+                           now) == "TV clock off by -900 s"
+    other = Key()
+    assert _why_not_proven(tv, install, {"ts": now, "signature": other.sign(f"tvpair:{install}:{now}".encode())},
+                           now) == "signed with a different key"
+    assert _why_not_proven(tv, install, {"ts": now, "signature": key.sign(f"tvpair:{install}:{now}".encode())},
+                           now) is None
