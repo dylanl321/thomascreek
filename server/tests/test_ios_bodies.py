@@ -58,6 +58,9 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     # The Cameras screen: search in plain words and last night's note (a fake Frigate, hub/camerasense.py).
     "cameras_search": ("/v1/cameras/search", {"q": "when did the package arrive"}),
     "cameras_overnight": ("/v1/cameras/overnight", {}),
+    # The media pipeline map and one title's journey (hub/mediapipe.py), from the Dec 23 queue.
+    "pipeline_map": ("/v1/pipeline/map", {}),
+    "pipeline_title": ("/v1/pipeline/title/radarr:1695", {}),
     "cameras_events": ("/v1/cameras/events", {"kind": "package"}),
     "cameras_days": ("/v1/cameras/days", {}),
     "cameras_recordings": ("/v1/cameras/140_frontdoor/recordings", {}),
@@ -190,6 +193,11 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     _routines_and_digest(hub, people)
+    import time as _time
+
+    from tests.test_mediapipe import dec23_reads
+
+    hub.mediapipe.apply(dec23_reads(), _time.time())
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():
