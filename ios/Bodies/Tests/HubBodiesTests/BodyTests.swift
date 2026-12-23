@@ -12,6 +12,7 @@ final class BodyTests: XCTestCase {
         "home": { try self.decoder.decode(HomeSnapshot.self, from: $0) },
         "me": { try self.decoder.decode(Me.self, from: $0) },
         "upkeep": { try self.decoder.decode(UpkeepBody.self, from: $0) },
+        "places": { try self.decoder.decode(PlacesBody.self, from: $0) },
         "smart": { try self.decoder.decode(SmartList.self, from: $0) },
         "inbox": { try self.decoder.decode(InboxList.self, from: $0) },
         "activity": { try self.decoder.decode(ActivityList.self, from: $0) },

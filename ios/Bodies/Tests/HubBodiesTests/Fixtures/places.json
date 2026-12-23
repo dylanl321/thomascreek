@@ -1,0 +1,54 @@
+{
+ "floors": [
+  {
+   "id": "main",
+   "name": "Main Floor"
+  },
+  {
+   "id": "up",
+   "name": "Upstairs"
+  }
+ ],
+ "rooms": [
+  {
+   "floor_id": "main",
+   "id": "kitchen",
+   "line": "1 light on",
+   "name": "Kitchen",
+   "rank": 11,
+   "tone": "on"
+  },
+  {
+   "floor_id": "main",
+   "id": "front",
+   "line": "All off",
+   "name": "Front",
+   "rank": 0,
+   "tone": "off"
+  },
+  {
+   "floor_id": "main",
+   "id": "garage",
+   "line": "All off",
+   "name": "Garage",
+   "rank": 0,
+   "tone": "off"
+  },
+  {
+   "floor_id": "main",
+   "id": "living_room",
+   "line": "All off",
+   "name": "Living Room",
+   "rank": 0,
+   "tone": "off"
+  },
+  {
+   "floor_id": "up",
+   "id": "theo_room",
+   "line": "All off, 70\u00b0",
+   "name": "Child's room",
+   "rank": 0,
+   "tone": "off"
+  }
+ ]
+}

@@ -1420,6 +1420,16 @@ struct AISummary: Codable, Hashable {
 // MARK: - House upkeep (GET /v1/upkeep, hub/selffix.py)
 
 /// Chores off the Home screen, what the hub is fixing now, and what it fixed by itself this week. Admins only.
+/// GET /v1/places: one line per room, best first (hub/places.py). `tone`: warn (open or unlocked), on, off.
+struct PlacesBody: Codable, Hashable {
+    var rooms: [PlaceRoom]
+    var floors: [PlaceFloor]?
+    struct PlaceRoom: Codable, Hashable, Identifiable {
+        var id: String; var name: String; var floorId: String?; var line: String; var rank: Int; var tone: String?
+    }
+    struct PlaceFloor: Codable, Hashable, Identifiable { var id: String; var name: String }
+}
+
 struct UpkeepBody: Codable, Hashable {
     var jobs: [UpkeepJob]
     /// One summary line per source, shown over its group ("Storage is fine until May."). Newer hubs only.

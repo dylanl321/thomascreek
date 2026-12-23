@@ -77,6 +77,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "network_activity": ("/v1/network/activity/summary", {}),
     # Systems > Device names: one plain name the hub suggests and one already approved (admins, hub/devnames.py).
     "devices_tidy": ("/v1/devices/tidy", {}),
+    # Places in the Now layout: one line per room, ranked (hub/places.py).
+    "places": ("/v1/places", {}),
 }
 
 
