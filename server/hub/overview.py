@@ -243,16 +243,20 @@ def _tvs(h: "Hub") -> dict[str, Any]:
             "playing": playing[:3]}
 
 
-def _services(h: "Hub") -> dict[str, Any]:
-    from .routes import admin_health
+CARD_LEVEL = {"bad": "bad", "wanted": "warn", "warn": "warn", "ok": "ok", "saved": "ok", "optional": "off"}
 
-    svcs = admin_health.service_rows(h)
-    keys = [r for r in h.keychecks.summary() if r["ready"]]
-    return {"bars": [{"id": s["id"], "name": s.get("title") or s["id"], "ok": not s.get("error"),
-                      "ms": s.get("ms")} for s in svcs],
-            "down": [s.get("title") or s["id"] for s in svcs if s.get("error")],
-            "keys": len(keys), "keys_bad": sum(1 for r in keys if r["state"] == "bad"),
-            "keys_warn": sum(1 for r in keys if r["state"] in ("warn", "down"))}
+
+def _services(h: "Hub") -> dict[str, Any]:
+    """One segment per card on the Connections page, in that page's own states, so the counts always match it."""
+    from .routes import connections_web
+
+    rows = connections_web.cards(h)
+    bars = [{"id": c.id, "name": c.title, "level": CARD_LEVEL.get(st["state"], "off"),
+             "pill": str(st.get("pill") or ""), "why": str(st.get("why") or "")} for c, st in rows]
+    sm = connections_web.summary(h)
+    return {"bars": bars, "total": sm["total"], "ok": sum(1 for b in bars if b["level"] == "ok"),
+            "needs_you": sm["needs_you"], "bad": [b["name"] for b in bars if b["level"] == "bad"],
+            "warn": [b["name"] for b in bars if b["level"] == "warn"]}
 
 
 def _pipeline(h: "Hub") -> dict[str, Any] | None:
@@ -309,10 +313,11 @@ def _loose(h: "Hub") -> dict[str, Any] | None:
     fn = getattr(links, "loose_ends", None)
     if fn is None:
         return None
-    rows = [r for r in fn(h) or [] if isinstance(r, dict) and r.get("level") in ("bad", "warn")]
-    rows.sort(key=lambda r: 0 if r.get("level") == "bad" else 1)
+    # Every loose end, as How it connects counts them; the worst come first (links.loose_ends sorts them).
+    rows = [r for r in fn(h) or [] if isinstance(r, dict)]
     return {"n": len(rows), "bad": sum(1 for r in rows if r.get("level") == "bad"),
-            "top": [{"level": r.get("level"), "text": str(r.get("text") or ""), "next": str(r.get("next") or "")}
+            "top": [{"level": r.get("level"), "text": str(r.get("text") or ""), "next": str(r.get("next") or ""),
+                     "page": str(r.get("page") or "") if not r.get("ref") else ""}
                     for r in rows[:3]]}
 
 

@@ -530,11 +530,12 @@ def _count_now(h: Hub) -> dict[str, tuple[int, str]]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        keys = [r for r in h.keychecks.summary() if r["ready"] and r["state"] in ("bad", "warn")]
-        down = [s for s in admin_health.service_rows(h) if s.get("error")]
-        n = len(keys) + len(down)
+        from . import connections_web  # the page's own count, so the badge, the page and the Overview agree
+
+        rows = connections_web.cards(h)
+        n = sum(1 for _, st in rows if st["state"] in ("bad", "wanted", "warn"))
         if n:
-            out["/admin/connections"] = (n, "bad" if down or any(r["state"] == "bad" for r in keys) else "warn")
+            out["/admin/connections"] = (n, "bad" if any(st["state"] == "bad" for _, st in rows) else "warn")
     except Exception:  # noqa: BLE001
         pass
     try:
