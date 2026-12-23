@@ -412,7 +412,8 @@ class WallCards:
             area = home.entity_area[eid]
             rows.append({"icon": "💡", "name": str((st.get("attributes") or {}).get("friendly_name") or eid).strip(),
                          "sub": (home.areas.get(area) or {}).get("name"),
-                         "buttons": [{"title": "Turn off", "action": "light.set", "target": eid, "params": {"on": False}}]})
+                         "buttons": [{"title": "Turn off", "action": "light.set", "target": eid,
+                                      "params": {"on": False}}]})
         rows.sort(key=lambda r: r["name"])
         if not rows:
             return {"line": "Every light is off", "card": {}}
