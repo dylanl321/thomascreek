@@ -169,6 +169,7 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
             // Done while between rooms: the rooms so far are built, nothing more to capture.
             levelTimer?.invalidate()
             photos.stop()
+            voice.stop()
             descriptions = Array(descriptions.prefix(rooms.count))
             levels = Array(levels.prefix(rooms.count))
             phase = .processing
