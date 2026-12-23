@@ -207,8 +207,7 @@ def facts(h: "Hub", item: dict[str, Any], now: float | None = None) -> dict[str,
 def fixes_for(h: "Hub", item: dict[str, Any], f: dict[str, Any]) -> list[Fix]:
     from . import selffix
 
-    out = [Fix(a.id, a.label, a.detail) for a in selffix.offered(h, item)]
-    out: list[Fix] = []
+    out: list[Fix] = [Fix(a.id, a.label, a.detail) for a in selffix.offered(h, item)]
     k = item["kind"]
     if k in ("service",):
         out.append(FIXES["recheck"])

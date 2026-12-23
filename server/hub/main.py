@@ -23,7 +23,6 @@ from .routes import mcp as mcp_routes
 from .routes import threadfin as threadfin_routes
 from .routes import tvxtream as tvxtream_routes
 from .routes import mediapipe as mediapipe_routes
-from .routes import admin_web, agentpair, agentrooms, alerts, ambient, ambient_web, cloud, people_web, playlists_web, appupdate, art, assistant, auth, brain, cameras, catalog, climate, downloads, dvr, family, feasts, fleet_web, home, home_alerts, household, iptvplay, kitchen, layout, lights, me, media, media_requests, nas, network, people, printers, recipes, remotes, search, smart, titles, tree, trips, tvapp, tvfleet, tvguide, tvcameras, tvpair, tvphone, tvs, weather, youtube
 from .routes import admin_web, netdevices_web, agentpair, agentrooms, alerts, ambient, ambient_web, cloud, people_web, playlists_web, appupdate, art, assistant, auth, brain, cameras, catalog, climate, downloads, dvr, family, feasts, fleet_web, home, home_alerts, household, iptvplay, kitchen, layout, lights, me, media, media_requests, nas, network, people, printers, recipes, remotes, search, smart, titles, tree, trips, tvapp, tvfleet, tvguide, tvcameras, tvpair, tvphone, tvs, weather, youtube
 from .routes.deps import http_error_handler
 from .state import Hub
