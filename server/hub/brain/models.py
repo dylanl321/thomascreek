@@ -56,6 +56,23 @@ class Provider(Protocol):
                        max_tokens: int, effort: str) -> Completion: ...
 
 
+# The picture types Claude reads. A job that sends pictures passes them as (media type, bytes); the router hands
+# them to the provider only then, so a provider without pictures (tests, another vendor) never sees the argument.
+IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+
+
+def user_content(prompt: str, images: list[tuple[str, bytes]] | None) -> Any:
+    """The user turn: plain text, or the pictures first and the text after them (what the model reads best)."""
+    if not images:
+        return prompt
+    import base64
+
+    blocks: list[dict[str, Any]] = [
+        {"type": "image", "source": {"type": "base64", "media_type": mt, "data": base64.b64encode(data).decode()}}
+        for mt, data in images]
+    return blocks + [{"type": "text", "text": prompt}]
+
+
 class NoKey(Exception):
     pass
 
@@ -80,12 +97,12 @@ class AnthropicProvider:
         return self._client
 
     async def complete(self, *, model: str, system: str, prompt: str, schema: dict[str, Any],
-                       max_tokens: int, effort: str) -> Completion:
+                       max_tokens: int, effort: str, images: list[tuple[str, bytes]] | None = None) -> Completion:
         client = self._anthropic()
         resp = await client.messages.create(
             model=model, max_tokens=max_tokens,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": user_content(prompt, images)}],
             output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         )
         text = "".join(getattr(b, "text", "") or "" for b in resp.content if getattr(b, "type", "") == "text")
@@ -195,15 +212,19 @@ class Router:
         return self.cfg.smart_model if tier == "smart" else self.cfg.cheap_model
 
     async def think(self, *, system: str, payload: Any, schema: dict[str, Any], tier: str = "cheap",
-                    escalate: bool = True, max_tokens: int = 1200) -> Thought:
+                    escalate: bool = True, max_tokens: int = 1200,
+                    images: list[tuple[str, bytes]] | None = None) -> Thought:
+        """`images` are pictures the person chose to send (a flyer, a recipe page), read along with the payload."""
         prompt = payload if isinstance(payload, str) else json.dumps(payload, default=str, ensure_ascii=False)
+        extra: dict[str, Any] = {"images": images} if images else {}
         t = Thought(data=None)
         tiers = [tier] + (["smart"] if escalate and tier == "cheap" else [])
         for i, tr in enumerate(tiers):
             start = time.monotonic()
             try:
                 c = await self.provider.complete(model=self.model_for(tr), system=system, prompt=prompt,
-                                                 schema=schema, max_tokens=max_tokens, effort=self.cfg.effort)
+                                                 schema=schema, max_tokens=max_tokens, effort=self.cfg.effort,
+                                                 **extra)
             except NoKey as exc:
                 t.error = str(exc)
                 return t
