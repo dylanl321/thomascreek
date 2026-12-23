@@ -499,13 +499,27 @@ def norm_title(text: str) -> str:
     return _ARTICLE.sub("", low)
 
 
+_NORM_INDEX: dict[str, Any] = {}
+
+
+def _norm_index(cards: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """The cards by reduced title, kept for the last set of cards (a regex per title over the whole library took
+    seconds per ask under start-up load)."""
+    held = _NORM_INDEX.get("held")
+    if held is not None and held[0] is cards:
+        return held[1]  # type: ignore[no-any-return]
+    by_norm: dict[str, list[dict[str, Any]]] = {}
+    for card in cards:
+        by_norm.setdefault(norm_title(str(card.get("title") or "")), []).append(card)
+    _NORM_INDEX["held"] = (cards, by_norm)
+    return by_norm
+
+
 def named_matches(cards: list[dict[str, Any]], names: list[str]) -> list[dict[str, Any]]:
     """The library's cards for titles the model named, in its order. A name matches a title that is the same once
     reduced, or one that starts with it as whole words ("Home Alone" finds "Home Alone 2" only when nothing is
     exactly "Home Alone"); a one-word name must match exactly."""
-    by_norm: dict[str, list[dict[str, Any]]] = {}
-    for card in cards:
-        by_norm.setdefault(norm_title(str(card.get("title") or "")), []).append(card)
+    by_norm = _norm_index(cards)
     out: list[dict[str, Any]] = []
     for name in names[:NAMED_LIMIT]:
         want = norm_title(name)
@@ -575,6 +589,17 @@ def _plain_reply(text: str, found: list[dict[str, Any]], *, pending: bool = Fals
     if loose:
         return "Nothing here is marked that way, so these keep to the rest of what you asked."
     return f"{len(found)} {'title fits' if len(found) == 1 else 'titles fit'} “{text.strip()[:60]}”."
+
+
+def _pool(cards: list[dict[str, Any]], found: list[dict[str, Any]], rule: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the model is offered. With limits (a decade, films only) the titles inside them, not a spread by genre,
+    which kept only eight of the house's many genre-less titles (Dec 23 2026 live ask)."""
+    if not rule:
+        return _candidates(cards, found)
+    have = {id(c) for c in found}
+    inside = [c for c in cards if id(c) not in have and fits(c, rule)]
+    inside.sort(key=_stand_in_order)
+    return (found + inside)[:CANDIDATES]
 
 
 def _candidates(cards: list[dict[str, Any]], first: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -738,14 +763,8 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
                     "title": kept.get("title") or row_title(text), "pending": False}
     if ready and not plain:
         brain = h.brain
-        if rule:
-            # The limits already narrow the library (a decade, films only): offer the titles inside them, not a
-            # spread by genre, which kept only eight of the house's many genre-less titles (Dec 23 2026 live ask).
-            inside = [c for c in cards if fits(c, rule) and c not in found]
-            inside.sort(key=_stand_in_order)
-            pool = (found + inside)[:CANDIDATES]
-        else:
-            pool = _candidates(cards, found)
+        # In a worker: a walk of the whole library on the loop held sign-in and ping behind it (Dec 23 2026 stalls).
+        pool = await asyncio.to_thread(_pool, cards, found, rule)
         payload = {"asked": text, "time": time.strftime("%A %H:%M", time.localtime(h.policy.now().timestamp())),
                    "candidates": [_brief(c, i) for i, c in enumerate(pool)]}
         t0 = time.monotonic()
@@ -759,7 +778,7 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
             picks: list[dict[str, Any]] = []
             names = [str(n) for n in data.get("named") or [] if isinstance(n, str)]
             # A title the model named that the house has comes first: it is what they described.
-            for card in named_matches(cards, names):
+            for card in await asyncio.to_thread(named_matches, cards, names):
                 if card not in picks and fits(card, rule):
                     picks.append(card)
             for n in data.get("picks") or []:

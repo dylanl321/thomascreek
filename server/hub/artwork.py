@@ -44,6 +44,9 @@ INDEX_TTL_S = 7 * 86400
 SHOW_TTL_S = 7 * 86400  # a show's TVmaze page (summaries, stills)
 SHOW_MISS_S = 3600  # a show TVmaze didn't know, or a failed read: try again in an hour
 SAVE_EVERY_S = 5.0
+# The first prefetch waits until the start-up builds are done: run at 20 s it walked every guide programme on the loop
+# while they held the interpreter, and sign-in and ping waited up to 29 s right after a deploy (Dec 23 2026 stalls).
+PREFETCH_AFTER_S = 180.0
 MISS_TTL_S = 24 * 3600
 MAX_BYTES = 5 * 1024 * 1024
 USER_AGENT = "thomascreek-hub"
@@ -191,7 +194,7 @@ class Artwork:
             self._task = asyncio.create_task(self._loop())
 
     async def _loop(self) -> None:
-        await asyncio.sleep(20)
+        await asyncio.sleep(PREFETCH_AFTER_S)
         while True:
             try:
                 await self.prefetch()
@@ -296,8 +299,6 @@ class Artwork:
             seen.add(key)
             if await self._try("logo", key):
                 logos += 1
-            if len(seen) % 200 == 0:
-                await asyncio.sleep(0)
         overlay = getattr(catalog, "_overlay", None)
         if overlay:
             for key in overlay():
@@ -312,7 +313,7 @@ class Artwork:
         for items in (doc.get("guide") or {}).values():
             for item in items or []:
                 walked += 1
-                if walked % 500 == 0:
+                if walked % 50 == 0:
                     await asyncio.sleep(0)  # a guide has 100,000+ programmes; let requests in between
                 start = float(item.get("start_ts") or 0)
                 end = float(item.get("end_ts") or 0)
@@ -331,9 +332,13 @@ class Artwork:
     async def _try(self, kind: str, key: str) -> bool:
         try:
             await self.file(kind, key, "m" if kind != "backdrop" else "l")
+            found = True
         except ArtError:
-            return False
-        return True
+            found = False
+        # A picture already kept answers without awaiting anything: without this a walk of thousands held the loop
+        # for seconds at a time (Dec 23 2026 stalls, all in `file` -> `is_file`).
+        await asyncio.sleep(0)
+        return found
 
     # -- indexes ---------------------------------------------------------------------------------------------------
     async def refresh_indexes(self, *, force: bool = False) -> None:
