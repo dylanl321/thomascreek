@@ -210,8 +210,8 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
         if a.name in ("frigate", "family_board"):
             continue  # both work without a key
         if a.enabled and names and not any(h.vault.has(n) for n in names):
-            add("key_missing", f"key_missing:{a.name}", "warn", f"{a.title} needs its key: it's switched on but no key is saved",
-                "#keys", a.title, "Key missing")
+            add("key_missing", f"key_missing:{a.name}", "warn",
+                f"{a.title} needs its key: it's switched on but no key is saved", "#keys", a.title, "Key missing")
     if (h.config.assistant.enabled or h.config.brain.enabled) and not h.vault.has(h.config.brain.key_secret):
         add("ai_key", "ai_key", "warn", "No Claude API key: the assistant and house brain are off", "#keys",
             "Claude API key", "Missing")
@@ -228,8 +228,8 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
         gone = []
     for pid, why in gone:
         add("iptv_provider", f"iptv_provider:{pid}", "warn",
-            f"IPTV provider {pid}: its lists can't be read ({why or 'no answer'}). Check its address", "/admin/watching",
-            f"IPTV provider {pid}", "Lists unreadable")
+            f"IPTV provider {pid}: its lists can't be read ({why or 'no answer'}). Check its address",
+            "/admin/watching", f"IPTV provider {pid}", "Lists unreadable")
     waiting = h.db.one("SELECT COUNT(*) AS n FROM devices WHERE status='pending'")["n"]  # type: ignore[index]
     if waiting:
         add("devices", "devices_pending", "warn",

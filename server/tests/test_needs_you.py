@@ -114,8 +114,9 @@ def test_home_card_is_for_admins_only_and_lists_each_problem(hub, people, home_c
         assert card["buttons"][0]["url"] == f"thomascreek://tvs/{TV_ID}"
     else:
         assert card["title"].startswith(f"{len(found)} things need you")
-        assert {"title": "Kids' room", "value": "Home screen differs", "url": f"thomascreek://tvs/{TV_ID}", "level": "bad"} \
-            in card["items"]
+        line = {"title": "Kids' room", "value": "Home screen differs", "url": f"thomascreek://tvs/{TV_ID}",
+                "level": "bad"}
+        assert line in card["items"]
     for who in ("Avery", "Theo"):
         s = subj(hub, None, people["phones"][who])
         assert all(c["rule"] != "needs_you" for c in hub.smart.cards(s))

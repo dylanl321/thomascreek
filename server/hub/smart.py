@@ -1155,7 +1155,8 @@ def r_needs_you(sm: Smart, c: Ctx):
         # Each line carries its own level, so a broken thing's dot is red and a "check soon" one amber.
         items = [{"title": i["name"], "value": i["short"], "url": i["ref"], "level": i["level"]} for i in found[:shown]]
     if items is not None and len(found) > shown:
-        items.append({"title": f"And {len(found) - shown} more", "value": "", "url": "thomascreek://hubweb", "level": "more"})
+        items.append({"title": f"And {len(found) - shown} more", "value": "", "url": "thomascreek://hubweb",
+                      "level": "more"})
     buttons: list[dict[str, Any] | None] = [sm.link("Open", first["ref"], primary=True) if len(found) == 1
                                             else sm.link("Hub web page", "thomascreek://hubweb", primary=True)]
     if first["kind"] not in NO_WHY and first["ref"] != why_ref(first["key"]):

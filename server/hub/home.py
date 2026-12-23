@@ -876,7 +876,8 @@ class HomeModel:
             out.append(row)
         return out
 
-    def status(self, s: Subject, devices: list[dict[str, Any]], smart: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    def status(self, s: Subject, devices: list[dict[str, Any]],
+               smart: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """The status strip. Problems the "Needs you" card on the same screen already lists are left to that card,
         so one broken thing shows in one place; `covered` tells the app the strip has nothing of its own to say."""
         if smart is not None:
