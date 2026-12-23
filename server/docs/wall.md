@@ -169,7 +169,8 @@ while something is happening; a tablet asks less when idle and not at all for a 
   more than the camera has), shared between tablets for 0.8 s. 404 while the camera sends no picture.
 - `GET /v1/wall/cameras/{id}`: an opened camera: the row above plus `live_url` (HLS, or null: use pictures every
   `every_s`) and `recent[{id, what, at, thumb_url, clip_url}]`.
-- Live video is one camera, opened by hand, and stops when it is closed.
+- Live video is one camera, opened by hand, and stops when it is closed. It is the camera's small stream when
+  go2rtc has one under the camera's name with `_sub` added, else the full one.
 
 **Steam shower.** 10, 15, 20 or 30 minutes at 100 to 115 F, and never without an end: the hub stores the switch-off
 before it starts the heat, tries every half minute until Home Assistant answers, survives a restart, and runs the blower

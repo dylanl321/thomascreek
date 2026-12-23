@@ -12,6 +12,8 @@ import pytest
 
 from hub.brain.models import Completion
 
+pytestmark = pytest.mark.usefixtures("ordinary_day")
+
 
 class FakeProvider:
     def __init__(self, answer: Any):

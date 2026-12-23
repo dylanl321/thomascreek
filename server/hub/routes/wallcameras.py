@@ -57,7 +57,7 @@ async def frame(cam: str, height: int = Query(default=360, alias="h", ge=1, le=4
 @router.get("/{cam}/stream")
 async def stream(cam: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
     _see(h, c, cam)
-    playlist = await h.frigate.hls_playlist(cam)
+    playlist = await h.wall_cameras.playlist(cam)
     if not playlist:
         raise error(404, "gone", "No live video from this camera right now")
     h.db.log("camera.view", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=f"camera.{cam}")
