@@ -57,13 +57,15 @@ _TYPES = {
     "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif",
 }
 _EXT_TYPE = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+# A provider id in a title key may carry capitals ("vod:Strong:149954", Dec 23 2026: every title from that provider
+# had no picture address, so Ask and the folded rows showed blank cards).
 _KEY = re.compile(
     r"^(?:iptv-org:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
     r"|xc:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
     r"|tvg:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
-    r"|vod:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
-    r"|series:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
-    r"|ep:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
+    r"|vod:[A-Za-z0-9][A-Za-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
+    r"|series:[A-Za-z0-9][A-Za-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
+    r"|ep:[A-Za-z0-9][A-Za-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
     r"|prog:[a-f0-9]{20})$"
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}")

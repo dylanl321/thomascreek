@@ -119,3 +119,21 @@ def test_podcasts_are_not_films_and_folded_titles_get_a_picture(hub, people):
     tvask._picture(hub, card)
     assert card["poster_url"] == "/v1/art/poster/vod:other-1:77"
     assert hub.artwork.note("vod:other-1:77")["title"] == "Groundhog Day"
+
+
+def test_a_provider_id_with_capitals_still_gets_a_picture(hub):
+    """Dec 23 2026 live probe: every Ask card from the provider "Strong" (vod:Strong:149954) came back without a
+    poster, because the art key refused capitals."""
+    card = {"title": "Groundhog Day", "kind": "movie", "year": 1993, "movie_id": "vod:Strong:149954"}
+    tvask._picture(hub, card)
+    assert card["poster_url"] == "/v1/art/poster/vod:Strong:149954"
+
+
+def test_one_card_per_title_in_the_houses_language_first():
+    cards = [{"title": "A Bug's Life (GR AUDIO)", "kind": "movie", "year": 1998},
+             {"title": "A Bug's Life حياة حشرة", "kind": "movie", "year": 1998},
+             {"title": "A Close Shave", "kind": "movie", "year": 1995},
+             {"title": "A Close Shave", "kind": "movie", "year": 1996},
+             {"title": "Men in Black (Hombres de negro)", "kind": "movie", "year": 1997},
+             {"title": "A Bug's Life", "kind": "movie", "year": 1998}]
+    assert _titles(tvask._tidy(cards)) == ["A Bug's Life", "A Close Shave", "Men in Black (Hombres de negro)"]
