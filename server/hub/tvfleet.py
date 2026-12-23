@@ -596,11 +596,15 @@ def _notice(h: Any, install_id: str, kind: str, active: bool, now: float) -> Non
     if not active:
         if sent.pop(key, None) is not None:
             h.db.kv_set(KV_NOTICES, sent)
+            try:  # back to normal: the notice leaves the Inbox by itself
+                asyncio.get_running_loop().create_task(h.notify.clear_group(f"fleet:{key}", reason="fixed"))
+            except RuntimeError:
+                pass
         return
     sent[key] = True
     h.db.kv_set(KV_NOTICES, sent)
     tv = (h.tv_app.tvs() or {}).get(install_id) or {}
-    name = tv.get("name") or "TV"
+    name = " ".join(str(tv.get("name") or "TV").split())
     sentence = {
         "offline": f"{name} has been quiet for a while.",
         "hot": f"{name} is running hot.",

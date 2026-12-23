@@ -575,3 +575,19 @@ async def test_a_card_whose_problem_went_away_is_resolved_not_ignored(hub, brain
     hub.home.states["light.living_room"]["state"] = "off"  # someone turned it off
     assert await brain.run("plain_cards") == "nothing"
     assert runs(hub, "plain_cards")[0]["feedback"] == "resolved" and brain.cards == {}
+
+
+def test_inbox_shows_current_notices_once():
+    from hub.routes.people import current_inbox
+
+    now = 1_000_000.0
+    rows = [
+        {"id": "a", "ts": now - 60, "level": "maintenance", "group_key": "health:service:plex"},
+        {"id": "b", "ts": now - 86400, "level": "maintenance", "group_key": "health:service:plex"},  # told yesterday
+        {"id": "c", "ts": now - 3 * 86400, "level": "act_now", "group_key": "doorbell"},              # Tuesday's bell
+        {"id": "d", "ts": now - 2 * 86400, "level": "fyi", "group_key": None},                        # old FYI
+        {"id": "e", "ts": now - 10 * 86400, "level": "decision", "group_key": "req:1",
+         "actions": [{"id": "approve", "title": "Approve"}]},                                         # still unanswered
+        {"id": "f", "ts": now - 3600, "level": "fyi", "group_key": None},
+    ]
+    assert [r["id"] for r in current_inbox(rows, now)] == ["a", "f", "e"]
