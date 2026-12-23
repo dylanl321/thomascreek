@@ -212,3 +212,26 @@ def test_admin_page_shows_network(net, people, home_client, brain):  # noqa: F81
 
 def test_size_words():
     assert netsense.size(1536) == "1.5 KB" and netsense.size(5 * GB) == "5.0 GB" and netsense.size(0) == "0 B"
+
+
+def test_no_kids_devices_means_firewalla_is_not_asked(net, people, hub):
+    hub.db.execute("DELETE FROM network_rules")
+    r = _get(people, "Dylan", "/v1/network/activity")
+    assert r.status_code == 200 and r.json()["devices"] == [] and net["calls"] == []
+
+
+def test_house_is_refused_as_kids_only(net, people):
+    r = _get(people, "Dylan", "/v1/network/activity?view=house")
+    assert r.status_code == 403 and r.json()["error"] == "kids_only"
+
+
+async def test_keep_warm_reads_the_day_and_only_recently_opened_periods(net, people, hub):
+    s = netsense.sense(hub)
+    assert await s.warm_once() == ["24h"]
+    assert s.pictures["24h"].devices and len(net["calls"]) == 4
+    assert await s.warm_once() == []  # still fresh
+    s._looked["7d"] = __import__("time").time()
+    assert await s.warm_once() == ["7d"]
+    hub.db.execute("DELETE FROM network_rules")
+    s.pictures.clear()
+    assert await s.warm_once() == []  # no child's device: nothing read

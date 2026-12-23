@@ -485,6 +485,9 @@ class Hub:
         self.brain.start()
         self.digests.start()
         self.routines.start()
+        from . import netsense
+
+        netsense.sense(self).start()  # the kids' network picture kept warm (hub/netsense.py)
         from .recentlog import install
 
         install()
@@ -867,6 +870,9 @@ class Hub:
         await self.brain.stop()
         await self.digests.stop()
         await self.routines.stop()
+        from . import netsense
+
+        await netsense.sense(self).stop()
         await self.keychecks.stop()
         if getattr(self, "iptv_addresses", None):
             await self.iptv_addresses.stop()
