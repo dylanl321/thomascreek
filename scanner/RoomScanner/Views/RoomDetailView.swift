@@ -65,6 +65,20 @@ struct RoomDetailView: View {
 
                 HubSection(scan: scan)
 
+                if let loaded {
+                    let doorCount = DoorFinder.doors(in: loaded.rooms).count
+                    NavigationLink {
+                        DoorsView(scan: scan, loaded: loaded)
+                    } label: {
+                        Label(doorCount == 0 ? "Doors" : "Doors (\(doorCount)): where each one leads",
+                              systemImage: "door.left.hand.open")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                }
+
                 if let zip = scan.zipURL {
                     ShareLink(item: zip) {
                         Label("Send scan (AirDrop, Files…)", systemImage: "square.and.arrow.up")

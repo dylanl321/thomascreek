@@ -16,6 +16,8 @@ enum PackageFormat {
     static let photosFolder = "photos"
     static let voiceNotesFile = "voicenotes.json"
     static let voiceFolder = "voice"
+    /// Which room each door leads to (Door markers, the Doors list, voice). See ScanMarkers.swift.
+    static let doorLinksFile = "doorlinks.json"
 
     /// Room 1 uses the plain names; extra rooms from "Next room" get a numeric suffix.
     static func capturedRoomFile(index: Int) -> String { index == 0 ? "capturedroom.json" : "capturedroom_\(index + 1).json" }
@@ -59,6 +61,8 @@ struct RoomEntry: Codable, Hashable {
     var description: String
     var capturedRoomFile: String
     var usdzFile: String?
+    /// Floor this pass was on, from the phone's height: 0 where the scan started, 1 one up, -1 one down.
+    var level: Int?
 }
 
 struct Manifest: Codable {
@@ -88,6 +92,12 @@ struct Manifest: Codable {
     var objectPhotosFile: String?
     /// Spoken notes during the scan (voicenotes.json, clips in voice/). Missing means none.
     var voiceNotesFile: String?
+    /// "rooms" or "walkthrough" (ScanMode). Missing means "rooms".
+    var scanMode: String?
+    /// Ends of stairs, marked by hand or found from the phone's height.
+    var stairs: [StairMark]?
+    /// `doorlinks.json` when any door has a "leads to".
+    var doorLinksFile: String?
     var files: [String]
 }
 
