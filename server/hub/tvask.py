@@ -320,8 +320,56 @@ def loose_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     if not (rule.get("years") or rule.get("max_s")) or plain_words or not any(w in MOODS for w in words):
         return []
     loose = [card for card in cards if fits(card, rule) and not (card.get("_genre") or "").strip()]
-    loose.sort(key=lambda c: (not c.get("_art", True), -(c.get("year") or 0), str(c.get("title")).casefold()))
-    return loose[:LIMIT]
+    # The house's language, a known picture and a TMDB match or rating first; then one title per year in turn, so a
+    # decade isn't twelve films from 1999 in alphabetical order (Dec 23 2026 live probe).
+    loose.sort(key=lambda c: (other_language(c), not c.get("_art", True), not (c.get("tmdb_id") or c.get("rating")),
+                              str(c.get("title")).casefold()))
+    by_year: dict[Any, list[dict[str, Any]]] = {}
+    for card in loose:
+        by_year.setdefault(card.get("year"), []).append(card)
+    spread: list[dict[str, Any]] = []
+    while len(spread) < LIMIT and any(by_year.values()):
+        for year in sorted(by_year, key=lambda y: -(y or 0)):
+            if by_year[year] and len(spread) < LIMIT:
+                spread.append(by_year[year].pop(0))
+    return _tidy(spread)
+
+
+_AUDIO_TAG = re.compile(r"[\(\[]\s*[A-Za-z]{2,3}\s+(?:audio|dub|dubbed|sub|subs)\s*[\)\]]", re.I)
+
+
+def other_language(card: dict[str, Any]) -> bool:
+    """A copy in another language: an audio tag ("(GR AUDIO)"), a name in another script beside the English one
+    ("A Bug's Life حياة حشرة"), a second name in brackets that isn't English, or the provider's language shelf."""
+    from .tvexplore import _foreign
+
+    title = str(card.get("title") or "")
+    if _AUDIO_TAG.search(title) or sum(1 for ch in title if ch.isalpha() and ord(ch) > 0x24F) >= 2:
+        return True
+    return _foreign({"title": title, "category": card.get("_category") or ""})
+
+
+def _same_title(card: dict[str, Any]) -> str:
+    """One key for copies of one title: brackets, other scripts and articles don't count."""
+    title = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", str(card.get("title") or ""))
+    title = "".join(ch for ch in title if not (ch.isalpha() and ord(ch) > 0x24F))
+    return f"{card.get('kind')}|{norm_title(title)}"
+
+
+def _tidy(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One card per title (same name, years at most one apart: a remake stays), the house's language preferred;
+    other-language copies after the rest (Dec 23 2026 live probe: "A Bug's Life (GR AUDIO)" beside
+    "A Bug's Life حياة حشرة", "A Close Shave" twice)."""
+    out: list[dict[str, Any]] = []
+    for card in items:
+        key, year = _same_title(card), card.get("year")
+        twin = next((i for i, c in enumerate(out) if _same_title(c) == key
+                     and (not year or not c.get("year") or abs(int(year) - int(c["year"])) <= 1)), None)
+        if twin is None:
+            out.append(card)
+        elif other_language(out[twin]) and not other_language(card):
+            out[twin] = card
+    return [c for c in out if not other_language(c)] + [c for c in out if other_language(c)]
 
 
 PRIVATE = ("_category", "_title", "_genre", "_art")
@@ -506,7 +554,8 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
         kept = _recall(h, memo_key, cards, rule)
         if kept is not None:
             timing["memo"] = 1
-            return {"reply": kept["reply"], "items": _sent(_fill(kept["items"], [] if loose else found)), "by": "ai",
+            items = _tidy(_fill(kept["items"], [] if loose else found))
+            return {"reply": kept["reply"], "items": _sent(items), "by": "ai",
                     "title": kept.get("title") or row_title(text), "pending": False}
     if ready and not plain:
         brain = h.brain
@@ -551,7 +600,7 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
             if reply and (picks or not found):
                 _remember(h, memo_key, {"reply": reply, "keys": [card_key(c) for c in picks[:LIMIT]],
                                         "title": title})
-                return {"reply": reply, "items": _sent(_fill(picks, [] if loose else found)), "by": "ai",
+                return {"reply": reply, "items": _sent(_tidy(_fill(picks, [] if loose else found))), "by": "ai",
                         "title": title,
                         "pending": False}
         except asyncio.TimeoutError:
@@ -560,7 +609,8 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
         except Exception as exc:  # noqa: BLE001  the plain answer stands in
             log.warning("tv ask model run failed: %s", type(exc).__name__)
     pending = bool(plain and ready)
-    return {"reply": _plain_reply(text, found, pending=pending, loose=loose), "items": _sent(found), "by": "rules",
+    return {"reply": _plain_reply(text, found, pending=pending, loose=loose), "items": _sent(_tidy(found)),
+            "by": "rules",
             "title": row_title(text), "pending": pending}
 
 
