@@ -220,7 +220,7 @@ def _shared_log(r: "Run", ok: bool) -> None:
     try:
         write(r.h, key=f"media:{r.ctx.issue or r.ctx.title or r.fix.id}", area="media", action=r.fix.id,
               by="hub" if r.auto else f"admin:{r.by}", ok=ok, words=r.message,
-              subject={"run": r.id, "verified": r.verified})
+              subject={"run": r.id, "verified": r.verified}, title=r.fix.label)
     except Exception as exc:  # noqa: BLE001 - our own record above is the one that matters here
         log.info("media fix: shared log failed: %s", type(exc).__name__)
 
