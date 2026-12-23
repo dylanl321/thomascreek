@@ -82,7 +82,8 @@ class WallTiles:
 
     async def data(self, app: Any, s: Subject, layouts: list[list[dict[str, Any]]]) -> dict[str, Any]:
         makers = {"steam": self.steam, "countdown": self.countdown, "chores": self.chores,
-                  "cameras": self.hub.wall_cameras.tile, "energy": self.energy, "ask": self.ask, "tree": self.tree}
+                  "cameras": self.hub.wall_cameras.tile, "media": self.hub.wall_media.tile, "energy": self.energy,
+                  "ask": self.ask, "tree": self.tree}
         wanted = {key(t): t for layout in layouts for t in layout if t["tile"] in makers or t["tile"] in CARDS}
 
         async def one(t: dict[str, Any]) -> dict[str, Any]:
@@ -529,10 +530,11 @@ class WallTiles:
         return {"available": True, "on": v["on"], "line": v["note"] or now, "brightness": v["brightness"],
                 "vibe": v["vibe"], "vibes": [{"id": x["id"], "name": x["name"]} for x in v["vibes"]]}
 
-    def ask(self, s: Subject, tile: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def ask(self, s: Subject, tile: dict[str, Any] | None = None) -> dict[str, Any]:
         from . import aiusage
 
         ready = self.hub.assistant.ready() and s.role != "pending" and not aiusage.blocked(self.hub, "assistant")
         chips = [c for c in self.hub.assistant.screens.chips(s, "home") if c["kind"] == "ask"] if ready else []
         return {"ready": ready, "line": None if ready else "Asking is switched off on the hub",
+                "voice": ready and await self.hub.speech.ready(),  # the tablet shows its microphone button
                 "chips": [c["text"] for c in chips]}

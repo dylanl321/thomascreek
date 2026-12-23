@@ -1,0 +1,131 @@
+"""A wall tablet's view follows what goes on in its room (hub/wallactivity.py)."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from hub import wallactivity
+from hub.wallactivity import answer
+
+from .test_wall_screens import _tablet
+
+ON = b"HTTP/1.1 200 Ok\nhost-id:AA00\nhost-type:PS5\nhost-name:Den\nrunning-app-name:Astro Bot\n"
+RESTING = b"HTTP/1.1 620 Server Standby\nhost-id:AA00\nhost-type:PS5\nhost-name:Den\nhost-request-port:997\n"
+
+
+@pytest.fixture
+def tablet(hub, home_client, people, monkeypatch):
+    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: {"screen": own, "light": None})
+    monkeypatch.setattr(hub.home_alerts, "quiet", lambda now: True)
+    monkeypatch.setattr(hub.wall_activity, "_look", lambda: None)
+    hub.home.states["media_player.basement_apple_tv"] = {
+        "entity_id": "media_player.basement_apple_tv", "state": "off",
+        "attributes": {"friendly_name": "Basement Apple TV"}}
+    return _tablet(hub, home_client, "Basement Wall Tablet", "android-wall", area="basement_main_room")
+
+
+def _screen(ph, q=""):
+    return ph.client.get(f"/v1/wall/screen{q}", headers=ph.h).json()
+
+
+def _plays(hub, state, title=None):
+    st = hub.home.states["media_player.basement_apple_tv"]
+    st["state"] = state
+    st["attributes"]["media_title"] = title
+
+
+async def _console(hub, monkeypatch, data):
+    async def found():
+        return [answer(data)] if data else []
+
+    monkeypatch.setattr(hub.wall_activity, "search", found)
+    await hub.wall_activity.refresh()
+
+
+def test_what_a_console_says():
+    assert answer(ON) == {"id": "AA00", "type": "PS5", "name": "Den", "on": True, "game": "Astro Bot"}
+    assert answer(RESTING)["on"] is False
+    for junk in (b"", b"\xff\xfe", b"HTTP/1.1 200 Ok\nhost-type:TV\nhost-id:1\n", b"HTTP/1.1 404 No\n"):
+        assert answer(junk) is None
+
+
+def test_a_film_takes_the_wall_and_gives_it_back(hub, tablet, monkeypatch):
+    assert _screen(tablet)["screen"]["id"] == "basement"
+    told = []
+    publish = hub.bus.publish
+    monkeypatch.setattr(hub.bus, "publish", lambda ev: (told.append(ev["type"]), publish(ev)))
+    _plays(hub, "playing", "Paddington")
+    got = _screen(tablet)
+    assert got["screen"]["id"] == "basement_movie" and got["screen"]["home_screen"] == "basement"
+    assert got["picked"] == {"screen": "basement_movie", "why": "Playing Paddington", "by": "activity"}
+    assert "wall_screen" in told, "the other tablets in the room hear of it"
+    assert got["screen"]["links"][0] == {"id": "basement", "name": "Main screen"}
+    assert _screen(tablet, "?id=basement")["screen"]["id"] == "basement", "one tap away"
+    _plays(hub, "off")
+    assert _screen(tablet)["screen"]["id"] == "basement_movie", "between two episodes it stays"
+    later = time.time() + 200
+    monkeypatch.setattr(wallactivity.time, "time", lambda: later)
+    assert _screen(tablet)["screen"]["id"] == "basement"
+
+
+def test_paused_for_long_is_over(hub, tablet, monkeypatch):
+    _plays(hub, "paused", "Paddington")
+    assert _screen(tablet)["screen"]["id"] == "basement_movie"
+    later = time.time() + 31 * 60
+    monkeypatch.setattr(wallactivity.time, "time", lambda: later)
+    assert _screen(tablet)["screen"]["id"] == "basement"
+
+
+async def test_the_console_has_its_own_view(hub, tablet, monkeypatch):
+    await _console(hub, monkeypatch, RESTING)
+    assert _screen(tablet)["screen"]["id"] == "basement"
+    await _console(hub, monkeypatch, ON)
+    assert _screen(tablet)["screen"]["id"] == "basement_game"
+    tiles = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]
+    card = next(t for k, t in tiles.items() if k.startswith("console"))
+    assert card["title"] == "Astro Bot" and card["card"]["big"] == "0 min"
+    light = tablet.client.get("/v1/wall/now", headers=tablet.h).json()["light"]
+    assert light["why"] == "The PlayStation is on"
+    _plays(hub, "playing", "Paddington")
+    assert _screen(tablet)["screen"]["id"] == "basement_movie", "a film comes first"
+    assert tablet.client.get("/v1/wall/now", headers=tablet.h).json()["light"] is None, "and wants the dark"
+    _plays(hub, "off")
+    assert _screen(tablet)["screen"]["id"] == "basement_game", "no waiting for a next episode while a game is on"
+
+
+async def test_a_console_that_stops_answering_is_off_after_a_minute(hub, tablet, monkeypatch):
+    await _console(hub, monkeypatch, ON)
+    since = hub.db.kv_get(wallactivity.KV_SINCE)
+    await _console(hub, monkeypatch, None)
+    assert hub.wall_activity.console("PS5") and hub.db.kv_get(wallactivity.KV_SINCE) == since
+    later = time.time() + 90
+    monkeypatch.setattr(wallactivity.time, "time", lambda: later)
+    await _console(hub, monkeypatch, None)
+    assert hub.wall_activity.console("PS5") is None and hub.db.kv_get(wallactivity.KV_SINCE) == {}
+
+
+def test_other_rooms_and_the_model_never_get_these_views(hub, home_client, tablet, monkeypatch):
+    offered = []
+
+    def wall_for(room, screens, own=None):
+        offered.extend(x["id"] for x in screens)
+        return {"screen": own, "light": None}
+
+    monkeypatch.setattr(hub.housemode, "wall_for", wall_for)
+    _plays(hub, "playing", "Paddington")
+    kitchen = _tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall")
+    assert _screen(kitchen)["screen"]["id"] == "kitchen"
+    assert not {"basement_movie", "basement_game"} & set(offered)
+
+
+def test_activities_are_checked_and_kept(hub):
+    layout = [{"tile": "clock", "x": 0, "y": 0, "w": 3, "h": 2}]
+    from hub.wallscreens import WallError
+
+    for bad in ({}, [{"when": "raining", "screen": "x"}], [{"when": "playing", "screen": "x"}]):
+        with pytest.raises(WallError):
+            hub.wall.save_screen("den", {"layout": layout, "activities": bad})
+    row = {"when": "console", "console": "PS5", "screen": "basement_game"}
+    assert hub.wall.save_screen("den", {"layout": layout, "activities": [row]})["activities"] == [row]

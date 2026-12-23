@@ -144,12 +144,12 @@ class HomeAlerts:
             title = f"Motion at the {self._title(camera)}"
         else:
             return None
-        if self._quiet(now) and kind != "doorbell":
+        if self.quiet(now) and kind != "doorbell":
             return None
         return self._raise(kind, camera, title, now=now, key=camera)
 
     def _raise(self, kind: str, camera: str | None, title: str, *, now: float | None, key: str) -> dict[str, Any] | None:
-        if kind != "doorbell" and self._quiet(now):
+        if kind != "doorbell" and self.quiet(now):
             return None
         if kind != "doorbell" and camera and not self._room_ok(camera):
             return None
@@ -169,6 +169,7 @@ class HomeAlerts:
         self._remember(alert)
         data = {k: v for k, v in alert.items() if k != "at"}
         self.hub.bus.publish({"type": "home_alert", "data": data})
+        self.hub.wall_signals.nudge()
         return data
 
     def end(self, kind: str, camera: str | None = None, *, reason: str = "over", now: float | None = None) -> list[str]:
@@ -176,15 +177,25 @@ class HomeAlerts:
         it now rather than at its ttl. Old TV builds ignore the event and let the ttl run as before."""
         now = time.time() if now is None else now
         ended = []
-        for row in self._recent():
-            if row.get("kind") != kind or (camera and row.get("camera") != camera):
+        rows = self._recent()
+        for row in rows:
+            if row.get("ended") or row.get("kind") != kind or (camera and row.get("camera") != camera):
                 continue
             if now - float(row.get("at") or 0) > float(row.get("ttl_s") or TTL.get(kind, 90)):
                 continue
             ended.append(str(row["id"]))
+            row["ended"] = now
             data = {"id": row["id"], "kind": kind, "camera": row.get("camera"), "reason": reason}
             self.hub.bus.publish({"type": "home_alert_end", "data": data})
+        if ended:
+            self.hub.db.kv_set(KV_RECENT, rows)
+            self.hub.wall_signals.nudge()
         return ended
+
+    def ringing(self, now: float) -> dict[str, Any] | None:
+        """The doorbell press nobody has answered yet, while its alert lasts (hub/wallsignals.py)."""
+        return next((row for row in reversed(self._recent()) if row.get("kind") == "doorbell" and not row.get("ended")
+                     and 0 <= now - float(row.get("at") or 0) < float(row.get("ttl_s") or TTL["doorbell"])), None)
 
     def get(self, alert_id: str) -> dict[str, Any] | None:
         if not _ID.match(alert_id or ""):
@@ -219,7 +230,7 @@ class HomeAlerts:
                 return str(row["name"]).lower()
         return camera.replace("_", " ")
 
-    def _quiet(self, now: float | None) -> bool:
+    def quiet(self, now: float | None) -> bool:
         quiet = self.settings()["quiet"]
         start = _parse_clock(quiet.get("from"))
         end = _parse_clock(quiet.get("to"))

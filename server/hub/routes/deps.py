@@ -161,6 +161,10 @@ async def require_confirm(request: Request, h: Hub, c: Caller, tier: str) -> Non
     """
     if tier not in ("secure", "admin"):
         return
+    if tier == "secure" and c.subject.wall and request.headers.get("x-tc-via") == "ask":
+        # Asked for in words, which can be misheard: a door or the garage waits for a tap on the tablet. The tap sends
+        # the same request without this header, so it runs like the tile's own button.
+        raise error(428, "confirm_required", "Tap to confirm", nonce=issue_nonce(h, c.device["id"]))
     if tier == "secure" and c.subject.wall:
         # Our wall tablet app at home has no Face ID. Dylan chose full control on the wall tablets (Dec 23 2026):
         # unlocking a door or opening the garage there needs no confirmation. Admin-tier steps still refuse it.
