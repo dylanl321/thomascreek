@@ -65,6 +65,7 @@ DEFAULT_PREFS: dict[str, Any] = {
     "automations": True,    # alerts sent by Home Assistant automations
     "overnight": True,      # the morning note on what the cameras saw overnight (hub/camerasense.py), quiet
     "now_playing": True,    # the Now playing Live Activity on the Lock Screen (hub/nowplaying_live.py)
+    "lock_screen": True,    # the one House moment card on the Lock Screen (hub/lockscreen.py); pushes don't change
     # Firewalla alarms about the house network (Dylan only). No push unless switched on; History keeps them.
     "network": {"new_device": False, "security": False, "internet": False, "vpn": False, "offline": False},
     # Firewalla alarms about the kids' devices (parents). Off by default too.
@@ -163,7 +164,7 @@ class Alerts:
         cur = self.prefs(person_id)
         for k, v in changes.items():
             if k in ("on", "doorbell", "package", "skip_known", "only_away", "garage", "hazards", "away_doors",
-                     "automations", "now_playing", "overnight") and isinstance(v, bool):
+                     "automations", "now_playing", "lock_screen", "overnight") and isinstance(v, bool):
                 cur[k] = v
             elif k == "gap_s" and isinstance(v, int) and v in GAPS:
                 cur[k] = v
@@ -648,6 +649,9 @@ class Alerts:
                                         urgent=True, group=f"hazard:{eid}", trace=trace)
             if who:
                 self._hazard_open[eid] = {"what": what, "people": [p["id"] for p, _ in who], "at": now}
+                from . import lockscreen
+
+                lockscreen.kick(self.hub)  # a hazard takes the Lock Screen from whatever has it
             self.timings.done(trace)
         elif eid in self._hazard_open and n == "off" and o == "on":
             await self.hazard_clear(eid, name, now)
@@ -728,6 +732,9 @@ class Alerts:
         info = self._hazard_open.pop(eid, None)
         if not info:
             return 0
+        from . import lockscreen
+
+        lockscreen.kick(self.hub)
         try:
             tz = ZoneInfo(self.hub.config.hub.timezone)
         except Exception:  # noqa: BLE001

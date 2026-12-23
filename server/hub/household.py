@@ -56,6 +56,8 @@ class Household:
         self._task: asyncio.Task | None = None
         self._last_home: dict[str, bool | None] = {}
         self.wifi = WifiPresence(hub)
+        # The doorbell ring that owns these people's Lock Screens right now (hub/lockscreen.py): {"at", "people"}.
+        self.ring: dict[str, Any] | None = None
 
     # -- presence ----------------------------------------------------------
     def presence(self, p: dict[str, Any]) -> dict[str, Any]:
@@ -256,13 +258,14 @@ class Household:
                 await self.tick()
             except Exception as exc:  # noqa: BLE001
                 log.warning("presence tick failed: %s", exc)
-            # A TV that stopped reporting ends its Now playing Live Activity here (#204).
+            # The one Live Activity each person's Lock Screen shows (hub/lockscreen.py), then Now playing: a TV that
+            # stopped reporting ends its card here (#204).
             try:
-                from . import nowplaying_live
+                from . import lockscreen
 
-                await nowplaying_live.sync(self.hub)
+                await lockscreen.sync(self.hub)
             except Exception as exc:  # noqa: BLE001
-                log.warning("now playing sync failed: %s", type(exc).__name__)
+                log.warning("lock screen sync failed: %s", type(exc).__name__)
             # Parent approvals waiting on the family board (#212): a push to the adults for each new one.
             if time.time() - last_board >= familyapprovals.CHECK_EVERY_S:
                 last_board = time.time()
@@ -524,6 +527,12 @@ class Household:
                 for _, tokens in tokens_by_key for t in tokens), return_exceptions=True)
         for key, _ in tokens_by_key:
             self.hub.db.kv_set(key, [])
+        if self.ring:
+            # The ring is over: whatever stepped aside for it comes back to the Lock Screen.
+            self.ring = None
+            from . import lockscreen
+
+            lockscreen.kick(self.hub)
         return sum(1 for r in results if not isinstance(r, BaseException) and r.ok)
 
     async def doorbell_answered(self, door: str) -> int:
@@ -580,6 +589,11 @@ class Household:
             apns.send(tok["token"], payload, env=tok.get("env") or "production", push_type="liveactivity",
                       topic_suffix=".push-type.liveactivity", priority=10) for _, tok in targets),
             return_exceptions=True)
+        # The ring owns these people's Lock Screens now (hub/lockscreen.py): other cards on their phones end.
+        self.ring = {"at": now, "people": list(person_ids)}
+        from . import lockscreen
+
+        lockscreen.kick(self.hub)
         sent = 0
         for (d, _), res in zip(targets, results, strict=True):
             if isinstance(res, BaseException):
