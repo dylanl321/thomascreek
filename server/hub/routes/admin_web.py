@@ -846,6 +846,10 @@ def _sections_html(h: Hub, csrf: str, area: str | None = None) -> str:
             continue
         if area is not None and SECTION_AREA.get(sec["title"], "connections") != area:
             continue
+        # Every key is edited on Connections now (connections_web.py); other areas show a link row instead. The IPTV
+        # providers editor stays on Watching.
+        if area is not None and not sec.get("iptv"):
+            continue
         fields = "".join(_field_html(h, csrf, *f) for f in sec["fields"])
         if sec.get("service") == "printers":
             fields += _bambu_html(h, csrf)
@@ -878,7 +882,7 @@ A file named after someone in the hub (LAUREN.conf) is kept for that person; the
 
     have_model = (data_dir() / "assets" / "house-model-web.json").is_file()
     out.append(f"""<h3>3D house</h3><div class=card><details class=key><summary><span>House model</span>
-<span class=pill-{'ok' if have_model else 'miss'}>{'Saved' if have_model else 'Missing'}</span></summary>
+<span class=pill-{'ok' if have_model else 'dim'}>{'Saved' if have_model else 'Not uploaded'}</span></summary>
 <div class=kbody><div class=dim>The house-model-web.json file for the app's 3D view.</div>
 <div class=factions><form method=post action=/admin/house-model enctype=multipart/form-data class=fform>
 <input type=hidden name=csrf value={csrf}><input type=file name=file accept=".json,application/json" required>
@@ -1256,17 +1260,31 @@ AREA_TEXT = {
 }
 
 
+# The Connections cards (connections_web.CARDS) each area relies on, shown there as a status row with an edit link.
+AREA_KEYS = {"watching": ("plex", "requests", "metadata", "youtube"), "ai": ("ai",),
+             "updates": ("appstore", "tv_app"), "security": ("push", "pia", "onepassword")}
+
+
 def _area_html(h: Hub, claims: dict[str, Any], area: str, flash: str | None, new_key: str | None = None,
                new_ai_key: str | None = None, host: str | None = None) -> str:
     e = html.escape
     csrf = _csrf(claims)
     title, lede = AREA_TEXT[area]
     sections = _sections_html(h, csrf, area)
+    if area in AREA_KEYS:
+        from . import connections_web
+
+        sections = connections_web.keys_link_html(h, AREA_KEYS[area]) + sections
     body = ""
     if area == "connections":
-        body = f"""<div id=services>{admin_health.services_html(h, csrf)}</div>
-<h2 id=keys>Keys and files</h2>
-{admin_health.keys_overview(h, csrf)}
+        from . import connections_web
+
+        body = f"""{connections_web.page_html(h, csrf)}
+<h2>Live checks and files</h2>
+<details class=card style="padding:4px 16px">
+<summary style="padding:10px 0">Every service the hub asks, every 2 minutes</summary>
+<div id=services>{admin_health.services_html(h, csrf)}</div></details>
+<div style="margin-top:10px">{admin_health.keys_overview(h, csrf)}</div>
 <div class=card style="margin-top:10px"><details class=key><summary><span>Upload several files at once</span><span class=dim>VPN, push key, house model…</span></summary>
 <div class=kbody><div class=dim>Choose any mix: the Firewalla VPN .conf files, the AuthKey_….p8 push key, house-model-web.json,
 or text files named after a key (for example trek.api_key.txt). Each goes to the right place.</div>
@@ -1304,7 +1322,7 @@ or text files named after a key (for example trek.api_key.txt). Each goes to the
 {_test_keys_html(h, csrf, new_key)}
 {sections}"""
     elif area == "security":
-        push = "on" if h.apns.enabled else "off (add the Apple push key and its key ID below)"
+        push = "on" if h.apns.enabled else "off: add the Apple push key on Connections"
         pool = h.vpn.pool_status() if h.config.vpn.provider == "pool" else []
         vpn = (f"{len(pool)} Firewalla clients, {sum(1 for p in pool if p['device_id'])} in use"
                if h.config.vpn.provider == "pool" else h.config.vpn.provider)
@@ -1319,7 +1337,11 @@ or text files named after a key (for example trek.api_key.txt). Each goes to the
 <div class=dim>{e(h.pia.status())} · {e(', '.join(h.config.vpn.pia.roles))}</div></div>
 <div class=row><div>People and devices</div>
 <div class=dim>{len(h.db.people())} people · {e(dev)} · <a href=/admin/people>Manage</a></div></div>
-<div class=row><div>TLS pin</div><div class=dim><code>{e(pin or '')}</code></div></div>
+<div class=row><div>TLS pin<div class=dim>What phones check to know they reached this hub</div></div>
+<div class=dim style="display:flex;gap:8px;align-items:center">
+<code id=tlspin style="word-break:break-all">{e(pin or '')}</code>
+<button type=button class=ghost2 onclick="navigator.clipboard.writeText(document.getElementById('tlspin').textContent)
+.then(()=>this.textContent='Copied')">Copy</button></div></div>
 <div class=row><div>This sign-in</div><form method=post action=/admin/logout>
 <input type=hidden name=csrf value={csrf}><button class=ghost>Sign out</button></form></div></div>
 {_agent_logins_html(h, csrf)}
@@ -1636,6 +1658,11 @@ async def set_secret(request: Request, h: Hub = Depends(hub)) -> Response:
     value = value.strip()
     if not value:
         return _back(f"Nothing saved: {name} was empty.")
+    from . import connections_web
+
+    ok, note = connections_web.check_value(name, value) if not filename else (True, "")
+    if not ok:
+        return _back(note)
     if "\n" in value:
         value += "\n"
     saved = [name]
@@ -1651,7 +1678,7 @@ async def set_secret(request: Request, h: Hub = Depends(hub)) -> Response:
     h.vault.set(name, value)
     _after_saved(h, claims, list(dict.fromkeys([name, *saved])))
     label = next((f[1] for sec in SECTIONS for f in sec["fields"] if f[0] == name), " and ".join(saved))
-    return _back(f"Saved {label}.")
+    return _back(note or f"Saved {label}.")
 
 
 def _after_saved(h: Hub, claims: dict[str, Any], names: list[str]) -> None:
@@ -1676,8 +1703,11 @@ TEXT_FIELDS = {f[0]: f[1] for sec in SECTIONS for f in sec["fields"] if f[2] != 
 @pages.post("/admin/secrets/bulk")
 async def set_secrets_bulk(request: Request, h: Hub = Depends(hub)) -> Response:
     """The "Save all" bar: every key row that has a new value, saved together, one reload."""
+    from . import connections_web
+
     claims, form = await _form_session(request, h)
     saved: list[str] = []
+    notes: list[str] = []
     for field, raw in form.multi_items():
         if not field.startswith("v:") or not isinstance(raw, str):
             continue
@@ -1686,13 +1716,19 @@ async def set_secrets_bulk(request: Request, h: Hub = Depends(hub)) -> Response:
             continue
         if len(value) > 64 * 1024:
             return _back(f"Nothing saved: {TEXT_FIELDS[name]} is too long for a key.")
+        ok, note = connections_web.check_value(name, value)
+        if note:
+            notes.append(note)
+        if not ok:
+            continue
         h.vault.set(name, value)
         saved.append(name)
     if not saved:
-        return _back("Nothing to save: paste a new value into a key row first.")
+        return _back(" ".join(notes) or "Nothing to save: paste a new value into a key row first.")
     _after_saved(h, claims, saved)
     labels = [TEXT_FIELDS[n] for n in saved]
-    return _back(f"Saved {len(saved)} {'key' if len(saved) == 1 else 'keys'}: {', '.join(labels)}. Testing them now.")
+    return _back(f"Saved {len(saved)} {'key' if len(saved) == 1 else 'keys'}: {', '.join(labels)}. Testing them now."
+                 + "".join(" " + n for n in notes))
 
 
 @pages.post("/admin/secrets/delete")

@@ -708,7 +708,7 @@ def test_admin_web_page_code_sign_in_and_secrets(hub, people, home_client, away_
     assert r.json() == {"ok": True} and "tc_admin" in r.cookies
     status = home_client.get("/admin/connections")
     assert "Upload several files" in status.text and "Long-lived access token" in status.text
-    assert "Apple push key" in home_client.get("/admin/security").text and "Missing" in status.text
+    assert "Apple push key" in home_client.get("/admin/security").text and "Wanted" in status.text
     csrf = _re.search(r"name=csrf value=([0-9a-f]+)", status.text).group(1)
     # Without the form token nothing is saved.
     assert home_client.post("/admin/secrets", data={"name": "plex.token", "value": "x"}).status_code == 403
