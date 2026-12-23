@@ -49,7 +49,9 @@ TV_MIN = 8
 # A row whose titles are mostly in rows above it says nothing new.
 TV_OVERLAP = 0.5
 # Rows a TV must keep: what the person was in the middle of, and the rows they made themselves.
-TV_KEEP = {"tiles", "continue", "together"}  # together: picks for the group on the sofa
+TV_KEEP = {"tiles", "continue", "together", "mylist"}  # together: the group on the sofa; mylist: their own list
+# Kept rows that also lead the page (My list keeps its place lower down).
+TV_LEAD = {"tiles", "continue", "together"}
 # The busy rows a calm page (wind-down, bedtime, a kids' calm mode) leaves out.
 TV_BUSY = {"top10", "popular", "acclaimed", "top_movies", "top_series", "new", "library", "anniversary"}
 
@@ -155,7 +157,7 @@ def from_row(row_id: str, position: int, total: int, row: dict[str, Any] | None)
     if mine:
         base = max(base, 0.95)  # a row the person asked for themselves
     return item(row_id, "tv_row", subject=f"row:{row_id}", use_key=f"tv_row:{row_id}",
-                urgency="soon" if row_id in TV_KEEP or mine else "ambient",
+                urgency="soon" if row_id in TV_LEAD or mine else "ambient",
                 why=str((row or {}).get("reason") or ""), score=base, where=["tv_home"], payload=row or {"id": row_id})
 
 
