@@ -149,12 +149,16 @@ def measure(items: list[dict[str, Any]], examples: int) -> dict[str, Any]:
             if len(seen_years) <= 1:  # one year (or none): one film the hub shows as several titles
                 missed.append((key, sorted(ids), sorted({str(e[1].get("title")) for e in entries})))
         providers = Counter(s.get("provider") for i in mine for s in i.get("sources") or [])
+        biggest = sorted(mine, key=lambda i: -len(i.get("sources") or []))[:examples]
         out[kind] = {
             "titles": len(mine), "copies": copies, "providers": dict(providers),
             "with_several_copies": multi, "across_providers": cross,
             "likely_missed": len(missed), "likely_wrong": len(wrong),
             "missed_examples": [m[2] for m in missed[:examples]],
             "wrong_examples": [[s.get("name") for s in w.get("sources") or []][:4] for w in wrong[:examples]],
+            # The titles that gathered the most copies, to check by eye that a big fold is one film.
+            "biggest": [[item.get("title"), item.get("year"), len(item.get("sources") or []),
+                         sorted({str(s.get("name")) for s in item.get("sources") or []})[:8]] for item in biggest],
         }
     if unsure is not None:
         out["waiting_for_ai"] = unsure
