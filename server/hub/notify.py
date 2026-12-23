@@ -224,6 +224,14 @@ class Notifier:
                                  person_id=p["id"])
             if trace is not None:
                 trace.mark("inbox")
+            if not self._editor_pushes(p, iid, cat=cat, level=level, title=title, body=body, group_key=group_key,
+                                       interruption=interruption, ref=ref, silent=silent):
+                # The editor (editor.py) made this one inbox-only: a repeat, or the house mode is quiet. The
+                # roll-up still mentions it.
+                digests = getattr(self.hub, "digests", None)
+                if digests is not None:
+                    digests.hold(p["id"], inbox_id=iid, cat=cat, title=title, body=body, ref=ref)
+                continue
             digests = getattr(self.hub, "digests", None)
             if rollup and digests is not None and digests.should_hold(
                     p, cat=cat, level=level, interruption=interruption, group_key=group_key, silent=silent):
@@ -234,10 +242,48 @@ class Notifier:
                                     category=push_category, silent=silent, image=image,
                                     interruption=interruption, extra=extra, group_key=group_key, trace=trace)
         notice = self.tv_notice(level, cat, title, body, group_key, ref)
-        if notice and ids:
+        if notice and ids and self._editor_tv_ok(ids[0], cat=cat, level=level, title=title, body=body,
+                                                 group_key=group_key, interruption=interruption, ref=ref):
             # One copy for every TV. No snapshot and no actions: a TV can show it, not approve it.
             self.hub.bus.publish({"type": "inbox", "data": notice}, tvs=True)
         return ids
+
+    def _editor_pushes(self, person: dict[str, Any], inbox_id: str, *, cat: str, level: str, title: str,
+                       body: str | None, group_key: str | None, interruption: str | None, ref: str | None,
+                       silent: bool) -> bool:
+        """Whether this notice still buzzes the person's phones after the house's one editor. True when there is
+        no editor, on any failure, and always for safety (the doorbell, doors, hazards, anything critical)."""
+        editor = getattr(self.hub, "editor", None)
+        if editor is None or silent:
+            return True
+        try:
+            from .editor import from_notice, is_safety
+
+            it = from_notice(inbox_id=inbox_id, cat=cat, level=level, title=title, body=body, group_key=group_key,
+                             interruption=interruption, ref=ref)
+            if is_safety(it):
+                editor.run([it], editor.ctx(None, "push", owner=f"person:{person['id']}"))  # noted, never held
+                return True
+            got = editor.run([it], editor.ctx(None, "push", owner=f"person:{person['id']}"))
+            return any(i["id"] == inbox_id and not i.get("held") and "push" in (i.get("where") or []) for i in got)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("editor failed on a notice: %s", exc)
+            return True
+
+    def _editor_tv_ok(self, inbox_id: str, **kw: Any) -> bool:
+        """Whether the TVs pop this notice up, after the editor (a calm house mode keeps all but safety off)."""
+        editor = getattr(self.hub, "editor", None)
+        if editor is None:
+            return True
+        try:
+            from .editor import from_notice
+
+            it = from_notice(inbox_id=inbox_id, **kw)
+            it["where"] = ["tv_banner"]
+            return bool(editor.edit([it], editor.ctx(None, "tv_banner", owner="tvs")))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("editor failed on a TV notice: %s", exc)
+            return True
 
     @staticmethod
     def tv_notice(level: str, cat: str, title: str, body: str | None, group_key: str | None,

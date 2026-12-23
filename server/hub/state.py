@@ -183,6 +183,10 @@ class Hub:
         from .features import Features
         self.features = Features(self)
         self.smart = Smart(self)
+        from .editor import Editor
+
+        # One editor for every screen (editor.py): cards, notices and TV rows pass through it.
+        self.editor = Editor(self)
         from .remotes import RemoteSetup
 
         self.remotes = RemoteSetup(self)

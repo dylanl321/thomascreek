@@ -203,3 +203,54 @@ def layout(row_ids: list[str]) -> list[str]:
         elif block in DEVICE_BLOCKS or block in have:
             out.append(block)
     return out
+
+
+# The time of day lifts a few rows (score added on top of the page's base order). Weeknight evenings lead with
+# what the person is in the middle of and new episodes; weekend afternoons lead with what is on live (sport).
+def _time_lift(now: Any, kids: bool) -> dict[str, float]:
+    hour, weekend = now.hour, now.weekday() >= 5
+    if kids:
+        return {"continue": 0.1, "picks": 0.1} if 6 <= hour < 10 else {}
+    if weekend and 11 <= hour < 19:
+        return {"chnow": 0.35, "favch": 0.2}
+    if 17 <= hour < 23:
+        return {"because": 0.15, "picks": 0.15, "new_series": 0.2, "moment": 0.1}
+    if hour >= 23 or hour < 5:
+        return {"top10": -0.2, "popular": -0.2, "moment": 0.1}
+    return {}
+
+
+def edit(h: Any, body: dict[str, Any], who: str | None, subject: Any = None, *, kids: bool = False) -> dict[str, Any]:
+    """The TV Home after the house's one editor (editor.py): rows that repeat the rows above them go, the house
+    mode and what this person uses move rows up and down, and the page keeps its best 8 to 10 blocks. `layout`
+    lists only what is shown and `layout_complete` tells a screen not to add the rows it left out (they stay in
+    `rows` for the Movies and Series pages and Show all). Never raises: on any failure the body comes back as is."""
+    editor = getattr(h, "editor", None)
+    layout_ids = list(body.get("layout") or [])
+    if editor is None or not layout_ids:
+        return body
+    try:
+        from .editor import from_row
+
+        rows = {str(r.get("id")): r for r in body.get("rows") or []}
+        ids = [rid for rid in layout_ids if rid in DEVICE_BLOCKS or rid in rows]
+        ctx = editor.ctx(subject, "tv_home", owner=who, kids=kids)
+        lift = _time_lift(ctx.now, kids)
+        items = []
+        for pos, rid in enumerate(ids):
+            it = from_row(rid, pos, len(ids), rows.get(rid))
+            it["score"] = max(0.0, min(1.0, it["score"] + lift.get(rid, 0.0)))
+            items.append(it)
+        shown = editor.edit(items, ctx)
+        order = [i["id"] for i in shown]
+        # The quick tiles and Continue watching open the page whatever else moved.
+        head = [rid for rid in ("tiles", "continue") if rid in order]
+        out = dict(body)
+        out["layout"] = head + [rid for rid in order if rid not in head]
+        out["layout_complete"] = True
+        return out
+    except Exception as exc:  # noqa: BLE001
+        import logging
+
+        logging.getLogger("hub.tvhome").warning("TV Home edit failed: %s", exc)
+        return body

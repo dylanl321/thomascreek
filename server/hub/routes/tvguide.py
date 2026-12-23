@@ -26,7 +26,7 @@ from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
 from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks
-from .. import tvsport
+from .. import tvhome, tvsport
 from .. import tvwho
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
@@ -239,6 +239,7 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
     await asyncio.to_thread(tvpicks.warm_rows, h)  # the snapshot is read off the loop; the feed then finds it ready
     body = tvpicks.personal_feed(h, "kids" if kids else "adult", who)
     body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
+    body = tvhome.edit(h, body, who, subject, kids=kids)  # the house's one editor: 8 to 10 rows (editor.py)
     return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
 
 

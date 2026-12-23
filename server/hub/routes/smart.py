@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ..state import Hub
-from .deps import Caller, caller, hub
+from .deps import Caller, caller, error, hub
 
 router = APIRouter(prefix="/v1/smart", tags=["smart"])
 
@@ -20,6 +20,9 @@ async def smart(plan: str | None = None, c: Caller = Depends(caller), h: Hub = D
     out = {"cards": cards, "weather": h.smart.weather.now()}
     if arranged is not None:
         out["plan"] = arranged
+    handled = h.smart.handled(c.subject)
+    if handled:
+        out["handled"] = handled
     return out
 
 
@@ -48,3 +51,13 @@ class MuteBody(BaseModel):
 async def set_settings(body: MuteBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     h.smart.set_muted(c.subject, body.rule, body.muted)
     return h.smart.settings(c.subject)
+
+
+@router.get("/explain")
+async def explain(owner: str | None = None, screen: str | None = None, c: Caller = Depends(caller),
+                  h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Admin: what the house's one editor (editor.py) last showed on each screen, what it merged and what it held,
+    with the step and the reason. `owner` is person:<id> or tv:<id>; `screen` home, push, tv_home, lock ..."""
+    if c.subject.role != "admin":
+        raise error(403, "forbidden", "Only an admin can see why things are hidden")
+    return {"edits": h.editor.explain(owner, screen)}

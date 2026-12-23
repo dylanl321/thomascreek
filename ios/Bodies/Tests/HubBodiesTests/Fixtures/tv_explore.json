@@ -56,12 +56,14 @@
  "layout": [
   "tiles",
   "continue",
+  "ask:96e63663",
   "chnow",
   "favch",
   "library",
   "mylist",
   "history"
  ],
+ "layout_complete": true,
  "rows": [
   {
    "id": "library",
@@ -121,6 +123,32 @@
    "more": true,
    "reason": "Newest in the house's library",
    "title": "Recently added"
+  },
+  {
+   "asked": "cartoon shows",
+   "curated_by": "rules",
+   "id": "ask:96e63663",
+   "items": [
+    {
+     "availability": "play",
+     "backdrop_url": "/v1/art/backdrop/series:thomas-creek:50",
+     "badges": [],
+     "genres": [],
+     "kind": "series",
+     "logo_url": null,
+     "overview": null,
+     "poster_url": "/v1/art/poster/series:thomas-creek:50",
+     "rating": null,
+     "series_id": "series:thomas-creek:50",
+     "tagline": null,
+     "title": "Cartoon Show",
+     "title_card_url": null,
+     "year": null
+    }
+   ],
+   "mine": true,
+   "reason": "You asked for \u201ccartoon shows\u201d",
+   "title": "Cartoon shows"
   }
  ]
 }

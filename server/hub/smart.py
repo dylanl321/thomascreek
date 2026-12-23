@@ -143,6 +143,7 @@ class Smart:
         self.habits: dict[str, list[dict[str, Any]]] = {}  # person id -> habits
         self._task: asyncio.Task | None = None
         self._habits_at = 0.0
+        self._handled: dict[str, list[dict[str, Any]]] = {}  # person id -> what the editor held on Home last
 
     # -- background --------------------------------------------------------
     def start(self) -> None:
@@ -421,10 +422,37 @@ class Smart:
                         card["ref"] = ref
                 out.append(card)
         out.sort(key=lambda x: -x["priority"])
+        out = self.edit(s, out, c.now)
         if little:
             for card in out:
                 card["style"] = "picture"
         return out
+
+    def edit(self, s: "Subject", cards: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+        """The cards after the house's one editor (editor.py): one card per subject, past moments gone, one red at a
+        time, the rest waiting. Safety cards always stay. Without the editor (or if it fails) the cards as they are."""
+        editor = getattr(self.hub, "editor", None)
+        if editor is None or not cards:
+            return cards
+        try:
+            from .editor import from_card
+
+            edited = editor.run([from_card(c) for c in cards], editor.ctx(s, "home", now=now))
+            if s.person_id:
+                self._handled[s.person_id] = [
+                    {"id": i["id"], "rule": (i.get("payload") or {}).get("rule"),
+                     "title": (i.get("payload") or {}).get("title"), "by": i["held"]["by"],
+                     "reason": i["held"]["reason"]} for i in edited if i.get("held")]
+            return [i["payload"] for i in edited if not i.get("held")]
+        except Exception as exc:  # noqa: BLE001
+            log.warning("editor failed on Home cards: %s", exc)
+            return cards
+
+    def handled(self, s: "Subject") -> dict[str, Any] | None:
+        """What the editor kept off this person's Home last time (merged, past, fixed, waiting), as one quiet
+        line's worth: {count, items: [{id, rule, title, by, reason}]}. None when nothing was."""
+        got = self._handled.get(s.person_id or "") or []
+        return {"count": len(got), "items": got[:20]} if got else None
 
     def _ui_style(self, s: "Subject") -> str | None:
         p = self.hub.db.person(s.person_id)
