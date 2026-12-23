@@ -46,6 +46,21 @@ async def overview(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[s
     return out
 
 
+@router.get("/outlook")
+async def outlook(fresh: bool = Query(default=False), c: Caller = Depends(caller),
+                  h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The house IT outlook (hub/itoutlook.py): one line, and the problems behind it. Kept from the last check
+    (every few hours); `fresh=true` reads the NAS now."""
+    _ready(h, c)
+    out = h.it_outlook.latest
+    if fresh or out is None:
+        try:
+            out = await h.it_outlook.check()
+        except AdapterError as exc:
+            raise _wrap(exc) from None
+    return out or {"as_of": None, "line": "No NAS readings yet.", "items": [], "pools": {}, "offsite": None}
+
+
 @router.get("/apps")
 async def apps(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     _ready(h, c)

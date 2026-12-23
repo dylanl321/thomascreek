@@ -81,6 +81,9 @@ class Hub:
         from .needsyou import NeedsYou
 
         self.needs_you = NeedsYou(self)
+        from .itoutlook import ITOutlook
+
+        self.it_outlook = ITOutlook(self)
         from .downloadwatch import DownloadWatch
 
         self.download_watch = DownloadWatch(self)
@@ -458,6 +461,7 @@ class Hub:
         self._frigate = asyncio.create_task(self._watch_frigate()) if self.frigate.enabled else None
         self.frigate_watch.start()
         self.needs_you.start()
+        self.it_outlook.start()
         self.download_watch.start()
         self._prober = asyncio.create_task(self._probe_services())
         self.app_update.start()
@@ -821,6 +825,7 @@ class Hub:
             self._frigate.cancel()
         await self.frigate_watch.stop()
         await self.needs_you.stop()
+        await self.it_outlook.stop()
         await self.download_watch.stop()
         await self.metrics.stop()
         for a in self.adapters:
