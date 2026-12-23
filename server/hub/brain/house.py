@@ -457,10 +457,6 @@ async def health_detect(b: "Brain", trig: Trigger) -> Finding | None:
     return Finding(items=items, summary="; ".join(i["say"] for i in items), audience={"roles": ["admin"]})
 
 
-def _clock(b: "Brain", ts: float) -> str:
-    return datetime.fromtimestamp(ts, b.hub.policy.tz).strftime("%-I:%M %p")
-
-
 async def _migrate(b: "Brain") -> None:
     """Once: notes from before each problem had its own group (long, all in one group, never cleared) leave the
     inbox, and what is still wrong is told again in the new short form."""
@@ -506,7 +502,8 @@ def _plain(b: "Brain", item: dict[str, Any]) -> tuple[str, str]:
     if k == "nas_alert":
         text = str(item.get("text") or "")
         first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-        return ("NAS problem" if item.get("level") in ("CRITICAL", "ALERT", "EMERGENCY") else "NAS warning"), first[:140]
+        bad = item.get("level") in ("CRITICAL", "ALERT", "EMERGENCY")
+        return ("NAS problem" if bad else "NAS warning"), first[:140]
     if k == "ha_link":
         return "Home Assistant link dropped", "The app is using a slower backup until it reconnects."
     return item["say"], str(item.get("detail") or "")[:160]
