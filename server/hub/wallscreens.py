@@ -519,6 +519,9 @@ class WallScreens:
                 ans = None
             if isinstance(ans, dict):
                 pick_id = ans.get("screen") if isinstance(ans.get("screen"), str) else None
+                if pick_id and not self._fits_room(screens.get(pick_id), home):
+                    pick_id = None
+                    ans = {**ans, "why": None, "by": "rules"}
                 extra["picked"] = {"screen": pick_id or home["id"], "why": ans.get("why"), "by": ans.get("by")}
                 if ans.get("house_mode") is not None:
                     extra["house_mode"] = ans["house_mode"]
@@ -541,6 +544,16 @@ class WallScreens:
         mode_id = hm_body.get("id") if isinstance(hm_body, dict) else self.mode()
         return {**other, "room": home.get("room") or other.get("room"), "moment": mode_id, "home_screen": home["id"],
                 "_extra": extra}
+
+    @staticmethod
+    def _fits_room(screen: dict[str, Any] | None, home: dict[str, Any]) -> bool:
+        """A moment may bring in a screen for everyone (the family day, dinner), never another room's own, nor the
+        whole-house one: that is what a tablet without a screen of its own shows."""
+        if screen is None or screen["id"] == home["id"]:
+            return screen is not None
+        if screen["id"] == "default":
+            return False
+        return not screen.get("room") or _slug(screen["room"]) == _slug(home.get("room") or "")
 
     def mode(self) -> str | None:
         hm = getattr(self.hub, "housemode", None)

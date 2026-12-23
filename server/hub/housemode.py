@@ -643,7 +643,8 @@ class HouseMode:
                       "Pick the screen whose tiles help the people in that room most at this moment: on school "
                       "mornings and at dinner the family's day (today, chores, dinner, who's home) beats the calm "
                       "everyday screen; at wind-down and bedtime pick the calmest; a bedroom keeps its own screen "
-                      "unless there is a clear reason. why: under 8 plain words.")
+                      "unless there is a clear reason. On an ordinary day a room keeps its own screen; never give a "
+                      "room another room's screen or the default one. why: under 8 plain words.")
             payload = {"mode": cur["name"], "why": cur["why"], "time": self.hub.policy.now().strftime("%A %H:%M"),
                        "rooms": rooms,
                        "screens": [{"id": x.get("id"), "name": x.get("name"), "room": x.get("room"),

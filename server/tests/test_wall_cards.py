@@ -251,3 +251,11 @@ def test_the_same_tile_in_the_same_place_on_two_pages_keeps_its_own_words(tablet
     tiles = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]
     assert "data" not in screen["layout"][0] and tiles["note@0,0"]["card"]["text"] == "One"
     assert tiles[screen["pages"][0]["layout"][0]["data"]]["card"]["text"] == "Two"
+
+
+def test_a_moment_never_brings_in_the_whole_house_or_another_rooms_screen(tablet, hub, monkeypatch):
+    hub.wall.assign(tablet.device_id, "basement")
+    for pick, shown in (("default", "basement"), ("kitchen", "basement"), ("wind_down", "wind_down")):
+        monkeypatch.setattr(hub.housemode, "wall_for", lambda *_a, p=pick, **_k: {"screen": p, "by": "ai"})
+        body = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
+        assert body["screen"]["id"] == shown and body["picked"]["screen"] == shown
