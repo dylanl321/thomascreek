@@ -213,6 +213,10 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
     if not h.apns.enabled:
         add("push_off", "push_off", "warn", "Push notifications are off: add the Apple push key", "#keys")
     for s in service_rows(h):
+        if "attention" in s:  # a row that words its own item (one dark camera isn't "Camera feeds is down")
+            if s["attention"]:
+                add("camera", s["attention"]["key"], s["attention"]["level"], s["attention"]["text"], "#services")
+            continue
         if s.get("error") and not any(s["title"] in i["text"] for i in out):
             add("service", f"service:{s.get('id') or s['title']}", "bad", f"{s['title']} is down: {s['error']}",
                 "#services")

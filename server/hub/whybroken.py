@@ -210,7 +210,7 @@ def fixes_for(h: "Hub", item: dict[str, Any], f: dict[str, Any]) -> list[Fix]:
     if k in ("key_check",) or (f.get("service") or {}).get("key_saved"):
         out.append(FIXES["key_retest"])
     svc = (f.get("service") or {}).get("name", "")
-    if getattr(getattr(h, "frigate_watch", None), "enabled", False) and (
+    if k != "camera" and getattr(getattr(h, "frigate_watch", None), "enabled", False) and (  # one dark camera: Frigate is fine
             svc in ("Camera feeds", "Frigate") or "camera" in (item.get("title") or "").lower()):
         out.append(FIXES["frigate_restart"])
     if k == "downloads" or svc == "Downloads":

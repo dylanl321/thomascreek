@@ -323,6 +323,25 @@ class FrigateWatch:
             names = ", ".join(f"{label(n, self.names)} ({ago(now - self.dead_since.get(n, now))})" for n in dead[:4])
             error = f"no picture from {names}"
         note = " · ".join(bits) or ("restarting" if self.state == "starting" else "checking")
-        return {"id": "frigate_feeds", "title": "Camera feeds", "enabled": True, "ok": self.state == "ok" and not dead,
-                "last_ok": self.checked if self.state == "ok" else None, "error": error, "note": note,
-                "checked": self.checked, "down_since": self.problem_since}
+        row = {"id": "frigate_feeds", "title": "Camera feeds", "enabled": True, "ok": self.state == "ok" and not dead,
+               "last_ok": self.checked if self.state == "ok" else None, "error": error, "note": note,
+               "checked": self.checked, "down_since": self.problem_since}
+        if self.state == "ok" and dead:
+            row["attention"] = self.dark_attention(dead, live, now)
+        return row
+
+    def dark_attention(self, dead: list[str], live: int, now: float) -> dict[str, str] | None:
+        """The "Needs you" item when Frigate is fine but some cameras have no picture (Dec 23 2026: one dark camera
+        read "Camera feeds is down: Broken" while 13 of 14 were live). Names the cameras, is a "Check soon", and
+        waits CAMERA_DOWN_S like the push does, so a camera that blinks for a minute isn't listed."""
+        long = sorted(n for n in dead if now - self.dead_since.get(n, now) >= CAMERA_DOWN_S)
+        if not long:
+            return None
+        if len(long) == 1:
+            what = f"{label(long[0], self.names)} camera has no picture"
+        else:
+            what = f"{len(long)} cameras have no picture"
+        names = ", ".join(f"{label(n, self.names)} for {ago(now - self.dead_since.get(n, now))}" for n in long[:4])
+        others = f"; the other {live} camera{'s are' if live != 1 else ' is'} fine" if live else ""
+        return {"key": "camera_dark:" + ",".join(long), "level": "warn",
+                "text": f"{what}: {names}{others}. Check its power and network, or restart the camera"}
