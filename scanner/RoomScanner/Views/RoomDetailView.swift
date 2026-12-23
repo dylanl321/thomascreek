@@ -109,7 +109,8 @@ struct RoomDetailView: View {
         .task {
             let current = scan
             do { loaded = try LoadedScan.load(current) } catch { loadError = "Couldn't open this scan: \(error.localizedDescription)" }
-            let bytes = await Task.detached { library.size(of: current) }.value
+            let lib = library
+            let bytes = await Task.detached { lib.size(of: current) }.value
             sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         }
     }
