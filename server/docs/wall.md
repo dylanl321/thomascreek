@@ -118,6 +118,7 @@ plain words to show when there is nothing else (one that fails never takes the o
 | `energy` | `watts` (whole house, or null), `rows[{name, watts}]` | |
 | `ask` | `ready, chips[text]` | the phone's `POST /v1/assistant` |
 | `media` | `title, media{now, items[]}` | see Watch |
+| `ask` | `ready, chips[text], voice` | the phone's `POST /v1/assistant`; with `voice` a microphone button (below) |
 
 ### Cards
 
@@ -178,6 +179,15 @@ afterwards. Anyone may
 stop it. A start from a wall tablet only asks: every grown-up's phone gets Approve and Not now, the ask lasts five
 minutes, a "Not now" holds for five more, and the wall itself can't answer it. The room's own switches can't turn it on
 from a wall either: a small child can stand there (Dec 23 2026).
+
+**Speaking to Ask.** `voice` is true while the hub's speech service answers; only then does the tablet show a microphone.
+It records only after a tap, until the speaker stops, "Done", or 20 seconds, and sends the sound to
+`POST /v1/assistant/listen` (raw 16 kHz, 16-bit little-endian, one channel; `{"text"}` back, `""` for no words). Then it
+shows those words and asks them with `POST /v1/assistant` `{text, spoken: true}`. The sound is turned into words on the
+NAS (`speech` in `server/compose.yaml`, `hub/speech.py`), never leaves the house and is not kept or logged. A tablet has
+no person: the assistant is told its room and that anyone may be speaking. What it may do is what the tablet may do, and
+an unlock or the garage asked for in words comes back as a button to tap. The steam shower still waits for a grown-up's
+phone.
 
 ## The app's own update
 

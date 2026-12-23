@@ -28,3 +28,19 @@ services:
       - /mnt/POOL/apps/thomascreek-hub/secrets:/run/secrets/hub
       # TrueNAS's own Avahi owns the mDNS port; the hub publishes through it.
       - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+
+  # Speech to text for the wall tablets' microphone (hub/speech.py). Only the hub reaches it. It downloads its model
+  # (about 1 GB of memory once loaded) from Hugging Face on the first start and works without the internet after that.
+  # No `speech` service: the tablets show no microphone button.
+  speech:
+    image: rhasspy/wyoming-whisper:3.13.0
+    command: ["--language", "en", "--stt-library", "sherpa", "--cpu-threads", "6"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:10300:10300"
+    volumes:
+      - speech-models:/data
+    mem_limit: 3g
+
+volumes:
+  speech-models:
