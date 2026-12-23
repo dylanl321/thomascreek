@@ -284,7 +284,7 @@ def test_asks_arriving_together_share_one_build_and_say_loading_meanwhile(hub, p
 
     def slow(h, kids, **kw):
         builds.append(1)
-        gate.wait(5)
+        gate.wait(60)
         return real(h, kids, **kw)
 
     monkeypatch.setattr(tvask, "_cards", slow)
@@ -294,7 +294,7 @@ def test_asks_arriving_together_share_one_build_and_say_loading_meanwhile(hub, p
     first = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama movie", "plain": True}).json()
     second = dylan.client.post("/v1/tv/ask", headers=dylan.h, json={"text": "drama movie"}).json()
     assert first["loading"] is True and second["loading"] is True and first["items"] == []
-    assert clock.monotonic() - started < 2
+    assert clock.monotonic() - started < 30  # answered while the build was still held (60 s), on a slow CI runner too
     assert len(builds) == 1
     gate.set()
     for _ in range(100):

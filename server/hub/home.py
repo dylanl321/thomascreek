@@ -611,12 +611,28 @@ class HomeModel:
                 return False
         return True
 
+    def camera_light(self, eid: str) -> bool:
+        """A doorbell's or camera's own status or ring light is not a room light: it never counts as "lights on" or
+        shows in a room's lights, on any screen. A camera's floodlight or spotlight is a real light people switch, so
+        it stays. Home Assistant's device registry decides when it is known (the light shares a device with a
+        camera); otherwise its name or id says doorbell."""
+        name = str((self.states.get(eid) or {}).get("attributes", {}).get("friendly_name") or "")
+        words = f"{eid} {name}".lower()
+        if "flood" in words or "spot" in words:
+            return False
+        dev = self.entity_device.get(eid)
+        if dev and any(e.startswith("camera.") for e in (self.ha_devices.get(dev) or {}).get("entities") or []):
+            return True
+        return "doorbell" in words
+
     def device(self, eid: str, s: Subject, include_hidden: bool = False) -> dict[str, Any] | None:
         st = self.states.get(eid)
         if st is None:
             return None
         kind = kind_for(st)
         if kind is None or kind == "garage_lock":  # shown on its garage door as `remote_lock`
+            return None
+        if kind == "light" and self.camera_light(eid):
             return None
         sweep = self.hub.devsweep
         if not self.listed(eid, s) and not (include_hidden and (eid in self.layout.hidden or sweep.hidden(eid))):
