@@ -419,3 +419,20 @@ def test_search_looks_words_up_in_the_word_index_and_finds_the_same_as_reading_e
     assert fast["movies", 'say "hi"'][1] == 1 and fast["guide", "strasse"]
     assert fast["guide", "ocean hour"] and all("ocean hour" in item["title"].casefold()
                                                for _key, item in fast["guide", "ocean hour"])
+
+
+def test_categories_come_in_the_providers_order(hub, monkeypatch):
+    """Movies and Series pages draw the first categories as rows (Apple TV, Dec 23 2026): the list keeps the
+    provider's own order, as Android TV shows it, with names it does not list after it, A to Z. Kids still get
+    only theirs."""
+    cat = hub.tv_catalog
+    cat.kids_categories = lambda: ["Kids"]
+    doc = _doc()
+    doc["categories"] = {"vod": ["Kids", "Drama", "Comedy"], "series": ["Comedy", "Kids"]}
+    cat._write(doc)
+    for ready in (True, False):
+        monkeypatch.setattr(cat, "index_ready", lambda ready=ready: ready)
+        assert cat.movies(q=None, category=None, kids_only=False, limit=1)["categories"] == ["Kids", "Drama", "Comedy"]
+        assert cat.series(q=None, category=None, kids_only=False, limit=1)["categories"] == ["Comedy", "Kids", "Drama"]
+        assert cat.movies(q=None, category=None, kids_only=True, limit=1)["categories"] == ["Kids"]
+    monkeypatch.undo()
