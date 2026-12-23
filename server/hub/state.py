@@ -857,7 +857,9 @@ class Hub:
         await self.kitchen.stop()
         await self.workshop.stop()
         await self.smart.stop()
-        await self.housemode.stop()
+        stop = getattr(self.housemode, "stop", None)  # tests swap in a fake house mode without one
+        if stop is not None:
+            await stop()
         await self.forecasts.close()
         await self.alerts.stop()
         await self.household.stop()

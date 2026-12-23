@@ -13,6 +13,17 @@ from hub.brain.layout import EXAMPLES, Planner, part_of_day
 from tests.test_brain import FakeProvider
 
 
+class _NoMode:
+    def current(self):
+        return {"id": None, "effects": {}}
+
+
+@pytest.fixture(autouse=True)
+def _plain_house(hub, monkeypatch):
+    """No house mode unless a test sets one: the real mode follows the clock."""
+    monkeypatch.setattr(hub, "housemode", _NoMode(), raising=False)
+
+
 def plan_answer(sections: list[str], cards: list[str] | None = None, shown: int = 2, why: str = "Evening at home"):
     return {"sections": sections, "cards": cards or [], "cards_shown": shown, "why": why, "unsure": False}
 
