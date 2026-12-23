@@ -59,9 +59,7 @@ struct NowTopBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { router.showProfile = true } label: {
-                Text(String(store.me?.firstName.prefix(1) ?? "?"))
-                    .font(.headline).foregroundStyle(Theme.onAccent)
-                    .frame(width: 40, height: 40).background(Theme.accent, in: Circle())
+                Avatar(name: store.me?.person.name ?? "?", color: Color(hexString: store.me?.person.color), size: 40)
             }
             .accessibilityLabel("Profile and settings")
             Spacer()

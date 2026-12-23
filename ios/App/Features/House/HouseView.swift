@@ -10,6 +10,16 @@ struct HouseView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if NowLayout.on {
+                    NowAskBar()
+                    // The house model doubles as the map of Places until rooms carry floor-plan shapes.
+                    Button { router.go(.house3D) } label: {
+                        Label("See the house", systemImage: "cube.transparent").font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity).padding(.vertical, 12)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                }
                 sections
                 if store.me?.can(.climateAll) == true, !thermostats.isEmpty {
                     SectionHeader("Thermostats", live: true)
