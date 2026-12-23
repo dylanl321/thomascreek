@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..crypto import CryptoError, confirm_message, new_nonce, verify_signature
-from ..policy import Subject
+from ..policy import WALL_PLATFORM, Subject
 from ..state import Hub
 from ..tvapp import TvAppError
 
@@ -97,9 +97,10 @@ def caller(request: Request, h: Hub = Depends(hub), *, allow_cookie: bool = Fals
     if now - float(device.get("last_seen_at") or 0) >= SEEN_EVERY_S:
         h.db.update("devices", "id", device["id"], {"last_seen_at": now})
     subject = h.subject_for(device, at_home)
-    if at_home and device.get("kind", "phone") == "phone":
+    if at_home and device.get("kind", "phone") == "phone" and device.get("platform") != WALL_PLATFORM:
         # Who's home by Wi-Fi: learn which Firewalla device this phone is (an in-memory lookup).
-        # A test simulator (kind "test") runs on a Mac that is always home, so it never teaches one.
+        # A wall tablet never leaves the house, so it says nothing about anyone, the child whose room it is in
+        # included. A test simulator (kind "test") runs on a Mac that is always home, so it never teaches one.
         try:
             h.household.wifi.saw_at_home(subject.person_id, subject.role, device["id"], ip)
         except Exception as exc:  # noqa: BLE001  never fails the call

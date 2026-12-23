@@ -31,6 +31,7 @@ from .. import wallphotos
 from .. import wallscreens as ws
 from ..policy import WALL_PLATFORM
 from ..state import Hub
+from ..wallkids import EVERYONE, first
 from . import admin_web, wall_editor
 from .admin_web import _csrf, _form_session, _headers, _home_only, _login_page, _nav, _page, _session
 from .deps import error, hub
@@ -162,7 +163,7 @@ def home_screens(screens: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     moments = {sid for rooms in WALL_PREFS.values() for ids in rooms.values() for sid in ids}
     for sc in screens.values():
         moments |= set((sc.get("moments") or {}).values())
-    return [sc for sid, sc in screens.items() if sid not in moments]
+    return [sc for sid, sc in screens.items() if sid not in moments and not ws.is_kids(sc)]
 
 
 def room_now(h: Hub, home: dict[str, Any]) -> dict[str, Any]:
@@ -367,6 +368,39 @@ def _why(picked: dict[str, Any] | None, home: str | None, shown: str, mode_name:
     return f"{e(str(why)) + ' · ' if why else ''}{by}"
 
 
+def _kids_names(kids: list[dict[str, Any]] | None) -> str:
+    return " and ".join(first(k["name"]) for k in kids or []) or "a child"
+
+
+def _kids_rooms(h: Hub, room_list: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The rooms to pick from, each child's own room saying what a tablet there becomes."""
+    out = []
+    for area, name in room_list:
+        kids = h.wall_kids.kids_in([area])
+        out.append((area, name if kids is None else f"{name} (kids' version for {_kids_names(kids)})"))
+    return out
+
+
+def _who_form(h: Hub, csrf: str, device_id: str, area: str) -> str:
+    """Who a room's tablet is for: the room decides, unless someone picks here."""
+    e = html.escape
+    kids = h.wall_kids.kids_in([area])
+    chosen = h.wall_kids.choice(area)
+    own = h.wall_kids.owners(area)
+    auto = f"The room decides ({_kids_names(own) + ', kids&#39; version' if own else 'everyone'})"
+    opts = [f"<option value=''{'' if chosen else ' selected'}>{auto}</option>",
+            f"<option value={EVERYONE}{' selected' if chosen == EVERYONE else ''}>Everyone, with full control</option>"]
+    opts += [f"<option value='{e(k['id'])}'{' selected' if chosen == k['id'] else ''}>{e(first(k['name']))}, kids' "
+             f"version</option>" for k in h.wall_kids.children()]
+    says = (f"<b>Kids' version for {e(_kids_names(kids))}.</b> It controls only this room and follows their bedtime. "
+            f"No locks, garage, cameras or other rooms." if kids is not None
+            else "Anyone at this tablet has full control: locks, garage and cameras too.")
+    return (f"<div class=dim style='margin-top:6px'>{says}</div><form method=post action={PATH}/who class=fform "
+            f"style='margin:6px 0'><input type=hidden name=csrf value={csrf}><input type=hidden name=device "
+            f"value='{e(device_id)}'><label>Who it is for <select name=who>{''.join(opts)}</select></label>"
+            f"<button>Save</button></form>")
+
+
 def _room_form(csrf: str, device_id: str, room_list: list[tuple[str, str]], current: str | None, *,
                action: str, button: str) -> str:
     e = html.escape
@@ -425,6 +459,8 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
     elif t["ours"]:
         room_move = "<div class=dim style='margin-top:6px'>Move to another room</div>" + _room_form(
             csrf, t["id"], room_list, (t["areas"] or [None])[0], action="move", button="Move")
+        if t["areas"]:
+            room_move = _who_form(h, csrf, t["id"], t["areas"][0]) + room_move
     pr = problems(h, t["id"])
     bits = [f"room {e(rooms)}", f"app {e(str(t.get('app_version') or 'unknown'))}",
             f"last call {_ago(t.get('last_seen_at'))}"]
@@ -485,7 +521,8 @@ SETUP = """<ol class=steps>
 <li><b>Open it once.</b> It finds the hub on the home Wi-Fi and asks to join. It shows up at the top of this page
 under Waiting to join.</li>
 <li><b>Pick its room and approve.</b> A wall tablet belongs to the house and its room, not to a person. Our wall
-app at home gets locks, garage and cameras.</li>
+app at home gets locks, garage and cameras, except in a child's room. There it is the kids' version, with only
+that room's own controls.</li>
 <li><b>It shows the screen for its room</b> by itself. Pick a different one below if you like, or edit the room's
 screen; every tablet showing it changes within seconds, no new app build needed.</li>
 </ol>
@@ -601,7 +638,8 @@ async def _body(h: Hub, claims: dict[str, Any], q: dict[str, str]) -> str:
                + (f" · house mode {e(mode_name)}" if mode_name else ""))
     msg = q.get("m")
     flash = f"<p class=card style='padding:10px 14px'>{e(msg)}</p>" if msg else ""
-    room_list = await rooms(h)
+    all_rooms = await rooms(h)
+    room_list = _kids_rooms(h, all_rooms)
     if tabs:
         tablet_html = ("<div class=wrow>" + "".join(_tablet_card(h, t, csrf, screens, mode_name, room_list)
                                                     for t in tabs)
@@ -609,7 +647,7 @@ async def _body(h: Hub, claims: dict[str, Any], q: dict[str, str]) -> str:
     else:
         tablet_html = ("<p><b>No tablet runs our wall app yet.</b> The screens below are ready; a tablet shows the one "
                        "for its room as soon as it joins.</p>" + SETUP)
-    editor = wall_editor.editor(h, q["edit"], csrf, screens, room_list, _cameras(h)) if q.get("edit") else ""
+    editor = wall_editor.editor(h, q["edit"], csrf, screens, all_rooms, _cameras(h)) if q.get("edit") else ""
     return f"""{_nav(PATH, h)}{STYLE}
 <h1>Wall tablets</h1><p class=dim>{summary}</p>{flash}
 {_waiting_html(h, csrf, room_list)}
@@ -839,6 +877,28 @@ async def move(request: Request, h: Hub = Depends(hub)) -> Response:
         return _go(f"{d['name']} is the house's now, in {names[area]}. It no longer has {was['name']}'s rights.",
                    anchor=f"#t-{d['id']}")
     return _go(f"{d['name']} is in {names[area]} now.", anchor=f"#t-{d['id']}")
+
+
+@pages.post(PATH + "/who")
+async def who(request: Request, h: Hub = Depends(hub)) -> Response:
+    """Who the tablets in this one's room are for: everyone, one of the children, or whatever the room says."""
+    claims, form = await _form_session(request, h)
+    d = h.db.device(str(form.get("device") or ""))
+    person = h.db.person(d["person_id"]) if d and d.get("person_id") else None
+    if d is None or person is None or person.get("role") != "tablet" or not person.get("areas"):
+        return _go("Put that tablet in a room first.")
+    area = person["areas"][0]
+    try:
+        h.wall_kids.choose(area, str(form.get("who") or "") or None)
+    except ValueError as exc:
+        return _go(f"{exc}.")
+    h.db.log("wall.kids", "ok", person_id=_who(claims), target=area, source="web",
+             params={"who": h.wall_kids.choice(area) or "auto"})
+    h.bus.publish({"type": "snapshot", "data": {"reason": "role_changed"}})
+    h.wall._changed(None)
+    kids = h.wall_kids.kids_in([area])
+    return _go(f"{d['name']} is " + ("everyone's now, with full control." if kids is None
+                                     else f"the kids' version for {_kids_names(kids)} now."), anchor=f"#t-{d['id']}")
 
 
 @pages.post(PATH + "/forget")

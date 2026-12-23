@@ -136,6 +136,11 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
+def is_kids(screen: dict[str, Any]) -> bool:
+    """One of the kids' screens: no shared room gets it by itself. A saved one keeps its starter's word."""
+    return bool(screen.get("kids") or STARTERS.get(str(screen.get("id")), {}).get("kids"))
+
+
 class WallError(Exception):
     def __init__(self, status: int, code: str, message: str):
         super().__init__(message)
@@ -293,6 +298,8 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     background = check_background(raw.get("background"), "The screen")
     if background:
         screen["background"] = background
+    if raw.get("kids") is True:
+        screen["kids"] = True
     if raw.get("page_name"):
         screen["page_name"] = str(raw["page_name"])[:30]
     pages = raw.get("pages")
@@ -474,12 +481,16 @@ class WallScreens:
         screens = self.screens()
         if want:
             own = self._home_screen(s, device_id, screens)
+            if self.hub.wall_kids.on(s) and want == own.get("id"):
+                return self.hub.wall_kids.screen(s, screens, own)  # asking for the day's screen never beats bedtime
             if s.role != "admin" and want != own.get("id") and want not in self._links(own):
                 raise WallError(403, "forbidden", "Only an admin can preview another screen")
             if want not in screens:
                 raise WallError(404, "not_found", "No such wall screen")
             return screens[want]  # a preview shows the screen asked for, never a moment's swap
-        return self._moment(screens, self._home_screen(s, device_id, screens))
+        home = self._home_screen(s, device_id, screens)
+        # In a child's room the child's own bedtime and school morning swap the screen, not the house's moments.
+        return self.hub.wall_kids.screen(s, screens, home) if self.hub.wall_kids.on(s) else self._moment(screens, home)
 
     @staticmethod
     def _links(screen: dict[str, Any]) -> list[str]:
@@ -497,6 +508,8 @@ class WallScreens:
             for screen in screens.values():
                 if screen.get("room") and _slug(screen["room"]) == _slug(area):
                     return screen
+        if self.hub.wall_kids.on(s):
+            return screens[self.hub.wall_kids.screen_id(s, "day")]
         return screens["default"] if "default" in screens else next(iter(screens.values()))
 
     def _moment(self, screens: dict[str, dict[str, Any]], home: dict[str, Any]) -> dict[str, Any]:
@@ -512,7 +525,7 @@ class WallScreens:
         if callable(wall_for):
             listing = [{"id": sid, "name": sc.get("name"), "room": sc.get("room"),
                         "tiles": sorted({t["tile"] for t in sc.get("layout", [])})} for sid, sc in screens.items()
-                       if sid != TEST_SCREEN]
+                       if sid != TEST_SCREEN and not is_kids(sc)]
             try:
                 ans = wall_for(home.get("room"), listing, own=home["id"])
             except Exception:  # noqa: BLE001  house mode failing never blanks a wall
@@ -571,7 +584,8 @@ class WallScreens:
         screen = copy.deepcopy(self.pick(s, device_id, want))
         extra = screen.pop("_extra", None) or {}
         themes = self.themes()
-        theme = themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]]
+        theme = self.hub.wall_kids.theme(s, themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]])
+        screen.pop("kids", None)
         cards = self._draws_cards(device_id)
         screen["layout"] = self._for(s, screen["layout"], cards)
         self._pictures(screen)

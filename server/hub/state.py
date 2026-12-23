@@ -27,6 +27,7 @@ from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
 from .wallcameras import WallCameras
+from .wallkids import WallKids
 from .walltiles import WallTiles
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
@@ -116,6 +117,7 @@ class Hub:
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
+        self.wall_kids = WallKids(self)  # a wall tablet in a child's own room (hub/wallkids.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
@@ -392,6 +394,9 @@ class Hub:
             return Subject(person_id=None, role="pending", at_home=at_home, device_id=device["id"], name=device.get("name"))
         if person.get("expires_at") and person["expires_at"] < time.time():
             return Subject(person_id=None, role="pending", at_home=at_home, device_id=device["id"])
+        kid = self.wall_kids.subject(person, device, at_home)
+        if kid is not None:
+            return kid
         return Subject(
             person_id=person["id"], role=person["role"], areas=person.get("areas") or [],
             shared_areas=person.get("shared_areas") or [], grants=person.get("grants") or [],

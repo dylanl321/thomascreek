@@ -43,6 +43,22 @@ RGB strip, never a house light.
 When an admin saves a screen or theme, `/v1/events` sends `{"type":"wall_screen","data":{"id":..}}` and the tablet
 asks again with `If-None-Match`. It also asks again on every `house_mode` event, since the mode can swap the screen.
 
+## A child's own room: the kids' version
+
+The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is a child's own area, or is called after a
+child, acts as that child in that room only: `role` child, no locks, garage, cameras, steam, whole-house lights or other
+rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. The
+Wall tablets page says who each tablet is for and can choose otherwise ("Who it is for", kv `wall.kid_rooms`).
+
+Its screens carry `kids: true` in the store, are never offered to a shared room, and ignore the house's moments. The
+child's own bedtime and the school morning pick one: `kid_morning`, `kid_day` (or `little_day` for a little one, whose
+words are a fifth larger), `kid_bedtime` in the wind-down, `kid_night` until the wake-up time. A screen saved for the
+room or assigned to the tablet replaces the day one. A change sends `wall_screen`; `?id=` never gets around bedtime.
+
+Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
+push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
+`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+
 ## Screen (what a design saves)
 
 `PUT /v1/wall/screens/{id}` (admin) with:
@@ -111,7 +127,7 @@ plain words to show when there is nothing else (one that fails never takes the o
 | tile | body | presses |
 |---|---|---|
 | `steam` | `available, on, temp, target, ends_at, lengths_min, temp_range, start_temp, can_start, can_ask, asking` | `POST /v1/wall/steam` `{on: true, minutes, temp}` after a press and hold; `{on: false}` |
-| `countdown` | `title, at, warn_min, alert_min` (`params.target`: `school_bus` or `first_kid_bedtime`) | |
+| `countdown` | `title, at, warn_min, alert_min` (`params.target`: `school_bus`, `first_kid_bedtime` or `my_bedtime`) | |
 | `chores` | `title, items[{id, title, done, kind, person, who, list, locked, waiting}]` | `POST /v1/wall/tick` with the item's `kind, id, person, list` and `done`; a chore can't be unticked |
 | `cameras` | `style, lead, cameras[{id, name, online, snapshot_url, frame_url, every_s, active, seen}]` | see Cameras |
 | `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
@@ -128,7 +144,8 @@ of `icon, big, sub, tone, progress` · `text` · `columns[{top, icon, big, sub, 
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 
 `hourly, forecast, sun, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
-bins, trips, days_until, games, bedtimes, house_mode, activity, systems, note, photo`
+bins, trips, days_until, games, bedtimes, house_mode, activity, systems, note, photo,
+my_day, wear, my_lights, sleep, call_grownup`
 
 - Settings: `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
   `photo.photos/every_s`, and `title` on any card.
