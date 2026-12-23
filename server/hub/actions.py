@@ -48,6 +48,10 @@ MEDIA_COMMANDS = {
     "vol_down": ("media_player", "volume_down", {}),
 }
 # Actions that fail fast, with a plain message, when Home Assistant already shows the device as unavailable.
+# Room for every light in the house in one "All off"; more than this is no list of taps.
+MAX_STEPS = 200
+# Lights of one step list told at once, so a whole house goes dark in a moment instead of one by one.
+LIGHTS_AT_ONCE = 8
 OFFLINE_CHECKED = frozenset({"light.set", "switch.set", "fan.set"})
 ASLEEP_STATES = ("off", "standby", "unavailable", "unknown")
 # A call the hub runs itself instead of sending to Home Assistant: power for a Thomas Creek TV box over
@@ -608,8 +612,8 @@ class ActionRunner:
 
         steps = params.get("steps")
         label = str(params.get("label") or "Steps")[:60]
-        if not isinstance(steps, list) or not steps or len(steps) > 40:
-            raise ActionError(400, "bad_params", "steps must be a list of 1 to 40 actions")
+        if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
+            raise ActionError(400, "bad_params", f"steps must be a list of 1 to {MAX_STEPS} actions")
         tier = "everyday"
         calls: list[tuple[str, str, dict[str, Any]]] = []
         for step in steps:
@@ -967,13 +971,29 @@ class ActionRunner:
         """Every step gets its go: one device that fails doesn't stop the rest ("Turn off" on two TVs)."""
         replied, done, first = True, 0, None
         missed: list[str] = []
-        for dom, svc, data in plan.calls:
+
+        async def run(call: tuple[str, str, dict[str, Any]]) -> bool | Exception:
             try:
-                replied = await self._call(dom, svc, data) and replied
-                done += 1
+                return await self._call(*call)
             except Exception as exc:  # noqa: BLE001
-                log.info("step %s.%s failed: %s", dom, svc, exc)
-                first = first or exc
+                return exc
+
+        # In the order given, except that lights next to each other in the list go together.
+        batches: list[list[tuple[str, str, dict[str, Any]]]] = []
+        for call in plan.calls:
+            last = batches[-1] if batches else []
+            if last and call[0] == "light" == last[0][0] and len(last) < LIGHTS_AT_ONCE:
+                last.append(call)
+            else:
+                batches.append([call])
+        answers = [(c, a) for b in batches for c, a in zip(b, await asyncio.gather(*map(run, b)), strict=True)]
+        for (dom, svc, data), answer in answers:
+            if not isinstance(answer, Exception):
+                replied = answer and replied
+                done += 1
+            else:
+                log.info("step %s.%s failed: %s", dom, svc, answer)
+                first = first or answer
                 ids = data.get("entity_id")
                 for eid in ids if isinstance(ids, list) else [ids]:
                     missed.append(self._name(str(eid)) or "one device" if eid else "one device")

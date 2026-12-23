@@ -5,7 +5,11 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
+
 from hub.push import PushResult
+
+pytestmark = pytest.mark.usefixtures("ordinary_day")
 
 
 def _arm(hub, people):
