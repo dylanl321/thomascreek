@@ -293,3 +293,20 @@ async def test_the_home_screen_built_off_the_loop_still_starts_its_model_call(hu
         if fake.requests:
             break
     assert len(fake.requests) == 1
+
+
+def test_the_house_mode_lifts_and_tucks_sections(hub, layout, people, monkeypatch):
+    """housemode.py effects reach the Home plan: `first` leads, `hide` is tucked away; the person's own hidden
+    sections still win and a safety card still pins Right now."""
+    class Mode:
+        def current(self):
+            return {"id": "wind_down", "effects": {"first": ["today", "rightnow"], "hide": ["cameras", "weather"]}}
+
+    hub.vault.set("anthropic.api_key", "")
+    monkeypatch.setattr(hub, "housemode", Mode(), raising=False)
+    s = subject(hub, people["dylan"])
+    plan, _ = layout.plan_for(s, [card("habit", 40)])
+    assert ids(plan)[:2] == ["today", "rightnow"] and plan["mode"] == "wind_down"
+    assert "weather" in ids(plan, False) and "weather" not in ids(plan)
+    plan, _ = layout.plan_for(s, [card("oven_on", 100)])
+    assert ids(plan)[0] == "rightnow" and plan["sections"][0].get("pinned")

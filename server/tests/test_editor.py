@@ -4,8 +4,21 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
 from hub import editor as ed
 from hub.editor import HOME_MAX, TV_MAX, from_card, from_notice, from_row, hold, item
+
+
+class _NoMode:
+    def current(self):
+        return {"id": None, "effects": {}}
+
+
+@pytest.fixture(autouse=True)
+def _plain_house(hub, monkeypatch):
+    """No house mode unless a test sets one: the real mode follows the clock."""
+    monkeypatch.setattr(hub, "housemode", _NoMode(), raising=False)
 
 
 def _ctx(hub, screen, **kw):
@@ -114,23 +127,20 @@ def test_house_mode_effects(hub):
             return {"id": "wind_down", "effects": {"push": "quiet", "tv": {"calm": True, "rows_first": ["r3"]}}}
 
     hub.housemode = Mode()
-    try:
-        ids = ["tiles", "continue", "top10", "r1", "r2", "r3"]
-        rows = {rid: {"id": rid, "items": [{"tmdb_id": f"{rid}{k}"} for k in range(4)]} for rid in ids[2:]}
-        items = [from_row(rid, pos, len(ids), rows.get(rid)) for pos, rid in enumerate(ids)]
-        shown = _shown(hub.editor.run(items, _ctx(hub, "tv_home")))
-        assert "top10" not in shown and shown.index("r3") < shown.index("r1")
-        quiet = from_notice(inbox_id="n1", cat="servers", level="fyi", title="Backup done", body=None,
-                            group_key=None)
-        bell = from_notice(inbox_id="n2", cat="doors", level="act_now", title="Doorbell", body=None,
-                           group_key="doorbell")
-        got = {i["id"]: i for i in hub.editor.run([quiet, bell], _ctx(hub, "push"))}
-        assert "push" not in got["n1"]["where"] and "push" in got["n2"]["where"]
-        banner = from_notice(inbox_id="n3", cat="requests", level="decision", title="Theo asks", body=None,
-                             group_key=None)
-        assert hub.editor.edit([banner], _ctx(hub, "tv_banner")) == []
-    finally:
-        del hub.housemode
+    ids = ["tiles", "continue", "top10", "r1", "r2", "r3"]
+    rows = {rid: {"id": rid, "items": [{"tmdb_id": f"{rid}{k}"} for k in range(4)]} for rid in ids[2:]}
+    items = [from_row(rid, pos, len(ids), rows.get(rid)) for pos, rid in enumerate(ids)]
+    shown = _shown(hub.editor.run(items, _ctx(hub, "tv_home")))
+    assert "top10" not in shown and shown.index("r3") < shown.index("r1")
+    quiet = from_notice(inbox_id="n1", cat="servers", level="fyi", title="Backup done", body=None,
+                        group_key=None)
+    bell = from_notice(inbox_id="n2", cat="doors", level="act_now", title="Doorbell", body=None,
+                       group_key="doorbell")
+    got = {i["id"]: i for i in hub.editor.run([quiet, bell], _ctx(hub, "push"))}
+    assert "push" not in got["n1"]["where"] and "push" in got["n2"]["where"]
+    banner = from_notice(inbox_id="n3", cat="requests", level="decision", title="Theo asks", body=None,
+                         group_key=None)
+    assert hub.editor.edit([banner], _ctx(hub, "tv_banner")) == []
 
 
 def test_a_repeat_buzzes_once_but_safety_always(hub):
