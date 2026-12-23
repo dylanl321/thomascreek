@@ -36,7 +36,7 @@ build-backend = "setuptools.build_meta"
 include = ["hub*"]
 
 [tool.setuptools.package-data]
-hub = ["routes/*.css"]
+hub = ["routes/*.css", "routes/*.js"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
