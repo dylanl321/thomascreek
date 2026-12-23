@@ -760,8 +760,10 @@ def settle_sure(db: Any, *, now: float | None = None) -> int:
     tmdb_of: dict[str, set[str]] = {}
     for key, item_id in found.by_tmdb.items():
         tmdb_of.setdefault(str(item_id), set()).add(str(key).split(":", 1)[-1].lower())
+    apart = set(_overrides(db).get("split") or [])  # copies an admin separated: never folded back by a rule
     sure = [row for row in _open_pairs(list(found.unsure), found.by_id, found.by_source, cache)
-            if _sure_pair(found.by_id[row["left"]], found.by_id[row["right"]], tmdb_of)]
+            if row.get("left_key") not in apart and row.get("right_key") not in apart
+            and _sure_pair(found.by_id[row["left"]], found.by_id[row["right"]], tmdb_of)]
     if not sure:
         return 0
     state = _state(db)
