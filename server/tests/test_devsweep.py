@@ -37,6 +37,7 @@ def _house(hub, now: float) -> None:
                _dead("sensor.vv142830_fridge_temp", "VV142830 Fridge Temperature", old),
                _dead("vacuum.s8_maxv_ultra", "", old),
                _dead("climate.master", "Master", old),
+               _dead("climate.upstairs", "Upstairs", old),
                _dead("light.porch", "Porch", old, restored=False),
                _dead("light.desk", "Desk lamp", now - 3600, restored=False)):
         home.states[st["entity_id"]] = st
@@ -50,10 +51,13 @@ def _house(hub, now: float) -> None:
         "sensor.vv142830_fridge_temp": {"platform": "ge_home"},
         "vacuum.s8_maxv_ultra": {"platform": "roborock"},
         "climate.master": {"platform": "homekit_controller", "config_entry_id": None},
+        "climate.upstairs": {"platform": "homekit_controller", "config_entry_id": None},
         "light.porch": {"platform": "hue", "device_id": "dev_porch", "config_entry_id": "e_hue"},
         "light.desk": {"platform": "hue", "device_id": "dev_desk", "config_entry_id": "e_hue"},
         "light.kitchen": {"platform": "hue", "config_entry_id": "e_hue"},
     }
+    home.states["climate.upstairs_2"] = {"entity_id": "climate.upstairs_2", "state": "heat_cool",
+                                         "attributes": {"friendly_name": "Upstairs"}}
     sw = hub.devsweep
     sw.entries = {"e_hue": {"entry_id": "e_hue", "domain": "hue", "state": "loaded"},
                   "e_hk": {"entry_id": "e_hk", "domain": "homekit_controller", "state": "loaded"}}
@@ -125,13 +129,18 @@ def test_one_fix_per_cause_with_plain_words(hub):
     _house(hub, now)
     hub.devsweep.sweep(now)
     causes = {c["key"]: c for c in hub.devsweep.causes()}
-    assert set(causes) == {"missing:ge_home", "missing:roborock", "leftover", "offline:dev_porch"}
+    assert set(causes) == {"missing:ge_home", "missing:roborock", "unpaired:homekit_controller", "leftover",
+                           "offline:dev_porch"}
     ge = causes["missing:ge_home"]
     assert ge["title"] == "Add GE Home (SmartHQ) back to Home Assistant"
     assert ge["names"] == ["Lower oven", "Fridge"]  # sensors aren't named, model numbers are gone
     assert len(ge["entities"]) == 3 and ge["watched"]  # a fridge the house can't watch
     assert "may be fine" in ge["why"] and "Add integration" in ge["fix"]
-    assert causes["leftover"]["entities"] == ["climate.master"]
+    # Master has no working copy: pair it again, never delete it. Upstairs has one: the old entry is a leftover.
+    assert causes["unpaired:homekit_controller"]["entities"] == ["climate.master"]
+    assert causes["unpaired:homekit_controller"]["title"] == "Pair Master with Home Assistant again"
+    assert "HomeKit code" in causes["unpaired:homekit_controller"]["fix"]
+    assert causes["leftover"]["entities"] == ["climate.upstairs"]
     assert causes["offline:dev_porch"]["title"] == "Porch isn't answering"
     jobs = hub.devsweep.upkeep_jobs(now)
     assert {j["key"] for j in jobs} == {f"devices:{k}" for k in causes}

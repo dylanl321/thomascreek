@@ -258,9 +258,31 @@ class DeviceSweep:
         if entry is not None and entry.get("state") != "loaded":
             return f"down:{entry['entry_id']}", {"platform": platform, "entry": entry}
         if attrs.get("restored"):
-            return "leftover", {"platform": platform}
+            # A leftover only when a working copy of it is still there (climate.upstairs beside climate.upstairs_2,
+            # same name). With no working copy the device has to be added or paired again: deleting it would lose it.
+            if self._working_copy(eid):
+                return "leftover", {"platform": platform}
+            return f"unpaired:{platform or 'ha'}", {"platform": platform}
         dev = meta.get("device_id") or home.entity_device.get(eid)
         return f"offline:{dev or eid}", {"platform": platform, "device_id": dev}
+
+    def _working_copy(self, eid: str) -> bool:
+        """True when another entity of the same kind, with the same name or the same id plus _2/_3, answers."""
+        import re
+
+        states = self.hub.home.states
+        dom, obj = eid.split(".", 1)
+        name = ((states.get(eid) or {}).get("attributes") or {}).get("friendly_name")
+        base = re.sub(r"_\d+$", "", obj)
+        for other, st in states.items():
+            if other == eid or not other.startswith(dom + ".") or st.get("state") in DEAD:
+                continue
+            o = other.split(".", 1)[1]
+            if re.sub(r"_\d+$", "", o) == base:
+                return True
+            if name and (st.get("attributes") or {}).get("friendly_name") == name:
+                return True
+        return False
 
     def _work_out_causes(self, now: float) -> list[dict[str, Any]]:
         groups: dict[str, dict[str, Any]] = {}
@@ -309,6 +331,17 @@ class DeviceSweep:
             fix = (f"In Home Assistant open Settings, Devices & services, {integ}, and "
                    + ("sign in again." if sign_in else "reload it or fix what it reports."))
             short = "Sign in" if sign_in else "Reconnect"
+        elif kind == "unpaired":
+            title = f"Pair {what} with Home Assistant again"
+            why = (f"{what} stopped reporting {how_long} ago: Home Assistant still lists "
+                   f"{'it' if len(labels) <= 1 else 'them'}, but {integ} no longer connects to "
+                   f"{'it' if len(labels) <= 1 else 'them'}. The device itself may be fine.")
+            if g.get("platform") == "homekit_controller":
+                fix = ("In Home Assistant open Settings, Devices & services, Add integration, HomeKit Device, pick "
+                       "each one and enter the HomeKit code from its screen. Delete the old entry after it's back.")
+            else:
+                fix = f"In Home Assistant open Settings, Devices & services, {integ}, and add it again."
+            short = "Pair again"
         elif kind == "leftover":
             n = len(ents)
             title = f"Delete {n} leftover entr{'y' if n == 1 else 'ies'} in Home Assistant"
