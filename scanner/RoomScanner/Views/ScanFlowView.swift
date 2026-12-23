@@ -1,5 +1,6 @@
 import RoomPlan
 import SwiftUI
+import UIKit
 
 /// Say which room it is -> scan -> saved package. No other questions.
 struct ScanFlowView: View {
@@ -52,6 +53,11 @@ struct ScanFlowView: View {
                     .focused($focused)
                     .submitLabel(.go)
                     .onSubmit(start)
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Label("Saved as \(RoomLibrary.roomName(from: text))", systemImage: "tag")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
                 Label("Tap the mic on the keyboard to say it instead of typing.", systemImage: "mic")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -81,7 +87,10 @@ struct ScanFlowView: View {
         let controller = ScanController(description: description)
         controller.onComplete = { output in
             saving = true
+            // Keep saving if the phone is locked or the app is left right after Done.
+            let background = UIApplication.shared.beginBackgroundTask(withName: "Save scan")
             Task { @MainActor in
+                defer { UIApplication.shared.endBackgroundTask(background) }
                 do {
                     let summary = try await PackageWriter.write(output, library: library)
                     saving = false
@@ -104,6 +113,7 @@ private struct ScanningScreen: View {
     @State private var nextText = ""
     @State private var askingArea = false
     @State private var areaText = ""
+    @State private var confirmingCancel = false
 
     var body: some View {
         ZStack {
@@ -112,9 +122,15 @@ private struct ScanningScreen: View {
 
             VStack {
                 HStack {
-                    Button("Cancel", action: onCancel)
-                        .buttonStyle(.bordered)
-                        .tint(.white)
+                    Button("Cancel") {
+                        if controller.hasProgress, !isFailed {
+                            confirmingCancel = true
+                        } else {
+                            onCancel()
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
                     Spacer()
                     if controller.areaCount > 0 {
                         Label("\(controller.areaCount)", systemImage: "mappin.and.ellipse")
@@ -133,9 +149,10 @@ private struct ScanningScreen: View {
                         .font(.footnote)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .task {
+                        .task(id: notice) {
+                            // Keyed by the text, so a second notice gets its own 4 seconds.
                             try? await Task.sleep(for: .seconds(4))
-                            controller.notice = nil
+                            if controller.notice == notice { controller.notice = nil }
                         }
                 }
                 Spacer()
@@ -184,7 +201,18 @@ private struct ScanningScreen: View {
                 .padding()
             }
         }
-        .onAppear { controller.start() }
+        .onAppear {
+            controller.start()
+            // A room takes a minute or two of walking without touching the screen; don't let it lock.
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .confirmationDialog("Throw away this scan?", isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button("Throw away", role: .destructive, action: onCancel)
+            Button("Keep scanning", role: .cancel) {}
+        } message: {
+            Text("The rooms, photos and marked areas from this scan won't be saved. Tap Done to keep them.")
+        }
         .alert("Which room is next?", isPresented: $askingNext) {
             TextField("Kitchen, through the opening behind the couch", text: $nextText)
             Button("Scan it") { controller.nextRoom(description: nextText) }
@@ -201,6 +229,13 @@ private struct ScanningScreen: View {
             Text("Stand in the spot first. Big open space? Mark each part (kitchen, dining). "
                  + "Scan reaching through a doorway into a hall or the next room? Stand there and tap Not this room.")
         }
+    }
+}
+
+private extension ScanningScreen {
+    var isFailed: Bool {
+        if case .failed = controller.phase { return true }
+        return false
     }
 }
 
