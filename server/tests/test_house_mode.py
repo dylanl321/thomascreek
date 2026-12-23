@@ -255,3 +255,13 @@ def test_the_model_picks_wall_screens_once_per_mode(hub, people, monkeypatch):
     assert k == {**k, "screen": "family_day", "why": "Dinner plans and chores", "by": "ai"}
     assert hm.wall_for("master", SCREENS)["screen"] == "master"   # an unknown pick is ignored
     assert len(asked) == 1 and asked[0]["feature"] == housemode.WALL_JOB
+
+
+def test_times_are_in_the_house_time_zone(hub, people, monkeypatch):
+    _everyone_home(hub, monkeypatch)
+    hub.housemode.set(people_subject(hub, people["dylan"]), "guests", 1, who="Dylan")
+    cur = hub.housemode.current()
+    want = datetime.now(hub.policy.tz).strftime("%z")
+    want = f"{want[:3]}:{want[3:]}"
+    assert cur["until"].endswith(want)
+    assert hub.housemode.history()[0]["at"].endswith(want)
