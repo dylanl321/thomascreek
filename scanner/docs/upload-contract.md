@@ -35,6 +35,8 @@ Error bodies are the hub's usual `{"error", "message"}`.
 | `GET /v1/scans/{id}/plan.svg` | The 2D floor plan of everything in the scan (`image/svg+xml`), 404 until ready. |
 | `PUT /v1/scans/{id}/doors` | `{"links": [{"room_index": 0, "door_id": "...", "leads_to": "Kitchen"}]}` replaces the user's door links (voice links stay unless the same door is given) and converts again. Answers `{"scan": Scan}`. |
 | `DELETE /v1/scans/{id}` | Admin only. |
+| `GET /v1/scans/house` | Every ready scan joined into one house: `{"house": {"rooms": [{"name", "scan_id", "story", "placed_by", "joined_to"}], "stories", "notes", "scans", "built_at"}, "plan_url"}`. A door whose "leads to" names a room in another scan joins the two (and puts a one-room scan on the other's floor); a room scanned twice keeps the newest scan. Rebuilt after each conversion and delete. |
+| `GET /v1/scans/house/plan.svg` | The whole-house floor plan, 404 until a scan is ready. |
 | `GET /v1/agent/scans`, `GET /v1/agent/scans/{id}/zip`, `GET /v1/agent/scans/{id}/result.zip` | Agent login with scope `scans.read`, home only (for the Mac tools). |
 
 `Scan`:
