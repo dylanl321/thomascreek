@@ -29,8 +29,9 @@ KV_AI = "tv.catalog.ai"
 KV_OVERRIDES = "tv.catalog.overrides"
 KV_USAGE = "tv.catalog.ai.usage"
 KV_ASKED = "tv.catalog.ai.asked"
-KV_AUTO = "tv.catalog.auto"  # look-alikes folded by the sure rule (`settle_sure`), newest last
-AUTO_KEEP = 2000
+KV_AUTO = "tv.catalog.auto"  # what the short-lived sure rule folded (Dec 23 2026), undone by `_undo_sure`
+UNSURE_MAX = 5000  # waiting pairs kept in the state; the full count is kept beside them
+ASK_PER_RUN = 500  # waiting pairs offered to the model after one list read
 # Bump when the matching rules change, so the next refresh compares every row again.
 # 5: dated titles keep their date; crowded groups split (Nov 19 2026)
 # 6: films and series are matched under the name their card shows (Nov 21 2026)
@@ -40,7 +41,7 @@ AUTO_KEEP = 2000
 # (Dec 23 2026)
 # 9: a word in front of a bare year is the title ("Tau - 2018"); one TMDB id never holds two film years
 # (Dec 23 2026)
-FINGERPRINT_VERSION = 9
+FINGERPRINT_VERSION = 10  # 10: find the look-alikes the old 500 cap dropped
 SAME_PROVIDER_MAX = 8
 
 
@@ -76,6 +77,7 @@ def observe(db: Any, sources: list[dict[str, Any]], *, decisions: dict[str, bool
     """Fold `sources` into the saved catalog. Unchanged rows are not compared again."""
     state = _state(db)
     overrides = _overrides(db)
+    _undo_sure(db, overrides)
     cache = dict(_ai(db))
     if decisions:
         for key, same in decisions.items():
@@ -126,11 +128,13 @@ def observe(db: Any, sources: list[dict[str, Any]], *, decisions: dict[str, bool
     items = {item_id: item for item_id, item in items.items() if item.get("sources")}
     new_ids = {row["id"] for row in unsure_rows}
     kept = [row for row in state.get("unsure") or [] if isinstance(row, dict) and row.get("id") not in new_ids]
+    open_pairs = _open_pairs(unsure_rows + kept, items, previous, cache)
     state = {
         "items": [item for item in items.values() if item.get("id") != "__unsure__"],
         "by_source": previous,
         "fingerprints": fingerprints,
-        "unsure": _open_pairs(unsure_rows + kept, items, previous, cache)[:500],
+        "unsure": open_pairs[:UNSURE_MAX],
+        "unsure_more": max(0, len(open_pairs) - UNSURE_MAX),
         "by_tmdb": _tmdb_index(list(by_key.values()), previous),
     }
     _put_state(db, state)
@@ -363,6 +367,8 @@ class Index:
             for source in item.get("sources") or []:
                 if isinstance(source, dict) and source.get("ref"):
                     self.by_ref.setdefault(str(source["ref"]), item)
+        self.unsure_more = int(state.get("unsure_more") or 0)  # waiting pairs past UNSURE_MAX
+        self.counts: dict[str, int] | None = None  # filled by `fold_counts`
         self.unsure: list[dict[str, Any]] = [row for row in (state.get("unsure") or []) if isinstance(row, dict)]
         self._titles: dict[tuple[str, str], list[dict[str, Any]]] | None = None
 
@@ -701,9 +707,8 @@ async def settle(hub: Any, *, ask: Any = None, now: float | None = None, force: 
     raw = db.kv_get(KV_ASKED)
     asked = {k: v for k, v in raw.items() if now - float(v or 0) < ASK_AGAIN_S} if isinstance(raw, dict) else {}
     # The reading and writing of the state runs off the event loop (several MB of JSON each way).
-    await asyncio.to_thread(settle_sure, db, now=now)  # the sure ones first: the model isn't asked about them
     pending = (await asyncio.to_thread(unsure, db, None))["unsure"]
-    waiting = [row for row in pending if force or row["id"] not in asked]
+    waiting = [row for row in pending if force or row["id"] not in asked][:ASK_PER_RUN]
     folded = apart = 0
     catalog = getattr(hub, "tv_catalog", None)
     for start in range(0, len(waiting), BATCH):
@@ -725,94 +730,51 @@ async def settle(hub: Any, *, ask: Any = None, now: float | None = None, force: 
     return {"folded": folded, "apart": apart, "left": len(left)}
 
 
-def _sure_pair(left: dict[str, Any], right: dict[str, Any], tmdb_of: dict[str, set[str]]) -> bool:
-    """Two waiting titles that are certainly one (Dec 23 2026, Dylan: "some sources have multiple copies that we need
-    to combine"): the same kind (not a channel or an episode), the same spelling once spelling differences are set
-    aside, the same known year, the same country and variant, and no two different TMDB ids. Anything less stays
-    with the model and the admin's Combine button."""
-    kind = left.get("kind")
-    if kind not in ("movie", "series") or kind != right.get("kind"):
-        return False
-    if left.get("season") is not None or right.get("season") is not None:
-        return False
-    if not isinstance(left.get("year"), int) or left.get("year") != right.get("year"):
-        return False
-    if (left.get("region") or None) != (right.get("region") or None):
-        return False
-    if (left.get("variant") or None) != (right.get("variant") or None):
-        return False
-    a = parse(str(left.get("title") or ""), titles=True).loose
-    b = parse(str(right.get("title") or ""), titles=True).loose
-    if not a or a != b:
-        return False
-    ids_a, ids_b = tmdb_of.get(str(left["id"]), set()), tmdb_of.get(str(right["id"]), set())
-    return not (ids_a and ids_b and not ids_a & ids_b)
-
-
-def settle_sure(db: Any, *, now: float | None = None) -> int:
-    """Fold the waiting look-alikes the sure rule (`_sure_pair`) calls one title, before the model is asked: a
-    library this size has too many to press Combine on one by one, and without a model key they waited forever.
-    Each fold is an admin-style merge override (nothing deleted; Separate on the Playlists page undoes it) and is
-    recorded in `KV_AUTO` with its reason. The pairs are judged from the cached index; the saved state is read and
-    written once, only when something folds. Blocking: call it in a worker thread. The number folded."""
-    found = index(db)
-    cache = _ai(db)
-    tmdb_of: dict[str, set[str]] = {}
-    for key, item_id in found.by_tmdb.items():
-        tmdb_of.setdefault(str(item_id), set()).add(str(key).split(":", 1)[-1].lower())
-    apart = set(_overrides(db).get("split") or [])  # copies an admin separated: never folded back by a rule
-    sure = [row for row in _open_pairs(list(found.unsure), found.by_id, found.by_source, cache)
-            if row.get("left_key") not in apart and row.get("right_key") not in apart
-            and _sure_pair(found.by_id[row["left"]], found.by_id[row["right"]], tmdb_of)]
-    if not sure:
-        return 0
-    state = _state(db)
-    items = {item["id"]: item for item in state.get("items") or []
-             if isinstance(item, dict) and item.get("id") and item["id"] != "__unsure__"}
-    overrides = _overrides(db)
-    record = list(db.kv_get(KV_AUTO) or [])
-    at = time.time() if now is None else now
-    folded = 0
-    done: set[str] = set()
-    where: dict[str, str] = {}  # a title folded away in this run -> the one that took it
-    for row in sure:
-        left_id, right_id = row["left"], row["right"]
-        while left_id in where:
-            left_id = where[left_id]
-        while right_id in where:
-            right_id = where[right_id]
-        left, right = items.get(left_id), items.get(right_id)
-        if not left or not right or left is right:
-            continue
-        keep, other = (left, right) if len(left.get("sources") or []) >= len(right.get("sources") or []) else (
-            right, left)
-        title, year, copies, other_id = keep.get("title"), keep.get("year"), len(other.get("sources") or []), \
-            str(other["id"])
-        if _merge_into(items, overrides, [str(keep["id"]), other_id]) is None:
-            continue
-        where[other_id] = str(keep["id"])
-        done.add(str(row["id"]))
-        folded += 1
-        record.append({"at": at, "pair": row["id"], "keep": keep["id"], "other": other_id, "title": title,
-                       "year": year, "copies": copies, "why": "same name and year"})
-    if not folded:
-        return 0
-    state["unsure"] = [r for r in state.get("unsure") or [] if isinstance(r, dict) and r.get("id") not in done]
-    _save_items(db, list(items.values()), overrides, state=state)
-    db.kv_set(KV_AUTO, record[-AUTO_KEEP:])
-    log.info("catalog match: sure rule folded %d look-alikes", folded)
-    return folded
-
-
-def auto_stats(db: Any) -> dict[str, Any]:
-    """For the Playlists page: how many look-alikes the sure rule folded (with the latest few), and how many pairs
-    still wait for the model or an admin (from the last index built; None before the first)."""
+def _undo_sure(db: Any, overrides: dict[str, Any]) -> None:
+    """Take back what the sure rule folded. It was live for a few hours on Dec 23 2026 and joined waiting pairs with
+    one name and one year, but those wait because only one name starts with "The", which is also how two films of one
+    year differ ("Strays", "The Strays"). Its merges are dropped before a full refold, so the pairs wait for the model
+    again. Runs once: the record is emptied."""
     record = [r for r in db.kv_get(KV_AUTO) or [] if isinstance(r, dict)]
+    if not record:
+        return
+    keeps = {str(r.get("keep")) for r in record}
+    keys = {source_key(source["provider"], str(item.get("kind") or "live"), source["stream_id"])
+            for item in _items(db) if str(item["id"]) in keeps for source in item.get("sources") or []}
+    merges = [b for b in overrides.get("merge") or [] if not (isinstance(b, list) and keys.intersection(b))]
+    overrides["merge"] = merges
+    db.kv_set(KV_OVERRIDES, overrides)
+    db.kv_set(KV_AUTO, [])
+    log.info("catalog match: took back %d folds of the sure rule", len(record))
+
+
+def find_titles(db: Any, q: str, kind: str | None = None) -> list[dict[str, Any]]:
+    """Whole titles (no single episodes) whose name, or any copy's name, holds `q`, from the last index built. The
+    items are the index's own: callers must not change them. `search` copies and sorts the whole library before it
+    looks, which took most of a second on 190,000 titles (Dec 23 2026)."""
+    needle = q.strip().casefold()
+    found = settled(db) or index(db)
+    out = []
+    for item in found.items:
+        if (kind and item.get("kind") != kind) or item.get("season") is not None:
+            continue
+        if needle in str(item.get("title") or "").casefold() or any(
+                needle in str(source.get("name") or "").casefold() for source in item.get("sources") or ()):
+            out.append(item)
+    return out
+
+
+def fold_counts(db: Any) -> dict[str, int] | None:
+    """Films and series on the last index built: provider copies, the titles they fold into, and the look-alike pairs
+    left to decide. None before the first index."""
     found = peek(db)
-    left = None
-    if found is not None:
-        left = len(_open_pairs(list(found.unsure), found.by_id, found.by_source, _ai(db)))
-    return {"auto": len(record), "latest": record[-5:][::-1], "left": left}
+    if found is None:
+        return None
+    if found.counts is None:
+        whole = [item for item in found.items if item.get("kind") != "live" and item.get("season") is None]
+        found.counts = {"titles": len(whole), "copies": sum(len(item.get("sources") or []) for item in whole)}
+    left = len(_open_pairs(list(found.unsure), found.by_id, found.by_source, _ai(db)))
+    return {**found.counts, "left": left + found.unsure_more}
 
 
 def _cap(hub: Any) -> int:

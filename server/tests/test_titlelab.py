@@ -34,12 +34,10 @@ def _setup(hub, monkeypatch):
     monkeypatch.setattr(cat, "load", lambda: MAIN)
     monkeypatch.setattr(cat, "extra", lambda pid: BETA if pid == "Beta-TV" else {})
 
-    def search(db, q="", kind=None, *, last_built=False):
-        assert last_built  # the last index built, never a rebuild on a page view
-        return {"items": [i for i in ITEMS
-                          if q.casefold() in i["title"].casefold() and (not kind or i["kind"] == kind)]}
+    def find_titles(db, q, kind=None):
+        return [i for i in ITEMS if q.casefold() in i["title"].casefold() and (not kind or i["kind"] == kind)]
 
-    monkeypatch.setattr(iptvcanon, "search", search)
+    monkeypatch.setattr(iptvcanon, "find_titles", find_titles)
 
 
 def test_a_title_lists_every_provider_with_what_its_own_row_says(hub, monkeypatch):
@@ -90,10 +88,8 @@ TWINS = [
 def _twins(hub, monkeypatch):
     _setup(hub, monkeypatch)
 
-    def search(db, q="", kind=None, *, last_built=False):
-        return {"items": [i for i in TWINS if (not kind or i["kind"] == kind)]}
-
-    monkeypatch.setattr(iptvcanon, "search", search)
+    monkeypatch.setattr(iptvcanon, "find_titles",
+                        lambda db, q, kind=None: [i for i in TWINS if not kind or i["kind"] == kind])
 
 
 def test_a_source_s_copies_sum_up_and_look_alike_titles_pair_but_not_another_year(hub, monkeypatch):
@@ -134,7 +130,7 @@ def test_combine_and_separate_save_overrides_from_the_find_tab(hub, people, home
     _twins(hub, monkeypatch)
     _sign_in(people, home_client)
     page = home_client.get("/admin/playlists?tab=find&q=spider").text
-    assert "Looks like the same film as" in page and "Combine into one" in page and "2 copies" in page
+    assert "Might be the same film as" in page and "Combine into one" in page and "2 copies" in page
     assert page.count("Combine into one") == 1  # each pair once
     calls = []
     monkeypatch.setattr(iptvcanon, "merge", lambda db, ids: calls.append(("merge", ids)) or {"ok": True})
@@ -148,9 +144,34 @@ def test_combine_and_separate_save_overrides_from_the_find_tab(hub, people, home
                            follow_redirects=False)
     assert got.status_code == 303
     assert calls == [("merge", ["t1", "t2"]), ("split", "t1", "thomas-creek", "2")]
-    assert "combined by the hub on its own" in page and "Combine the sure ones now" in page
-    monkeypatch.setattr(iptvcanon, "settle_sure", lambda db: 4)
-    got = home_client.post("/admin/playlists/settle", data={"csrf": csrf}, follow_redirects=False)
-    assert got.status_code == 303 and "Combined+4" in got.headers["location"].replace("%20", "+")
     assert home_client.post("/admin/playlists/combine", data={"keep": "t1", "other": "t2"},
                             follow_redirects=False).status_code in (401, 403)
+
+
+def test_plex_comes_from_the_kept_library_with_its_tmdb_id(hub, people, home_client, monkeypatch):
+    _twins(hub, monkeypatch)
+    doc = {"movies": [{"id": "7", "kind": "movie", "title": "Spider-Man", "year": 2002, "tmdb": "557",
+                       "resolution": "2160p"}, {"id": "8", "kind": "movie", "title": "Gladiator", "year": 2000}],
+           "shows": [{"id": "9", "kind": "series", "title": "Spider City", "year": 2020, "tmdb": "5"}]}
+    assert [r["id"] for r in titlelab.plex_rows(doc, "spiderman")] == ["7"]
+
+    async def load():
+        return doc
+
+    monkeypatch.setattr(type(hub.plex), "enabled", True, raising=False)
+    monkeypatch.setattr(hub.plex_library, "load", load)
+    _sign_in(people, home_client)
+    page = home_client.get("/admin/playlists?tab=find&q=spider").text
+    assert "557" in page and "Spider City" in page and "Gladiator (2000)" not in page
+
+
+def test_a_plex_film_past_the_limit_keeps_its_providers_and_a_broad_word_stays_short(hub, monkeypatch):
+    _twins(hub, monkeypatch)
+    found = titlelab.find(hub, "spider", limit=1)
+    assert [r["id"] for r in found["results"]] == ["t2"] and found["more"] == 2
+    rows = [{"id": "7", "kind": "movie", "title": "Spider-Man", "year": 2017}]
+    rows += [{"id": f"x{i}", "kind": "movie", "title": f"Spider Film {i}", "year": 1990} for i in range(40)]
+    titlelab.add_plex(found, rows, limit=5)
+    by = {r["id"]: r for r in found["results"]}
+    assert "plex:7" not in by and by["t3"]["carried_by"] == 2  # past the limit, still shown with its provider
+    assert len(found["results"]) == 6 and found["more"] == 1 + 36
