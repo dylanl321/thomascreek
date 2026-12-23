@@ -124,11 +124,17 @@ def warm(h: Any) -> None:
     _cards_cached(h, False)
 
 
+# A provider files podcasts and soundtracks among its films; they are no answer to "something to watch" (Dec 23 2026
+# walk: "Only Murders in the Building Official Podcast" came back as a 2025 film).
+_NOT_WATCHING = re.compile(r"\b(podcast|soundtrack|audiobook)\b", re.I)
+
+
 def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
     from .tvexplore import _has_art, _library, _view
 
     rows = [row for row in _library(h, kids)
-            if not row.get("match_only") and (row.get("availability") or "play") == "play" and row.get("title")]
+            if not row.get("match_only") and (row.get("availability") or "play") == "play" and row.get("title")
+            and not _NOT_WATCHING.search(str(row["title"]))]
     # Of two copies of one title the one with a known picture is kept, and a copy with none borrows the picture of
     # another copy of the same name (Dec 23 2026 walk: Shrek and Paddington 2 came back as blank cards).
     rows.sort(key=lambda row: not _has_art(row))
@@ -151,6 +157,8 @@ def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
                     if twin.get(field):
                         card[field] = twin[field]
                 card["_art"] = True
+        if not card.get("poster_url"):
+            _picture(h, card)
         if row.get("category"):
             card["_category"] = str(row["category"])  # for genre matching only; taken off before it is sent
         card["_title"] = str(card.get("title") or "").casefold()
@@ -163,6 +171,32 @@ def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
         keys.add(key)
         out.append(card)
     return out
+
+
+def _picture(h: Any, card: dict[str, Any]) -> None:
+    """A hub picture address for a title that came with none: a folded title another provider carries has no poster
+    (Dec 23 2026 live ask: every 1990s comedy came back blank). The hub's art service looks it up on TMDB by the
+    name and year noted here, as it does for the main provider's titles."""
+    art = getattr(h, "artwork", None)
+    ident = card.get("movie_id") or card.get("series_id")
+    if art is None or not ident or not card.get("title"):
+        return
+    key = str(ident)
+    poster = art.public_url("poster", key)
+    if not poster:
+        return
+    try:
+        from .tvnames import polish
+
+        name, year = polish(str(card["title"]))
+        if not art.note(key).get("title"):
+            art.remember(key, title=name, year=card.get("year") or year,
+                         kind="movie" if card.get("kind") == "movie" else "tv")
+    except Exception:  # noqa: BLE001  without the note the card shows its title, as before
+        log.debug("tv ask: noting a picture failed", exc_info=True)
+        return
+    card["poster_url"] = poster
+    card["backdrop_url"] = card.get("backdrop_url") or art.public_url("backdrop", key)
 
 
 def words_of(text: str) -> list[str]:
@@ -274,6 +308,22 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     return [row[4] for row in scored[:LIMIT]]
 
 
+def loose_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """When the plain match found nothing for a mood with limits: most provider titles carry no genre, so "funny
+    films from the 90s" found nothing although the library has Groundhog Day (Dec 23 2026 live ask). The titles that
+    keep to the limits and say nothing of their genre stand in, known pictures and newer first; the model, when on,
+    picks the comedies among them. Empty when the words name no mood, carry title words or set no years or length
+    ("funny movies" alone would be the whole film list)."""
+    words = words_of(text)
+    rule = limits(text)
+    plain_words = [w for w in words if w not in MOODS and not re.fullmatch(r"[\d'-]+s?", w)]
+    if not (rule.get("years") or rule.get("max_s")) or plain_words or not any(w in MOODS for w in words):
+        return []
+    loose = [card for card in cards if fits(card, rule) and not (card.get("_genre") or "").strip()]
+    loose.sort(key=lambda c: (not c.get("_art", True), -(c.get("year") or 0), str(c.get("title")).casefold()))
+    return loose[:LIMIT]
+
+
 PRIVATE = ("_category", "_title", "_genre", "_art")
 
 
@@ -365,9 +415,13 @@ def _genre_hits(genres: set[str], card: dict[str, Any]) -> int:
     return sum(1 for g in genres if g.casefold() in have) if have else 0
 
 
-def _plain_reply(text: str, found: list[dict[str, Any]]) -> str:
+def _plain_reply(text: str, found: list[dict[str, Any]], *, pending: bool = False, loose: bool = False) -> str:
+    if not found and pending:
+        return "Looking through the library for that…"  # the model's answer follows; "nothing fits" would be wrong
     if not found:
         return "Nothing in the library fits that. Try a title, a mood like funny or scary, or a decade."
+    if loose:
+        return "Nothing here is marked that way, so these keep to the rest of what you asked."
     return f"{len(found)} {'title fits' if len(found) == 1 else 'titles fit'} “{text.strip()[:60]}”."
 
 
@@ -440,6 +494,10 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
     timing["cards"] = round((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
     found = await asyncio.to_thread(plain_match, cards, text)
+    loose = False
+    if not found:
+        found = await asyncio.to_thread(loose_match, cards, text)
+        loose = bool(found)
     timing["match"] = round((time.monotonic() - t0) * 1000)
     ready = _brain_ready(h, kids) and bool(cards)
     rule = limits(text)
@@ -448,11 +506,19 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
         kept = _recall(h, memo_key, cards, rule)
         if kept is not None:
             timing["memo"] = 1
-            return {"reply": kept["reply"], "items": _sent(_fill(kept["items"], found)), "by": "ai",
+            return {"reply": kept["reply"], "items": _sent(_fill(kept["items"], [] if loose else found)), "by": "ai",
                     "title": kept.get("title") or row_title(text), "pending": False}
     if ready and not plain:
         brain = h.brain
-        pool = _candidates([c for c in cards if fits(c, rule)] if rule else cards, found)
+        if rule:
+            # The limits already narrow the library (a decade, films only): offer the titles inside them, not a
+            # spread by genre, which kept only eight of the house's many genre-less titles (Dec 23 2026 live ask).
+            inside = [c for c in cards if fits(c, rule) and c not in found]
+            inside.sort(key=lambda c: (not c.get("_art", True), -(c.get("rating") and 1 or 0),
+                                       str(c.get("title")).casefold()))
+            pool = (found + inside)[:CANDIDATES]
+        else:
+            pool = _candidates(cards, found)
         payload = {"asked": text, "time": time.strftime("%A %H:%M", time.localtime(h.policy.now().timestamp())),
                    "candidates": [_brief(c, i) for i, c in enumerate(pool)]}
         t0 = time.monotonic()
@@ -485,15 +551,17 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
             if reply and (picks or not found):
                 _remember(h, memo_key, {"reply": reply, "keys": [card_key(c) for c in picks[:LIMIT]],
                                         "title": title})
-                return {"reply": reply, "items": _sent(_fill(picks, found)), "by": "ai", "title": title,
+                return {"reply": reply, "items": _sent(_fill(picks, [] if loose else found)), "by": "ai",
+                        "title": title,
                         "pending": False}
         except asyncio.TimeoutError:
             timing["model"] = round((time.monotonic() - t0) * 1000)
             log.info("tv ask: the model took over %.1f s, plain answer", timeout_s or MODEL_TIMEOUT_S)
         except Exception as exc:  # noqa: BLE001  the plain answer stands in
             log.warning("tv ask model run failed: %s", type(exc).__name__)
-    return {"reply": _plain_reply(text, found), "items": _sent(found), "by": "rules", "title": row_title(text),
-            "pending": bool(plain and ready)}
+    pending = bool(plain and ready)
+    return {"reply": _plain_reply(text, found, pending=pending, loose=loose), "items": _sent(found), "by": "rules",
+            "title": row_title(text), "pending": pending}
 
 
 def _fill(picks: list[dict[str, Any]], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
