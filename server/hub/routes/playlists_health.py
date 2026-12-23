@@ -134,8 +134,9 @@ def tiles(view: dict[str, Any]) -> str:
         ui.Stat("Streams playing now", f"{t['playing']} of {t['slots']}",
                 sub=f"{max(0, t['slots'] - t['playing'])} free",
                 level="warn" if t["slots"] and t["playing"] >= t["slots"] else ""),
-        ui.Stat("Channels in the guide", int(cards["channels"]),
-                sub=f"{_n(cards['films'])} films · {_n(cards['series'])} series", href="/admin/playlists?tab=coverage"),
+        ui.Stat("Channel cards on the TVs", int(cards["channels"]),
+                sub=f"{_n(cards['films'])} film and {_n(cards['series'])} series cards, copies folded into one",
+                href="/admin/playlists?tab=coverage"),
         (ui.Stat("Until a login runs out", f"{nxt['days']} {'day' if nxt['days'] == 1 else 'days'}",
                  sub=f"{nxt['provider']} {nxt['login'].lower()}, {nxt['day']}",
                  level="warn" if nxt["days"] <= 14 else "")
@@ -249,7 +250,11 @@ def overlap(report: dict[str, Any], names: dict[str, str], order: list[str]) -> 
     """One stacked bar per kind: titles every provider carries, some carry, and only one carries."""
     colour = {pid: PALETTE[i % len(PALETTE)] for i, pid in enumerate(order)}
     out = []
-    words = {"live": ("Channels", "by name"), "films": ("Films", "by TMDB id"), "series": ("Series", "by TMDB id")}
+    # Counted from the playlists report: channels by folded name, films and series only when they have a TMDB id.
+    # The Health tiles count the folded catalog's cards instead, so these totals are smaller by design.
+    words = {"live": ("Channels", "matched by name"),
+             "films": ("Films", "with a TMDB id (titles without one aren't counted)"),
+             "series": ("Series", "with a TMDB id (titles without one aren't counted)")}
     every = set(order)
     for kind, (word, by) in words.items():
         rows = (report.get("overlap") or {}).get(kind) or []
@@ -274,7 +279,7 @@ def overlap(report: dict[str, Any], names: dict[str, str], order: list[str]) -> 
             segs.append(f"<i style='width:{share:.2f}%;background:{fill}' title='{e(label)}: {count:,}'></i>")
             legend.append(f"<span><i style='background:{fill}'></i>{e(label)} <b>{count:,}</b> "
                           f"<span class=pl-sub>({round(share)}%)</span></span>")
-        out.append(f"<div class=pl-h><b>{word}</b> <span class=dim>{total:,} different, matched {by}</span></div>"
+        out.append(f"<div class=pl-h><b>{word}</b> <span class=dim>{total:,} different titles, {by}</span></div>"
                    f"<div class=pl-stack role=img aria-label='{e(word)} by who carries them'>{''.join(segs)}</div>"
                    f"<div class=pl-legend>{''.join(legend)}</div>")
     return "".join(out) or "<p class=dim>Nothing to compare until two providers have been read.</p>"

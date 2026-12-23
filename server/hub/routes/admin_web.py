@@ -947,7 +947,13 @@ def _iptv_providers_html(h: Hub, csrf: str) -> str:
         role = ("The hub loads the guide, films and series from this provider." if p["main"]
                 else "The TVs get this provider's channels and films as their own list.")
         addresses = _iptv_addresses_html(p)
-        if any(a["state"] == "down" for a in p.get("addresses") or []):
+        states = [a["state"] for a in p.get("addresses") or []]
+        if states and all(s == "down" for s in states):
+            # The same words as the Playlists Health view (Dec 23 2026: one said "an address is down", one "doesn't
+            # answer on any address", for one provider).
+            summary_pill = summary_pill.replace("<span class=pill-ok>", "<span class=pill-miss>", 1).replace(
+                "</span>", " · not answering on any address</span>", 1)
+        elif "down" in states:
             summary_pill = summary_pill.replace("<span class=pill-ok>", "<span class=pill-miss>", 1).replace(
                 "</span>", " · an address is down</span>", 1)
         backups_text = e("\n".join(p.get("backups") or []))

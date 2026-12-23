@@ -96,8 +96,9 @@ def _cleaning(report: dict[str, Any], names: dict[str, str]) -> str:
             block = p.get(kind) or {}
             cells.append(_share(block.get("cleaners_differ"), block.get("rows")))
         rows.append(cells)
-    return _table(["Provider", "Channels shown with a tag", "Films shown with a tag", "Series shown with a tag",
-                   "Films named differently for matching", "Series named differently for matching"], rows)
+    # Short headings: the long ones made this table scroll sideways on a wide screen (Dec 23 2026 walk).
+    return _table(["Provider", "Channels still tagged", "Films still tagged", "Series still tagged",
+                   "Films matched by another name", "Series matched by another name"], rows)
 
 
 def _tags(report: dict[str, Any], names: dict[str, str]) -> str:
@@ -180,9 +181,11 @@ def _body(h: Hub, building: bool) -> str:
     return f"""<p class=dim>Counted {ago(report.get('built_at'))} in {took} s, from the lists the hub last read.
 Nothing on this page changes what the TVs or phones show.{note}</p>{_FILTER}<div id=plnames>
 <h2>How well names are cleaned</h2>
-<p class=dim>A tag is what a provider writes in front of a name ("EN - ", "[US] ", "TOP | "). "Shown with a tag"
-counts rows where it is still there after the hub cleaned the name. "Named differently for matching" counts titles
-where the name used to match copies together isn't the name on the card.</p>{_cleaning(report, names)}
+<p class=dim>A tag is what a provider writes in front of a name ("EN - ", "[US] ", "TOP | "). "Still tagged"
+counts rows where it is still there after the hub cleaned the name. "Matched by another name" counts titles where
+the name used to match copies together isn't the name on the card. A tag left in a name is only how it reads: adult
+titles are dropped from every row by their raw name and category (hub/adultcontent.py), tag or not.</p>
+{_cleaning(report, names)}
 <h2>Tags</h2><p class=dim>The tags left in the most names come first.</p>{_tags(report, names)}
 <h2>Categories</h2>{_categories(report, names)}
 <h2>Shown name and matched name</h2>{_examples(report, names)}</div>"""
