@@ -58,6 +58,7 @@ INTEGRATIONS = {
     "opensprinkler": "OpenSprinkler", "bambu_lab": "Bambu Lab",
 }
 IGNORED_PLATFORMS = {"mobile_app"}  # a phone's own sensors (battery, SIM, steps) aren't house devices
+PAIRED_PLATFORMS = ("homekit_controller",)  # restored with no working copy means "pair again" only here
 WATCHED_DOMAINS = ("climate", "water_heater", "vacuum", "lock", "alarm_control_panel", "humidifier")
 OFFLINE_GROUP_AT = 3
 DOMAIN_WORDS = {"light": "light", "switch": "switch", "sensor": "sensor", "binary_sensor": "sensor", "climate":
@@ -275,7 +276,9 @@ class DeviceSweep:
             # same name). With no working copy the device has to be added or paired again: deleting it would lose it.
             if self._working_copy(eid):
                 return "leftover", {"platform": platform}
-            return f"unpaired:{platform or 'ha'}", {"platform": platform}
+            if platform in PAIRED_PLATFORMS:  # checked by hand: the device is up, only the pairing is gone
+                return f"unpaired:{platform}", {"platform": platform}
+            return f"gone:{platform or 'ha'}", {"platform": platform}
         dev = meta.get("device_id") or home.entity_device.get(eid)
         return f"offline:{dev or eid}", {"platform": platform, "device_id": dev}
 
@@ -392,6 +395,14 @@ class DeviceSweep:
             else:
                 fix = f"In Home Assistant open Settings, Devices & services, {integ}, and add it again."
             short = "Pair again"
+        elif kind == "gone":
+            n = len(labels) or len(ents)
+            title = (f"{integ} no longer has {what}" if n <= 2 else f"{n} {integ} devices are gone from {integ}")
+            why = (f"{what} stopped reporting {how_long} ago. {integ} is working but doesn't provide "
+                   f"{'it' if n == 1 else 'them'} any more; usually a device was renamed, replaced or removed.")
+            fix = (f"If {'it is' if n == 1 else 'they are'} still in use, check {integ} and reload it in Home "
+                   "Assistant. If not, delete the old entries under Settings, Entities, filtered on unavailable.")
+            short = "Check"
         elif kind == "leftover":
             n = len(ents)
             title = f"Delete {n} leftover entr{'y' if n == 1 else 'ies'} in Home Assistant"
@@ -408,7 +419,7 @@ class DeviceSweep:
             short = "Check them"
         else:
             dev = (self.hub.home.ha_devices.get(g.get("device_id") or "") or {})
-            name = self._label(main[0]) if main else (dev.get("name") or what)
+            name = labels[0] if labels else (dev.get("name") or what)
             title = f"{name} isn't answering"
             why = f"{what} stopped answering {how_long} ago."
             fix = "Check that it has power and is on the Wi-Fi. It comes back by itself once it answers."
