@@ -35,15 +35,23 @@ enum TCTVHandoff {
 
     static func canWatchHere(_ r: TVPlayRequest) -> Bool { link(for: r) != nil }
 
-    /// Opens the title in TCTV; says what to do when TCTV isn't on this iPhone. True when TCTV opened.
+    /// Why a title didn't open in TCTV, in words a screen shows.
+    struct Miss { let title: String; let detail: String }
+
+    /// Opens the title in TCTV. Nil when TCTV opened; otherwise what to tell the person.
+    @MainActor
+    static func tryOpen(_ r: TVPlayRequest) async -> Miss? {
+        guard let url = link(for: r) else { return Miss(title: "That only plays on a TV", detail: r.title) }
+        if await UIApplication.shared.open(url) { return nil }
+        return Miss(title: "TCTV isn't on this iPhone yet", detail: "Install it from TestFlight, then tap again.")
+    }
+
+    /// Opens the title in TCTV; says what to do when TCTV isn't on this iPhone. True when TCTV opened. A sheet shows
+    /// `tryOpen`'s words itself: the app's notice is drawn under a sheet, where nobody sees it.
     @MainActor @discardableResult
     static func open(_ r: TVPlayRequest, store: HomeStore) async -> Bool {
-        guard let url = link(for: r) else {
-            store.show("That only plays on a TV", r.title, isError: true)
-            return false
-        }
-        if await UIApplication.shared.open(url) { return true }
-        store.show("TCTV isn't on this iPhone yet", "Install it from TestFlight, then tap again.", isError: true)
+        guard let miss = await tryOpen(r) else { return true }
+        store.show(miss.title, miss.detail, isError: true)
         return false
     }
 }

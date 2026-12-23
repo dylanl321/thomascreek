@@ -16,6 +16,8 @@ struct TVGuideView: View {
     @State private var films: [TVShow]?
     @State private var recordings: [DvrItem]?
     @State private var found: TVLibrarySearch?
+    /// The last search failed: say so instead of spinning.
+    @State private var searchFailed = false
     @State private var play: TVPlayRequest?
     @State private var playback: URL?
 
@@ -85,7 +87,7 @@ struct TVGuideView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain).card()
+                .buttonStyle(.plain).contentShape(Rectangle()).card()
             }
         } else { LoadingCard() }
     }
@@ -216,7 +218,7 @@ struct TVGuideView: View {
                             Image(systemName: "play.tv").foregroundStyle(Theme.accent)
                         }
                     }
-                    .buttonStyle(.plain).card()
+                    .buttonStyle(.plain).contentShape(Rectangle()).card()
                 }
             }
             if let programmes = found.programmes, !programmes.isEmpty {
@@ -236,7 +238,7 @@ struct TVGuideView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain).card()
+                    .buttonStyle(.plain).contentShape(Rectangle()).card()
                 }
             }
             if let series = found.series, !series.isEmpty {
@@ -251,6 +253,8 @@ struct TVGuideView: View {
                 && (found.series ?? []).isEmpty && (found.movies ?? []).isEmpty {
                 EmptyCard(symbol: "magnifyingglass", title: "No matches", detail: "Try another spelling.")
             }
+        } else if searchFailed {
+            EmptyCard(symbol: "wifi.exclamationmark", title: "Search didn't answer", detail: "Change a letter to try again.")
         } else { LoadingCard() }
     }
 
@@ -277,10 +281,12 @@ struct TVGuideView: View {
     }
 
     private func search() async {
-        guard query.count >= 2 else { found = nil; return }
+        guard query.count >= 2 else { found = nil; searchFailed = false; return }
+        searchFailed = false
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
         found = await hubQuiet("tv/library/search", { try await HubClient.shared.get("/v1/tv/library/search", ["q": query]) })
+        searchFailed = found == nil && !Task.isCancelled
     }
 }
 
@@ -313,7 +319,7 @@ struct TVSeriesView: View {
                                     Image(systemName: "play.tv").foregroundStyle(Theme.accent)
                                 }
                             }
-                            .buttonStyle(.plain).card()
+                            .buttonStyle(.plain).contentShape(Rectangle()).card()
                             // Press and hold: the person's "Play next" queue on the hub
                             .contextMenu {
                                 if episode.id.hasPrefix("ep:") {
@@ -401,6 +407,8 @@ struct PlayOnTVSheet: View {
     @State private var tvs: [TVPlayer]?
     @State private var failed = false
     @State private var starting = false
+    /// Why Watch here didn't open TCTV, shown in this sheet (the app's notice would sit under it).
+    @State private var miss: TCTVHandoff.Miss?
 
     var body: some View {
         NavigationStack {
@@ -419,7 +427,10 @@ struct PlayOnTVSheet: View {
                                 if starting { ProgressView() } else { Image(systemName: "play.fill").foregroundStyle(Theme.accent) }
                             }
                         }
-                        .buttonStyle(.plain).card().disabled(starting)
+                        .buttonStyle(.plain).contentShape(Rectangle()).card().disabled(starting)
+                        if let miss {
+                            EmptyCard(symbol: "exclamationmark.circle", title: miss.title, detail: miss.detail)
+                        }
                         SectionHeader("On a TV")
                     }
                     if let tvs {
@@ -441,7 +452,7 @@ struct PlayOnTVSheet: View {
                                     Image(systemName: blocked ? "lock.fill" : "play.fill").foregroundStyle(blocked ? Theme.dim : Theme.accent)
                                 }
                             }
-                            .buttonStyle(.plain).card().disabled(blocked)
+                            .buttonStyle(.plain).contentShape(Rectangle()).card().disabled(blocked)
                         }
                     } else { LoadingCard() }
                 }
@@ -459,7 +470,8 @@ struct PlayOnTVSheet: View {
     private func playOnPhone() async {
         starting = true
         defer { starting = false }
-        if await TCTVHandoff.open(request, store: store) { dismiss() }
+        miss = await TCTVHandoff.tryOpen(request)
+        if miss == nil { dismiss() }
     }
 
     private func line(_ tv: TVPlayer) -> String {
@@ -517,7 +529,7 @@ struct MoveToSheet: View {
                                     Image(systemName: "arrow.right.square").font(.title3).foregroundStyle(Theme.accent)
                                 }
                             }
-                            .buttonStyle(.plain).card()
+                            .buttonStyle(.plain).contentShape(Rectangle()).card()
                         }
                     }
                 }

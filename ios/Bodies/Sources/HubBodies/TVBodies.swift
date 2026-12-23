@@ -165,7 +165,8 @@ struct TVShow: Decodable, Identifiable {
     var shown: String { displayName.flatMap { $0.isEmpty ? nil : $0 } ?? name }
     var cover: String?
     var posterUrl: String?
-    var year: String?
+    /// Text from the provider ("2021"), or a number when the hub read the year out of the name ("Dune (2021)").
+    @LooseText var year: String?
     var genre: String?
     var category: String?
     var plot: String?
@@ -267,4 +268,28 @@ struct DvrItem: Decodable, Identifiable {
     var status: String
     var start: String?
     var streamUrl: String?
+}
+
+/// A field the hub sends as text or as a number (`year` on film and series rows: the provider's text, or the
+/// year the hub read out of the name as a number). One row with the other type must not fail a whole page: the TV
+/// Movies tab and TV search showed nothing because of it (Dec 23 2026).
+@propertyWrapper
+struct LooseText: Decodable {
+    var wrappedValue: String?
+    init(wrappedValue: String?) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { wrappedValue = nil }
+        else if let text = try? c.decode(String.self) { wrappedValue = text }
+        else if let whole = try? c.decode(Int.self) { wrappedValue = String(whole) }
+        else if let number = try? c.decode(Double.self) { wrappedValue = String(number) }
+        else { wrappedValue = nil }
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// A missing `LooseText` field is nil, as a plain optional would be.
+    func decode(_ type: LooseText.Type, forKey key: Key) throws -> LooseText {
+        try decodeIfPresent(type, forKey: key) ?? LooseText(wrappedValue: nil)
+    }
 }

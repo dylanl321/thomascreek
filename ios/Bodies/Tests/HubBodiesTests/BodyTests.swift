@@ -82,6 +82,15 @@ final class BodyTests: XCTestCase {
         XCTAssertEqual(parts.segments?.first?.label, "Skip intro")
     }
 
+    /// `year` comes as text from the provider and as a number when the hub read it out of the name; a page mixing
+    /// both (the live Movies tab) must decode, and a row without it too.
+    func testAFilmPageTakesTheYearAsTextOrNumber() throws {
+        let body = #"{"movies": [{"id": "a", "name": "Dune (2021)", "year": 2021}, {"id": "b", "name": "Heat", "year": "1995"},"#
+            + #" {"id": "c", "name": "Up", "year": null}, {"id": "d", "name": "Cars"}]}"#
+        let page = try decoder.decode(TVMoviePage.self, from: Data(body.utf8))
+        XCTAssertEqual(page.movies.map(\.year), ["2021", "1995", nil, nil])
+    }
+
     func testTheFeedKeepsWhatAScreenNeeds() throws {
         let data = try Data(contentsOf: try XCTUnwrap(try fixtures().first { $0.lastPathComponent == "tv_upnext.json" }))
         let page = try decoder.decode(UpNextPage.self, from: data)

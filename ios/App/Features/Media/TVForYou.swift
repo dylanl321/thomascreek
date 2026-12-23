@@ -319,7 +319,7 @@ struct TVHomeView: View {
                         Image(systemName: "play.fill").foregroundStyle(Theme.accent)
                     }
                 }
-                .buttonStyle(.plain).card()
+                .buttonStyle(.plain).contentShape(Rectangle()).card()
             }
         }
         Color.clear.frame(height: 1).task(id: tvID) { await loadChannels() }
