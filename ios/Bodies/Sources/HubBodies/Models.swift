@@ -1334,6 +1334,9 @@ struct TasteProfile: Codable, Hashable {
         var key: String
         var title: String
         var id: String { key }
+    }
+}
+
 /// The hub's AI page (`GET /v1/ai`, admins): this month's spend on every AI feature, the monthly limit that stops
 /// all of it, a limit suggested from real use, and each feature with its switch.
 struct AISummary: Codable, Hashable {
