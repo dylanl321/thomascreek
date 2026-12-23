@@ -51,7 +51,8 @@ def world(hub, monkeypatch):
 
 
 def _inbox(hub, pid, group="needs_you"):
-    return hub.db.all("SELECT * FROM inbox WHERE person_id=? AND group_key=? ORDER BY ts", [pid, group])
+    return hub.db.all("SELECT * FROM inbox WHERE person_id=? AND (group_key=? OR group_key LIKE ?) ORDER BY ts",
+                      [pid, group, group + ":%"])
 
 
 async def test_a_fix_that_works_is_logged_and_nobody_is_told(hub, people, world):

@@ -84,6 +84,9 @@ def test_the_page_is_admin_only_and_draws_from_boot_data(hub, people, home_clien
 
 async def test_a_fix_needs_the_token_and_only_safe_rereads_run_without_the_fix_module(hub, people, home_client,
                                                                                      monkeypatch):
+    from hub.routes import mediamap_web
+
+    monkeypatch.setattr(mediamap_web, "_fixer", lambda: None)  # the built-in fallback, as before hub/mediafix.py
     posted = _arrs(hub, monkeypatch, _quota_rows(30))
     await hub.download_watch.check()
     csrf = _sign_in(home_client, people)

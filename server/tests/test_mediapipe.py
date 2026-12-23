@@ -106,7 +106,8 @@ def test_the_map_headline_counts_titles_and_needs_you_says_the_honest_number(hub
     assert "79" not in item["text"]
     # Every issue has fixes (the contract's ids until hub/mediafix.py answers).
     stale = next(i for i in body["issues"] if i["id"] == "queue-stale")
-    assert stale["fixes"][0]["id"] == "queue_clear_stale" and "facts" not in stale
+    # hub/mediafix.py answers now and hides fixes whose service isn't connected (none is in this test).
+    assert stale["fixes"][-1]["id"] == "recheck" and "facts" not in stale
     assert body["version"] == mp.apply(dec23_reads(), NOW + 1)["version"]  # nothing visible changed
     # The fix pass gets the facts the apps don't: every leftover row to clear.
     facts = next(i for i in mp.issues() if i["id"] == "queue-stale")["facts"]
