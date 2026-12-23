@@ -70,6 +70,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "house_mode": ("House mode", "What mode the house is in and why", 3, 1),
     "activity": ("Today at home", "Doorbell, packages, doors and weather today", 4, 3),
     "systems": ("Internet and systems", "Anything the house runs on that isn't answering", 3, 2),
+    "console": ("Game console", "What is on it and since when, with the volume", 5, 3),
     "note": ("Note", "Your own words", 3, 2),
     "room_temps": ("Room by room", "Temperature and humidity where there is a sensor", 4, 3),
     "fridge": ("Fridge and freezer", "How cold they are, and a door left open", 3, 2),
@@ -579,6 +580,21 @@ class WallCards(WeatherCards):
         if t["status"] == "now":
             return {"card": {"icon": "🧳", "big": f"Day {t['day_number']}", "sub": t["title"], "tone": "accent"}}
         return {"card": {"icon": "🧳", "big": _in_days(t["days_until"]), "sub": t["title"]}}
+
+    def console(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        """The PlayStation: on since when, and the room's receiver a step louder or quieter (`params.volume`)."""
+        p = tile.get("params") or {}
+        c = self.hub.wall_activity.console(p.get("console"))
+        if c is None:
+            return {"line": "Switched off"}
+        minutes = max(0, int((time.time() - c["since"]) / 60))
+        big = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+        entity = self.hub.wall_tiles._entity(str(p["volume"]), "media_player") if p.get("volume") else None
+        steps = (("Quieter", "volume_down"), ("Louder", "volume_up")) if entity else ()
+        buttons = [self._button(s, title, "media.command", entity, {"command": cmd}) for title, cmd in steps]
+        return {"title": c["game"] or c["words"], "card": {
+            "icon": "🎮", "big": big, "sub": f"On since {self._clock(iso(c['since']))}", "tone": "accent",
+            "buttons": [b for b in buttons if b]}}
 
     def days_until(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         p = tile.get("params") or {}

@@ -26,8 +26,11 @@ from .smart import Smart
 from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
+from .wallactivity import WallActivity
 from .wallcameras import WallCameras
 from .wallradar import WallRadar
+from .wallmedia import WallMedia
+from .wallsignals import WallSignals
 from .walltiles import WallTiles
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
@@ -118,6 +121,9 @@ class Hub:
         self.tree_lights = TreeLights(config.tree_lights, vault)
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
+        self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
+        self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
+        self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
@@ -851,6 +857,7 @@ class Hub:
             return
         self.bus.publish({"type": "camera_event", "data": event_item(self, e)})
         self.wall_cameras.note(e)
+        self.wall_signals.note(e)
 
     def _trim_frigate_seen(self) -> None:
         extra = len(self._frigate_seen) - 2000

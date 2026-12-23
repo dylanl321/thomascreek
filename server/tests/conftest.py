@@ -147,6 +147,14 @@ def hub(tmp_path, config) -> Iterator[Hub]:
 
 
 @pytest.fixture
+def ordinary_day(hub, monkeypatch):
+    """An ordinary day at home whatever the clock says: at dinner or bedtime the house mode swaps the wall tablets'
+    screens and holds quiet notices, so a test about neither failed every evening (Dec 23 2026)."""
+    mode = hub.housemode
+    monkeypatch.setattr(mode, "_compute", lambda n: mode._shape("home_day", "An ordinary day", "auto", n, nxt=False))
+
+
+@pytest.fixture
 def app(hub):
     return build_app(hub, start_background=False)
 

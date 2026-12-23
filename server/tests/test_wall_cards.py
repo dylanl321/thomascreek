@@ -144,6 +144,30 @@ def test_all_off_asks_for_a_second_tap_and_one_light_does_not(tablet, hub):
     assert lights["buttons"][0]["confirm"] == "Tap again for all 2"
 
 
+def test_all_off_reaches_every_light_of_a_large_house(tablet, hub, monkeypatch):
+    """More than 40 lights on used to be refused as too many steps, so the button went missing just then."""
+    hub.home.states.clear()
+    for i in range(45):
+        _state(hub, f"light.l{i}", "on", friendly_name=f"Light {i}")
+        hub.home.entity_area[f"light.l{i}"] = "kitchen"
+    off = _show(hub, tablet, {"tile": "lights_on"})["lights_on"]["card"]["buttons"][0]
+    assert off["confirm"] == "Tap again for all 45"
+    told = []
+
+    async def call(dom, svc, data):
+        told.append((dom, svc, data["entity_id"]))
+        if data["entity_id"] == "light.l7":
+            raise RuntimeError("dead")
+        return True
+
+    monkeypatch.setattr(hub.actions, "_call", call)
+    monkeypatch.setattr(hub.actions, "is_live", lambda action: True)
+    r = tablet.client.post("/v1/actions", headers=tablet.h, json={k: off[k] for k in ("action", "target", "params")})
+    assert r.status_code == 200, r.text
+    assert sorted(told) == sorted(("light", "turn_off", f"light.l{i}") for i in range(45))
+    assert "Light 7 didn't change" in r.text
+
+
 def test_thermostats_move_a_degree_and_leave_the_steam_shower_out(tablet, hub):
     hub.home.states.clear()
     _state(hub, "climate.steam_shower", "off", friendly_name="Steam Shower", current_temperature=70, temperature=105)

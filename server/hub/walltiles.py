@@ -82,7 +82,8 @@ class WallTiles:
 
     async def data(self, app: Any, s: Subject, layouts: list[list[dict[str, Any]]]) -> dict[str, Any]:
         makers = {"steam": self.steam, "countdown": self.countdown, "chores": self.chores,
-                  "cameras": self.hub.wall_cameras.tile, "energy": self.energy, "ask": self.ask, "tree": self.tree}
+                  "cameras": self.hub.wall_cameras.tile, "media": self.hub.wall_media.tile, "energy": self.energy,
+                  "ask": self.ask, "tree": self.tree}
         wanted = {key(t): t for layout in layouts for t in layout if t["tile"] in makers or t["tile"] in CARDS}
 
         async def one(t: dict[str, Any]) -> dict[str, Any]:
