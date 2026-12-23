@@ -63,8 +63,94 @@ def test_the_find_tab_draws_the_table_for_a_signed_in_admin_only(hub, people, ho
     _setup(hub, monkeypatch)
     _sign_in(people, home_client)
     page = home_client.get("/admin/playlists?tab=find&q=gladiator").text
-    assert "Find and test" in page and "carried by 2 of 2 providers" in page
-    assert "MOVIES | ACTION" in page and "Not carried" in page and "pw-beta" not in page and "beta.test" not in page
+    assert "Find and test" in page and "in 2 of 2 sources" in page
+    assert "MOVIES | ACTION" in page and "Not in Main TV" in page and "pw-beta" not in page and "beta.test" not in page
     assert "Lists and guide" in home_client.get("/admin/playlists").text
     home_client.cookies.clear()
     assert "MOVIES | ACTION" not in home_client.get("/admin/playlists?tab=find&q=gladiator").text
+
+
+# -- every source, copies summed up, titles that look like one (Dec 23 2026) -----------------------------------------
+
+TWINS = [
+    {"id": "t1", "kind": "movie", "title": "Spider-Man", "year": 2002, "sources": [
+        {"provider": "thomas-creek", "ref": "vod:thomas-creek:1", "stream_id": "1", "name": "|EN| Spider-Man 4K",
+         "quality": "4K", "language": "EN"},
+        {"provider": "thomas-creek", "ref": "vod:thomas-creek:2", "stream_id": "2", "name": "|EN| Spider-Man FHD",
+         "quality": "FHD", "language": "EN"}]},
+    {"id": "t2", "kind": "movie", "title": "Spiderman", "year": 2002, "sources": [
+        {"provider": "Beta-TV", "ref": "vod:Beta-TV:4", "stream_id": "4", "name": "Spiderman (2002)",
+         "quality": None, "language": "FR"}]},
+    {"id": "t3", "kind": "movie", "title": "Spider-Man", "year": 2017, "sources": [
+        {"provider": "Beta-TV", "ref": "vod:Beta-TV:9", "stream_id": "9", "name": "Spider-Man 2017",
+         "quality": None, "language": None}]},
+]
+
+
+def _twins(hub, monkeypatch):
+    _setup(hub, monkeypatch)
+
+    def search(db, q="", kind=None, *, last_built=False):
+        return {"items": [i for i in TWINS if (not kind or i["kind"] == kind)]}
+
+    monkeypatch.setattr(iptvcanon, "search", search)
+
+
+def test_a_source_s_copies_sum_up_and_look_alike_titles_pair_but_not_another_year(hub, monkeypatch):
+    _twins(hub, monkeypatch)
+    found = titlelab.pair_twins(titlelab.find(hub, "spider"))
+    by = {r["id"]: r for r in found["results"]}
+    assert by["t1"]["twins"] == ["t2"] and by["t2"]["twins"] == ["t1"]
+    assert by["t3"]["twins"] == []  # the 2017 film is another film with the same name
+    main = by["t1"]["providers"][0]
+    assert titlelab.summary(main["copies"]) == {"count": 2, "qualities": ["4K", "FHD"], "languages": ["EN"]}
+
+
+def test_two_tmdb_ids_are_never_one_title():
+    one = {"kind": "movie", "title": "Leo", "year": 2023, "providers": [{"copies": [{"tmdb": "1075794"}]}]}
+    two = {"kind": "movie", "title": "Leo", "year": 2023, "providers": [{"copies": [{"tmdb": "1003596"}]}]}
+    same = {"kind": "movie", "title": "Leo (Tamil)", "year": None, "providers": [{"copies": [{"tmdb": "1003596"}]}]}
+    assert not titlelab._same(one, two) and titlelab._same(two, same)
+
+
+def test_plex_joins_the_matching_title_or_stands_on_its_own(hub, monkeypatch):
+    _twins(hub, monkeypatch)
+    found = titlelab.find(hub, "spider")
+    titlelab.add_plex(found, [
+        {"id": "501", "kind": "movie", "title": "Spider-Man", "year": 2002, "tmdb": None, "resolution": "1080"},
+        {"id": "502", "kind": "show", "title": "Spidey and Friends", "year": 2021, "tmdb": "1", "resolution": "sd"},
+        {"id": "503", "kind": "episode", "title": "Spider-Man: Pilot", "year": 2002},
+    ])
+    by = {r["id"]: r for r in found["results"]}
+    plex = [p for p in by["t1"]["providers"] if p["id"] == "plex"][0]
+    assert plex["copies"][0]["quality"] == "1080P" and by["t1"]["carried_by"] == 2 and by["t1"]["copies"] == 3
+    assert by["plex:502"]["kind"] == "series" and by["plex:502"]["carried_by"] == 1
+    assert "plex:503" not in by  # episodes aren't titles
+    assert all(any(p["id"] == "plex" for p in r["providers"]) for r in found["results"])
+    assert titlelab.add_plex({"results": []}, None) == {"results": []}  # Plex off: nothing said
+
+
+def test_combine_and_separate_save_overrides_from_the_find_tab(hub, people, home_client, monkeypatch):
+    _twins(hub, monkeypatch)
+    _sign_in(people, home_client)
+    page = home_client.get("/admin/playlists?tab=find&q=spider").text
+    assert "Looks like the same film as" in page and "Combine into one" in page and "2 copies" in page
+    assert page.count("Combine into one") == 1  # each pair once
+    calls = []
+    monkeypatch.setattr(iptvcanon, "merge", lambda db, ids: calls.append(("merge", ids)) or {"ok": True})
+    monkeypatch.setattr(iptvcanon, "split", lambda db, i, p, s: calls.append(("split", i, p, s)) or {"ok": True})
+    csrf = page.split("name=csrf value='")[1].split("'")[0]
+    got = home_client.post("/admin/playlists/combine", data={"csrf": csrf, "keep": "t1", "other": "t2",
+                                                              "q": "spider", "kind": ""}, follow_redirects=False)
+    assert got.status_code == 303 and "tab=find" in got.headers["location"] and "q=spider" in got.headers["location"]
+    got = home_client.post("/admin/playlists/separate", data={"csrf": csrf, "id": "t1", "provider": "thomas-creek",
+                                                               "stream_id": "2", "q": "spider"},
+                           follow_redirects=False)
+    assert got.status_code == 303
+    assert calls == [("merge", ["t1", "t2"]), ("split", "t1", "thomas-creek", "2")]
+    assert "combined by the hub on its own" in page and "Combine the sure ones now" in page
+    monkeypatch.setattr(iptvcanon, "settle_sure", lambda db: 4)
+    got = home_client.post("/admin/playlists/settle", data={"csrf": csrf}, follow_redirects=False)
+    assert got.status_code == 303 and "Combined+4" in got.headers["location"].replace("%20", "+")
+    assert home_client.post("/admin/playlists/combine", data={"keep": "t1", "other": "t2"},
+                            follow_redirects=False).status_code in (401, 403)

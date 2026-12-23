@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import iptvcanon, iptvplay, playlists
+from . import iptvcanon, iptvnorm, iptvplay, playlists
 
 MAX_RESULTS = 12
 KIND_WORDS = {"movie": "Film", "series": "Series", "live": "Channel"}
@@ -46,7 +46,7 @@ def _copy(catalog: Any, kind: str, source: dict[str, Any], main_doc: dict[str, A
     row = _rows(pid, doc)[_BUCKET[kind]].get(str(source.get("ref") or "")) or {}
     out: dict[str, Any] = {
         "name": source.get("name") or row.get("name"), "quality": source.get("quality"),
-        "language": source.get("language"), "ref": source.get("ref"),
+        "language": source.get("language"), "ref": source.get("ref"), "stream_id": source.get("stream_id"),
         "category": playlists._category_of(doc, _REPORT_KIND[kind], row) if row else None,
     }
     if kind == "live":
@@ -101,3 +101,118 @@ def find(h: Any, q: str, *, kind: str | None = None, limit: int = MAX_RESULTS) -
             "copies": sum(len(r["copies"]) for r in rows), "providers": rows,
         })
     return out
+
+
+# -- every source of a title, and titles that look like one (Dec 23 2026) ---------------------------------------------
+# Dylan: "I want a way to search for a movie and it shows what sources that movie exists in. Also some sources have
+# multiple copies that we need to combine." Plex joins the providers as a source; each source's copies are summed up
+# in one line; results the fold kept apart that look like one title are paired, so an admin can combine them (a fold
+# saved as an override in iptvcanon: nothing is deleted, the TVs and phones get the same one card).
+
+PLEX = "plex"
+
+
+def _loose(title: object) -> str:
+    return iptvnorm.loose_key(iptvnorm.title_key(iptvnorm.strip_tags(str(title or ""))))
+
+
+def _year(value: object) -> int | None:
+    text = str(value or "")[:4]
+    return int(text) if text.isdigit() else None
+
+
+def _tmdbs(result: dict[str, Any]) -> set[str]:
+    return {str(c.get("tmdb")).strip().lower() for p in result.get("providers") or [] for c in p.get("copies") or []
+            if c.get("tmdb") not in (None, "", "0")}
+
+
+def _years(result: dict[str, Any]) -> set[int]:
+    out = {y for y in (_year(result.get("year")),) if y}
+    out |= {y for p in result.get("providers") or [] for c in p.get("copies") or [] for y in (_year(c.get("year")),)
+            if y}
+    return out
+
+
+def _same(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Two results that look like one title: the same kind and either a shared TMDB id, or the same loose name with
+    years no more than one apart (or unknown). Two different TMDB ids are never one title."""
+    if left["kind"] != right["kind"] or left["kind"] == "live":
+        return False
+    lt, rt = _tmdbs(left), _tmdbs(right)
+    if lt & rt:
+        return True
+    if lt and rt:
+        return False
+    if _loose(left.get("title")) != _loose(right.get("title")):
+        return False
+    ly, ry = _years(left), _years(right)
+    return not ly or not ry or any(abs(a - b) <= 1 for a in ly for b in ry)
+
+
+def pair_twins(found: dict[str, Any]) -> dict[str, Any]:
+    """Mark each result with the ids of other results that look like the same title (`twins`)."""
+    results = found.get("results") or []
+    for r in results:
+        r["twins"] = [o["id"] for o in results if o is not r and _same(r, o)
+                      and not str(o["id"]).startswith(PLEX + ":") and not str(r["id"]).startswith(PLEX + ":")]
+    return found
+
+
+def summary(copies: list[dict[str, Any]]) -> dict[str, Any]:
+    """One line for a source's copies: how many, which qualities and languages, best first."""
+    order = {"4K": 0, "UHD": 0, "2160P": 0, "FHD": 1, "1080P": 1, "HD": 2, "720P": 2, "SD": 3}
+    qualities = sorted({str(c.get("quality")).upper() for c in copies if c.get("quality")},
+                       key=lambda q: (order.get(q, 4), q))
+    languages = sorted({str(c.get("language")).upper() for c in copies if c.get("language")})
+    return {"count": len(copies), "qualities": qualities, "languages": languages}
+
+
+def _plex_label(resolution: object) -> str | None:
+    text = str(resolution or "").lower()
+    return {"4k": "4K", "1080": "1080P", "720": "720P", "sd": "SD", "480": "SD", "576": "SD"}.get(text) or (
+        text.upper() or None)
+
+
+def add_plex(found: dict[str, Any], rows: list[dict[str, Any]] | None, *, kind: str | None = None) -> dict[str, Any]:
+    """Join Plex's search answer to the results: a Plex film or show goes with the folded title it matches (TMDB id,
+    else the loose name and a year within one), or becomes a result of its own. `rows` None means Plex is off or
+    didn't answer; the results then say nothing about Plex."""
+    if rows is None:
+        return found
+    found["plex"] = True
+    want = {"movie": "movie", "series": "show"}.get(kind or "", None)
+    if kind == "live":
+        return found
+    names = [{"id": p["id"], "name": p["name"], "main": p["main"], "copies": []} for p in found.get("providers") or []]
+    for row in rows:
+        rkind = row.get("kind")
+        if rkind not in ("movie", "show") or (want and rkind != want):
+            continue
+        fkind = "movie" if rkind == "movie" else "series"
+        copy = {"name": row.get("title"), "quality": _plex_label(row.get("resolution")), "language": None,
+                "ref": str(row.get("id") or ""), "category": "Plex library", "tmdb": row.get("tmdb"),
+                "year": row.get("year"), "art": ["poster"] if row.get("poster_url") or row.get("thumb") else []}
+        probe = {"kind": fkind, "title": row.get("title"), "year": row.get("year"),
+                 "providers": [{"copies": [copy]}]}
+        fits = [r for r in found["results"] if r["kind"] == fkind and not str(r["id"]).startswith(PLEX + ":")
+                and _same(r, probe)]
+        # The best fit: a shared TMDB id, then the same year, then the title with most copies.
+        fits.sort(key=lambda r: (not (_tmdbs(r) & _tmdbs(probe)), _year(row.get("year")) not in _years(r),
+                                 -int(r.get("copies") or 0)))
+        home = fits[0] if fits else None
+        if home is None:
+            home = {"id": f"{PLEX}:{row.get('id')}", "kind": fkind, "kind_word": KIND_WORDS.get(fkind, fkind),
+                    "title": row.get("title"), "year": row.get("year"), "carried_by": 0, "copies": 0,
+                    "providers": [dict(n, copies=[]) for n in names]}
+            found["results"].append(home)
+        source = next((p for p in home["providers"] if p["id"] == PLEX), None)
+        if source is None:
+            source = {"id": PLEX, "name": "Plex", "main": False, "plex": True, "copies": []}
+            home["providers"].append(source)
+        source["copies"].append(copy)
+    for r in found["results"]:
+        if not any(p["id"] == PLEX for p in r["providers"]):
+            r["providers"].append({"id": PLEX, "name": "Plex", "main": False, "plex": True, "copies": []})
+        r["carried_by"] = sum(1 for p in r["providers"] if p["copies"])
+        r["copies"] = sum(len(p["copies"]) for p in r["providers"])
+    return found
