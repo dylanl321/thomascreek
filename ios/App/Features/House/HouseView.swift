@@ -19,6 +19,7 @@ struct HouseView: View {
                             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    PlacesNow()
                 }
                 sections
                 if store.me?.can(.climateAll) == true, !thermostats.isEmpty {

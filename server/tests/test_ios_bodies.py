@@ -75,6 +75,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "upkeep": ("/v1/upkeep", {}),
     # Home network in plain words (hub/netsense.py): a fake Firewalla, AI off in the test house so rules word it.
     "network_activity": ("/v1/network/activity/summary", {}),
+    # Places in the Now layout: one line per room, ranked (hub/places.py).
+    "places": ("/v1/places", {}),
 }
 
 
