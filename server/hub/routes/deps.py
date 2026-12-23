@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request
@@ -176,3 +176,12 @@ async def require_confirm(request: Request, h: Hub, c: Caller, tier: str) -> Non
 def need(h: Hub, c: Caller, cap: str) -> None:
     if not h.policy.has(c.subject, cap):
         raise error(403, "forbidden", "Not available for this person", ask_parent=c.subject.is_child_like)
+
+
+def kids_view(subject: Subject, profile: str | None) -> Subject:
+    """The caller as a child when it asks for the kids' view (`profile=kids`): an Apple TV with its Kids switch on and
+    nobody picked (Dec 23 2026: its library and search read the grown-up lists). Asking only ever narrows: any other
+    value, or a caller that is already child-like, is returned as it is."""
+    if profile != "kids" or subject.is_child_like:
+        return subject
+    return replace(subject, role="child")

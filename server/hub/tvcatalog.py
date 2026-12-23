@@ -1772,8 +1772,9 @@ class TvCatalog:
               sort: str = "name", skip: Collection[str] | None = None,
               skip_categories: Collection[str] | None = None,
               timing: dict[str, float] | None = None) -> dict[str, Any]:
-        """One page of the list. `sort`: `name` (A to Z), `year` (newest first) or `added` (last added first; the
-        provider's own order where it sends no date). `total` counts every match, for paging. `skip` is title ids
+        """One page of the list. `sort`: `name` (A to Z), `year` (newest first), `added` (last added first; the
+        provider's own order where it sends no date) or `rating` (the provider's rating, highest first; unrated
+        last). `total` counts every match, for paging. `skip` is title ids
         left out before paging (those a child's level leaves out); `skip_categories` (lower-cased) the same for
         whole categories (the provider's grown-up section in a search that didn't ask for it). `timing`
         (optional) gets the milliseconds of the read (`rows`) and of turning the page into public rows (`art`)."""
@@ -1827,6 +1828,8 @@ class TvCatalog:
             order = sorted(by_name, key=lambda i: -(_year_of(found[i][0].get("year")) or 0))
         elif sort == "added":
             order = sorted(range(len(found)), key=lambda i: (-(found[i][0].get("added") or 0), -i))
+        elif sort == "rating":
+            order = sorted(by_name, key=lambda i: -catalogdb.score(found[i][0].get("rating")))
         else:
             order = by_name
 

@@ -6,6 +6,7 @@ POST /v1/titles/request       {media_id} into Jellyseerr, or a parent approval f
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..state import Hub
 from ..titles import TitleError
-from .deps import Caller, caller, error, hub
+from .deps import Caller, caller, error, hub, kids_view
 
 router = APIRouter(prefix="/v1/titles", tags=["titles"])
 
@@ -29,11 +30,13 @@ def _can_browse(h: Hub, c: Caller) -> None:
 
 
 @router.get("/search")
-async def title_search(q: str = "", c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Films and shows from Plex, the TV providers and TMDB, one card each."""
+async def title_search(q: str = "", profile: str | None = None, c: Caller = Depends(caller),
+                       h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Films and shows from Plex, the TV providers and TMDB, one card each. `profile=kids` answers as for a child
+    (only narrows)."""
     _can_browse(h, c)
     try:
-        return await h_search(h, c, q)
+        return await h_search(h, replace(c, subject=kids_view(c.subject, profile)), q)
     except TitleError as exc:
         raise _err(exc) from None
 

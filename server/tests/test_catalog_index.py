@@ -19,7 +19,8 @@ def _doc(n: int = 300) -> dict:
         if i % 5 == 0:
             name += f" ({1990 + i % 30})"
         row = {"id": f"vod:thomas-creek:{i}", "name": name, "category": rng.choice(cats),
-               "year": str(1990 + rng.randrange(30)) if i % 3 else None, "added": rng.choice([None, 1.7e9 + i])}
+               "year": str(1990 + rng.randrange(30)) if i % 3 else None, "added": rng.choice([None, 1.7e9 + i]),
+               "rating": ["7.4", "", "N/A", 8, "6,5", None, "9.1/10", "PG-13"][i % 8]}
         movies.append(row)
         series.append({**row, "id": f"series:thomas-creek:{i}"})
     channels = [{"key": f"xc:{i}", "name": f"Channel {i}", "number": i + 1, "category": "Kids" if i % 2 else "News"}
@@ -44,7 +45,7 @@ def test_index_pages_match_the_snapshot_path(hub, monkeypatch):
     cat._write(_doc())
     assert cat.index_ready()
     for kind in ("movies", "series"):
-        for sort in ("name", "year", "added"):
+        for sort in ("name", "year", "added", "rating"):
             for q in (None, "star", "office 1"):
                 for kids in (False, True):
                     for category in (None, "drama"):
@@ -436,3 +437,30 @@ def test_categories_come_in_the_providers_order(hub, monkeypatch):
         assert cat.series(q=None, category=None, kids_only=False, limit=1)["categories"] == ["Comedy", "Kids", "Drama"]
         assert cat.movies(q=None, category=None, kids_only=True, limit=1)["categories"] == ["Kids"]
     monkeypatch.undo()
+
+
+def test_rating_sort_puts_the_best_rated_first_and_unrated_last(hub, people):
+    """Apple TV's Top rated row and grid read `sort=rating` instead of sorting the few cards Home sent (Dec 23 2026)."""
+    cat = hub.tv_catalog
+    cat.kids_categories = lambda: []
+    rows = [{"id": f"vod:thomas-creek:{i}", "name": name, "category": "Drama", "rating": rating}
+            for i, (name, rating) in enumerate([("Low", "5.2"), ("None", ""), ("Top", "9.1"), ("Odd", "PG-13"),
+                                                ("Mid", "7")])]
+    cat._write({**_doc(0), "movies": rows})
+    assert cat.index_ready()
+    dylan = people["phones"]["Dylan"]
+    got = dylan.client.get("/v1/tv/movies", headers=dylan.h, params={"sort": "rating", "limit": 10})
+    assert got.status_code == 200, got.text
+    names = [r["name"] for r in got.json()["movies"]]
+    assert names[:3] == ["Top", "Mid", "Low"]
+    assert set(names[3:]) == {"None", "Odd"}
+    assert dylan.client.get("/v1/tv/movies", headers=dylan.h, params={"sort": "stars"}).status_code == 400
+
+
+def test_a_rating_reads_as_a_number_out_of_ten():
+    assert catalogdb.score("7.4") == 7.4
+    assert catalogdb.score(8) == 8.0
+    assert catalogdb.score("6,5") == 6.5
+    assert catalogdb.score("9.1/10") == 9.1
+    for junk in ("", None, "N/A", "PG-13", "0", "11", "7.4 stars"):
+        assert catalogdb.score(junk) == 0.0, junk
