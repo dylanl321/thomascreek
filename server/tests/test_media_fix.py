@@ -405,6 +405,25 @@ def test_seedsync_behind_a_login_uses_the_saved_user_and_password(hub):
     assert s.auth_headers()["Authorization"] == "Basic " + base64.b64encode(b"dylan:pw-very-secret").decode()
 
 
+async def test_seedsync_api_key_goes_in_the_x_api_key_header(hub):
+    """Dec 23: SeedSync answered 401 "API key required"; the fork wants X-Api-Key on every /server route."""
+    import httpx
+
+    s = hub.seedsync
+    s.cfg.enabled, s.cfg.url = True, "http://seedsync.invalid"
+    hub.vault.set("seedsync.api_key", "ss-key-very-secret")
+    assert s.auth_headers() == {"X-Api-Key": "ss-key-very-secret"}
+    seen: list[str | None] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.headers.get("x-api-key"))
+        return httpx.Response(200, json={"server": {"up": True}})
+
+    s._client = httpx.AsyncClient(base_url=s.cfg.url, transport=httpx.MockTransport(handler))
+    assert (await s.status())["server"]["up"] is True
+    assert seen == ["ss-key-very-secret"]
+
+
 async def test_rows_whose_film_was_imported_after_the_grab_count_as_leftovers(hub, chain):
     """Radarr's queue keeps the film as it was at grab time (hasFile false); the library knows better."""
     r = chain["radarr"]
