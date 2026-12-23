@@ -77,6 +77,10 @@ def test_a_wall_tablet_cannot_turn_the_steam_on(tablet, hub, people):
     assert act("switch.set", "switch.steam_generator").status_code == 403
     # Its own screen asks and starts nothing, also while the tablet's record is still a grown-up's own.
     hub.db.update("devices", "id", tablet.device_id, {"person_id": people["dylan"]["id"]})
+    assert act("climate.set", "climate.steam_shower", hvac="heat").status_code == 403
+    assert act("switch.set", "switch.steam_generator", on=True).status_code == 403
+    _add(hub, "scene.bath_all_on", "Basement Bath All On", entity_id=["climate.steam_shower"])
+    assert act("scene.run", "scene.bath_all_on").status_code == 403
     r = tablet.client.post("/v1/wall/steam", headers=tablet.h, json=go)
     assert r.status_code == 200 and r.json()["asking"] and "says yes" in r.json()["message"]
     row = _asked(hub, people["dylan"]["id"])[0]

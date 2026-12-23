@@ -827,7 +827,7 @@ class HomeModel:
                 continue
             if not self.hub.policy.decide(s, "scene.run", Target(entity_id=eid, area=area_id, kind="scene"), {}).allowed:
                 continue
-            if s.role == "tablet" and self.hub.wall_tiles.scene_heats_steam(eid):
+            if self.hub.wall_tiles.scene_heats_steam(eid) and self.hub.wall_tiles.on_tablet(s):
                 continue  # the hub refuses it from a wall tablet (hub/actions.py), so it isn't offered there
             item = {"id": eid, "name": st.get("attributes", {}).get("friendly_name") or eid,
                     "icon": st.get("attributes", {}).get("icon")}

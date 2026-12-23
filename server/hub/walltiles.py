@@ -115,6 +115,10 @@ class WallTiles:
         device = self.hub.db.device(s.device_id) if s.device_id else None
         return s.wall or (device or {}).get("platform") == WALL_PLATFORM
 
+    def on_tablet(self, s: Subject) -> bool:
+        """A shared tablet, or a wall tablet whose record is still a grown-up's own."""
+        return s.role == "tablet" or self._at_wall(s)
+
     def _steam_ask(self) -> dict[str, Any] | None:
         """The last ask from a wall while it still counts: waiting for an answer, or just turned down."""
         ask = self.hub.db.kv_get(KV_STEAM_ASK)

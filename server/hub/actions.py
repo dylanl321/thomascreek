@@ -119,7 +119,7 @@ class ActionRunner:
         if action == "scene.run":
             if not target_id or not target_id.startswith("scene.") or target_id not in home.states:
                 raise ActionError(404, "not_found", "That scene isn't in the house")
-            if s.role == "tablet" and self.hub.wall_tiles.scene_heats_steam(target_id):
+            if self.hub.wall_tiles.scene_heats_steam(target_id) and self.hub.wall_tiles.on_tablet(s):
                 raise ActionError(403, "forbidden",
                                   "That scene starts the steam. Use the steam shower's screen: a grown-up says yes")
             target = Target(entity_id=target_id, area=home.entity_area.get(target_id), kind="scene")
@@ -157,7 +157,7 @@ class ActionRunner:
         if action in OFFLINE_CHECKED and st.get("state") == "unavailable":
             name = st.get("attributes", {}).get("friendly_name") or target_id
             raise ActionError(409, "offline", f"{name} is offline in Home Assistant. Check it has power.")
-        if s.role == "tablet" and self.hub.wall_tiles.heats_steam(str(target_id)) and \
+        if self.hub.wall_tiles.heats_steam(str(target_id)) and self.hub.wall_tiles.on_tablet(s) and \
                 not (params.get("on") is False or (params.get("hvac") == "off" and not params.keys() - {"hvac"})):
             raise ActionError(403, "forbidden", "Use the steam shower's own screen: a grown-up says yes on their phone")
         target = Target(entity_id=target_id, area=home.entity_area.get(target_id), kind=kind)
