@@ -264,6 +264,18 @@ def test_sending_something_already_requested_doesnt_ask_twice(plex, people, hub,
                                              "title": "Moana 2"}, headers=dylan.h)
     assert r.status_code == 200, r.text
     assert r.json()["request"] == "already" and asked == []
+    assert "no_ipad" not in r.json()  # Theo's phone is joined
+
+
+def test_send_to_someone_without_an_ipad_says_so(plex, people, hub, monkeypatch):
+    dylan = people["phones"]["Dylan"]
+    for d in hub.db.devices(people["theo"]["id"]):
+        hub.db.update("devices", "id", d["id"], {"status": "revoked"})
+    _seerr(hub, monkeypatch, {"mediaInfo": {"status": 3}})
+    r = dylan.client.post("/v1/sends", json={"person_ids": [people["theo"]["id"]], "kind": "request", "ref": "movie:99",
+                                             "title": "Moana 2"}, headers=dylan.h)
+    assert r.status_code == 200, r.text
+    assert r.json()["no_ipad"] == ["Theo"]
 
 
 def test_sending_a_request_thats_on_plex_is_a_plain_send(plex, people, hub, monkeypatch):
