@@ -50,6 +50,15 @@ PROBLEMS = {
 WAS = {"frozen": "frozen", "no_feeds": "without pictures", "unreachable": "unreachable"}
 
 
+GROUP = "frigate.watch"  # whole-Frigate notices (frozen, no feeds, restarted, back)
+
+
+def camera_group(name: str) -> str:
+    """One camera's own notice group. The Inbox shows one row per group, so a camera coming back must not
+    share a group with another camera that is still dark; its row is cleared when its picture returns."""
+    return f"{GROUP}:{name}"
+
+
 def _fps(v: Any) -> float:
     try:
         return float(v or 0)
@@ -288,8 +297,7 @@ class FrigateWatch:
                 if name in told:
                     told.pop(name)
                     changed = True
-                    await self._tell(f"{label(name, self.names)} camera is back", f"{label(name, self.names)} is "
-                                     "sending pictures again.")
+                    await self._clear(name)  # its "no picture" notice leaves the Inbox; no "is back" row
                 continue
             since = self.dead_since.setdefault(name, now)
             if now - since >= CAMERA_DOWN_S and now - told.get(name, 0) >= RETELL_S:
@@ -298,22 +306,29 @@ class FrigateWatch:
                 await self._tell(f"{label(name, self.names)} camera has no picture",
                                  f"{label(name, self.names)} hasn't sent Frigate a picture for {ago(now - since)}. "
                                  "The other cameras are fine, so check that camera's power and network (an address "
-                                 "that changed is a common cause).")
+                                 "that changed is a common cause).", group=camera_group(name))
         for name in [n for n in told if n not in seen["cameras"]]:
             told.pop(name)
             changed = True
+            await self._clear(name)  # the camera was taken out of Frigate
         for name in [n for n in self.dead_since if n not in seen["cameras"]]:
             self.dead_since.pop(name)
         if changed or self.dead_since != before:
             self._save(told=told, dead_since=dict(self.dead_since))
 
-    async def _tell(self, title: str, body: str) -> None:
+    async def _tell(self, title: str, body: str, *, group: str = GROUP) -> None:
         try:
             await self.h.notify.send(title=title[:120], body=body[:600], cat="systems", level="maintenance",
-                                     roles=["admin"], ref="thomascreek://systems", group_key="frigate.watch",
+                                     roles=["admin"], ref="thomascreek://systems", group_key=group,
                                      sort=False)
         except Exception as exc:  # noqa: BLE001 - the admin page still shows it
             log.info("frigate watch: push failed: %s", type(exc).__name__)
+
+    async def _clear(self, name: str) -> None:
+        try:
+            await self.h.notify.clear_group(camera_group(name), reason="fixed")
+        except Exception as exc:  # noqa: BLE001 - the notice just stays until read
+            log.info("frigate watch: clear failed: %s", type(exc).__name__)
 
     # -- the admin page ----------------------------------------------------------------------------------------------
     def row(self, now: float | None = None) -> dict[str, Any] | None:

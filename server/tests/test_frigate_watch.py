@@ -21,16 +21,26 @@ def watch(hub):
     hub.config.frigate.enabled = True
     hub.config.frigate.url = URL
     told: list[tuple[str, str]] = []
+    groups: list[str] = []
+    cleared: list[str] = []
 
     async def send(**kw):
-        if kw.get("group_key") == "frigate.watch":
+        if str(kw.get("group_key")).startswith("frigate.watch"):
             assert kw["roles"] == ["admin"] and kw["cat"] == "systems"
             told.append((kw["title"], kw["body"]))
+            groups.append(kw["group_key"])
         return ["n1"]
 
+    async def clear_group(group, person_ids=None, *, reason="over", except_device=None):
+        cleared.append(group)
+        return 1
+
     hub.notify.send = send  # type: ignore[method-assign]
+    hub.notify.clear_group = clear_group  # type: ignore[method-assign]
     w = hub.frigate_watch
     w.told = told  # type: ignore[attr-defined]
+    w.groups = groups  # type: ignore[attr-defined]
+    w.cleared = cleared  # type: ignore[attr-defined]
     return w
 
 
@@ -134,8 +144,11 @@ def test_every_camera_dark_is_a_frigate_problem_but_one_camera_is_not(watch):
     assert item["text"].startswith("Front house camera has no picture: Front house for 15 min; the other 2 cameras")
     run(watch, stats(13, one), t + fw.CAMERA_DOWN_S + 120)
     assert len(watch.told) == 1                                    # told once, not every minute
+    assert watch.groups[-1] == "frigate.watch:140_front_house"   # its own Inbox row, not the shared group
     run(watch, stats(14), t + fw.CAMERA_DOWN_S + 180)
-    assert watch.told[-1][0] == "Front house camera is back" and watch.saved()["told"] == {}
+    # Back: its notice is cleared, and no "is back" row is added that would hide another camera's notice.
+    assert len(watch.told) == 1 and watch.cleared == ["frigate.watch:140_front_house"]
+    assert watch.saved()["told"] == {}
 
 
 def test_auto_restart_off_only_tells(watch, hub):
@@ -182,3 +195,17 @@ def test_one_dark_camera_is_a_check_soon_on_needs_you(watch, hub):
     assert not any(i["text"].startswith("Camera feeds is down") for i in items)
     found = [i for i in needsyou.items(hub) if i["kind"] == "camera"]
     assert found[0]["title"] == "Front house camera has no picture" and found[0]["short"] == "Check soon"
+
+
+def test_each_dark_camera_has_its_own_notice_group(watch):
+    t = 8_000_000.0
+    two = {"140_driveway": 5.0, "140_front_house": 0.0, "140_garden": 0.0}
+    run(watch, stats(1, two), t)
+    run(watch, stats(2, two), t + fw.CAMERA_DOWN_S + 1)
+    assert sorted(watch.groups) == ["frigate.watch:140_front_house", "frigate.watch:140_garden"]
+    # Garden comes back; Front House's notice stays open.
+    run(watch, stats(3, {"140_driveway": 5.0, "140_front_house": 0.0, "140_garden": 5.0}), t + fw.CAMERA_DOWN_S + 60)
+    assert watch.cleared == ["frigate.watch:140_garden"] and watch.saved()["told"].keys() == {"140_front_house"}
+    # A camera taken out of Frigate while dark has its notice cleared too.
+    run(watch, stats(4, {"140_driveway": 5.0, "140_garden": 5.0}), t + fw.CAMERA_DOWN_S + 120)
+    assert watch.cleared == ["frigate.watch:140_garden", "frigate.watch:140_front_house"]
