@@ -197,11 +197,11 @@ def test_no_firewalla_says_so(hub, people):
 def test_admin_page_shows_network(net, people, home_client, brain):  # noqa: F811
     brain.use({"headline": "Quiet day", "summary": "Not much happened.", "points": [], "unsure": False})
     csrf = _sign_in(home_client, people)
-    page = home_client.get("/admin/network")
+    page = home_client.get("/admin/network/kids")
     assert page.status_code == 200 and "Quiet day" in page.text and "Theo&#x27;s iPad" in page.text
     for leak in ADULT_THINGS:
         assert leak not in page.text, leak
-    assert 'href=/admin/network class=on' in page.text
+    assert 'href=/admin/network class=on' in page.text and 'href=/admin/network/kids class=on' in page.text
     brain.use({"answer": "Theo played Roblox."})
     r = home_client.post("/admin/network/ask", data={"csrf": csrf, "q": "What did Theo do?", "period": "24h",
                                                      "view": "kids"})

@@ -39,6 +39,7 @@ from .routes import scans as scans_routes
 from .routes import sport as sport_routes
 from .routes import mediafix as mediafix_routes
 from .routes import netsense as netsense_routes
+from .routes import netview_web
 from .routes import routines as routines_routes
 from .routes import devices as devices_routes
 from .routes import ai as ai_routes
@@ -364,6 +365,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(mediafix_routes.router)  # pipeline fixes (hub/mediafix.py)
     app.include_router(netsense_routes.router)  # the home network in plain words (hub/netsense.py)
     app.include_router(netsense_routes.pages)
+    app.include_router(netview_web.pages)  # the Network overview and Security pages (hub/netview.py)
     app.include_router(taste_routes.router)  # each person's taste profile (hub/taste.py)
     app.include_router(places_routes.router)  # one line per room, ranked (hub/places.py, house app Places)
     app.include_router(housemode_routes.router)  # which mode the house is in, and a grown-up's pick (hub/housemode.py)
