@@ -8,6 +8,7 @@ changes a Firewalla rule.
 from __future__ import annotations
 
 import html
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -285,28 +286,61 @@ def _error(title: str, here: str, msg: str) -> str:
             f"<a class='btn light small' href='{here}'>Try again</a></div></div></div>")
 
 
-@pages.get("/admin/network")
-async def overview(request: Request, h: Hub = Depends(hub)) -> Response:
-    q = request.query_params
-    if q.get("view") or q.get("period"):  # old Kids online links
-        return RedirectResponse("/admin/network/kids?" + str(request.url.query), status_code=307)
+async def _show(request: Request, h: Hub, here: str, title: str,
+                render: Callable[[Hub, dict[str, Any]], str]) -> Response:
+    """The page from the last snapshot at once; with none yet, a placeholder that fills itself from here + /part
+    while the Firewalla is read behind it. Never waits on the Firewalla itself."""
     claims = _session(request, h)
     if not claims:
         from .admin_web import _headers, _login_page
 
         return HTMLResponse(_login_page(), headers=_headers())
     if not h.firewalla.enabled:
-        body = _error("Network", "/admin/network", "The Firewalla isn't connected to the hub yet. Add its MSP "
-                      "address and token on Connections.")
-        return _wrap(h, "/admin/network", "Network", body)
-    if q.get("fresh"):
-        await netview.snapshot(h, fresh=True)
-        return RedirectResponse("/admin/network", status_code=303)
+        return _wrap(h, here, title, _error(title, here, "The Firewalla isn't connected to the hub yet. Add its MSP "
+                                                       "address and token on Connections."))
+    if request.query_params.get("fresh"):
+        netview.refresh(h, drop=True)
+        return RedirectResponse(here, status_code=303)
+    snap = netview.peek(h)
+    if snap is None:
+        netview.refresh(h)
+        from .admin_ui import loading
+
+        body = (f"{STYLE}<h1>{e(title)}</h1><p class=lede>Reading the Firewalla…</p>"
+                + loading(here + "/part", lines=6, label=f"Loading {title}"))
+        return _wrap(h, here, title, body)
     try:
-        body = overview_body(h, await netview.snapshot(h))
+        body = render(h, snap)
     except Exception as exc:  # noqa: BLE001 - the page says what went wrong instead of a 500
-        body = _error("Network", "/admin/network", f"The hub couldn't build this page ({type(exc).__name__}).")
-    return _wrap(h, "/admin/network", "Network", body)
+        body = _error(title, here, f"The hub couldn't build this page ({type(exc).__name__}).")
+    return _wrap(h, here, title, body)
+
+
+async def _part(request: Request, h: Hub, here: str, title: str,
+                render: Callable[[Hub, dict[str, Any]], str]) -> Response:
+    """The page's body once the read behind it is done: what the placeholder fills itself with."""
+    from .admin_web import _headers
+
+    if not _session(request, h):
+        return HTMLResponse("Signed out. Reload the page.", status_code=401, headers=_headers())
+    try:
+        body = render(h, await netview.snapshot(h))
+    except Exception as exc:  # noqa: BLE001
+        body = _error(title, here, f"The hub couldn't build this page ({type(exc).__name__}).")
+    return HTMLResponse(body, headers=_headers())
+
+
+@pages.get("/admin/network")
+async def overview(request: Request, h: Hub = Depends(hub)) -> Response:
+    q = request.query_params
+    if q.get("view") or q.get("period"):  # old Kids online links
+        return RedirectResponse("/admin/network/kids?" + str(request.url.query), status_code=307)
+    return await _show(request, h, "/admin/network", "Network", overview_body)
+
+
+@pages.get("/admin/network/part")
+async def overview_part(request: Request, h: Hub = Depends(hub)) -> Response:
+    return await _part(request, h, "/admin/network", "Network", overview_body)
 
 
 # -- security and rules ------------------------------------------------------------------------------------------
@@ -380,22 +414,12 @@ only for a child's device, and a grown-up's device is never named here. Far addr
 
 @pages.get("/admin/network/security")
 async def security(request: Request, h: Hub = Depends(hub)) -> Response:
-    claims = _session(request, h)
-    if not claims:
-        from .admin_web import _headers, _login_page
+    return await _show(request, h, "/admin/network/security", "Security and rules", security_body)
 
-        return HTMLResponse(_login_page(), headers=_headers())
-    here = "/admin/network/security"
-    if not h.firewalla.enabled:
-        return _wrap(h, here, "Security", _error("Security and rules", here, "The Firewalla isn't connected yet."))
-    if request.query_params.get("fresh"):
-        await netview.snapshot(h, fresh=True)
-        return RedirectResponse(here, status_code=303)
-    try:
-        body = security_body(h, await netview.snapshot(h))
-    except Exception as exc:  # noqa: BLE001
-        body = _error("Security and rules", here, f"The hub couldn't build this page ({type(exc).__name__}).")
-    return _wrap(h, here, "Security and rules", body)
+
+@pages.get("/admin/network/security/part")
+async def security_part(request: Request, h: Hub = Depends(hub)) -> Response:
+    return await _part(request, h, "/admin/network/security", "Security and rules", security_body)
 
 
 _register()

@@ -488,6 +488,9 @@ class Hub:
         from . import netsense
 
         netsense.sense(self).start()  # the kids' network picture kept warm (hub/netsense.py)
+        from . import netview
+
+        netview.start(self)  # the Network overview's snapshot kept warm (hub/netview.py)
         from .recentlog import install
 
         install()
