@@ -66,6 +66,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "digest": ("/v1/digest", {}),
     # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
     "ai": ("/v1/ai", {}),
+    # Systems > Device names: one plain name the hub suggests and one already approved (admins, hub/devnames.py).
+    "devices_tidy": ("/v1/devices/tidy", {}),
 }
 
 
@@ -190,6 +192,11 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     _routines_and_digest(hub, people)
+    hub.db.kv_set("devices.tidy", {"water_heater.ntz100487q_lower_oven": {
+        "current": "NTZ100487Q Lower Oven", "suggested": "Lower oven", "why": "Model number taken out", "source": "ai",
+        "room": "Kitchen", "kind": "oven", "key": "k", "at": 1765000000.0}})
+    hub.db.kv_set("devices.tidy_done", {"switch.vv142830_ice_boost": {
+        "old": None, "new": "Ice boost", "shown_before": "VV142830 Fridge Ice Boost", "at": 1765000000.0}})
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():

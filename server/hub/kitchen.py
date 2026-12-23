@@ -292,7 +292,8 @@ class Kitchen:
         states = self.hub.home.states
         if extra:
             return [e for e in extra if e in states]
-        return sorted(eid for eid, st in states.items() if is_oven(st))
+        sweep = self.hub.devsweep  # an oven Home Assistant lost days ago isn't offered (hub/devsweep.py)
+        return sorted(eid for eid, st in states.items() if is_oven(st) and not sweep.hidden(eid))
 
     def label(self, eid: str) -> str:
         st = self.hub.home.states.get(eid, {})
