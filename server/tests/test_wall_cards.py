@@ -259,3 +259,12 @@ def test_a_moment_never_brings_in_the_whole_house_or_another_rooms_screen(tablet
         monkeypatch.setattr(hub.housemode, "wall_for", lambda *_a, p=pick, **_k: {"screen": p, "by": "ai"})
         body = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
         assert body["screen"]["id"] == shown and body["picked"]["screen"] == shown
+
+
+def test_an_updated_app_says_its_version_and_gets_its_pages(tablet, hub):
+    _show(hub, tablet, pages=[{"name": "House", "layout": [CLOCK]}])
+    hub.db.update("devices", "id", tablet.device_id, {"app_version": "0.1.0"})
+    ask = lambda q="": tablet.client.get(f"/v1/wall/screen{q}", headers=tablet.h).json()["screen"]  # noqa: E731
+    assert "pages" not in ask() and "pages" not in ask("?app=<b>")
+    assert len(ask("?app=0.3.0")["pages"]) == 1 and len(ask()["pages"]) == 1
+    assert hub.db.device(tablet.device_id)["app_version"] == "0.3.0"

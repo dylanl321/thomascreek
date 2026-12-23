@@ -603,6 +603,15 @@ class WallScreens:
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
 
+    def runs(self, device: dict[str, Any], version: str | None) -> None:
+        """The wall app says which version it is with every screen it asks for: it updates itself, so what it said when
+        it joined goes stale, and with it which tiles it can draw."""
+        v = str(version or "").strip()
+        if device.get("platform") != WALL_PLATFORM or v == device.get("app_version"):
+            return
+        if re.fullmatch(r"\d[\w.\-]{0,39}", v):
+            self.hub.db.update("devices", "id", device["id"], {"app_version": v})
+
     def _draws_cards(self, device_id: str | None) -> bool:
         d = self.hub.db.device(device_id) if device_id else None
         if d is None or d.get("platform") != WALL_PLATFORM:
