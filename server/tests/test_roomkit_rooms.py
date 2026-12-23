@@ -391,3 +391,25 @@ class PipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_photo_looking_at_a_wall_is_kept_for_that_wall(tmp_path):
+    """Wall normals point out of the room, so a camera standing inside and looking at a wall looks along the
+    normal. (Dec 23: the sign was flipped and real scans kept 0 of 25 photos.)"""
+
+    w = World(angle_deg=0, noise=0.0)
+    x, y, z = w.world3((2.0, 2.0), 1.4)
+    # ARKit camera-to-world, column-major; the camera looks down its -Z, so with no turn it looks at world -Z.
+    looks_at_minus_z = {"file": "photos/0001.jpg", "roomIndex": 0, "timestamp": 1.0, "imageWidth": 10,
+                        "imageHeight": 10, "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1],
+                        "fx": 1, "fy": 1, "cx": 5, "cy": 5}
+    # Turned half way round it looks at world +Z, the opposite wall.
+    looks_at_plus_z = dict(looks_at_minus_z, file="photos/0002.jpg",
+                           transform=[-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, x, y, z, 1])
+    folder = write_package(str(tmp_path / "p"), [("Office", "", room_json(w, [(0, 0), (4, 0), (4, 4), (0, 4)]))],
+                           package_id="p", photos=[looks_at_minus_z, looks_at_plus_z])
+    plans, _ = build_plans(load_package(folder))
+    kept = {f: [i for i, wall in enumerate(plans[0]["walls"]) if f in wall.get("photos", [])]
+            for f in ("photos/0001.jpg", "photos/0002.jpg")}
+    assert all(len(v) == 1 for v in kept.values()), kept
+    assert kept["photos/0001.jpg"] != kept["photos/0002.jpg"], kept

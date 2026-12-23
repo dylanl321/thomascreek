@@ -504,3 +504,82 @@ def test_a_walkthrough_upload_comes_back_as_separate_rooms_and_a_door_edit_stick
     assert again["status"] == "ready"
     door = next(d for d in again["rooms"][2]["doors"] if d["id"] == back["id"])
     assert door["leads_to"] == "Basement stairs" and door["source"] == "user"
+
+
+def test_scans_from_an_older_converter_are_converted_again(hub, people, tmp_path, fake_convert):
+    avery = people["phones"]["Avery"]
+    data, _ = _package(tmp_path)
+    sid = _up(avery, data).json()["scan"]["id"]
+    assert scans.get(hub, sid)["converter"] == scans.CONVERTER and len(fake_convert) == 1
+    scans._update(hub, sid, converter=None)  # made before the converter was stamped
+    assert scans.stale(hub) == [sid]
+    assert avery.client.get("/v1/scans", headers=avery.h).status_code == 200
+    assert len(fake_convert) == 2 and scans.get(hub, sid)["converter"] == scans.CONVERTER
+    assert scans.stale(hub) == []
+    avery.client.get("/v1/scans", headers=avery.h)
+    assert len(fake_convert) == 2
+
+# -- the whole house --------------------------------------------------------------------------------------------------
+def _one_room_scan(tmp_path, phone, name, poly, doors, world, client_id):
+    folder = tmp_path / client_id
+    write_package(str(folder), [(name, "", room_json(world, poly, doors=doors))], package_id=client_id)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for p in sorted(folder.iterdir()):
+            z.write(p, f"{client_id}/{p.name}")
+    r = _up(phone, buf.getvalue(), scan_id=client_id, name=name)
+    assert r.status_code == 200, r.text
+    return r.json()["scan"]["id"]
+
+
+def test_scans_from_different_days_join_into_one_house(hub, people, tmp_path, home_client):
+    """Real converter. Two old-style one-room scans (schema 2, each in its own session frame) become one house once
+    the entry's door says it leads to the Library; a rescan of a room replaces the older one; deleting a scan takes
+    its rooms out."""
+    avery = people["phones"]["Avery"]
+    empty = avery.client.get("/v1/scans/house", headers=avery.h)
+    assert empty.status_code == 200 and empty.json()["house"]["rooms"] == [] and empty.json()["plan_url"] is None
+    assert avery.client.get("/v1/scans/house/plan.svg", headers=avery.h).status_code == 404
+
+    entry = _one_room_scan(tmp_path, avery, "Basement Entry", A, [DOOR], World(angle_deg=12, offset=(0.4, 2)),
+                           "20261115-090000-entry")
+    lib = _one_room_scan(tmp_path, avery, "Library", [(0, 0), (5, 0), (5, 4), (0, 4)], [(3, 0.5, 0.9, "door")],
+                         World(angle_deg=-70, offset=(-3, 1)), "20261115-091500-lib")
+    whole = avery.client.get("/v1/scans/house", headers=avery.h).json()
+    assert {r["name"] for r in whole["house"]["rooms"]} == {"Basement Entry", "Library"}
+    assert whole["house"]["scans"] == 2 and whole["plan_url"] == "/v1/scans/house/plan.svg"
+
+    # Say the entry's door goes to the Library: the house joins them through that door.
+    got = avery.client.get(f"/v1/scans/{entry}", headers=avery.h).json()["scan"]
+    door = next(d for d in got["rooms"][0]["doors"] if d["kind"] == "door")
+    r = avery.client.put(f"/v1/scans/{entry}/doors", headers=avery.h, json={"links": [
+        {"room_index": 0, "door_id": door["id"], "leads_to": "Library"}]})
+    assert r.status_code == 200, r.text
+    rooms = {r["name"]: r for r in avery.client.get("/v1/scans/house", headers=avery.h).json()["house"]["rooms"]}
+    assert {r["story"] for r in rooms.values()} == {-1}, rooms  # the Library goes down with the basement entry
+    assert "door link" in {r["placed_by"] for r in rooms.values()}, rooms
+    svg = avery.client.get("/v1/scans/house/plan.svg", headers=avery.h)
+    assert svg.status_code == 200 and b"Library" in svg.content and b"Basement Entry" in svg.content
+
+    # A rescan of the Library (a newer scan with the same room name) replaces the old one in the house.
+    lib2 = _one_room_scan(tmp_path, avery, "Library", [(0, 0), (5, 0), (5, 4.2), (0, 4.2)], [(3, 0.5, 0.9, "door")],
+                          World(angle_deg=30, offset=(2, 2)), "20261223-120000-lib")
+    rooms = avery.client.get("/v1/scans/house", headers=avery.h).json()["house"]["rooms"]
+    assert [r["scan_id"] for r in rooms if r["name"] == "Library"] == [lib2]
+
+    # The agent login and the admin card see it too; a child doesn't.
+    _, key = agentlogins.create(hub.db, "Mac tools")
+    hdr = {"authorization": f"Bearer {key}"}
+    a = home_client.get("/v1/agent/scans/house", headers=hdr)
+    assert a.status_code == 200 and len(a.json()["house"]["rooms"]) == 2
+    assert home_client.get("/v1/agent/scans/house/plan.svg", headers=hdr).status_code == 200
+    assert "Whole house" in scans.admin_html(hub)
+    kid = people["phones"]["Theo"]
+    assert kid.client.get("/v1/scans/house", headers=kid.h).status_code == 403
+
+    # Deleting the scans takes their rooms out; with none left there's no plan.
+    admin = people["phones"]["Dylan"]
+    for sid in (entry, lib, lib2):
+        assert admin.client.delete(f"/v1/scans/{sid}", headers=admin.h).status_code == 200
+    assert avery.client.get("/v1/scans/house", headers=avery.h).json()["house"]["rooms"] == []
+    assert avery.client.get("/v1/scans/house/plan.svg", headers=avery.h).status_code == 404
