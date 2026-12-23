@@ -155,7 +155,7 @@ def test_the_web_page_renames_a_tv_and_the_name_sticks(hub, people, home_client)
 def test_every_area_opens_and_forms_return_to_it(hub, people, home_client):
     csrf = _sign_in(home_client, people)
     expect = {
-        "/admin/connections": "Keys and files",
+        "/admin/connections": "What the hub wants from you",
         "/admin/watching": "IPTV providers",
         "/admin/ai": "AI connections (MCP)",
         "/admin/updates": "Test simulators",
