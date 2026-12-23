@@ -4,6 +4,7 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var library: RoomLibrary
+    @EnvironmentObject private var hub: HubSync
     @State private var scanning = false
     @State private var path: [ScanSummary] = []
     @State private var showingAbout = false
@@ -22,6 +23,13 @@ struct HomeView: View {
                                            description: Text("Tap Scan a room, say which room it is, and walk around it."))
                 } else {
                     List {
+                        let unsent = hub.isSetUp ? hub.unsent(library.scans) : []
+                        if !unsent.isEmpty {
+                            Button { hub.sendAll(library.scans, library: library) } label: {
+                                Label(unsent.count == 1 ? "Send 1 scan to the hub" : "Send \(unsent.count) scans to the hub",
+                                      systemImage: "arrow.up.circle.fill")
+                            }
+                        }
                         ForEach(library.scans) { scan in
                             NavigationLink(value: scan) { RoomRow(scan: scan) }
                         }
