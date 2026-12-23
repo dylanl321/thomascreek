@@ -49,16 +49,29 @@ SYSTEM = """You help one person in a family's house find something to watch from
 You get what they asked in their own words, the time of day, and numbered candidates \
 (every one is playable and allowed for them). Answer with:
 - picks: up to 12 candidate numbers that fit what they asked, best fit first. Only real fits; fewer is fine.
+- named: up to 8 real film or series titles you know fit what they asked, even if they are not among the \
+candidates (they may be describing one: "the one where the guy ages backwards" is The Curious Case of Benjamin \
+Button). Exact, well-known titles only; the house looks them up in its own library. Empty when nothing comes to mind.
 - reply: one short, warm line (under 90 characters) saying what you found, or that nothing fits and \
 what to try instead. No exclamation marks, no made-up facts.
+- title: a short name for a row of these titles on a TV's home screen, under 32 characters, in sentence case \
+("Cozy Christmas films", "Funny and short").
 
 Use only numbers you were given."""
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"picks": {"type": "array", "items": {"type": "integer"}}, "reply": {"type": "string"}},
+    "properties": {"picks": {"type": "array", "items": {"type": "integer"}},
+                   "named": {"type": "array", "items": {"type": "string"}},
+                   "reply": {"type": "string"}, "title": {"type": "string"}},
     "required": ["picks", "reply"], "additionalProperties": False,
 }
+
+NAMED_LIMIT = 8
+# The model's answer to the same words, kept a while: asking again, a second screen asking the same, and a saved
+# row (askrows) answer at once. Keyed by kids/grown-up and the words; holds card keys, not cards.
+MEMO_TTL_S = 1800.0
+MEMO_MAX = 200
 
 
 CARDS_TTL_S = 600.0  # the library as cards, kept between asks: building it takes seconds on the house's library
@@ -172,17 +185,97 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
         title = card.get("_title") or str(card.get("title") or "").casefold()
         hits = sum(1 for w in title_words if w in title)
         mood = _genre_hits(genres, card) + sum(1 for w in mood_words if w in title)
-        if not hits and not mood and (plain_words or genres):
+        # A description ("the guy who ages backwards"): two or more of its words in the title's own summary count
+        # as a weak hit, under any title hit. Whole words only, so "age" doesn't find "page".
+        about = 0
+        if not hits and len(plain_words) >= 2 and card.get("overview"):
+            have = set(re.findall(r"[a-z0-9']+", str(card["overview"]).casefold()))
+            about = sum(1 for w in plain_words if w in have or _stem(w) in have)
+            if about < 2:
+                about = 0
+        if not hits and not mood and not about and (plain_words or genres):
             continue
         if not title_words and not years and not kind and not genres:
             continue
-        scored.append((-(hits * 10 + mood * 3), not card.get("backdrop_url"), -(card.get("year") or 0),
+        scored.append((-(hits * 10 + mood * 3 + about), not card.get("backdrop_url"), -(card.get("year") or 0),
                        str(card.get("title")).casefold(), card))
     scored.sort(key=lambda row: row[:4])
     return [row[4] for row in scored[:LIMIT]]
 
 
 PRIVATE = ("_category", "_title", "_genre")
+
+
+def _stem(word: str) -> str:
+    """A plain English stem for summary matching: "backwards" finds "backward", "ages" finds "age"."""
+    for end in ("ing", "es", "s"):
+        if len(word) > len(end) + 2 and word.endswith(end):
+            return word[: -len(end)]
+    return word
+
+
+_ARTICLE = re.compile(r"^(the|a|an)\s+")
+
+
+def norm_title(text: str) -> str:
+    """A title reduced for matching a name the model gave: case, accents of punctuation, "&", a leading article,
+    a year in brackets and spacing don't count."""
+    low = str(text or "").casefold().replace("&", " and ")
+    low = re.sub(r"[\(\[]\s*(19|20)\d\d\s*[\)\]]", " ", low)
+    low = re.sub(r"[^a-z0-9]+", " ", low).strip()
+    return _ARTICLE.sub("", low)
+
+
+def named_matches(cards: list[dict[str, Any]], names: list[str]) -> list[dict[str, Any]]:
+    """The library's cards for titles the model named, in its order. A name matches a title that is the same once
+    reduced, or one that starts with it as whole words ("Home Alone" finds "Home Alone 2" only when nothing is
+    exactly "Home Alone"); a one-word name must match exactly."""
+    by_norm: dict[str, list[dict[str, Any]]] = {}
+    for card in cards:
+        by_norm.setdefault(norm_title(str(card.get("title") or "")), []).append(card)
+    out: list[dict[str, Any]] = []
+    for name in names[:NAMED_LIMIT]:
+        want = norm_title(name)
+        if len(want) < 2:
+            continue
+        found = by_norm.get(want)
+        if not found and " " in want:  # a one-word name only ever matches exactly ("Home" is not "Home Alone 2")
+            found = [c for key, group in by_norm.items() if key.startswith(want + " ") for c in group][:1]
+        for card in found or []:
+            if card not in out:
+                out.append(card)
+    return out
+
+
+def card_key(card: dict[str, Any]) -> str:
+    for key in ("tmdb_id", "movie_id", "series_id", "plex_id", "recording_id"):
+        if card.get(key) not in (None, ""):
+            return f"{key}:{card[key]}"
+    return f"title:{card.get('kind')}:{str(card.get('title') or '').casefold()}:{card.get('year') or ''}"
+
+
+def _memo(h: Any) -> dict[Any, Any]:
+    return h.__dict__.setdefault("_tvask_memo", {})
+
+
+def _remember(h: Any, key: Any, value: dict[str, Any]) -> None:
+    memo = _memo(h)
+    if len(memo) >= MEMO_MAX:
+        for old in sorted(memo, key=lambda k: memo[k][0])[: MEMO_MAX // 4]:
+            memo.pop(old, None)
+    memo[key] = (time.monotonic(), value)
+
+
+def _recall(h: Any, key: Any, cards: list[dict[str, Any]]) -> dict[str, Any] | None:
+    hit = _memo(h).get(key)
+    if not hit or time.monotonic() - hit[0] > MEMO_TTL_S:
+        return None
+    kept = hit[1]
+    by_key = {card_key(c): c for c in cards}
+    items = [by_key[k] for k in kept["keys"] if k in by_key]
+    if not items and kept["keys"]:
+        return None
+    return {"reply": kept["reply"], "items": items, "title": kept.get("title")}
 
 
 def _sent(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -222,10 +315,33 @@ def _candidates(cards: list[dict[str, Any]], first: list[dict[str, Any]]) -> lis
     return (first + spread)[:CANDIDATES]
 
 
+def row_title(text: str) -> str:
+    """A row's name from the words alone, when the model gave none: the words, trimmed, first letter up."""
+    words = " ".join(text.split())
+    words = re.sub(r"^(?:show me|find me|find|give me|i want|we want|put on|play)\s+", "", words, flags=re.I)
+    words = words[:40].rstrip(" ,.;:!?")
+    return (words[:1].upper() + words[1:]) or "Your row"
+
+
+def _brain_ready(h: Any, kids: bool) -> bool:
+    brain = getattr(h, "brain", None)
+    if brain is None or kids:
+        return False
+    try:
+        return bool(brain.on and brain.has_key() and not brain.capped())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def ask(h: Any, text: str, *, kids: bool, who: str | None,
-              timing: dict[str, int] | None = None) -> dict[str, Any]:
-    """{reply, items, by: ai|rules}. Never raises for a model problem; the plain answer stands in. `timing`
-    (optional) gets the milliseconds of each part (cards, match, model), for the route's Server-Timing."""
+              timing: dict[str, int] | None = None, plain: bool = False,
+              timeout_s: float | None = None) -> dict[str, Any]:
+    """{reply, items, by: ai|rules, title, pending}. Never raises for a model problem; the plain answer stands in.
+
+    `plain` answers from the rules alone, at once (a screen shows these while it asks again without `plain`);
+    `pending` then says whether asking again could bring the model's answer. `timing` (optional) gets the
+    milliseconds of each part (cards, match, model), for the route's Server-Timing. `timeout_s` overrides how long
+    the model may take (a saved row refreshing in the background may wait longer than a person)."""
     timing = timing if timing is not None else {}
     text = " ".join(text.split())[:300]
     t0 = time.monotonic()
@@ -234,14 +350,16 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None,
     t0 = time.monotonic()
     found = await asyncio.to_thread(plain_match, cards, text)
     timing["match"] = round((time.monotonic() - t0) * 1000)
-    brain = getattr(h, "brain", None)
-    ready = False
-    if brain is not None and not kids:
-        try:
-            ready = bool(brain.on and brain.has_key() and not brain.capped())
-        except Exception:  # noqa: BLE001
-            ready = False
-    if ready and cards and brain is not None:
+    ready = _brain_ready(h, kids) and bool(cards)
+    memo_key = (kids, text.casefold())
+    if ready:
+        kept = _recall(h, memo_key, cards)
+        if kept is not None:
+            timing["memo"] = 1
+            return {"reply": kept["reply"], "items": _sent(_fill(kept["items"], found)), "by": "ai",
+                    "title": kept.get("title") or row_title(text), "pending": False}
+    if ready and not plain:
+        brain = h.brain
         pool = _candidates(cards, found)
         payload = {"asked": text, "time": time.strftime("%A %H:%M", time.localtime(h.policy.now().timestamp())),
                    "candidates": [_brief(c, i) for i, c in enumerate(pool)]}
@@ -249,32 +367,47 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None,
         try:
             thought = await asyncio.wait_for(
                 brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier="cheap",
-                                   escalate=False, max_tokens=400), MODEL_TIMEOUT_S)
+                                   escalate=False, max_tokens=500), timeout_s or MODEL_TIMEOUT_S)
             timing["model"] = round((time.monotonic() - t0) * 1000)
             data = thought.data if isinstance(thought.data, dict) else {}
-            picks = []
+            picks: list[dict[str, Any]] = []
+            names = [str(n) for n in data.get("named") or [] if isinstance(n, str)]
+            # A title the model named that the house has comes first: it is what they described.
+            for card in named_matches(cards, names):
+                if card not in picks:
+                    picks.append(card)
             for n in data.get("picks") or []:
                 if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < len(pool) and pool[n] not in picks:
                     picks.append(pool[n])
             reply = str(data.get("reply") or "").strip()[:140]
+            title = " ".join(str(data.get("title") or "").split())[:40] or row_title(text)
             brain.log_run(job=JOB, trigger=f"ask:{who or 'house'}", input_summary=text[:200],
                           input_hash=None, model=thought.model or "template", tier=thought.tier,
                           tokens_in=thought.tokens_in, tokens_out=thought.tokens_out, tokens_cached=thought.cached,
                           cost_usd=thought.cost_usd, latency_ms=thought.latency_ms,
-                          decision={"picks": len(picks), **({"fallback": thought.error} if thought.error else {})},
+                          decision={"picks": len(picks), "named": len(names),
+                                    **({"fallback": thought.error} if thought.error else {})},
                           action="ask", outcome="answered" if reply else "fallback")
-            if reply and picks:
-                if len(picks) < FILL_TO:
-                    picks += [c for c in found if c not in picks][:FILL_TO - len(picks)]
-                return {"reply": reply, "items": _sent(picks[:LIMIT]), "by": "ai"}
-            if reply and not found:
-                return {"reply": reply, "items": [], "by": "ai"}
+            if reply and (picks or not found):
+                _remember(h, memo_key, {"reply": reply, "keys": [card_key(c) for c in picks[:LIMIT]],
+                                        "title": title})
+                return {"reply": reply, "items": _sent(_fill(picks, found)), "by": "ai", "title": title,
+                        "pending": False}
         except asyncio.TimeoutError:
             timing["model"] = round((time.monotonic() - t0) * 1000)
-            log.info("tv ask: the model took over %.1f s, plain answer", MODEL_TIMEOUT_S)
+            log.info("tv ask: the model took over %.1f s, plain answer", timeout_s or MODEL_TIMEOUT_S)
         except Exception as exc:  # noqa: BLE001  the plain answer stands in
             log.warning("tv ask model run failed: %s", type(exc).__name__)
-    return {"reply": _plain_reply(text, found), "items": _sent(found), "by": "rules"}
+    return {"reply": _plain_reply(text, found), "items": _sent(found), "by": "rules", "title": row_title(text),
+            "pending": bool(plain and ready)}
+
+
+def _fill(picks: list[dict[str, Any]], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The model's picks, topped up with the best plain matches when it chose only a few."""
+    out = list(picks)
+    if out and len(out) < FILL_TO:
+        out += [c for c in found if c not in out][:FILL_TO - len(out)]
+    return out[:LIMIT]
 
 
 def _brief(card: dict[str, Any], n: int) -> dict[str, Any]:

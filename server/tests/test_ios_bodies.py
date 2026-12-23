@@ -33,6 +33,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     # The Ask panel's chips for the screen the person is on (AI off in the test house: only "do" chips).
     "assistant_suggest": ("/v1/assistant/suggest", {"place": "house/room:kitchen"}),
     "tv_explore": ("/v1/tv/explore", {}),
+    # Rows this person made by asking ("Ask for a row" on the For you page).
+    "tv_rows": ("/v1/tv/rows", {}),
     "tv_upnext": ("/v1/tv/upnext", {}),
     "tv_guide": ("/v1/tv/guide", {}),
     "tv_players": ("/v1/tv/players", {}),
@@ -186,6 +188,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     _routines_and_digest(hub, people)
+    assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():
         r = ph.client.get(path, params=query, headers=ph.h)
