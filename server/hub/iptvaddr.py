@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import ssl
 import time
 from typing import Any
 
@@ -201,12 +202,25 @@ def status(db: Any, pid: str, primary: str, now: float | None = None) -> list[di
     return out
 
 
+_TLS: list[ssl.SSLContext] = []
+
+
+def _tls() -> ssl.SSLContext:
+    """One TLS context for every check: a new client built one each time, reading the system's certificates on the
+    loop (1.3 s under start-up load, Dec 23 2026 stalls)."""
+    if not _TLS:
+        make = getattr(httpx, "create_ssl_context", None)  # httpx's own (its CA bundle), as a plain client uses
+        _TLS.append(make() if make is not None else ssl.create_default_context())
+    return _TLS[0]
+
+
 async def check(url: str, username: str, password: str, transport: Any = None,
                 on_info: Any = None) -> tuple[bool, str]:
     """Does the provider answer on this address? (ok, short reason). Login refusals still count as answering:
     the address works, the login is a separate problem."""
     try:
-        async with httpx.AsyncClient(timeout=CHECK_TIMEOUT_S, follow_redirects=False, transport=transport) as c:
+        async with httpx.AsyncClient(timeout=CHECK_TIMEOUT_S, follow_redirects=False, transport=transport,
+                                     verify=_tls()) as c:
             r = await c.get(f"{clean(url)}/player_api.php", params={"username": username, "password": password})
     except httpx.TimeoutException:
         return False, "didn't answer in time"
