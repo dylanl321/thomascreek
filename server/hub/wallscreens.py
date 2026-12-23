@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,7 @@ TILES: dict[str, str] = {
     "doors": "Doors and locks",
     "cameras": "Cameras",
     "now_playing": "Now playing",
+    "media": "Watch",            # films and shows, played on the room's TV (hub/wallmedia.py)
     "today": "Today",
     "dinner": "Dinner",
     "chores": "Chores",
@@ -74,6 +76,7 @@ CHILD_HIDDEN = ("doors", "cameras", "energy", "steam", "open_things", "activity"
                 "ovens")
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
+MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
 MAX_PAGES = 8                   # besides the first
 
 # What may lie behind the tiles, for a screen, one of its pages or its screensaver. Without one, the theme's own.
@@ -572,15 +575,17 @@ class WallScreens:
         extra = screen.pop("_extra", None) or {}
         themes = self.themes()
         theme = themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]]
-        cards = self._draws_cards(device_id)
-        screen["layout"] = self._for(s, screen["layout"], cards)
+        cards = self._draws(device_id, CARDS_FROM)
+        hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM}.items()
+                  if not self._draws(device_id, since)}
+        screen["layout"] = self._for(s, screen["layout"], hidden)
         self._pictures(screen)
         if screen.get("idle"):
-            screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"], cards)
+            screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"], hidden)
             self._pictures(screen["idle"])
             for k in ("style", "shows", "face"):  # the page's own notes, not the tablet's
                 screen["idle"].pop(k, None)
-        pages = [{**p, "layout": self._for(s, p["layout"], cards)} for p in screen.pop("pages", None) or []]
+        pages = [{**p, "layout": self._for(s, p["layout"], hidden)} for p in screen.pop("pages", None) or []]
         for p in pages:
             self._pictures(p)
         if cards and any(p["layout"] for p in pages):
@@ -612,12 +617,12 @@ class WallScreens:
         if re.fullmatch(r"\d[\w.\-]{0,39}", v):
             self.hub.db.update("devices", "id", device["id"], {"app_version": v})
 
-    def _draws_cards(self, device_id: str | None) -> bool:
+    def _draws(self, device_id: str | None, since: tuple[int, int, int]) -> bool:
         d = self.hub.db.device(device_id) if device_id else None
         if d is None or d.get("platform") != WALL_PLATFORM:
             return True
         got = [int(n) for n in re.findall(r"\d+", str(d.get("app_version") or ""))[:3]]
-        return not got or tuple(got) >= CARDS_FROM
+        return not got or tuple(got) >= since
 
     @staticmethod
     def _data_keys(layouts: list[list[dict[str, Any]]]) -> None:
@@ -639,11 +644,11 @@ class WallScreens:
             got = wallphotos.paths(self.hub, bg.pop("photos", None))
             bg["images"] = got[:1] if bg["kind"] == "photo" else got
 
-    def _for(self, s: Subject, layout: list[dict[str, Any]], cards: bool = True) -> list[dict[str, Any]]:
+    def _for(self, s: Subject, layout: list[dict[str, Any]], hidden: Collection[str] = ()) -> list[dict[str, Any]]:
         out = []
         for t in layout:
             kind = t["tile"]
-            if kind in CARDS and not cards:
+            if kind in hidden:
                 continue
             if s.is_child_like and kind in CHILD_HIDDEN:
                 continue  # its cells stay empty: the tablet draws the theme's background there

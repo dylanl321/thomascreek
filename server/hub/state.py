@@ -27,6 +27,7 @@ from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
 from .wallcameras import WallCameras
+from .wallmedia import WallMedia
 from .walltiles import WallTiles
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
@@ -117,6 +118,7 @@ class Hub:
         self.tree_lights = TreeLights(config.tree_lights, vault)
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
+        self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)

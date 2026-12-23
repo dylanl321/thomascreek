@@ -524,6 +524,22 @@
    "name": "Basement Main Room",
    "pages": [
     {
+     "name": "Watch",
+     "layout": [
+      {
+       "tile": "media",
+       "x": 0,
+       "y": 0,
+       "w": 12,
+       "h": 8,
+       "params": {
+        "player": "Basement Apple TV",
+        "name": "Projector"
+       }
+      }
+     ]
+    },
+    {
      "name": "House",
      "layout": [
       {
