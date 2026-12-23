@@ -69,6 +69,9 @@ class FirewallaConfig(BaseModel):
     # Dylan creates one "block internet" rule per child device group in the
     # Firewalla app; the hub only pauses (= internet allowed) and resumes them.
     person_rules: dict[str, list[str]] = Field(default_factory=dict)
+    # Device names the hub tidies (hub/netdevices.py) are written back to the Firewalla app too, so its lists and
+    # flow logs read the same. The old name is kept on the hub for undo.
+    write_names: bool = True
 
 
 # Files the show player's /house page loads by absolute path.

@@ -23,6 +23,7 @@ alarms or rules never reach the app or push alerts.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -31,6 +32,8 @@ import httpx
 from ..config import FirewallaConfig
 from ..vault import Vault
 from .base import AdapterError
+
+_MAC = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 
 
 class Firewalla:
@@ -142,11 +145,26 @@ class Firewalla:
         gid = await self.gid()
         out = []
         for d in self._mine(self._rows(await self._req("GET", "/devices", params={"box": gid})), gid):
-            mac = (d.get("mac") or d.get("id") or "").upper()
+            raw = str(d.get("mac") or d.get("id") or "")
+            # A VPN client's id is its key, not a MAC: keep its case.
+            mac = raw.upper() if _MAC.match(raw.upper()) else raw
+            net = d.get("network")
             out.append({"mac": mac, "name": d.get("name") or d.get("macVendor") or mac, "ip": d.get("ip"),
                         "online": d.get("online"), "gid": d.get("gid") or gid, "last_seen": d.get("lastSeen"),
-                        "group": (d.get("group") or {}).get("name") if isinstance(d.get("group"), dict) else None})
+                        "group": (d.get("group") or {}).get("name") if isinstance(d.get("group"), dict) else None,
+                        "vendor": d.get("macVendor"), "network": net.get("name") if isinstance(net, dict) else None,
+                        "type": d.get("deviceType") or d.get("type") or (
+                            d["detect"].get("type") if isinstance(d.get("detect"), dict) else None),
+                        "ip_reserved": d.get("ipReserved")})
         return out
+
+    async def rename_device(self, mac: str, name: str) -> None:
+        """Rename a device in the Firewalla app (MSP 2.9+, 32 characters at most)."""
+        name = " ".join(str(name or "").split())[:32]
+        if not name:
+            raise AdapterError("A device name can't be empty")
+        gid = await self.gid()
+        await self._req("PATCH", f"/boxes/{quote(gid)}/devices/{quote(mac)}", json={"name": name})
 
     async def create_block_rule(self, mac: str, gid: str, note: str) -> str:
         body = {

@@ -863,19 +863,20 @@ class Alerts:
         `kid_for_device` about many devices (presence asked two queries per Firewalla device on the loop)."""
         kids = self.hub.db.people_with_role("child")
         rows = self.hub.db.all("SELECT mac, person_id FROM network_rules WHERE mac IS NOT NULL")
-        return kids, {str(r["mac"]).upper(): r["person_id"] for r in rows if r.get("mac")}
+        links = {str(r["mac"]).upper(): r["person_id"] for r in rows if r.get("mac")}
+        # Devices an admin gave a child on the network device list (hub/netdevices.py) count too.
+        ids = {k["id"] for k in kids}
+        for mac, s in (self.hub.db.kv_get("netdev.state") or {}).items():
+            if s.get("owner") in ids:
+                links.setdefault(str(mac).upper(), s["owner"])
+        return kids, links
 
     def kid_for_device(self, dev: dict[str, Any],
                        links: tuple[list[dict[str, Any]], dict[str, str]] | None = None) -> dict[str, Any] | None:
         """The child a Firewalla device belongs to: linked by the hub, or in a Firewalla group named after them."""
         mac = str(dev.get("mac") or dev.get("id") or "").upper()
-        if links is None:
-            kids = self.hub.db.people_with_role("child")
-            row = self.hub.db.one("SELECT person_id FROM network_rules WHERE upper(mac)=?", [mac]) if mac else None
-            linked = row["person_id"] if row else None
-        else:
-            kids, by_mac = links
-            linked = by_mac.get(mac) if mac else None
+        kids, by_mac = links if links is not None else self.device_links()
+        linked = by_mac.get(mac) if mac else None
         if linked:
             return next((k for k in kids if k["id"] == linked), None)
         g = dev.get("group")
