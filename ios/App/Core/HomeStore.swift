@@ -237,6 +237,9 @@ final class HomeStore {
         case "now_playing":
             guard let n = e.data.flatMap({ Self.decode([NowPlaying].self, $0) }), var h = home else { return }
             h.nowPlaying = n; home = h
+        case "pipeline":
+            // The media pipeline changed (admins only): an open pipeline map reads it again.
+            NotificationCenter.default.post(name: .pipelineChanged, object: nil)
         case "printer":
             // Live printer status: refresh the Home summary and hand the full status to an open Workshop.
             guard let st = e.data.flatMap({ Self.decode(PrinterStatus.self, $0) }), var h = home else { return }
