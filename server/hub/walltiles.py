@@ -46,7 +46,6 @@ STEAM_MAX_TEMP = 115
 
 BUS_WARN, BUS_ALERT = 10, 3
 UPSTAIRS_BEFORE_MIN = 15
-MAX_CAMERAS = 6
 OUTSIDE_WAIT_S = 4.0
 # A meter for the whole house, by name; anything else that reports watts is one appliance.
 WHOLE_HOUSE = ("whole house", "whole home", "house power", "home power", "mains", "main panel", "total power", "grid")
@@ -82,8 +81,8 @@ class WallTiles:
     # ------------------------------------------------------------ the tiles on one screen
 
     async def data(self, app: Any, s: Subject, layouts: list[list[dict[str, Any]]]) -> dict[str, Any]:
-        makers = {"steam": self.steam, "countdown": self.countdown, "chores": self.chores, "cameras": self.cameras,
-                  "energy": self.energy, "ask": self.ask, "tree": self.tree}
+        makers = {"steam": self.steam, "countdown": self.countdown, "chores": self.chores,
+                  "cameras": self.hub.wall_cameras.tile, "energy": self.energy, "ask": self.ask, "tree": self.tree}
         wanted = {key(t): t for layout in layouts for t in layout if t["tile"] in makers or t["tile"] in CARDS}
 
         async def one(t: dict[str, Any]) -> dict[str, Any]:
@@ -492,27 +491,7 @@ class WallTiles:
         self._changed()
         return {"ok": True}
 
-    # ------------------------------------------------------------ cameras, energy, tree, ask
-
-    async def cameras(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
-        from .routes.cameras import camera_list
-
-        if self.hub.frigate.enabled and not self.hub.frigate._info:  # nobody has asked for the cameras since a restart
-            try:
-                await asyncio.wait_for(self.hub.frigate.camera_info(), OUTSIDE_WAIT_S)
-            except Exception as exc:  # noqa: BLE001
-                log.info("wall cameras: %s", type(exc).__name__)
-
-        allowed = self.hub.camera_sense.allowed_cameras(s)
-        if not allowed:
-            return {"cameras": [], "line": "The doorbell shows here when it rings"}
-        want = (tile.get("params") or {}).get("cameras")
-        rows = [c for c in camera_list(self.hub) if c["id"] in allowed]
-        if isinstance(want, list) and want:
-            rows = [c for w in want for c in rows if c["id"] == w or c["name"].lower() == str(w).lower()]
-        out = [{"id": c["id"], "name": c["name"], "online": c["online"] is not False, "snapshot_url": c["snapshot_url"]}
-               for c in rows[:MAX_CAMERAS]]
-        return {"cameras": out, "line": None if out else "No cameras are answering"}
+    # ------------------------------------------------------------ energy, tree, ask
 
     def energy(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         """Watts right now from anything in Home Assistant that measures power: the whole house when there is a

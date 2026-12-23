@@ -110,7 +110,7 @@ plain words to show when there is nothing else (one that fails never takes the o
 | `steam` | `available, on, temp, target, ends_at, lengths_min, temp_range, start_temp, can_start, can_ask, asking` | `POST /v1/wall/steam` `{on: true, minutes, temp}` after a press and hold; `{on: false}` |
 | `countdown` | `title, at, warn_min, alert_min` (`params.target`: `school_bus` or `first_kid_bedtime`) | |
 | `chores` | `title, items[{id, title, done, kind, person, who, list, locked, waiting}]` | `POST /v1/wall/tick` with the item's `kind, id, person, list` and `done`; a chore can't be unticked |
-| `cameras` | `cameras[{id, name, online, snapshot_url}]` | |
+| `cameras` | `style, lead, cameras[{id, name, online, snapshot_url, frame_url, every_s, active, seen}]` | see Cameras |
 | `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
 | `energy` | `watts` (whole house, or null), `rows[{name, watts}]` | |
 | `ask` | `ready, chips[text]` | the phone's `POST /v1/assistant` |
@@ -132,6 +132,20 @@ bins, trips, days_until, games, bedtimes, house_mode, activity, systems, note, p
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
 - A trip kept from the children never shows on a wall. `activity` is words only, and only what the children are told too.
 - An app older than 0.3.0 gets its screens without cards and pages.
+
+**Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
+picture last. `params.style` is `grid` (default), `one_big` (the `lead` large, the rest beside it) or `single` (only the
+`lead`; a tile of up to 6 cells is always this). A tile shows 6 cameras, one that fills the screen 12. `lead` is the
+camera with the newest visit (person, package, animal) while it lasts, else the first; a grid keeps its order. `seen` is
+the last thing in plain words ("Someone, 4 min ago"). `every_s` is how often a picture is worth asking for: 10, or 2
+while something is happening; a tablet asks less when idle and not at all for a page nobody sees. A visit sends
+`wall_data`, at most every 5 s.
+
+- `GET /v1/wall/cameras/{id}/frame.jpg?h=<pixels>`: the latest picture at the size of the tile (steps of 180 to 1080, never
+  more than the camera has), shared between tablets for 0.8 s. 404 while the camera sends no picture.
+- `GET /v1/wall/cameras/{id}`: an opened camera: the row above plus `live_url` (HLS, or null: use pictures every
+  `every_s`) and `recent[{id, what, at, thumb_url, clip_url}]`.
+- Live video is one camera, opened by hand, and stops when it is closed.
 
 **Steam shower.** 10, 15, 20 or 30 minutes at 100 to 115 F, and never without an end: the hub stores the switch-off
 before it starts the heat, tries every half minute until Home Assistant answers, survives a restart, and runs the blower

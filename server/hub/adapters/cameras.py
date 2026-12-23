@@ -146,8 +146,11 @@ class Frigate(Adapter):
             params["height"] = height
         return (await self.request("GET", f"/api/events/{quote(event_id)}/snapshot.jpg", params=params)).content
 
-    async def latest_jpg(self, camera: str, height: int = 360) -> bytes:
-        return (await self.request("GET", f"/api/{quote(camera)}/latest.jpg", params={"h": height})).content
+    async def latest_jpg(self, camera: str, height: int | None = None, quality: int | None = None) -> bytes:
+        """The latest frame at the camera's own size, or `height` tall. Frigate takes `height`; the `h` this used to
+        send was ignored, so every caller got the full frame (checked on the live Frigate, Dec 23 2026)."""
+        params = {k: v for k, v in (("height", height), ("quality", quality)) if v}
+        return (await self.request("GET", f"/api/{quote(camera)}/latest.jpg", params=params)).content
 
     async def event_thumb(self, event_id: str) -> bytes:
         return (await self.request("GET", f"/api/events/{quote(event_id)}/thumbnail.jpg")).content
