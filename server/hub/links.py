@@ -10,7 +10,8 @@ A thing is named by a ref, "<kind>:<id>":
     net:<MAC>               a device on the home network           page /admin/links?ref=...
     person:<person id>      someone in the household               page /admin/people
     phone:<device id>       a phone or iPad signed in to the hub   page /admin/people
-    tablet:<device id>      a wall tablet (its person has role tablet)  page /admin/links?ref=...
+    tablet:<device id>      a wall tablet: the house and a room, never a person  page /admin/links?ref=...
+    house:home              the house itself (every room and wall tablet joins it)
     screen:<screen id>      a wall tablet screen (hub/wallscreens.py)   page /admin/links?ref=...
     room:<area id>          a Home Assistant area                  page /admin/links?ref=...
     provider:<id>           an IPTV provider                       page /admin/playlists
@@ -37,10 +38,10 @@ log = logging.getLogger("hub.links")
 
 TTL_S = 8.0
 KINDS = {"tv": "TV", "net": "Network device", "person": "Person", "phone": "Phone or iPad", "tablet": "Wall tablet",
-         "screen": "Wall screen", "room": "Room",
+         "screen": "Wall screen", "room": "Room", "house": "House",
          "provider": "IPTV provider", "login": "IPTV login"}
 # The order a card lists what a thing is connected to.
-ORDER = ("person", "room", "tv", "tablet", "screen", "net", "phone", "login", "provider")
+ORDER = ("house", "person", "room", "tv", "tablet", "screen", "net", "phone", "login", "provider")
 _lock = threading.Lock()
 
 
@@ -105,6 +106,7 @@ def _room_ref(g: Graph, rooms: dict[str, str], value: Any) -> str | None:
     if ref is None:
         ref = f"room:{_slug(text)}"
         g.add(ref, text.replace("_", " ").capitalize() if "_" in text else text)
+        g.link(ref, "house:home", "part of")
         rooms[text] = rooms[text.lower()] = ref
     return ref
 
@@ -123,7 +125,10 @@ def _ago(ts: float, now: float) -> str:
 def build(h: Any, now: float | None = None) -> Graph:
     now = time.time() if now is None else now
     g = Graph()
+    g.add("house:home", "The house", state="ok")
     rooms = _rooms(h, g)
+    for room_ref in set(rooms.values()):
+        g.link(room_ref, "house:home", "part of")
     people = {p["id"]: p for p in (h.db.people() or [])}
     for pid, p in people.items():
         role = str(p.get("role") or "")
@@ -169,7 +174,9 @@ def build(h: Any, now: float | None = None) -> Graph:
         if d.get("enrolled_ip"):
             device_ip[str(d["enrolled_ip"])] = ref
         if tablet:
-            g.nodes.pop(f"person:{owner['id']}", None)  # the tablet's sign-in isn't a person in the house
+            # Dylan, Dec 23 2026: a tablet is not a person but the house and a room. Its sign-in (role "tablet")
+            # is never drawn as a person; the tablet joins the house and its rooms.
+            g.link(ref, "house:home", "part of")
             for aid in list(owner.get("areas") or []) + list(owner.get("shared_areas") or []):
                 r = _room_ref(g, rooms, aid)
                 if r:

@@ -76,7 +76,9 @@ def test_wall_tablets_join_their_room_and_screen(hub, people, home_client):
     tab = g.nodes[f"tablet:{dev}"]
     assert "room:kitchen" in tab["links"]
     assert any(r.startswith("screen:") for r in tab["links"])
-    assert f"person:{wall_person['id']}" not in g.nodes
+    assert "house:home" in tab["links"]
+    assert f"person:{wall_person['id']}" not in g.nodes  # a tablet is the house and a room, never a person
+    assert not any(r.startswith("person:") for r in tab["links"])
 
 
 def test_card_page_and_panel(hub, people, home_client):
