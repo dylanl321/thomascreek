@@ -53,6 +53,7 @@ def has_word(name: str) -> bool:
     return any(len(w) >= 3 and w.isalpha() for w in re.split(r"[\s\-']+", name or ""))
 MAX_LEN = 24
 AI_BATCH = 40
+AI_UNASKED_S = 30 * 60  # a row the AI never answered for (its call failed) is tried again after this
 AI_RETRY_S = 6 * 3600  # names the rules made are offered to the model again this often (it may have been off)
 
 _CODE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9\-]{5,}$")
@@ -246,25 +247,36 @@ class DeviceNames:
         return hashlib.sha1(json.dumps([facts.get("current"), facts.get("room"), facts.get("model")],
                                        default=str).encode()).hexdigest()[:12]
 
-    async def refresh(self, use_ai: bool = True) -> list[dict[str, Any]]:
-        """Bring the pending list up to date: new junk names get a suggestion, fixed or gone ones drop off."""
+    async def refresh(self, use_ai: bool = True, force: bool = False) -> list[dict[str, Any]]:
+        """Bring the pending list up to date: new junk names get a suggestion, fixed or gone ones drop off.
+
+        A rules-only row goes back to the AI when the AI never answered for it (the call failed or it came
+        before the AI was reachable) once AI_UNASKED_S has passed, every AI_RETRY_S otherwise, and at once on
+        `force` (a person pulled to refresh)."""
         cands = self.candidates()
         pending = self._kv(KV_PENDING)
         dismissed = self._kv(KV_DISMISSED)
         keep: dict[str, Any] = {}
         todo: dict[str, dict[str, Any]] = {}
         last_ai = self.hub.db.kv_get(KV_AI) or {}
-        retry_rules = use_ai and time.time() - float((last_ai or {}).get("at") or 0) >= AI_RETRY_S
+        since_ai = time.time() - float((last_ai or {}).get("at") or 0)
+        retry_asked = use_ai and (force or since_ai >= AI_RETRY_S)
+        retry_unasked = use_ai and (force or since_ai >= AI_UNASKED_S)
         for k, f in cands.items():
             if dismissed.get(k) == f["current"]:
                 continue
             old = pending.get(k)
-            if old and old.get("key") == self._key(f) and not (retry_rules and old.get("source") == "rules"):
+            retry = old and old.get("source") == "rules" and (retry_asked if old.get("asked") else retry_unasked)
+            if old and old.get("key") == self._key(f) and not retry:
+                if old.get("source") == "rules":  # rows saved by an older build carry an older "why"
+                    old = {**old, "why": rules_why(f["current"], model=f["model"])}
                 keep[k] = old
             else:
                 todo[k] = f
         if todo:
-            words = await self._suggest(todo) if use_ai else {}
+            words = await self._suggest(todo) if use_ai else None
+            asked = set(list(todo)[:AI_BATCH]) if words is not None else set()
+            words = words or {}
             for k, f in todo.items():
                 name, why, source = f["cleaned"], rules_why(f["current"], model=f["model"]), "rules"
                 got = words.get(k)
@@ -275,16 +287,18 @@ class DeviceNames:
                 if not name or name == f["current"]:
                     continue
                 keep[k] = {"current": f["current"], "suggested": name, "why": why, "source": source,
-                           "room": f["room"], "kind": f["kind"], "key": self._key(f), "at": time.time()}
+                           "room": f["room"], "kind": f["kind"], "key": self._key(f), "at": time.time(),
+                           "asked": k in asked}
         if keep != pending:
             self.hub.db.kv_set(KV_PENDING, keep)
         return self.pending()
 
-    async def _suggest(self, todo: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
+    async def _suggest(self, todo: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]] | None:
+        """The AI's names by id; None when the AI did not answer (no router, a failed call or an error)."""
         brain = getattr(self.hub, "brain", None)
         router = getattr(brain, "router", None)
         if router is None:
-            return {}
+            return None
         items = [{"id": k, "name": f["current"], "room": f["room"], "kind": f["kind"], "maker": f["maker"],
                   "model": f["model"], "clean_up": f["cleaned"]} for k, f in list(todo.items())[:AI_BATCH]]
         try:
@@ -292,12 +306,15 @@ class DeviceNames:
                                    escalate=False, max_tokens=1500, feature=FEATURE.id, trigger="device_names")
         except Exception as exc:  # noqa: BLE001 - the rules' names stand
             log.info("device name suggestions failed: %s", type(exc).__name__)
-            return {}
+            self.hub.db.kv_set(KV_AI, {"at": time.time(), "used": False, "error": type(exc).__name__})
+            return None
         data = t.data if isinstance(t.data, dict) else {}
         err = getattr(t, "error", None)
         if err:
             log.info("device name suggestions fell back to the rules: %s", err)
         self.hub.db.kv_set(KV_AI, {"at": time.time(), "used": bool(data.get("names")), "error": err})
+        if err:
+            return None
         out: dict[str, tuple[str, str]] = {}
         for row in data.get("names") or []:
             if isinstance(row, dict) and row.get("id") in todo and isinstance(row.get("name"), str):

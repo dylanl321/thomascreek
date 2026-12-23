@@ -65,7 +65,7 @@ async def tidy(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, 
 @router.post("/v1/devices/tidy/refresh")
 async def refresh(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     _admin(c)
-    await h.devnames.refresh()
+    await h.devnames.refresh(force=True)
     return _view(h)
 
 
