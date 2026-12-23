@@ -117,7 +117,7 @@ def tablets(h: Hub) -> list[dict[str, Any]]:
     """Devices that are wall tablets: our wall app, or any device given to a Shared tablet person."""
     out = []
     for d in h.db.all("SELECT id, name, model, platform, app_version, person_id, status, last_seen_at, created_at "
-                      "FROM devices WHERE status IN ('active','pending')"):
+                      "FROM devices WHERE status='active'"):
         person = h.db.person(d["person_id"]) if d.get("person_id") else None
         ours = d.get("platform") == WALL_PLATFORM
         if not ours and not (person and person.get("role") == "tablet"):
@@ -187,6 +187,72 @@ async def fully_tablets(h: Hub) -> tuple[list[dict[str, Any]] | None, str | None
             err = "Home Assistant didn't answer about the Fully Kiosk tablets just now."
     _fully.update(at=time.time(), rows=rows, error=err)
     return rows, err
+
+
+KV_ROOM_RECORDS = "wall.room_records"   # {area id: people row id}: the house's own record for a room's tablets
+_areas: dict[str, Any] = {"at": 0.0, "rows": None}
+
+
+def room_records(h: Hub) -> dict[str, str]:
+    """A tablet belongs to the house and a room, not to a person (Dylan, Dec 23 2026). Underneath, policy still reads a
+    people row with role "tablet" and the room as its area; these rows are the house's own, one per room, and no
+    person list shows them."""
+    return dict(h.db.kv_get(KV_ROOM_RECORDS) or {})
+
+
+def house_record_ids(h: Hub) -> set[str]:
+    return set(room_records(h).values())
+
+
+def room_record(h: Hub, area: str, name: str) -> dict[str, Any]:
+    """The house's record for tablets in `area`, made the first time a tablet goes there."""
+    recs = room_records(h)
+    person = h.db.person(recs.get(area)) if recs.get(area) else None
+    if person is None or person.get("role") != "tablet":
+        person = h.db.add_person(f"{name} wall tablet"[:60], "tablet", areas=[area])
+        recs[area] = person["id"]
+        h.db.kv_set(KV_ROOM_RECORDS, recs)
+    return person
+
+
+def waiting(h: Hub) -> list[dict[str, Any]]:
+    """Wall tablets that joined and wait for a room."""
+    return h.db.all("SELECT * FROM devices WHERE status='pending' AND platform=? ORDER BY created_at", [WALL_PLATFORM])
+
+
+async def rooms(h: Hub) -> list[tuple[str, str]]:
+    """Rooms a tablet can go in: Home Assistant's areas (id, name), else the rooms the screens name."""
+    if time.time() - _areas["at"] > FULLY_TTL_S or _areas["rows"] is None:
+        rows: list[tuple[str, str]] = []
+        try:
+            if getattr(h.ha, "enabled", False):
+                rows = [(str(a["id"]), str(a.get("name") or a["id"])) for a in await h.ha.areas()
+                        if isinstance(a, dict) and a.get("id")]
+        except Exception:  # noqa: BLE001 - the screens' rooms stand in
+            rows = []
+        _areas.update(at=time.time(), rows=rows)
+    out = list(_areas["rows"] or [])
+    known = {ws._slug(i) for i, _ in out} | {ws._slug(n) for _, n in out}
+    for sc in h.wall.screens().values():
+        r = sc.get("room")
+        if r and ws._slug(r) not in known:
+            out.append((ws._slug(r), str(r)))
+            known.add(ws._slug(r))
+    return sorted(out, key=lambda x: x[1].lower())
+
+
+def place(h: Hub, device: dict[str, Any], area: str, name: str) -> dict[str, Any]:
+    """Approve a waiting tablet, or move one: it joins the house's record for that room and reloads its screen."""
+    person = room_record(h, area, name)
+    h.db.update("devices", "id", device["id"], {"person_id": person["id"], "status": "active"})
+    h.db.execute("UPDATE inbox SET acked_at=? WHERE group_key=? AND acked_at IS NULL",
+                 [time.time(), f"device:{device['id']}"])
+    try:
+        h.bus.publish({"type": "snapshot", "data": {"reason": "role_changed"}})
+    except Exception:  # noqa: BLE001
+        pass
+    h.wall._changed(None)
+    return person
 
 
 # ------------------------------------------------------------------ drawing
@@ -300,21 +366,55 @@ def _why(picked: dict[str, Any] | None, home: str | None, shown: str, mode_name:
     return f"{e(str(why)) + ' · ' if why else ''}{by}"
 
 
+def _room_form(csrf: str, device_id: str, room_list: list[tuple[str, str]], current: str | None, *,
+               action: str, button: str) -> str:
+    e = html.escape
+    opts = "".join(f"<option value='{e(i)}'{' selected' if current and ws._slug(i) == ws._slug(current) else ''}>"
+                   f"{e(n)}</option>" for i, n in room_list)
+    pick = "" if current else "<option value='' selected disabled>Which room?</option>"
+    return (f"<form method=post action={PATH}/{action} class=fform style='margin:6px 0'>"
+            f"<input type=hidden name=csrf value={csrf}><input type=hidden name=device value='{e(device_id)}'>"
+            f"<select name=room required>{pick}{opts}</select><button>{e(button)}</button></form>")
+
+
+def _waiting_html(h: Hub, csrf: str, room_list: list[tuple[str, str]]) -> str:
+    e = html.escape
+    rows = []
+    for d in waiting(h):
+        where = f" from {e(str(d['enrolled_ip']))}" if d.get("enrolled_ip") else ""
+        rows.append(
+            f"<div class=row style='flex-wrap:wrap;gap:10px'><div><b>{e(str(d['name']))}</b> <span class=dim>"
+            f"{e(str(d.get('model') or ''))} · app {e(str(d.get('app_version') or 'unknown'))} · joined "
+            f"{_ago(d.get('created_at'))}{where}</span></div><div class=factions style='margin:0'>"
+            f"{_room_form(csrf, d['id'], room_list, None, action='approve', button='Approve for this room')}"
+            f"<form method=post action={PATH}/forget class=inline><input type=hidden name=csrf value={csrf}>"
+            f"<input type=hidden name=device value='{e(d['id'])}'><button class=ghost>Not ours</button></form>"
+            f"</div></div>")
+    if not rows:
+        return ""
+    return (f"<section class=card id=waiting><h2>Waiting to join <span class=pill-warn>{len(rows)}</span></h2>"
+            f"<p class=dim>A wall tablet belongs to the house and its room, not to a person. Pick its room; it shows "
+            f"that room's screen straight away.</p>{''.join(rows)}</section>")
+
+
 def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[str, Any]],
-                 mode_name: str | None) -> str:
+                 mode_name: str | None, room_list: list[tuple[str, str]]) -> str:
     e = html.escape
     assign = h.wall.assignments().get(t["id"])
     now = showing(h, t)
     person = t["person"]
     if person is None:
-        status = ("Waiting for approval on the People page." if t["status"] == "pending"
-                  else "Not given to a Shared tablet person yet.")
         return (f"<div class='card wcard'><h3>{e(str(t['name']))} {_state_dot('bad')}</h3>"
-                f"<p>{status} <a href=/admin/people>Open People</a></p></div>")
+                f"<p>Not in a room yet.</p>"
+                f"{_room_form(csrf, t['id'], room_list, None, action='move', button='Put it in this room')}</div>")
     extra = (now or {}).get("_extra") or {}
     shown = (now or {}).get("id")
     home = (now or {}).get("home_screen") or shown
     rooms = ", ".join(a.replace("_", " ") for a in t["areas"]) or "no room set"
+    room_move = ""
+    if t["ours"] and (person["id"] in house_record_ids(h) or person.get("role") == "tablet"):
+        room_move = "<div class=dim style='margin-top:6px'>Move to another room</div>" + _room_form(
+            csrf, t["id"], room_list, (t["areas"] or [None])[0], action="move", button="Move")
     pr = problems(h, t["id"])
     bits = [f"room {e(rooms)}", f"app {e(str(t.get('app_version') or 'unknown'))}",
             f"last call {_ago(t.get('last_seen_at'))}"]
@@ -344,7 +444,7 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
             f"<label>Its own screen <select name=screen>"
             f"{_screen_options(screens, assign, auto='Automatic: the screen for its room')}</select></label>"
             f"<button>Save</button> <a href='{PATH}?edit={quote(str(home or 'default'))}#editor'>Edit this screen</a>"
-            f"</form></div>")
+            f"</form>{room_move}</div>")
 
 
 def _fully_section(rows: list[dict[str, Any]] | None, err: str | None, ours: list[dict[str, Any]]) -> str:
@@ -372,10 +472,10 @@ def _fully_section(rows: list[dict[str, Any]] | None, err: str | None, ours: lis
 
 SETUP = """<ol class=steps>
 <li><b>Install the wall app</b> on the tablet next to Fully Kiosk (Fully Kiosk stays until you choose to switch).</li>
-<li><b>Open it once.</b> It finds the hub on the home Wi-Fi and asks to join; approve it on the
-<a href=/admin/people>People</a> page or in the house app.</li>
-<li><b>Give it to a Shared tablet person</b> for its room (for example "Kitchen Wall Tablet", room Kitchen).
-Our wall app at home gets locks, garage and cameras; any other device with that role gets the plain list.</li>
+<li><b>Open it once.</b> It finds the hub on the home Wi-Fi and asks to join. It shows up at the top of this page
+under Waiting to join.</li>
+<li><b>Pick its room and approve.</b> A wall tablet belongs to the house and its room, not to a person. Our wall
+app at home gets locks, garage and cameras.</li>
 <li><b>It shows the screen for its room</b> by itself. Pick a different one below if you like, or edit the room's
 screen; every tablet showing it changes within seconds, no new app build needed.</li>
 </ol>
@@ -586,8 +686,10 @@ async def _body(h: Hub, claims: dict[str, Any], q: dict[str, str]) -> str:
                + (f" · house mode {e(mode_name)}" if mode_name else ""))
     msg = q.get("m")
     flash = f"<p class=card style='padding:10px 14px'>{e(msg)}</p>" if msg else ""
+    room_list = await rooms(h)
     if tabs:
-        tablet_html = ("<div class=wrow>" + "".join(_tablet_card(h, t, csrf, screens, mode_name) for t in tabs)
+        tablet_html = ("<div class=wrow>" + "".join(_tablet_card(h, t, csrf, screens, mode_name, room_list)
+                                                    for t in tabs)
                        + "</div>")
     else:
         tablet_html = ("<p><b>No tablet runs our wall app yet.</b> The screens below are ready; a tablet shows the one "
@@ -595,6 +697,7 @@ async def _body(h: Hub, claims: dict[str, Any], q: dict[str, str]) -> str:
     editor = _editor(h, q["edit"], csrf, screens, q.get("night") == "1") if q.get("edit") else ""
     return f"""{_nav(PATH, h)}{STYLE}
 <h1>Wall tablets</h1><p class=dim>{summary}</p>{flash}
+{_waiting_html(h, csrf, room_list)}
 <section class=card><h2>Tablets</h2>{tablet_html}</section>
 <div class=wrow>
 <section class="card wcard"><h2>Right now</h2>{_right_now(h, screens, mode)}</section>
@@ -757,3 +860,51 @@ async def theme(request: Request, h: Hub = Depends(hub)) -> Response:
         return _go(f"Not saved: {exc.message}", query=f"theme={quote(tid)}", anchor="#themes")
     h.db.log("wall.theme", "saved", person_id=_who(claims), target=tid)
     return _go(f"Saved the {body['name']} theme. Tablets using it change within seconds.", anchor="#themes")
+
+
+@pages.post(PATH + "/approve")
+async def approve(request: Request, h: Hub = Depends(hub)) -> Response:
+    """Approve a waiting wall tablet for a room: one step, no person."""
+    claims, form = await _form_session(request, h)
+    d = h.db.device(str(form.get("device") or ""))
+    area = str(form.get("room") or "")
+    if d is None or d["status"] == "revoked":
+        return _go("That tablet isn't waiting any more; open the app on it again from home Wi-Fi.")
+    if d.get("platform") != WALL_PLATFORM:
+        return _go("Only our wall app is approved here; approve other devices on the People page.")
+    names = dict(await rooms(h))
+    if area not in names:
+        return _go("Pick the room it hangs in.", anchor="#waiting")
+    place(h, d, area, names[area])
+    h.db.log("device.assign", "ok", person_id=_who(claims), device_id=claims.get("dev"), target=d["id"],
+             params={"room": area}, source="web")
+    return _go(f"Approved {d['name']} for {names[area]}. It shows that room's screen now.", anchor=f"#t-{d['id']}")
+
+
+@pages.post(PATH + "/move")
+async def move(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    d = h.db.device(str(form.get("device") or ""))
+    area = str(form.get("room") or "")
+    if d is None or d["status"] != "active" or d.get("platform") != WALL_PLATFORM:
+        return _go("That tablet isn't on the hub any more.")
+    names = dict(await rooms(h))
+    if area not in names:
+        return _go("Pick a room.")
+    place(h, d, area, names[area])
+    h.db.log("device.assign", "moved", person_id=_who(claims), device_id=claims.get("dev"), target=d["id"],
+             params={"room": area}, source="web")
+    return _go(f"{d['name']} is in {names[area]} now.", anchor=f"#t-{d['id']}")
+
+
+@pages.post(PATH + "/forget")
+async def forget(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    d = h.db.device(str(form.get("device") or ""))
+    if d is None or d["status"] == "revoked":
+        return _go("That tablet is already gone.")
+    who = h.db.person(claims.get("per")) or {}
+    h.revoke_device(d, reason=f"by {who.get('name') or 'admin'} on the wall tablets page")
+    h.db.execute("UPDATE inbox SET acked_at=? WHERE group_key=? AND acked_at IS NULL",
+                 [time.time(), f"device:{d['id']}"])
+    return _go(f"Removed {d['name']}.")

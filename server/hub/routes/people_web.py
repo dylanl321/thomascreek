@@ -127,8 +127,15 @@ def _page_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
     e = html.escape
     csrf = _csrf(claims)
     me_person, my_device = claims.get("per"), claims.get("dev")
-    people = h.db.people()
-    devices = h.db.devices()
+    # Wall tablets belong to the house and a room, not a person (Dylan, Dec 23 2026): they live on /admin/wall.
+    from .wall_web import house_record_ids
+
+    house = house_record_ids(h)
+    people = [p for p in h.db.people() if p["id"] not in house]
+    all_devices = h.db.devices()
+    devices = [d for d in all_devices if not (d.get("platform") == "android-wall" and d["status"] == "pending")
+               and d.get("person_id") not in house]
+    walls = len(all_devices) - len(devices)
     by_person: dict[str, list[dict[str, Any]]] = {}
     for d in devices:
         if d["status"] == "active" and d.get("person_id"):
@@ -146,6 +153,9 @@ def _page_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
         f"<button class=ghost>Remove</button></form></div></div>" for d in pending)
     waiting = (f"<h2>Waiting for you <span class=pill-warn>{len(pending)}</span></h2><div class=card>{wait_rows}</div>"
                if pending else "")
+    if walls:
+        waiting += ("<p class=dim>Wall tablets belong to the house and a room, not a person: "
+                    "they're on the <a href=/admin/wall>Wall tablets</a> page.</p>")
 
     cards = []
     for p in people:
