@@ -119,6 +119,9 @@ class ActionRunner:
         if action == "scene.run":
             if not target_id or not target_id.startswith("scene.") or target_id not in home.states:
                 raise ActionError(404, "not_found", "That scene isn't in the house")
+            if s.role == "tablet" and self.hub.wall_tiles.scene_heats_steam(target_id):
+                raise ActionError(403, "forbidden",
+                                  "That scene starts the steam. Use the steam shower's screen: a grown-up says yes")
             target = Target(entity_id=target_id, area=home.entity_area.get(target_id), kind="scene")
             d = self.hub.policy.decide(s, action, target, params)
             return Plan(action, target, params, d, [("scene", "turn_on", {"entity_id": target_id})], label=target_id)

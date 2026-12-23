@@ -168,6 +168,12 @@ class WallTiles:
         name = str(((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("friendly_name") or "").lower()
         return eid.split(".")[0] in ("climate", "switch") and any(w in name for w in STEAM["heaters"])
 
+    def scene_heats_steam(self, eid: str) -> bool:
+        """A Home Assistant scene that holds the steam shower or its generator (a scene lists what it sets, not to what,
+        so one that switches the steam off counts too: Stop on the steam screen does that)."""
+        held = ((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("entity_id") or []
+        return any(self.heats_steam(str(e)) for e in ([held] if isinstance(held, str) else held))
+
     def steam(self, s: Subject, tile: dict[str, Any] | None = None) -> dict[str, Any]:
         eid = self._steam_climate()
         if eid is None:

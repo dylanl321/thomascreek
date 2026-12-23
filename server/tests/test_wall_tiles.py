@@ -40,7 +40,7 @@ def _at(hub, monkeypatch, text):
 
 def test_the_basement_opens_the_steam_screen_and_others_do_not(tablet, hub, home_client, people):
     b = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
-    assert b["screen"]["links"] == [{"id": "steam_shower", "name": hub.wall.screens()["steam_shower"]["name"]}]
+    assert b["screen"]["links"] == [{"id": "steam_shower", "name": "Steam shower"}]
     assert tablet.client.get("/v1/wall/data", headers=tablet.h).json()["steam"]["line"] == "Off"
     opened = tablet.client.get("/v1/wall/screen?id=steam_shower", headers=tablet.h)
     assert opened.status_code == 200 and opened.json()["screen"]["links"] == []
@@ -83,6 +83,41 @@ def test_a_wall_tablet_cannot_turn_the_steam_on(tablet, hub, people):
     r = tablet.client.post(f"/v1/inbox/{row['id']}/act", headers=tablet.h, json={"action": "approve"})
     assert r.status_code == 403
     assert not hub.calls and not hub.timers.pending("steam.off")
+
+
+def _add(hub, eid, name, area="kitchen", **attrs):
+    hub.home.states[eid] = {"entity_id": eid, "state": "off", "attributes": {"friendly_name": name, **attrs}}
+    hub.home.entity_area = {**hub.home.entity_area, eid: area}
+
+
+def _room(ph):
+    home = ph.client.get("/v1/home", headers=ph.h).json()
+    return next(r for r in home["rooms"] if r["id"] == "kitchen")
+
+
+def test_a_scene_that_heats_the_steam_is_not_for_a_wall_tablet(tablet, hub, people):
+    _add(hub, "scene.bath_all_on", "Basement Bath All On", entity_id=["light.x", "climate.steam_shower"])
+    _add(hub, "scene.bath_calm", "Basement Bath Calm", entity_id=["light.x"])
+
+    def run(ph, scene):
+        return ph.client.post("/v1/actions", headers=ph.h, json={"action": "scene.run", "target": scene, "params": {}})
+
+    assert [x["id"] for x in _room(tablet)["scenes"]] == ["scene.bath_calm"]
+    r = run(tablet, "scene.bath_all_on")
+    assert r.status_code == 403 and "grown-up" in r.text and not hub.calls
+    assert run(tablet, "scene.bath_calm").status_code == 200
+    avery = people["phones"]["Avery"]
+    assert "scene.bath_all_on" in [x["id"] for x in _room(avery)["scenes"]]
+    assert run(avery, "scene.bath_all_on").status_code == 200
+
+
+def test_a_lights_own_settings_are_not_in_its_room(tablet, hub):
+    _add(hub, "switch.strip_sync_send", "Strip Sync send")
+    _add(hub, "switch.vent_fan", "Vent Fan")
+    hub.home.entity_meta["switch.strip_sync_send"] = {"category": "config"}
+    hub.home.entity_meta["switch.vent_fan"] = {"category": None}
+    ids = _room(tablet)["device_ids"]
+    assert "switch.vent_fan" in ids and "switch.strip_sync_send" not in ids
 
 
 def _asked(hub, person_id):
