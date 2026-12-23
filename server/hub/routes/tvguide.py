@@ -700,24 +700,24 @@ def names_reply(h: Hub, kids: bool) -> tuple[Any, str, bytes]:
     return memo
 
 
-SORTS = ("name", "year", "added")
+SORTS = ("name", "year", "added", "rating")
 
 
 def _sort(sort: str) -> str:
     if sort not in SORTS:
-        raise error(400, "bad_request", "Sort by name, year or added")
+        raise error(400, "bad_request", "Sort by name, year, added or rating")
     return sort
 
 
 @router.get("/series")
 async def series(request: Request, q: str | None = None, category: str | None = None, limit: int = 60,
-                 offset: int = 0, sort: str = "name", person: str | None = None, c: Caller = Depends(caller),
-                 h: Hub = Depends(hub)) -> Any:
+                 offset: int = 0, sort: str = "name", person: str | None = None, profile: str | None = None,
+                 c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Any:
     """Series in the provider library, a page at a time (`offset`, `limit` up to 100, `total`), sorted by `name`,
-    `year` or `added`. Sends an `ETag`; the same page asked with `If-None-Match` while the library is unchanged
+    `year`, `added` or `rating` (highest first, unrated last). Sends an `ETag`; the same page asked with `If-None-Match` while the library is unchanged
     answers 304 with no body."""
     return await _title_page(request, h, c, "series", q=q, category=category, limit=limit, offset=offset, sort=sort,
-                             person=person)
+                             person=person, profile=profile)
 
 
 @router.get("/series/{series_id:path}")
@@ -767,16 +767,17 @@ def _year_int(value: Any) -> int | None:
 
 @router.get("/movies")
 async def movies(request: Request, q: str | None = None, category: str | None = None, limit: int = 60,
-                 offset: int = 0, sort: str = "name", person: str | None = None, c: Caller = Depends(caller),
-                 h: Hub = Depends(hub)) -> Any:
+                 offset: int = 0, sort: str = "name", person: str | None = None, profile: str | None = None,
+                 c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Any:
     """Movies in the provider library, a page at a time (`offset`, `limit` up to 100, `total`), sorted by `name`,
-    `year` or `added`. Sends an `ETag`, like /series."""
+    `year`, `added` or `rating` (highest first, unrated last). Sends an `ETag`, like /series."""
     return await _title_page(request, h, c, "movies", q=q, category=category, limit=limit, offset=offset, sort=sort,
-                             person=person)
+                             person=person, profile=profile)
 
 
 async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str | None, category: str | None,
-                      limit: int, offset: int, sort: str, person: str | None = None) -> Any:
+                      limit: int, offset: int, sort: str, person: str | None = None,
+                      profile: str | None = None) -> Any:
     from .. import kidcerts, kidratings
 
     laps: list[str] = []
@@ -789,6 +790,7 @@ async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str 
         last = now
 
     kids, person = _kids_for(h, c, person)
+    kids = kids or profile == "kids"  # an Apple TV with its Kids switch on (only narrows)
     # A child's page holds only what that child's level allows (`kidratings`). Titles whose certification the
     # hub already knows are left out before paging, so pages stay full and `total` is right; the narrow after
     # the page catches the rest.
