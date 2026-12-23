@@ -1148,7 +1148,9 @@ def r_needs_you(sm: Smart, c: Ctx):
         title = f"{first['name']}: {first['short'].lower()}" if first["kind"] in ("tv", "tv_test") else first["title"]
         detail = first["why"] or None
     else:
-        title = f"{len(found)} things need you" + (f", {bad} broken" if bad else "")
+        from .needsyou import count_words
+
+        title = count_words(found)
         detail = None
     items = None
     if len(found) > 1:

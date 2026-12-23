@@ -247,3 +247,33 @@ def test_the_web_overview_says_what_the_hub_fixed_by_itself(hub, people, home_cl
     _sign_in(home_client, people)
     page = home_client.get("/admin").text
     assert "Fixed by itself this week" in page and "Recipes is down" in page
+
+
+def test_live_fixes_dec23_plain_names_counts_and_macs():
+    from hub import tvstate
+
+    assert selffix.action_label("service_restart") == "Restart the app that stopped"   # the media fixer's own name
+    assert selffix.action_label("recheck") == "Check every service again"
+    assert selffix.action_label("made_up_fix") == "Made up fix"
+    a, b = _down(), _down("service:plex", "Plex is down")
+    assert needsyou.count_words([a, b]) == "2 things are broken"
+    assert needsyou.count_words([a, _chore()]) == "2 things need you, 1 broken"
+    mac = {"name": "Dylan's MacBook Pro", "model": "MacBookPro18,3", "platform": ""}
+    assert tvstate.is_mac(mac, {}) and tvstate.is_apple(mac, {})
+    assert not tvstate.is_mac({"name": "Den", "model": "SHIELD Android TV"}, {})
+
+
+async def test_a_dark_cameras_start_survives_a_hub_restart(hub):
+    from hub.frigatewatch import FrigateWatch
+
+    seen = {"cameras": {"140_fronthouse": 0.0, "140_driveway": 5.0}}
+    w = FrigateWatch(hub)
+    hub.notify.send = _quiet  # type: ignore[method-assign]
+    await w._cameras(seen, 1000.0)
+    again = FrigateWatch(hub)                     # the hub restarted
+    await again._cameras(seen, 9000.0)
+    assert again.dead_since == {"140_fronthouse": 1000.0}
+
+
+async def _quiet(**kw):
+    return None
