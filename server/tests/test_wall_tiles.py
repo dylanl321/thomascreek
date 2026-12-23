@@ -45,7 +45,7 @@ def test_the_basement_opens_the_steam_screen_and_others_do_not(tablet, hub, home
     opened = tablet.client.get("/v1/wall/screen?id=steam_shower", headers=tablet.h)
     assert opened.status_code == 200 and opened.json()["screen"]["links"] == []
     tiles = tablet.client.get("/v1/wall/data?id=steam_shower", headers=tablet.h).json()["tiles"]
-    assert all(v["can_start"] and v["temp"] == 73 for k, v in tiles.items() if k.startswith("steam@"))
+    assert all(not v["can_start"] and v["temp"] == 73 for k, v in tiles.items() if k.startswith("steam@"))
     kitchen = _tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall")
     assert kitchen.client.get("/v1/wall/screen", headers=kitchen.h).json()["screen"]["links"] == []
     assert kitchen.client.get("/v1/wall/screen?id=steam_shower", headers=kitchen.h).status_code == 403
@@ -55,8 +55,113 @@ def test_the_basement_opens_the_steam_screen_and_others_do_not(tablet, hub, home
     assert tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]["links"][0]["id"] == "steam_shower"
 
 
-def test_steam_always_has_an_end_and_the_blower_runs_after(tablet, hub):
-    r = tablet.client.post("/v1/wall/steam", headers=tablet.h, json={"on": True, "minutes": 15, "temp": 110})
+def _steam(people, body):
+    avery = people["phones"]["Avery"]
+    return avery.client.post("/v1/wall/steam", headers=avery.h, json=body)
+
+
+def test_a_wall_tablet_cannot_turn_the_steam_on(tablet, hub, people):
+    """Anyone can stand at a wall tablet, a small child too."""
+    st = hub.home.states
+    st["switch.steam_generator"] = {"entity_id": "switch.steam_generator", "state": "off", "attributes": {
+        "friendly_name": "Shower Steam Generator Steam Generator"}}
+    go = {"on": True, "minutes": 10, "temp": 105}
+
+    def act(action, target, **params):
+        return tablet.client.post("/v1/actions", headers=tablet.h,
+                                  json={"action": action, "target": target, "params": params})
+
+    assert act("climate.set", "climate.steam_shower", hvac="heat").status_code == 403
+    assert act("climate.set", "climate.steam_shower", target_temp=110).status_code == 403
+    assert act("switch.set", "switch.steam_generator", on=True).status_code == 403
+    assert act("switch.set", "switch.steam_generator").status_code == 403
+    # Its own screen asks and starts nothing, also while the tablet's record is still a grown-up's own.
+    hub.db.update("devices", "id", tablet.device_id, {"person_id": people["dylan"]["id"]})
+    r = tablet.client.post("/v1/wall/steam", headers=tablet.h, json=go)
+    assert r.status_code == 200 and r.json()["asking"] and "says yes" in r.json()["message"]
+    row = _asked(hub, people["dylan"]["id"])[0]
+    r = tablet.client.post(f"/v1/inbox/{row['id']}/act", headers=tablet.h, json={"action": "approve"})
+    assert r.status_code == 403
+    assert not hub.calls and not hub.timers.pending("steam.off")
+
+
+def _asked(hub, person_id):
+    return hub.db.all("SELECT * FROM inbox WHERE person_id=? AND group_key LIKE 'steam:ask:%' ORDER BY ts", [person_id])
+
+
+def _answer(hub, people, name, action):
+    ph = people["phones"][name]
+    row = _asked(hub, people[name.lower()]["id"])[-1]
+    return ph.client.post(f"/v1/inbox/{row['id']}/act", headers=ph.h, json={"action": action})
+
+
+def test_a_grown_up_says_yes_on_their_phone(tablet, hub, people):
+    go = {"on": True, "minutes": 20, "temp": 108}
+    for _ in range(3):  # pressing again doesn't ask again
+        assert tablet.client.post("/v1/wall/steam", headers=tablet.h, json=go).status_code == 200
+    assert len(_asked(hub, people["avery"]["id"])) == 1 and not _asked(hub, people["theo"]["id"])
+    state = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["steam"]
+    assert state["asking"] and not state["can_ask"] and "Waiting" in state["line"] and not hub.calls
+    assert _answer(hub, people, "Avery", "approve").status_code == 200
+    off = hub.timers.pending("steam.off")
+    assert len(off) == 1 and 19 * 60 < off[0]["due_at"] - time.time() <= 20 * 60
+    assert ("climate", "set_temperature", {"entity_id": "climate.steam_shower", "temperature": 108.0}) in hub.calls
+    # One yes is one start: the other grown-up's copy does nothing more.
+    n = len(hub.calls)
+    assert _answer(hub, people, "Dylan", "approve").status_code == 409 and len(hub.calls) == n
+
+
+def test_not_now_an_old_ask_and_stop(tablet, hub, people):
+    go = {"on": True, "minutes": 10, "temp": 105}
+
+    def ask():
+        return tablet.client.post("/v1/wall/steam", headers=tablet.h, json=go)
+
+    ask()
+    assert _answer(hub, people, "Avery", "deny").status_code == 200
+    assert ask().status_code == 409 and len(_asked(hub, people["avery"]["id"])) == 1
+    # Five minutes later it may be asked again; an ask nobody answered runs out by itself.
+    for _ in range(2):
+        hub.db.kv_set("wall.steam_ask", {**hub.db.kv_get("wall.steam_ask"), "until": time.time() - 1})
+        assert _answer(hub, people, "Avery", "approve").status_code == 409
+        assert ask().status_code == 200
+    # Stop also takes back an ask, without running anything, and not to ring the phones again at once.
+    assert tablet.client.post("/v1/wall/steam", headers=tablet.h, json={"on": False}).json()["message"] == "Taken back"
+    assert _answer(hub, people, "Avery", "approve").status_code == 409 and ask().status_code == 409
+    assert not hub.calls
+
+
+def test_a_wall_tablet_stops_the_steam(tablet, hub, people):
+    assert _steam(people, {"on": True, "minutes": 10, "temp": 105}).status_code == 200
+    r = tablet.client.post("/v1/wall/steam", headers=tablet.h, json={"on": False})
+    assert r.status_code == 200 and hub.calls[-2][2]["hvac_mode"] == "off" and not hub.timers.pending("steam.off")
+
+
+def test_the_switch_off_survives_a_restart(tablet, hub, people, tmp_path, config):
+    """The hub stops while the steam runs, and comes back after the end has passed."""
+    from hub.db import DB
+    from hub.state import Hub
+
+    assert _steam(people, {"on": True, "minutes": 10, "temp": 105}).status_code == 200
+    again = Hub(config, hub.vault, DB(tmp_path / "hub.db"))
+    calls = []
+
+    async def call_service(domain, service, data):
+        calls.append((domain, service, data))
+
+    again.ha.call_service = call_service
+    later = time.time() + 11 * 60
+    asyncio.run(again.timers.tick(later))  # Home Assistant isn't read yet: it waits, it doesn't give up
+    assert not calls and len(again.timers.pending("steam.off")) == 1
+    again.home.states = dict(hub.home.states)
+    asyncio.run(again.timers.tick(later))
+    assert calls[0] == ("climate", "set_hvac_mode", {"entity_id": "climate.steam_shower", "hvac_mode": "off"})
+    assert not again.timers.pending("steam.off")
+    again.db.close()
+
+
+def test_steam_always_has_an_end_and_the_blower_runs_after(tablet, hub, people):
+    r = _steam(people, {"on": True, "minutes": 15, "temp": 110})
     assert r.status_code == 200, r.text
     assert r.json()["on"] and r.json()["ends_at"]
     assert ("climate", "set_hvac_mode", {"entity_id": "climate.steam_shower", "hvac_mode": "heat"}) in hub.calls
@@ -69,15 +174,15 @@ def test_steam_always_has_an_end_and_the_blower_runs_after(tablet, hub):
     assert not hub.timers.pending("steam.off") and len(hub.timers.pending("steam.fan_off")) == 1
 
 
-def test_steam_off_is_tried_until_it_is_answered(tablet, hub):
-    tablet.client.post("/v1/wall/steam", headers=tablet.h, json={"on": True, "minutes": 10, "temp": 105})
+def test_steam_off_is_tried_until_it_is_answered(tablet, hub, people):
+    _steam(people, {"on": True, "minutes": 10, "temp": 105})
     works = hub.ha.call_service
 
     async def down(*_a):
         raise httpx.ConnectError("no")
 
     hub.ha.call_service = down
-    r = tablet.client.post("/v1/wall/steam", headers=tablet.h, json={"on": False})
+    r = _steam(people, {"on": False})
     assert r.status_code == 503 and "keeps trying" in r.text
     for _ in range(3):
         asyncio.run(hub.timers.tick(time.time() + 60))
@@ -93,7 +198,7 @@ def test_steam_off_is_tried_until_it_is_answered(tablet, hub):
     assert hub.calls[0][2]["hvac_mode"] == "off" and not hub.timers.pending("steam.off")
 
 
-def test_a_start_that_fails_is_switched_off(tablet, hub):
+def test_a_start_that_fails_is_switched_off(tablet, hub, people):
     calls = []
 
     async def half(domain, service, data):
@@ -102,13 +207,13 @@ def test_a_start_that_fails_is_switched_off(tablet, hub):
             raise httpx.ReadTimeout("slow")
 
     hub.ha.call_service = half
-    r = tablet.client.post("/v1/wall/steam", headers=tablet.h, json={"on": True, "minutes": 10, "temp": 105})
+    r = _steam(people, {"on": True, "minutes": 10, "temp": 105})
     assert r.status_code == 503 and any(c.get("hvac_mode") == "off" for c in calls)
 
 
 def test_steam_limits_and_who_may(tablet, hub, home_client, people):
     for body in ({"minutes": 45, "temp": 110}, {"minutes": 15, "temp": 125}, {"minutes": 12, "temp": 110}):
-        assert tablet.client.post("/v1/wall/steam", headers=tablet.h, json={"on": True, **body}).status_code == 400
+        assert _steam(people, {"on": True, **body}).status_code == 400
     go = {"on": True, "minutes": 10, "temp": 105}
     theo = people["phones"]["Theo"]
     assert theo.client.post("/v1/wall/steam", headers=theo.h, json=go).status_code == 403
@@ -116,7 +221,7 @@ def test_steam_limits_and_who_may(tablet, hub, home_client, people):
     assert ipad.client.post("/v1/wall/steam", headers=ipad.h, json=go).status_code == 403
     assert not hub.calls and not hub.timers.pending("steam.off")
     hub.home.states["climate.steam_shower"]["state"] = "unavailable"
-    assert tablet.client.post("/v1/wall/steam", headers=tablet.h, json=go).status_code == 503
+    assert _steam(people, go).status_code == 503
 
 
 def test_countdown_to_school_and_to_bed(tablet, hub, monkeypatch, people):

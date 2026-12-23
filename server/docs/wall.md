@@ -87,7 +87,7 @@ plain words to show when there is nothing else (one that fails never takes the o
 
 | tile | body | presses |
 |---|---|---|
-| `steam` | `available, on, temp, target, ends_at, lengths_min, temp_range, start_temp, can_start` | `POST /v1/wall/steam` `{on: true, minutes, temp}` after a press and hold; `{on: false}` |
+| `steam` | `available, on, temp, target, ends_at, lengths_min, temp_range, start_temp, can_start, can_ask, asking` | `POST /v1/wall/steam` `{on: true, minutes, temp}` after a press and hold; `{on: false}` |
 | `countdown` | `title, at, warn_min, alert_min` (`params.target`: `school_bus` or `first_kid_bedtime`) | |
 | `chores` | `title, items[{id, title, done, kind, person, who, list, locked, waiting}]` | `POST /v1/wall/tick` with the item's `kind, id, person, list` and `done`; a chore can't be unticked |
 | `cameras` | `cameras[{id, name, online, snapshot_url}]` | |
@@ -97,7 +97,10 @@ plain words to show when there is nothing else (one that fails never takes the o
 
 **Steam shower.** 10, 15, 20 or 30 minutes at 100 to 115 F, and never without an end: the hub stores the switch-off
 before it starts the heat, tries every half minute until Home Assistant answers, survives a restart, and runs the blower
-afterwards. Only our own wall app at home, or a grown-up, may start it.
+afterwards. Anyone may
+stop it. A start from a wall tablet only asks: every grown-up's phone gets Approve and Not now, the ask lasts five
+minutes, a "Not now" holds for five more, and the wall itself can't answer it. The room's own switches can't turn it on
+from a wall either: a small child can stand there (Dec 23 2026).
 
 ## The app's own update
 
