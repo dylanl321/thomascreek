@@ -1,6 +1,7 @@
 import ARKit
 import Foundation
 import RoomPlan
+import UIKit
 
 /// A spot marked during the scan: "this part is the dining nook", or "this is the hallway, not
 /// this room". The Mac converter (scanner/tools) uses them to split a big shared space into areas
@@ -114,10 +115,22 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
         guard phase == .scanning, let frame = arSession.currentFrame else { return }
         let p = frame.camera.transform.columns.3
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        areas.append(AreaMarker(name: trimmed.isEmpty ? (exclude ? "Not this room" : "Area \(areas.count + 1)") : trimmed,
-                                position: [p.x, p.y, p.z], roomIndex: rooms.count, exclude: exclude,
+        let label = trimmed.isEmpty ? (exclude ? "Not this room" : "Area \(areas.count + 1)") : trimmed
+        areas.append(AreaMarker(name: label, position: [p.x, p.y, p.z], roomIndex: rooms.count, exclude: exclude,
                                 timestamp: frame.timestamp))
         areaCount = areas.count
+        notice = exclude ? "Marked here as not this room." : "Marked \(label)."
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// True once there is something a Cancel would throw away.
+    var hasProgress: Bool { photoCount > 0 || !rooms.isEmpty || !areas.isEmpty }
+
+    /// RoomPlan's own errors are terse ("The operation couldn't be completed"); add what to try.
+    static func friendly(_ error: Error) -> String {
+        let text = error.localizedDescription
+        return "RoomPlan couldn't build the room (\(text)). Try again with the lights on, move slowly, "
+            + "and point the phone at every wall and the floor."
     }
 
     // MARK: RoomCaptureViewDelegate
@@ -131,6 +144,7 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
                 let room = try await builder.capturedRoom(from: roomDataForProcessing)
                 rooms.append(room)
                 roomCount = rooms.count
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 // Drop everything that belonged to the room that failed: its description (not the
                 // next room's), its photos and its area markers, so later rooms keep their own labels.
@@ -140,7 +154,8 @@ final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate 
                 areas = areas.map { var a = $0; if a.roomIndex > index { a.roomIndex -= 1 }; return a }
                 areaCount = areas.count
                 if rooms.isEmpty && !continueAfterProcessing {
-                    phase = .failed("RoomPlan couldn't build the room: \(error.localizedDescription)")
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                    phase = .failed(Self.friendly(error))
                     return
                 }
                 notice = "Skipped a room RoomPlan couldn't build."
