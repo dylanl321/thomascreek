@@ -58,6 +58,7 @@ asks again with `If-None-Match`. It also asks again on every `house_mode` event,
 | `background` | optional, what lies behind the tiles (see Backgrounds); without one the theme's own |
 | `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. |
 | `links` | optional, up to four screen ids this screen opens (a pill on the top strip; Back or the idle time returns). A tablet may open those with `?id=`, no others. Left out on a saved starter, the starter's links stay. |
+| `activities` | optional, up to six, the most important first: `{when: "playing", player, screen}` or `{when: "console", console, screen}`. That screen shows while it goes on in the room, before any house moment (`hub/wallactivity.py`). Left out on a saved starter, the starter's stay. |
 | `night` | optional `{from "HH:MM", to "HH:MM", brightness 0.01-1}`: screen brightness and the theme's night colors in that window |
 
 A bad screen is refused with one plain line saying which tile and why.
@@ -200,6 +201,18 @@ about every 15 s, and on the `wall_now` event.
   minutes before school; soft blue for movement; orange from locking-up time for an open garage or unlocked door; teal
   while the steam shower is on; the house mode; violet for a finished washer, dryer or dishwasher; green for a finished
   3D print. In quiet hours only an alarm, the doorbell and a dim orange. `why` is the line shown beside the colour.
+
+## Views for what goes on
+
+The basement turns to `basement_movie` while something plays on its Apple TV and to `basement_game` while the PlayStation is
+on, and back when that is over. The tablet gets the other screen from the same `GET /v1/wall/screen`, with `moment`
+(`playing` or `console`), `home_screen`, `picked.by: "activity"` and a `Main screen` link; a `wall_screen` event says when.
+
+- What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
+  Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
+- A PlayStation is asked on the home network every 15 s while a tablet wants to know (UDP 9302 and 987, no sign-in): on or
+  resting, and the game when it says so. No answer for a minute is off.
+- During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.
 
 ## The app's own update
 

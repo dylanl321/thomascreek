@@ -662,7 +662,266 @@
       }
      ]
     }
+   ],
+   "activities": [
+    {
+     "when": "playing",
+     "player": "Basement Apple TV",
+     "screen": "basement_movie"
+    },
+    {
+     "when": "console",
+     "console": "PS5",
+     "screen": "basement_game"
+    }
    ]
+  },
+  "basement_movie": {
+   "id": "basement_movie",
+   "name": "Movie",
+   "room": null,
+   "theme": "calm_dark",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#0a0b12",
+     "#171325"
+    ],
+    "angle": 160,
+    "glass": 0.5
+   },
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1
+    },
+    {
+     "tile": "media",
+     "x": 0,
+     "y": 1,
+     "w": 8,
+     "h": 6,
+     "params": {
+      "player": "Basement Apple TV",
+      "name": "Projector",
+      "style": "now"
+     }
+    },
+    {
+     "tile": "clock",
+     "x": 8,
+     "y": 1,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "scenes",
+     "x": 8,
+     "y": 3,
+     "w": 4,
+     "h": 4,
+     "params": {
+      "area": "Basement Main Room",
+      "scenes": [
+       "Movie",
+       "Calm",
+       "Bright",
+       "All off"
+      ]
+     }
+    },
+    {
+     "tile": "rooms_bar",
+     "x": 0,
+     "y": 7,
+     "w": 9,
+     "h": 1,
+     "params": {
+      "areas": [
+       "Kitchen",
+       "Basement Bathroom",
+       "Basement Office"
+      ]
+     }
+    },
+    {
+     "tile": "ask",
+     "x": 9,
+     "y": 7,
+     "w": 3,
+     "h": 1
+    }
+   ],
+   "idle": {
+    "after_s": 45,
+    "dim": 0.35,
+    "background": {
+     "kind": "color",
+     "colors": [
+      "#000000"
+     ]
+    },
+    "layout": [
+     {
+      "tile": "media",
+      "x": 0,
+      "y": 2,
+      "w": 8,
+      "h": 4,
+      "params": {
+       "bare": true,
+       "player": "Basement Apple TV",
+       "name": "Projector",
+       "style": "now"
+      }
+     },
+     {
+      "tile": "clock",
+      "x": 8,
+      "y": 2,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
+  },
+  "basement_game": {
+   "id": "basement_game",
+   "name": "PlayStation",
+   "room": null,
+   "theme": "calm_dark",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#0a1030",
+     "#1b2f7a"
+    ],
+    "angle": 150,
+    "glass": 0.6
+   },
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1
+    },
+    {
+     "tile": "console",
+     "x": 0,
+     "y": 1,
+     "w": 5,
+     "h": 3,
+     "params": {
+      "console": "PS5",
+      "volume": "Denon AVR-S730H"
+     }
+    },
+    {
+     "tile": "clock",
+     "x": 5,
+     "y": 1,
+     "w": 3,
+     "h": 3
+    },
+    {
+     "tile": "games",
+     "x": 8,
+     "y": 1,
+     "w": 4,
+     "h": 6
+    },
+    {
+     "tile": "scenes",
+     "x": 0,
+     "y": 4,
+     "w": 8,
+     "h": 3,
+     "params": {
+      "area": "Basement Main Room",
+      "scenes": [
+       "Movie",
+       "Calm",
+       "Bright",
+       "All off"
+      ]
+     }
+    },
+    {
+     "tile": "rooms_bar",
+     "x": 0,
+     "y": 7,
+     "w": 9,
+     "h": 1,
+     "params": {
+      "areas": [
+       "Kitchen",
+       "Basement Bathroom",
+       "Basement Office"
+      ]
+     }
+    },
+    {
+     "tile": "ask",
+     "x": 9,
+     "y": 7,
+     "w": 3,
+     "h": 1
+    }
+   ],
+   "idle": {
+    "after_s": 120,
+    "background": {
+     "kind": "gradient",
+     "colors": [
+      "#0a1030",
+      "#1b2f7a"
+     ],
+     "angle": 150
+    },
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 1,
+      "y": 1,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "digital"
+      }
+     },
+     {
+      "tile": "console",
+      "x": 7,
+      "y": 1,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true,
+       "console": "PS5"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 1,
+      "y": 5,
+      "w": 6,
+      "h": 3,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
   },
   "master": {
    "id": "master",

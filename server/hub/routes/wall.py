@@ -119,10 +119,12 @@ async def assign(device_id: str, body: dict[str, Any] = Body(...), c: Caller = D
 async def now(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """The doorbell or movement to show over whatever is up, and the light that goes with the house right now."""
     try:
-        mode = h.wall.body(c.subject, c.device.get("id")).get("light")
+        body = h.wall.body(c.subject, c.device.get("id"))
     except WallError as exc:
         raise _fail(exc) from None
-    return h.wall_signals.now(c.subject, mode)
+    picked = body.get("picked") or {}
+    going = body["screen"].get("moment") if picked.get("by") == "activity" else None
+    return h.wall_signals.now(c.subject, body.get("light"), going)
 
 
 @router.get("/data")

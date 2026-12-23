@@ -26,6 +26,7 @@ from .smart import Smart
 from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
+from .wallactivity import WallActivity
 from .wallcameras import WallCameras
 from .wallmedia import WallMedia
 from .wallsignals import WallSignals
@@ -120,6 +121,7 @@ class Hub:
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
+        self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)

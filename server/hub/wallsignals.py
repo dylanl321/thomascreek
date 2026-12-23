@@ -28,10 +28,12 @@ log = logging.getLogger("hub.wallsignals")
 
 MOVE_S = 45                 # how long movement stays on the wall; more of it starts this again
 FLASH_S = 10                # the doorbell's white, before it settles to blue
+FILM_LEVEL = 0.12           # beside a screen in the dark
 MOVE_WORDS = {"person": "Someone", "package": "A package", "animal": "An animal"}
 HAZARD_WORDS = {"moisture": "Water leak", "smoke": "Smoke", "gas": "Gas", "carbon_monoxide": "Carbon monoxide"}
 
 RED, WHITE, BLUE = "#E5665A", "#FFFFFF", "#8FB4FF"
+GAME = "#4F6BFF"
 AMBER, ORANGE, TEAL, VIOLET, GREEN = "#E8B04A", "#F2994A", "#5FD0B2", "#BB6BD9", "#62C96F"
 
 Light = dict[str, Any]
@@ -67,12 +69,22 @@ class WallSignals:
 
     # ------------------------------------------------------------ what a tablet shows
 
-    def now(self, s: Subject, mode_light: Light | None = None) -> dict[str, Any]:
+    def now(self, s: Subject, mode_light: Light | None = None,
+            going: str | None = None) -> dict[str, Any]:
+        """`going` is what the room is at (hub/wallactivity.py): a film wants the dark, a game its own blue."""
         at = time.time()
         alert = self._alert(s, at)
         out: dict[str, Any] = {"alert": alert}
         try:
-            out["light"] = self._pick(s, at, alert) or mode_light or self._finished()
+            light = self._pick(s, at, alert)
+            if going == "playing":
+                if light and not light["pulse"] and not (alert and alert["big"]):
+                    light["level"] = min(light["level"], FILM_LEVEL)
+            elif going == "console":
+                light = light or _light(GAME, 0.35, "The PlayStation is on")
+            else:
+                light = light or mode_light or self._finished()
+            out["light"] = light
         except Exception as exc:  # noqa: BLE001  the light never costs a tablet its doorbell
             log.warning("wall light failed: %s", type(exc).__name__)
             out["light"] = mode_light
