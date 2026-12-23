@@ -1,3 +1,4 @@
+import AVFoundation
 import RoomPlan
 import SwiftUI
 
@@ -6,6 +7,9 @@ struct HomeView: View {
     @State private var scanning = false
     @State private var path: [ScanSummary] = []
     @State private var showingAbout = false
+    @State private var showingIntro = false
+    @State private var cameraBlocked = false
+    @AppStorage("introSeen") private var introSeen = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var lidarAvailable: Bool { RoomCaptureSession.isSupported }
@@ -31,17 +35,28 @@ struct HomeView: View {
             .navigationTitle("Room Scanner")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingIntro = true } label: { Image(systemName: "questionmark.circle") }
+                        .accessibilityLabel("How to scan")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showingAbout = true } label: { Image(systemName: "info.circle") }
                         .accessibilityLabel("About Room Scanner")
                 }
             }
             .sheet(isPresented: $showingAbout) { AboutView().environmentObject(library) }
+            .sheet(isPresented: $showingIntro) { IntroView { showingIntro = false; introSeen = true } }
+            .alert("Camera access is off", isPresented: $cameraBlocked) {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+                Button("Not now", role: .cancel) {}
+            } message: {
+                Text("Room Scanner needs the camera to measure rooms. Turn on Camera for Room Scanner in Settings.")
+            }
             .navigationDestination(for: ScanSummary.self) { RoomDetailView(scan: $0) }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    Button {
-                        scanning = true
-                    } label: {
+                    Button(action: startScan) {
                         Label("Scan a room", systemImage: "viewfinder")
                             .font(.title3.weight(.semibold))
                             .frame(maxWidth: .infinity)
@@ -51,7 +66,7 @@ struct HomeView: View {
                     .buttonBorderShape(.capsule)
                     .disabled(!lidarAvailable)
                     if !lidarAvailable {
-                        Text("Scanning needs an iPhone or iPad with LiDAR.")
+                        Text("Scanning needs an iPhone with LiDAR (a Pro model, iPhone 12 Pro or later).")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -68,10 +83,81 @@ struct HomeView: View {
                 }
                 .environmentObject(library)
             }
-            .onAppear { library.reload() }
+            .onAppear {
+                library.reload()
+                if !introSeen { showingIntro = true }
+            }
             // Scans can be deleted or added in the Files app while we're in the background.
             .onChange(of: scenePhase) { _, phase in if phase == .active { library.reload() } }
         }
+    }
+}
+
+extension HomeView {
+    /// Checks camera access first, so a refused permission ends at Open Settings, not a black scan screen.
+    func startScan() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            scanning = true
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async {
+                    if granted { scanning = true } else { cameraBlocked = true }
+                }
+            }
+        default:
+            cameraBlocked = true
+        }
+    }
+}
+
+/// Three cards shown on first launch and from the ? button.
+struct IntroView: View {
+    let onDone: () -> Void
+    @State private var page = 0
+
+    private let cards: [(icon: String, title: String, text: String)] = [
+        ("text.bubble", "Say which room it is",
+         "One line, typed or dictated: the room and how it connects. \"Guest bath, through the door on the left wall of the bedroom.\""),
+        ("figure.walk", "Walk the room slowly",
+         "Lights on. Point at every wall, corner, door and window, and tilt down so it sees the floor. Photos are taken on their own."),
+        ("mappin.and.ellipse", "Mark spots, then Next room or Done",
+         "Open plan? Stand in each part and tap Mark area. Scan reaching into a hall? Stand there and tap Not this room. Next room keeps going in the same scan so rooms line up."),
+    ]
+
+    var body: some View {
+        VStack(spacing: 20) {
+            TabView(selection: $page) {
+                ForEach(cards.indices, id: \.self) { i in
+                    VStack(spacing: 18) {
+                        Image(systemName: cards[i].icon)
+                            .font(.system(size: 64))
+                            .foregroundStyle(.tint)
+                        Text(cards[i].title).font(.title.bold()).multilineTextAlignment(.center)
+                        Text(cards[i].text).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 32)
+                    .tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .indexViewStyle(.page(backgroundDisplayMode: .always))
+
+            Button {
+                if page < cards.count - 1 { withAnimation { page += 1 } } else { onDone() }
+            } label: {
+                Text(page < cards.count - 1 ? "Next" : "Start")
+                    .font(.title3.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .padding(.top, 40)
+        .onDisappear(perform: onDone)
     }
 }
 
