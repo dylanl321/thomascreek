@@ -17,6 +17,7 @@ enum PackageError: LocalizedError {
 ///   structure.json/.usdz multi-room CapturedStructure (only with "Next room")
 ///   photos/*.jpg         auto-captured frames; photos.json has transform + intrinsics per photo
 ///   colors.json          sampled hex color per wall/floor/door/window/opening/object id
+///   objectphotos.json    best photo crop per object, in objects/<id>.jpg (see ObjectPhotos.swift)
 ///   worldmap.arworldmap  ARWorldMap for relocalizing future scans
 ///   thumbnail.png        dollhouse preview render
 enum PackageWriter {
@@ -100,6 +101,22 @@ enum PackageWriter {
         let colors = ColorsFile(method: ColorSampler.method, colorSpace: "sRGB", rooms: roomColors)
         try encoder.encode(colors).write(to: folder.appendingPathComponent(PackageFormat.colorsFile))
 
+        // Furniture photos: one crop per object from the saved photos. Never fails the save.
+        var objectPhotosFile: String?
+        let photoRecords = records
+        let objectPhotos = await Task.detached(priority: .userInitiated) {
+            ObjectPhotos.make(rooms: rooms, photos: photoRecords, folder: folder)
+        }.value
+        if let objectPhotos {
+            do {
+                try encoder.encode(objectPhotos).write(to: folder.appendingPathComponent(ObjectPhotos.file))
+                objectPhotosFile = ObjectPhotos.file
+            } catch {
+                print("Object photos skipped: \(error)")
+                try? fm.removeItem(at: folder.appendingPathComponent(ObjectPhotos.folder, isDirectory: true))
+            }
+        }
+
         // World map.
         var worldMapFile: String?
         if let map = output.worldMap,
@@ -139,6 +156,7 @@ enum PackageWriter {
             thumbnailFile: thumbnailFile,
             reviewFile: nil,
             areas: output.areas.isEmpty ? nil : output.areas,
+            objectPhotosFile: objectPhotosFile,
             files: files.sorted())
         try encoder.encode(manifest).write(to: folder.appendingPathComponent(PackageFormat.manifestFile))
 

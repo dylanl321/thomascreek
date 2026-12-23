@@ -3,8 +3,9 @@ import UIKit
 
 /// Everything written into one scan package. Bump `currentSchemaVersion` when the layout changes.
 enum PackageFormat {
-    /// 2 added `areas` (area markers). Readers treat a missing field as "none".
-    static let currentSchemaVersion = 2
+    /// 2 added `areas` (area markers). 3 added the optional files in scanner/docs/upload-contract.md
+    /// (objectphotos.json, voicenotes.json, doorlinks.json). Readers treat a missing field as "none".
+    static let currentSchemaVersion = 3
     static let manifestFile = "manifest.json"
     static let photosFile = "photos.json"
     static let colorsFile = "colors.json"
@@ -81,6 +82,8 @@ struct Manifest: Codable {
     var reviewFile: String?
     /// Spots marked during the scan ("Mark area"): named parts of a shared space, or "not this room".
     var areas: [AreaMarker]?
+    /// objectphotos.json: one photo crop per RoomPlan object (ObjectPhotos.swift).
+    var objectPhotosFile: String?
     var files: [String]
 }
 
