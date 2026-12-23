@@ -10,6 +10,9 @@ The tablet app is native Kotlin/Compose (no web view). It draws exactly what thi
 
 `GET /v1/wall/screen` (bearer of a device given to a "Shared tablet" person; ETag, 304 when unchanged)
 
+The app adds `?app=<its version>`: the hub keeps it, shows it on the Wall tablets page and sends only what that version
+draws.
+
 ```json
 {
   "screen": {

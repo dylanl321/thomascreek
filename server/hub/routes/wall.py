@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -40,8 +40,9 @@ def _fail(exc: WallError | TileError):
 
 
 @router.get("/screen")
-async def screen(request: Request, id: str | None = None, c: Caller = Depends(caller),
-                 h: Hub = Depends(hub)) -> Response:
+async def screen(request: Request, id: str | None = None, app: str | None = Query(None, max_length=40),
+                 c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    h.wall.runs(c.device, app)
     try:
         body = h.wall.body(c.subject, c.device.get("id"), id)
     except WallError as exc:
