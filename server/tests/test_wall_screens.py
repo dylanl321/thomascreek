@@ -10,6 +10,12 @@ from hub.wallscreens import STARTER_THEMES, STARTERS, WallError, check_screen, c
 from .conftest import Phone
 
 
+@pytest.fixture(autouse=True)
+def _any_time_of_day(monkeypatch):
+    """The house mode at dinner or bedtime swaps a tablet's screen by the real clock; these tests are about its own."""
+    monkeypatch.setattr("hub.housemode.WALL_PREFS", {})
+
+
 def _tablet(hub, client, name: str, platform: str, area: str = "kitchen") -> Phone:
     person = hub.db.add_person(name, "tablet", areas=[area])
     ph = Phone(client, name)

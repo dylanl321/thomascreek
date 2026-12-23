@@ -273,6 +273,16 @@ class AssistantConfig(BaseModel):
     house_name: str = "Thomas Creek"
 
 
+class SpeechConfig(BaseModel):
+    """Speech to text for the wall tablets' microphone (hub/speech.py): a Wyoming service beside the hub."""
+
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = 10300
+    language: str = "en"
+    timeout_s: float = 20.0
+
+
 class McpConfig(BaseModel):
     """The hub's MCP server for outside AI apps (hub/mcp.py). Keys are made on /admin (AI connections)."""
 
@@ -605,6 +615,7 @@ class Config(BaseModel):
     artwork: ArtworkConfig = Field(default_factory=ArtworkConfig)
     dvr: DvrConfig = Field(default_factory=DvrConfig)
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
+    speech: SpeechConfig = Field(default_factory=SpeechConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     iptv_match: IptvMatchConfig = Field(default_factory=IptvMatchConfig)
     iptv: IptvConfig = Field(default_factory=IptvConfig)

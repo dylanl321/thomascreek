@@ -48,6 +48,7 @@ from .push import APNs
 from .onepassword import OnePasswordSync
 from .kitchen import Kitchen
 from .bambu import Workshop
+from .speech import Speech
 from .treelights import TreeLights
 from .bambu_cloud import BambuCloud
 from .timers import Timers
@@ -249,6 +250,7 @@ class Hub:
         self.wx_watch = AlertWatch(self.forecasts)
         self.settings = PersonSettings(self)
         self.assistant = Assistant(self)
+        self.speech = Speech(self)  # a wall tablet's microphone, in words (hub/speech.py)
         from .mcp import McpServer
         from .mcp_oauth import OAuth
 

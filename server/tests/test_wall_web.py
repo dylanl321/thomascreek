@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from hub import wallphotos
 from hub.routes import wall_web
 from hub.wallscreens import KV_SCREENS, STARTERS
@@ -18,6 +20,12 @@ def _sign_in(people, client) -> str:
     assert client.get(url, follow_redirects=False).status_code == 303
     page = client.get("/admin").text
     return re.search(r"name=csrf value=([0-9a-f]+)", page).group(1)
+
+
+@pytest.fixture(autouse=True)
+def _any_time_of_day(monkeypatch):
+    """The house mode at dinner or bedtime swaps a tablet's screen by the real clock; these tests are about its own."""
+    monkeypatch.setattr("hub.housemode.WALL_PREFS", {})
 
 
 def _tablet(hub, client, name: str, area: str = "kitchen", platform: str = "android-wall") -> Phone:
