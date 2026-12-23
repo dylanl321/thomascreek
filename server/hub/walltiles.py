@@ -24,6 +24,7 @@ from .db import new_id
 from .home import iso
 from .policy import WALL_PLATFORM, Subject
 from .smart import clock, hm
+from .wallcards import CARDS, WallCards
 
 log = logging.getLogger("hub.walltiles")
 
@@ -45,7 +46,6 @@ STEAM_MAX_TEMP = 115
 
 BUS_WARN, BUS_ALERT = 10, 3
 UPSTAIRS_BEFORE_MIN = 15
-MAX_CAMERAS = 6
 OUTSIDE_WAIT_S = 4.0
 # A meter for the whole house, by name; anything else that reports watts is one appliance.
 WHOLE_HOUSE = ("whole house", "whole home", "house power", "home power", "mains", "main panel", "total power", "grid")
@@ -66,7 +66,7 @@ class TileError(Exception):
 
 
 def key(tile: dict[str, Any]) -> str:
-    return f"{tile['tile']}@{tile['x']},{tile['y']}"
+    return tile.get("data") or f"{tile['tile']}@{tile['x']},{tile['y']}"
 
 
 def _first(name: Any) -> str:
@@ -76,23 +76,26 @@ def _first(name: Any) -> str:
 class WallTiles:
     def __init__(self, hub: Any):
         self.hub = hub
+        self.cards = WallCards(hub)
 
     # ------------------------------------------------------------ the tiles on one screen
 
     async def data(self, app: Any, s: Subject, layouts: list[list[dict[str, Any]]]) -> dict[str, Any]:
-        makers = {"steam": self.steam, "countdown": self.countdown, "chores": self.chores, "cameras": self.cameras,
-                  "energy": self.energy, "ask": self.ask, "tree": self.tree}
-        out: dict[str, Any] = {}
-        for t in (t for layout in layouts for t in layout):
-            make = makers.get(t["tile"])
-            if make is None or key(t) in out:
-                continue
+        makers = {"steam": self.steam, "countdown": self.countdown, "chores": self.chores,
+                  "cameras": self.hub.wall_cameras.tile, "energy": self.energy, "ask": self.ask, "tree": self.tree}
+        wanted = {key(t): t for layout in layouts for t in layout if t["tile"] in makers or t["tile"] in CARDS}
+
+        async def one(t: dict[str, Any]) -> dict[str, Any]:
             try:
-                got = make(s, t)
-                out[key(t)] = await got if asyncio.iscoroutine(got) else got
+                make = makers.get(t["tile"])
+                got: Any = make(s, t) if make else self.cards.make(t["tile"], s, t)
+                return dict(await got if asyncio.iscoroutine(got) else got)
             except Exception as exc:  # noqa: BLE001  one tile failing never takes the others down
                 log.warning("wall tile %s failed: %s", t["tile"], type(exc).__name__)
-                out[key(t)] = {"line": "The hub couldn't read this just now"}
+                return {"line": "The hub couldn't read this just now"}
+
+        # All at once: a screen with several pages asks many services, and the slowest one sets the wait.
+        out = dict(zip(wanted, await asyncio.gather(*(one(t) for t in wanted.values())), strict=True))
         return out
 
     # ------------------------------------------------------------ steam shower
@@ -436,6 +439,8 @@ class WallTiles:
         """Tick (or untick) one step, or say one of a child's chores is done."""
         if s.role not in ("admin", "adult", "tablet") or s.tv:
             raise TileError(403, "forbidden", "Not available")
+        if body.get("kind") == "shopping":
+            return await self._tick_shopping(s, str(body.get("id") or ""), body.get("done") is not False)
         child = next((k for k in self.hub.db.people_with_role("child") if k["id"] == body.get("person")), None)
         what = str(body.get("id") or "")[:80]
         if child is None or not what:
@@ -471,27 +476,22 @@ class WallTiles:
         self._changed()
         return {"ok": True}
 
-    # ------------------------------------------------------------ cameras, energy, tree, ask
+    async def _tick_shopping(self, s: Subject, item: str, done: bool) -> dict[str, Any]:
+        if not item.replace("-", "").isalnum():
+            raise TileError(404, "not_found", "That isn't on the list any more")
+        if not self.hub.actions.is_live("shopping.add"):
+            self.hub.db.log("shopping.check", "dry_run", person_id=s.person_id, device_id=s.device_id, target=item)
+            return {"ok": True, "dry_run": True, "message": "Practice mode: the list was not changed"}
+        try:
+            await self.cards.tick_shopping(item, done)
+        except Exception as exc:  # noqa: BLE001
+            log.info("wall shopping: %s", type(exc).__name__)
+            raise TileError(503, "unavailable", "The shopping list didn't answer. Try again.") from None
+        self.hub.db.log("shopping.check", "ok", person_id=s.person_id, device_id=s.device_id, target=item)
+        self._changed()
+        return {"ok": True}
 
-    async def cameras(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
-        from .routes.cameras import camera_list
-
-        if self.hub.frigate.enabled and not self.hub.frigate._info:  # nobody has asked for the cameras since a restart
-            try:
-                await asyncio.wait_for(self.hub.frigate.camera_info(), OUTSIDE_WAIT_S)
-            except Exception as exc:  # noqa: BLE001
-                log.info("wall cameras: %s", type(exc).__name__)
-
-        allowed = self.hub.camera_sense.allowed_cameras(s)
-        if not allowed:
-            return {"cameras": [], "line": "The doorbell shows here when it rings"}
-        want = (tile.get("params") or {}).get("cameras")
-        rows = [c for c in camera_list(self.hub) if c["id"] in allowed]
-        if isinstance(want, list) and want:
-            rows = [c for w in want for c in rows if c["id"] == w or c["name"].lower() == str(w).lower()]
-        out = [{"id": c["id"], "name": c["name"], "online": c["online"] is not False, "snapshot_url": c["snapshot_url"]}
-               for c in rows[:MAX_CAMERAS]]
-        return {"cameras": out, "line": None if out else "No cameras are answering"}
+    # ------------------------------------------------------------ energy, tree, ask
 
     def energy(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         """Watts right now from anything in Home Assistant that measures power: the whole house when there is a

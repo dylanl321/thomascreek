@@ -1,0 +1,592 @@
+"""Card tiles for the wall tablets (Dec 2026): forecast, calendar, meals, shopping, laundry, thermostats, countdowns,
+games and more, each worded and ordered here and drawn by one plain card on the tablet.
+
+A maker answers `{title, line?, hide?, card}`. The tablet knows how to draw a card, not what it is about, so a new kind
+of tile is a function here and a line in CARDS: no app build (docs/wall.md, "Cards"). A card has any of:
+
+    icon, big, sub, tone         one thing worth reading from across the room
+    columns [{top, icon, big, sub, tone}]          side by side (hours, days)
+    rows [{icon, name, value, sub, tone, at, progress, done, tick, buttons}]
+    buttons [{title, action, target, params}]      a hub action, sent to POST /v1/actions as it stands
+    images [path], every_s       pictures, one at a time
+
+`tone` is ok, warn, alert or accent. `at` (ISO) counts down on the tablet. `hide: true` means there is nothing worth
+showing, so the tile takes no room (the alerts on a screensaver). `tick` goes back to POST /v1/wall/tick.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import date, datetime, timedelta
+from typing import Any, Awaitable, Callable
+
+from . import kept, kidbedtime
+from .home import iso
+from .policy import Subject
+from .smart import clock
+
+log = logging.getLogger("hub.wallcards")
+
+WAIT_S = 4.0            # a slow service gets this long; the card then says so and the kept answer shows next time
+MAX_ROWS = 12
+ALERT_LEVELS = ("warning", "watch")
+
+# id: (name on the Wall tablets page, what it shows, default width, default height on the 12 x 8 grid)
+CARDS: dict[str, tuple[str, str, int, int]] = {
+    "hourly": ("Next hours", "The weather for the next hours", 6, 2),
+    "forecast": ("Next days", "Highs, lows and rain for the week", 6, 2),
+    "sun": ("Sun and air", "Sunrise, sunset, UV and air quality", 3, 2),
+    "calendar": ("This week", "What's on the family calendar", 4, 4),
+    "meals": ("Meals this week", "The meal plan", 4, 3),
+    "shopping": ("Shopping list", "Tick things off as you go", 3, 4),
+    "appliances": ("Laundry and dishes", "Which machine is running or done", 4, 3),
+    "ovens": ("Ovens", "Oven temperatures and timers", 4, 2),
+    "printer": ("3D printer", "The print and how long is left", 3, 2),
+    "thermostats": ("Thermostats", "Every room's temperature, with a degree up or down", 4, 3),
+    "lights_on": ("Lights on", "Which lights are on, and a way to turn them off", 3, 3),
+    "open_things": ("Left open or on", "Doors, garage, ovens and lights still on", 4, 2),
+    "heads_up": ("Heads up", "Weather warnings and anything left open; gone when all is well", 6, 1),
+    "bins": ("Bins", "When trash and recycling go out", 3, 1),
+    "trips": ("Next trip", "Days until the next trip", 3, 2),
+    "days_until": ("Days until", "Your own countdown, or the next holiday", 3, 2),
+    "games": ("Games", "The family's teams, on now and next", 4, 3),
+    "bedtimes": ("Bedtimes", "When each child goes to bed", 3, 2),
+    "house_mode": ("House mode", "What mode the house is in and why", 3, 1),
+    "activity": ("Today at home", "Doorbell, packages, doors and weather today", 4, 3),
+    "systems": ("Internet and systems", "Anything the house runs on that isn't answering", 3, 2),
+    "note": ("Note", "Your own words", 3, 2),
+    "photo": ("Photo frame", "Your photos, one after another", 4, 3),
+}
+
+ICONS = (
+    (("bolt", "thunder"), "⛈️"), (("snow", "sleet", "hail"), "❄️"), (("drizzle", "rain"), "🌧️"), (("fog", "smoke"), "🌫️"),
+    (("cloud.sun",), "⛅"), (("cloud.moon",), "☁️"), (("cloud",), "☁️"), (("moon",), "🌙"), (("sun",), "☀️"),
+    (("wind",), "💨"),
+)
+APPLIANCE_ICONS = {"oven": "🍳", "fridge": "🧊", "dishwasher": "🍽️", "microwave": "🍲", "washer": "🧺", "dryer": "🌀",
+                   "vacuum": "🧹"}
+ALERT_ICONS = {"doorbell": "🔔", "package": "📦", "doors": "🚪", "weather": "🌩️", "house": "🏠"}
+
+
+def icon(symbol: Any) -> str | None:
+    """The forecast's symbol name (the iPhone's) as a picture every tablet can draw."""
+    s = str(symbol or "")
+    return next((e for words, e in ICONS if any(w in s for w in words)), None)
+
+
+def _deg(v: Any) -> str:
+    return f"{round(float(v))}°" if isinstance(v, (int, float)) else "–"
+
+
+def _chance(v: Any) -> str | None:
+    return f"{round(v)}%" if isinstance(v, (int, float)) and v >= 15 else None
+
+
+def _day(d: date, today: date) -> str:
+    n = (d - today).days
+    return "Today" if n == 0 else "Tomorrow" if n == 1 else d.strftime("%a") if 0 < n < 7 else f"{d:%b} {d.day}"
+
+
+def _in_days(n: int) -> str:
+    return "Today" if n <= 0 else "Tomorrow" if n == 1 else f"{n} days"
+
+
+def _date(v: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
+
+
+def _nth(year: int, month: int, weekday: int, n: int) -> date:
+    """The nth weekday of a month (Monday is 0); n -1 is the last."""
+    if n > 0:
+        first = date(year, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+    last = (date(year + month // 12, month % 12 + 1, 1)) - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+def _easter(year: int) -> date:
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 22 * m) // 451
+    p = h + m - 7 * n + 114
+    return date(year, p // 31, p % 31 + 1)
+
+
+def next_holiday(today: date) -> tuple[str, str, date]:
+    """(name, picture, day) of the next one, today included."""
+    rows = []
+    for y in (today.year, today.year + 1):
+        rows += [("New Year", "🎆", date(y, 1, 1)), ("Valentine's Day", "💝", date(y, 2, 14)),
+                 ("St. Patrick's Day", "🍀", date(y, 3, 17)), ("Easter", "🐣", _easter(y)),
+                 ("Mother's Day", "💐", _nth(y, 5, 6, 2)), ("Memorial Day", "🇺🇸", _nth(y, 5, 0, -1)),
+                 ("Father's Day", "👔", _nth(y, 6, 6, 3)), ("Fourth of July", "🎇", date(y, 7, 4)),
+                 ("Labor Day", "🇺🇸", _nth(y, 9, 0, 1)), ("Halloween", "🎃", date(y, 10, 31)),
+                 ("Thanksgiving", "🦃", _nth(y, 11, 3, 4)), ("Christmas", "🎄", date(y, 12, 25))]
+    return min((r for r in rows if r[2] >= today), key=lambda r: r[2])
+
+
+class Unread(Exception):
+    """A service behind a card didn't answer: its words are the card's line."""
+
+
+class WallCards:
+    def __init__(self, hub: Any):
+        self.hub = hub
+
+    def makers(self) -> dict[str, Callable[[Subject, dict[str, Any]], Any]]:
+        return {k: getattr(self, k) for k in CARDS}
+
+    async def make(self, kind: str, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        name = CARDS[kind][0]
+        try:
+            got = getattr(self, kind)(s, tile)
+            out = await got if asyncio.iscoroutine(got) else got
+        except Unread as exc:
+            out = {"line": str(exc)}
+        title = (tile.get("params") or {}).get("title")
+        out.setdefault("title", name)
+        if isinstance(title, str) and title.strip() and kind != "days_until":
+            out["title"] = title.strip()[:60]
+        out.setdefault("card", {})
+        return out
+
+    async def _kept(self, key: str, fresh_s: float, keep_s: float, make: Callable[[], Awaitable[Any]],
+                    sorry: str) -> Any:
+        try:
+            return await asyncio.wait_for(kept.answer(self.hub, f"wall:{key}", fresh_s, keep_s, make), WAIT_S)
+        except Exception as exc:  # noqa: BLE001
+            log.info("wall card %s: %s", key, type(exc).__name__)
+            raise Unread(sorry) from None
+
+    def _now(self) -> datetime:
+        return self.hub.policy.now()
+
+    def _clock(self, ts: Any) -> str:
+        try:
+            at = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        except ValueError:
+            return ""
+        if at.tzinfo is not None:
+            at = at.astimezone(self.hub.policy.tz)
+        return clock(at.hour * 60 + at.minute)
+
+    # ------------------------------------------------------------ weather
+
+    async def _forecast(self) -> dict[str, Any]:
+        async def read() -> Any:
+            home = await self.hub.forecasts.home()
+            if not home:
+                raise Unread("The hub doesn't know where the house is yet")
+            return await self.hub.forecasts.forecast(*home)
+
+        try:
+            return await asyncio.wait_for(read(), WAIT_S) or {}
+        except Unread:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.info("wall forecast: %s", type(exc).__name__)
+            raise Unread("The forecast didn't answer. It is asked again shortly.") from None
+
+    async def hourly(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        fc = await self._forecast()
+        n = max(3, min(12, int(tile.get("w") or 6)))
+        step = 2 if (tile.get("params") or {}).get("step") == "2" else 1
+        cols = []
+        for i, h in enumerate((fc.get("hourly") or [])[::step][:n]):
+            at = datetime.fromisoformat(h["t"])
+            top = "Now" if i == 0 else f"{at.hour % 12 or 12} {'am' if at.hour < 12 else 'pm'}"
+            cols.append({"top": top, "icon": icon(h.get("symbol")), "big": _deg(h.get("temp")),
+                         "sub": _chance(h.get("rain_chance"))})
+        return {"line": fc.get("next_hour") or None, "card": {"columns": cols}}
+
+    async def forecast(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        fc = await self._forecast()
+        today = self._now().date()
+        n = max(3, min(10, int(tile.get("w") or 6)))
+        cols = []
+        for d in (fc.get("daily") or [])[:n]:
+            day = _date(d.get("date"))
+            cols.append({"top": _day(day, today) if day else "", "icon": icon(d.get("symbol")),
+                         "big": _deg(d.get("high")),
+                         "sub": " · ".join(x for x in (_deg(d.get("low")), _chance(d.get("rain_chance"))) if x)})
+        return {"card": {"columns": cols}}
+
+    async def sun(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        fc = await self._forecast()
+        rows: list[dict[str, Any]] = [
+                {"icon": "🌅", "name": "Sunrise", "value": self._clock(fc.get("sunrise"))},
+                {"icon": "🌇", "name": "Sunset", "value": self._clock(fc.get("sunset"))}]
+        now = fc.get("now") or {}
+        if now.get("uv_words") and now.get("is_day"):
+            rows.append({"icon": "🧴", "name": "UV", "value": now["uv_words"],
+                         "tone": "warn" if (now.get("uv") or 0) >= 6 else None})
+        try:
+            home = await self.hub.forecasts.home()
+            air = await asyncio.wait_for(self.hub.forecasts.air(*home), WAIT_S) if home else None
+        except Exception:  # noqa: BLE001  the sun still shows without the air
+            air = None
+        if air and air.get("words"):
+            rows.append({"icon": "🍃", "name": "Air", "value": air["words"],
+                         "tone": "ok" if (air.get("aqi") or 0) <= 50 else "warn"})
+        return {"card": {"rows": rows}}
+
+    # ------------------------------------------------------------ the family's week
+
+    async def calendar(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        if not self.hub.family_board.enabled:
+            raise Unread("The family calendar isn't set up on the hub")
+        tz = self.hub.config.hub.timezone
+        got = await self._kept("calendar", 300, 3600, lambda: self.hub.family_board.calendar(8, tz),
+                               "The family calendar didn't answer. It is asked again shortly.")
+        now = self._now()
+        rows, last = [], None
+        for e in got.get("events") or []:
+            day = _date(e.get("start"))
+            if day is None or day < now.date() and (_date(e.get("end")) or day) < now.date():
+                continue
+            day = max(day, now.date())
+            if e.get("done"):
+                continue
+            label = _day(day, now.date())
+            rows.append({"name": str(e.get("title") or ""), "sub": e.get("who") or None,
+                         "value": "All day" if e.get("all_day") else self._clock(e.get("start")),
+                         "group": label if label != last else None})
+            last = label
+            if len(rows) >= MAX_ROWS:
+                break
+        return {"line": None if rows else "Nothing on the calendar this week", "card": {"rows": rows}}
+
+    async def meals(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        if not self.hub.mealie.enabled:
+            raise Unread("The meal plan isn't set up on the hub")
+        got = await self._kept("meals", 300, 6 * 3600, self.hub.mealie.week,
+                               "The meal plan didn't answer. It is asked again shortly.")
+        today = self._now().date()
+        rows = []
+        for m in sorted(got, key=lambda m: str(m.get("date"))):
+            day = _date(m.get("date"))
+            if day is None or day < today or not m.get("title"):
+                continue
+            kind = str(m.get("meal") or "")
+            rows.append({"name": m["title"], "value": _day(day, today),
+                         "sub": None if kind in ("", "dinner") else kind.capitalize(),
+                         "tone": "accent" if day == today else None})
+        return {"line": None if rows else "Nothing planned this week", "card": {"rows": rows[:MAX_ROWS]}}
+
+    async def shopping(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        if not self.hub.mealie.enabled:
+            raise Unread("The shopping list isn't set up on the hub")
+        lists = await self._kept("shopping", 30, 3600, self.hub.mealie.shopping,
+                                 "The shopping list didn't answer. It is asked again shortly.")
+        want = str((tile.get("params") or {}).get("list") or "").strip().lower()
+        if want:
+            lists = [x for x in lists if str(x.get("name") or "").lower() == want]
+        can = self.hub.policy.has(s, "shopping.add") or self.hub.policy.has(s, "family.edit")
+        rows = [{"name": i["text"], "done": False,
+                 "tick": {"kind": "shopping", "id": str(i["id"]), "person": ""} if can else None}
+                for x in lists for i in x["items"] if not i["done"] and i["text"]]
+        more = len(rows) - 30
+        return {"line": f"{len(rows)} to get" if rows else "Nothing to buy", "card": {"rows": rows[:30],
+                "sub": f"and {more} more" if more > 0 else None}}
+
+    async def tick_shopping(self, item_id: str, done: bool) -> None:
+        await self.hub.mealie.set_item_done(item_id, done)
+        kept.forget(self.hub, "wall:shopping")
+
+    def bedtimes(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        rows = []
+        for r in kidbedtime.kids(self.hub, self._now()):
+            left = r.get("minutes_left")
+            value = "In bed" if r["phase"] == "bedtime" else r["label"]
+            if r.get("extended_until"):
+                value = self._clock(r["extended_until"])
+            rows.append({"icon": "😴" if r["phase"] == "bedtime" else "🛏️", "name": r.get("name") or "",
+                         "value": value, "sub": f"{left} min left" if left else None, "tone": "warn" if left else None})
+        return {"line": None if rows else "No bedtimes set", "card": {"rows": rows}}
+
+    def bins(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        night = str(self.hub.config.smart.trash_night or "").lower()
+        now = self._now()
+        for n in range(8):
+            if night and (now + timedelta(days=n)).strftime("%A").lower() == night:
+                tonight = n == 0
+                big = "Tonight" if tonight else "Tomorrow" if n == 1 else night.capitalize()
+                return {"card": {"icon": "🗑️", "big": big, "sub": "Trash and recycling go out",
+                                 "tone": "warn" if tonight else None}}
+        raise Unread("The hub doesn't know the trash night")
+
+    # ------------------------------------------------------------ machines
+
+    def appliances(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        rows = []
+        for a in self.hub.home.appliances():
+            if a["type"] in ("fridge", "oven") or a["name"].lower().startswith("steam") or not a["available"]:
+                continue
+            finished = "finish" in str(a["status"]).lower() or "complete" in str(a["status"]).lower()
+            rows.append({"icon": APPLIANCE_ICONS.get(a["type"], "🔌"), "name": a["name"], "value": a["status"],
+                         "tone": "ok" if finished else "accent" if a["running"] else None})
+        rows.sort(key=lambda r: (r["tone"] is None, r["name"]))
+        return {"line": None if rows else "No machines are answering", "card": {"rows": rows[:MAX_ROWS]}}
+
+    def ovens(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        rows = []
+        for eid in self.hub.kitchen.ovens():
+            o = self.hub.kitchen.oven_out(eid)
+            session = o.get("session") or {}
+            cur, target = o.get("current_temp"), o.get("target_temp")
+            if not o["available"]:
+                value = "Not answering"
+            elif not o["on"]:
+                value = "Off"
+            else:
+                value = f"{_deg(cur)} of {_deg(target)}" if cur and target else str(o.get("mode") or "On").capitalize()
+            rows.append({"icon": "🍳", "name": o["name"], "value": value, "sub": session.get("title"),
+                         "at": session.get("timer_ends_at"), "tone": "warn" if o["on"] else None,
+                         "progress": min(1.0, cur / target) if o["on"] and cur and target else None})
+        return {"line": None if rows else "Home Assistant has no ovens", "card": {"rows": rows}}
+
+    def printer(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        rows = self.hub.workshop.summaries() if self.hub.workshop.enabled else []
+        if not rows:
+            raise Unread("No 3D printer is set up on the hub")
+        busiest = ("printing", "preparing", "paused", "failed", "done")
+        p = min(rows, key=lambda r: busiest.index(r["state"]) if r["state"] in busiest else len(busiest))
+        job = p.get("job") or {}
+        if not p["online"]:
+            return {"title": p["name"], "line": "Switched off", "card": {}}
+        if p["state"] not in ("printing", "preparing", "paused", "done", "failed"):
+            return {"title": p["name"], "line": "Ready to print", "card": {}}
+        left = job.get("minutes_left")
+        big = {"done": "Done", "failed": "Stopped", "paused": "Paused"}.get(p["state"]) or (
+            f"{job['progress']}%" if job.get("progress") is not None else "Starting")
+        ends = f" · done at {self._clock(iso(job['finish_at']))}" if job.get("finish_at") and left else ""
+        return {"title": p["name"], "card": {
+            "big": big, "sub": f"{job.get('name') or 'Print'}{ends}",
+            "progress": (job.get("progress") or 0) / 100 if p["state"] in ("printing", "paused") else None,
+            "tone": {"failed": "alert", "paused": "warn", "done": "ok"}.get(p["state"], "accent")}}
+
+    def thermostats(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        rows = []
+        for eid, st in sorted(self.hub.home.states.items()):
+            if not eid.startswith("climate.") or self.hub.wall_tiles.heats_steam(eid):
+                continue
+            a = st.get("attributes") or {}
+            name = str(a.get("friendly_name") or eid)
+            if st.get("state") in ("unavailable", "unknown") or a.get("current_temperature") is None:
+                continue
+            target, mode = a.get("temperature"), str(st.get("state"))
+            low, high = a.get("target_temp_low"), a.get("target_temp_high")
+            sub, buttons = "Off" if mode == "off" else None, []
+            if mode != "off" and isinstance(target, (int, float)):
+                sub = f"Set to {_deg(target)}"
+                buttons = [self._warmer(eid, sign, {"target_temp": float(target) + d})
+                           for sign, d in (("−", -1), ("+", 1))]
+            elif mode != "off" and isinstance(low, (int, float)) and isinstance(high, (int, float)):
+                sub = f"{_deg(low)} to {_deg(high)}"
+                buttons = [self._warmer(eid, sign, {"target_low": float(low) + d, "target_high": float(high) + d})
+                           for sign, d in (("−", -1), ("+", 1))]
+            does = str(a.get("hvac_action") or "")
+            rows.append({"name": name, "value": _deg(a["current_temperature"]), "sub": sub, "buttons": buttons,
+                         "icon": {"heating": "🔥", "cooling": "❄️"}.get(does)})
+        return {"line": None if rows else "No thermostats are answering", "card": {"rows": rows[:MAX_ROWS]}}
+
+    @staticmethod
+    def _warmer(eid: str, title: str, params: dict[str, float]) -> dict[str, Any]:
+        return {"title": title, "action": "climate.set", "target": eid, "params": params}
+
+    def lights_on(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        home = self.hub.home
+        rows: list[dict[str, Any]] = []
+        for eid, st in home.states.items():
+            if not eid.startswith("light.") or st.get("state") != "on" or eid not in home.entity_area:
+                continue
+            area = home.entity_area[eid]
+            rows.append({"icon": "💡", "name": str((st.get("attributes") or {}).get("friendly_name") or eid),
+                         "sub": (home.areas.get(area) or {}).get("name"),
+                         "buttons": [{"title": "Off", "action": "light.set", "target": eid, "params": {"on": False}}]})
+        rows.sort(key=lambda r: r["name"])
+        if not rows:
+            return {"line": "Every light is off", "card": {}}
+        fix = next((x for x in self.hub.household.open_things() if x["id"] == "lights"), None)
+        off = self._button(s, "All off", fix["action"], None, fix["params"]) if fix else None
+        return {"line": f"{len(rows)} on", "card": {"rows": rows[:30], "buttons": [off] if off else []}}
+
+    def _button(self, s: Subject, title: str, action: str, target: str | None,
+                params: dict[str, Any]) -> dict[str, Any] | None:
+        """A button, or None where the hub would refuse this caller: no dead buttons."""
+        from .actions import ActionError
+
+        try:
+            if not self.hub.actions.plan(s, action, target, params).decision.allowed:
+                return None
+        except ActionError:
+            return None
+        return {"title": title, "action": action, "target": target, "params": params}
+
+    def _open(self, s: Subject) -> list[dict[str, Any]]:
+        """What was left open or on, that this caller may see. Fixing a door is `doors`' own right."""
+        doors = self.hub.policy.has(s, "doors")
+        out = []
+        for x in self.hub.household.open_things():
+            if s.is_child_like or x["kind"] in ("lock", "garage") and not doors:
+                continue
+            # Closing the garage moves something heavy with nobody looking: the doors tile does that, on purpose.
+            fix = None if x["kind"] == "garage" else self._button(s, x["fix"], x["action"], x["target"], x["params"])
+            out.append({"icon": {"lock": "🔓", "garage": "🚗", "oven": "🍳"}.get(x["kind"], "💡"), "name": x["title"],
+                        "tone": "warn" if x["kind"] != "lights" else None, "kind": x["kind"],
+                        "buttons": [fix] if fix else []})
+        return out
+
+    def open_things(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        rows = self._open(s)
+        return {"line": None if rows else "Everything is closed and off", "card": {"rows": rows[:MAX_ROWS]}}
+
+    def heads_up(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        """The screensaver's alerts: only what is worth walking over for, and nothing at all otherwise."""
+        rows = []
+        for a in self.hub.forecasts.cached_home_alerts():
+            if a.get("level") not in ALERT_LEVELS and not a.get("urgent"):
+                continue
+            until = self._clock(a["ends"]) if a.get("ends") else ""
+            rows.append({"icon": "🌩️", "name": a["event"], "sub": f"Until {until}" if until else None,
+                         "tone": "alert" if a["level"] == "warning" else "warn"})
+        rows += [{**r, "buttons": []} for r in self._open(s) if r["kind"] != "lights"]
+        now = self._now()
+        if not s.is_child_like and now.hour >= 18 and \
+                now.strftime("%A").lower() == str(self.hub.config.smart.trash_night or "").lower():
+            rows.append({"icon": "🗑️", "name": "Trash and recycling go out tonight", "tone": None})
+        return {"hide": not rows, "card": {"rows": rows[:5]}}
+
+    # ------------------------------------------------------------ looking forward to
+
+    def trips(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        if not self.hub.trek.enabled or not self.hub.policy.has(s, "trips.view"):
+            raise Unread("Trips aren't set up on the hub")
+        # Everyone walks past a wall, the children too: a trip kept from them never shows on one, whoever is asking.
+        secret = set(self.hub.config.trek.hidden_from_children)
+        rows = [t for t in self.hub.smart.trips if t["id"] not in secret and t["status"] in ("now", "upcoming")]
+        if not rows:
+            return {"line": "No trip planned", "card": {}}
+        t = min(rows, key=lambda t: t.get("days_until") or 0)
+        if t["status"] == "now":
+            return {"card": {"icon": "🧳", "big": f"Day {t['day_number']}", "sub": t["title"], "tone": "accent"}}
+        return {"card": {"icon": "🧳", "big": _in_days(t["days_until"]), "sub": t["title"]}}
+
+    def days_until(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        p = tile.get("params") or {}
+        today = self._now().date()
+        name, pic, day = next_holiday(today)
+        own = _date(p.get("date"))
+        if own is not None:
+            if p.get("yearly") in (True, "true", "1"):
+                while own < today:
+                    try:
+                        own = own.replace(year=own.year + 1)
+                    except ValueError:  # Feb 29
+                        own = date(own.year + 1, 3, 1)
+            name, pic, day = str(p.get("title") or "The day")[:60], str(p.get("icon") or "🎉")[:4], own
+        n = (day - today).days
+        if n < 0:
+            return {"title": name, "line": f"That was {-n} day{'s' if n != -1 else ''} ago", "card": {}}
+        return {"title": "Days until", "card": {"icon": pic, "big": _in_days(n), "tone": "accent" if n == 0 else None,
+                                                "sub": name if n < 2 else f"until {name}"}}
+
+    async def games(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        from . import sportfollow
+
+        ids: list[str] = []
+        hide = False
+        for p in self.hub.db.people():
+            if p["role"] in ("admin", "adult", "child"):
+                teams, no_scores, _ = sportfollow.choices(self.hub, p["id"])
+                ids += teams
+                hide = hide or no_scores  # one person who doesn't want to know is enough: the wall can't look away
+        try:
+            games = await asyncio.wait_for(sportfollow.feed(self.hub).games(time.time()), WAIT_S)
+        except Exception as exc:  # noqa: BLE001
+            log.info("wall games: %s", type(exc).__name__)
+            raise Unread("The scores didn't answer. They are asked again shortly.") from None
+        games = sportfollow.personalize(games, ids, hide)
+        mine = [g for g in games if g.get("mine")]
+        rows = []
+        for g in (mine if ids else games)[:MAX_ROWS]:
+            home, away = g.get("home") or {}, g.get("away") or {}
+            live = g.get("state") == "live"
+            score = f"{away['score']}–{home['score']}" if away.get("score") and home.get("score") else None
+            start = g.get("start")
+            when = self._clock(iso(start)) if isinstance(start, (int, float)) else self._clock(start)
+            rows.append({"name": sportfollow.title_of(g), "sub": str(g.get("league") or ""),
+                         "value": score or ("Live" if live else "Final" if g.get("state") == "final" else when),
+                         "tone": "accent" if live else None})
+        return {"line": None if rows else "No games for your teams right now" if ids else "No games right now",
+                "card": {"rows": rows}}
+
+    # ------------------------------------------------------------ the house
+
+    def house_mode(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        m = self.hub.housemode.current()
+        return {"card": {"big": str(m.get("name") or "Home"), "sub": m.get("why")}}
+
+    def activity(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        """Today's lines from the alert history. Words only, and only the kinds the children get told as well: a wall
+        is read by whoever walks past (AGENTS.md, camera roles)."""
+        if s.is_child_like:
+            return {"hide": True, "card": {}}
+        now = self._now()
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        kinds = list(ALERT_ICONS) if self.hub.policy.has(s, "doors") else ["weather"]
+        marks = ",".join("?" * len(kinds))
+        got = self.hub.db.all(f"SELECT ts, kind, title FROM alert_log WHERE ts >= ? AND kind IN ({marks}) "
+                              "ORDER BY ts DESC LIMIT 40", [midnight, *kinds])
+        rows: list[dict[str, Any]] = []
+        for r in got:
+            if rows and rows[-1]["name"] == r["title"]:
+                continue  # the same thing again within the run is one line
+            rows.append({"icon": ALERT_ICONS[r["kind"]], "name": r["title"], "value": self._clock(iso(r["ts"]))})
+        return {"line": None if rows else "A quiet day so far", "card": {"rows": rows[:MAX_ROWS]}}
+
+    def systems(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        from .home import service_line
+
+        got = self.hub.home.systems_card()
+        up = got["internet"]["up"]
+        rows: list[dict[str, Any]] = [
+            {"icon": "🌐", "name": "Internet", "value": "Up" if up else "Down", "tone": "ok" if up else "alert"}]
+        down = [v for v in got["services"] if v.get("enabled", True) and not v.get("ok", True)]
+        bad = [x for x in map(service_line, down) if x]
+        rows += [{"icon": "⚠️", "name": x, "tone": "warn"} for x in bad[:6]]
+        if not bad:
+            rows.append({"icon": "🏠", "name": "Everything else", "value": "Fine", "tone": "ok"})
+        for pool in got["storage"][:2]:
+            pct = pool.get("used_pct")
+            if isinstance(pct, (int, float)):
+                rows.append({"icon": "💾", "name": str(pool.get("name") or "Storage"), "value": f"{round(pct)}% full",
+                             "progress": pct / 100, "tone": "warn" if pct >= 85 else None})
+        return {"card": {"rows": rows}}
+
+    def note(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        text = str((tile.get("params") or {}).get("text") or "").strip()[:500]
+        return {"title": "", "card": {"text": text}} if text else {"line": "Write your note on the Wall tablets page",
+                                                                   "card": {}}
+
+    def photo(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        from . import wallphotos
+
+        p = tile.get("params") or {}
+        paths = wallphotos.paths(self.hub, p.get("photos"))
+        try:
+            every = max(5, min(3600, int(p.get("every_s") or 30)))
+        except (TypeError, ValueError):
+            every = 30
+        if not paths:
+            return {"line": "Add photos on the Wall tablets page", "card": {}}
+        return {"title": "", "card": {"images": paths, "every_s": every}}

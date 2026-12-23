@@ -9,7 +9,8 @@ tiles a caller may see all come from `h.wall`. The page shows
 - the tablets still on Fully Kiosk, read from Home Assistant, so the switch can be planned (Fully Kiosk stays until
   Dylan agrees to switch);
 - setup steps while no tablet runs our app;
-- every screen as a drawing, with an editor (tiles, theme, night and idle) that previews as you type, and the themes.
+- every screen as a drawing, with an editor (hub/routes/wall_editor.py: pages, tiles, backgrounds,
+  screensaver), the photos and the themes.
 
 "Live view" is the hub drawing the layout it sends. Tablet cameras never record or send pictures anywhere.
 """
@@ -24,14 +25,15 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from .. import wallphotos
 from .. import wallscreens as ws
 from ..policy import WALL_PLATFORM
 from ..state import Hub
-from . import admin_web
+from . import admin_web, wall_editor
 from .admin_web import _csrf, _form_session, _headers, _home_only, _login_page, _nav, _page, _session
-from .deps import hub
+from .deps import error, hub
 
 pages = APIRouter(tags=["admin-web"], include_in_schema=False)
 PATH = "/admin/wall"
@@ -75,7 +77,6 @@ _links()
 ONLINE_S = 10 * 60          # a tablet that called in the last 10 minutes is up
 STALE_S = 24 * 3600         # after a day without a call it is down
 FULLY_TTL_S = 60            # Home Assistant's Fully Kiosk read is kept a minute
-ADD_ROWS = 3                # empty tile rows in the editor
 
 # One template: each Fully Kiosk device in Home Assistant with its model, room, battery and screen state.
 FULLY_TEMPLATE = """{%- set ns = namespace(rows=[]) -%}
@@ -309,21 +310,21 @@ def swatches(theme: dict[str, Any]) -> str:
 # ------------------------------------------------------------------ page parts
 
 STYLE = """<style>
-.wscreen{display:grid;gap:3px;padding:4px;border:2px solid;border-radius:12px;box-sizing:border-box;overflow:hidden}
+.wscreen{max-width:100%;display:grid;gap:3px;padding:4px;border:2px solid;border-radius:12px;
+box-sizing:border-box;overflow:hidden}
 .wtile{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;overflow:hidden;
 padding:2px;min-width:0}
 .wtile b,.wtile small{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wtile b{font-size:11px;font-weight:600;line-height:1.15}.wtile small{font-size:9px;line-height:1.1}
 .wrow{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
-.wcard{flex:1 1 340px;min-width:300px}
-.wgal{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.wcard{flex:1 1 min(100%,340px);min-width:0;box-sizing:border-box}
+main{min-width:0}
+.wcard label{max-width:100%;min-width:0;flex-wrap:wrap}.wcard select{max-width:100%;min-width:0}
+.wgal{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}
 .wgal .card{margin:0}
 .sw{display:inline-block;width:16px;height:16px;border-radius:4px;margin-right:3px;border:1px solid var(--line)}
 .why{font-size:13px;color:var(--dim)}
 .steps li{margin:6px 0}
-.tilegrid{display:grid;grid-template-columns:minmax(120px,1.4fr) repeat(4,48px) minmax(90px,1fr) auto;gap:6px;
-align-items:center}.tilegrid>*{min-width:0}.tilegrid select,.tilegrid input{width:100%;box-sizing:border-box}
-.tilegrid input.p{font:12px ui-monospace,Menlo,monospace}
 .wform label{display:inline-flex;gap:6px;align-items:center;margin:4px 12px 4px 0}
 .werr{color:var(--bad)}
 .colors label{display:inline-flex;flex-direction:column;font-size:12px;margin:4px 8px 4px 0}
@@ -528,119 +529,15 @@ def _gallery(h: Hub, screens: dict[str, dict[str, Any]], used: dict[str, list[st
         night = sc.get("night") or {}
         meta = [f"id {e(sid)}", f"{e(str(sc.get('room') or 'any room'))}", shape,
                 f"theme {e(str(theme.get('name') or theme['id']))}",
-                f"{len(sc.get('layout') or [])} tiles", f"<span class=tag>{kind}</span>"]
+                f"{len(sc.get('layout') or [])} tiles", f"{1 + len(sc.get('pages') or [])} page"
+                f"{'s' if sc.get('pages') else ''}", f"<span class=tag>{kind}</span>"]
         cards.append(
             f"<div class=card id='s-{e(sid)}'><h3>{e(label(screens, sid))}</h3>"
             f"{draw(sc, theme, width=280)}<p class=dim>{' · '.join(meta)}<br>On: {who}"
             f"{'<br>Moments: ' + moments if moments else ''}"
             f"{'<br>Night ' + e(str(night.get('from'))) + '–' + e(str(night.get('to'))) if night.get('from') else ''}"
-            f"</p><p><a class=btn href='{PATH}?edit={quote(sid)}#editor'>Edit</a> "
-            f"<a href='{PATH}?edit={quote(sid)}&night=1#editor'>See at night</a></p></div>")
+            f"</p><p><a class=btn href='{PATH}?edit={quote(sid)}#editor'>Edit</a></p></div>")
     return f"<div class=wgal>{''.join(cards)}</div>"
-
-
-def _editor(h: Hub, sid: str, csrf: str, screens: dict[str, dict[str, Any]], night: bool) -> str:
-    e = html.escape
-    sc = screens.get(sid)
-    if sc is None:
-        return f"<p class=werr>No screen called {e(sid)}.</p>"
-    saved = h.db.kv_get(ws.KV_SCREENS) or {}
-    themes = h.wall.themes()
-    theme = _theme(h, sc)
-    grid = sc.get("grid") or {"cols": ws.COLS, "rows": ws.ROWS}
-    tile_opts = "".join(f"<option value={k}>{e(v)}</option>" for k, v in ws.TILES.items())
-
-    def row(i: int, t: dict[str, Any] | None) -> str:
-        t = t or {}
-        sel = tile_opts.replace(f"value={t.get('tile')}>", f"value={t.get('tile')} selected>") if t else \
-            "<option value=''>Add a tile…</option>" + tile_opts
-        params = json.dumps(t.get("params") or {}, separators=(",", ":")) if t.get("params") else ""
-        return (f"<select name=tile_{i}>{sel}</select>"
-                + "".join(f"<input type=number name={k}_{i} value='{e(str(t.get(k, '')))}' min=0 "
-                          f"max={grid['cols'] if k in ('x', 'w') else grid['rows']} placeholder={k}>"
-                          for k in ("x", "y", "w", "h"))
-                + f"<input class=p name=params_{i} value='{e(params)}' placeholder='settings (JSON), optional'>"
-                + (f"<label class=dim title='Remove this tile'><input type=checkbox name=drop_{i} value=1></label>" if t
-                   else "<span></span>"))
-
-    layout = sc.get("layout") or []
-    rows = [row(i, t) for i, t in enumerate(layout)] + [row(len(layout) + j, None) for j in range(ADD_ROWS)]
-    theme_opts = "".join(f"<option value={e(tid)}{' selected' if tid == theme['id'] else ''}>"
-                         f"{e(str(t.get('name') or tid))}"
-                         f"</option>" for tid, t in themes.items())
-    idle = sc.get("idle") or {}
-    nt = sc.get("night") or {}
-    remove = ""
-    if sid in saved:
-        word = "Put the starter back" if sid in ws.STARTERS else "Remove this screen"
-        remove = (f"<form method=post action={PATH}/remove style='display:inline'><input type=hidden name=csrf "
-                  f"value={csrf}><input type=hidden name=id value='{e(sid)}'>"
-                  f"<button class=ghost2>{word}</button></form>")
-    colors = {k: theme["colors"][k] for k in ("bg", "surface", "text", "muted", "accent")}
-    if night:
-        colors.update({k: v for k, v in ((theme.get("night") or {}).get("colors") or {}).items() if k in colors})
-    labels = dict(ws.TILES)
-    starter_note = ("Starter screen: saving keeps your version over it, and you can put the starter back any time."
-                    if sid not in saved else "Saved on the hub.")
-    gc, gr = int(grid["cols"]), int(grid["rows"])
-    prev_style = (f"width:420px;aspect-ratio:{gc * 106}/{gr * 100};grid-template-columns:repeat({gc},1fr);"
-                  f"grid-template-rows:repeat({gr},1fr);background:{e(colors['bg'])};border-color:{e(colors['accent'])}")
-    here = f"{PATH}?edit={quote(sid)}"
-    day_night = (f'Night colours. <a href="{here}#editor">Day</a>' if night
-                 else f'<a href="{here}&night=1#editor">See it at night</a>')
-    idle_dim = str(idle.get("dim")) if idle.get("dim") is not None else ""
-    script = f"""<script>
-(function(){{const f=document.getElementById('wedit'),box=document.getElementById('wprev'),
-C={json.dumps(colors)},L={json.dumps(labels)},cols={int(grid['cols'])},rows={int(grid['rows'])},n={len(rows)};
-function draw(){{box.textContent='';const used={{}};let bad='';
-for(let i=0;i<n;i++){{const k=f['tile_'+i].value;if(!k||(f['drop_'+i]&&f['drop_'+i].checked))continue;
-const v=['x','y','w','h'].map(a=>parseInt(f[a+'_'+i].value,10));if(v.some(isNaN))continue;
-const [x,y,w,h]=v;if(w<1||h<1||x+w>cols||y+h>rows)bad=bad||(L[k]+' goes outside the grid');
-for(let a=x;a<x+w;a++)for(let b=y;b<y+h;b++){{const c=a+','+b;
-if(used[c])bad=bad||(L[k]+' overlaps '+used[c]);used[c]=L[k]}}
-const d=document.createElement('div');d.className='wtile';
-d.style.gridColumn=(x+1)+'/span '+w;d.style.gridRow=(y+1)+'/span '+h;
-d.style.background=C.surface;d.style.borderRadius='6px';
-const t=document.createElement('b');t.style.color=C.text;t.textContent=L[k];
-d.appendChild(t);box.appendChild(d)}}
-document.getElementById('wbad').textContent=bad;}}
-f.addEventListener('input',draw);f.addEventListener('change',draw);draw();}})();
-</script>"""
-    return f"""
-<section class=card id=editor><h2>Edit {e(str(sc.get('name') or sid))} <span class=dim>{e(sid)}</span></h2>
-<p class=dim>{starter_note}
-Grid {gc} x {gr}: x counts columns from the left (0 to {gc - 1}), y rows from
-the top (0 to {gr - 1}); w and h are how many cells a tile covers. Tiles may not overlap. Every tablet
-showing this screen changes within seconds of saving.</p>
-<div class=wrow><div>
-<div id=wprev class=wscreen style="{prev_style}"></div>
-<p class=werr id=wbad></p>
-<p class=dim>{day_night}</p>
-</div>
-<form id=wedit method=post action={PATH}/save class="wform fform" style="flex:1 1 460px;min-width:0;display:block">
-<input type=hidden name=csrf value={csrf}><input type=hidden name=id value='{e(sid)}'>
-<label>Name <input name=name value='{e(str(sc.get('name') or ''))}' maxlength=60></label>
-<label>Room <input name=room value='{e(str(sc.get('room') or ''))}' maxlength=60 placeholder='any room'></label>
-<label>Theme <select name=theme>{theme_opts}</select></label>
-<h3>Tiles</h3><div class=tilegrid>
-<b>Tile</b><b>x</b><b>y</b><b>w</b><b>h</b><b>Settings</b><b title='Remove'>✕</b>{''.join(rows)}</div>
-<h3>Night</h3>
-<label>From <input name=night_from value='{e(str(nt.get('from') or ''))}' placeholder='22:00' size=5></label>
-<label>To <input name=night_to value='{e(str(nt.get('to') or ''))}' placeholder='06:30' size=5></label>
-<label>Brightness <input type=number step=0.05 min=0.01 max=1 name=night_brightness
-value='{e(str(nt.get('brightness') or ''))}'></label>
-<h3>When nobody touches it</h3>
-<label>After seconds <input type=number min=15 max=3600 name=idle_after
-value='{e(str(idle.get('after_s') or ''))}'></label>
-<label>Dim <input type=number step=0.05 min=0 max=0.9 name=idle_dim value='{e(idle_dim)}'></label>
-<span class=dim>{len(idle.get('layout') or [])} idle tiles kept as they are.</span>
-<h3>Save</h3>
-<label>Save as <input name=new_id value='{e(sid)}' maxlength=40 pattern='[a-z0-9][a-z0-9_-]*'></label>
-<span class=dim>Change the id to save a copy instead.</span>
-<p><button>Save screen</button> <a href={PATH}>Close</a></p>
-</form></div>
-<p>{remove}</p>
-</section>{script}"""
 
 
 def _themes(h: Hub, csrf: str, edit_theme: str | None) -> str:
@@ -669,6 +566,15 @@ value='{float((t.get('type') or {}).get('scale') or 1)}'></label>
 <div class=colors><b>Day</b><br>{inputs}</div><div class=colors><b>Night</b><br>{ninputs}</div>
 <p><button>Save theme</button> <a href={PATH}#themes>Close</a></p></form>"""
     return f"<ul class=plain>{''.join(cards)}</ul>{form}"
+
+
+def _cameras(h: Hub) -> list[tuple[str, str]]:
+    from .cameras import camera_list
+
+    try:
+        return [(str(c["id"]), str(c["name"])) for c in camera_list(h)]
+    except Exception:  # noqa: BLE001  the editor opens without them
+        return []
 
 
 async def _body(h: Hub, claims: dict[str, Any], q: dict[str, str]) -> str:
@@ -703,7 +609,7 @@ async def _body(h: Hub, claims: dict[str, Any], q: dict[str, str]) -> str:
     else:
         tablet_html = ("<p><b>No tablet runs our wall app yet.</b> The screens below are ready; a tablet shows the one "
                        "for its room as soon as it joins.</p>" + SETUP)
-    editor = _editor(h, q["edit"], csrf, screens, q.get("night") == "1") if q.get("edit") else ""
+    editor = wall_editor.editor(h, q["edit"], csrf, screens, room_list, _cameras(h)) if q.get("edit") else ""
     return f"""{_nav(PATH, h)}{STYLE}
 <h1>Wall tablets</h1><p class=dim>{summary}</p>{flash}
 {_waiting_html(h, csrf, room_list)}
@@ -720,6 +626,7 @@ Find a tablet's address on the <a href=/admin/network/devices>Network devices</a
 <p class=dim>Every screen the hub can send, drawn as the tablet lays it out in its theme. Starters come with the hub;
 a screen you save with the same id replaces its starter. Moment screens (school morning, dinner, wind down, night)
 are swapped in by house mode.</p>{_gallery(h, screens, used)}</section>
+<section class=card id=photos><h2>Photos</h2>{wall_editor.photos(h, csrf)}</section>
 <section class=card id=themes><h2>Themes</h2>{_themes(h, csrf, q.get('theme'))}</section>"""
 
 
@@ -733,7 +640,13 @@ async def wall_page(request: Request, h: Hub = Depends(hub)) -> Response:
     if not claims:
         return HTMLResponse(_login_page(), headers=_headers())
     q = {k: str(v) for k, v in request.query_params.items()}
-    return HTMLResponse(_page("Wall tablets", await _body(h, claims, q)), headers=_headers())
+    return HTMLResponse(_page("Wall tablets", await _body(h, claims, q)), headers=_with_pictures())
+
+
+def _with_pictures() -> dict[str, str]:
+    """This page shows the family's wall photos, from the hub and nowhere else."""
+    out = _headers()
+    return {**out, "Content-Security-Policy": out["Content-Security-Policy"] + "; img-src 'self'"}
 
 
 def _who(claims: dict[str, Any]) -> str | None:
@@ -763,66 +676,82 @@ def _num(v: Any) -> float | None:
         return None
 
 
-def screen_from_form(form: Any, base: dict[str, Any]) -> dict[str, Any]:
-    """The editor's fields as a screen body; what the form doesn't show (idle tiles, moments, grid) is kept."""
-    layout = []
-    i = 0
-    while f"tile_{i}" in form:
-        kind = str(form.get(f"tile_{i}") or "")
-        if kind and form.get(f"drop_{i}") != "1":
-            got = [_num(form.get(f"{k}_{i}")) for k in ("x", "y", "w", "h")]
-            nums = [n for n in got if n is not None]
-            if len(nums) != 4:
-                raise ws.WallError(400, "bad_tile", f"{ws.TILES.get(kind, kind)} needs x, y, w and h")
-            raw = str(form.get(f"params_{i}") or "").strip()
-            try:
-                params = json.loads(raw) if raw else {}
-            except ValueError:
-                raise ws.WallError(400, "bad_tile", f"{ws.TILES.get(kind, kind)}: settings aren't valid JSON") from None
-            tile: dict[str, Any] = {"tile": kind, "x": int(nums[0]), "y": int(nums[1]), "w": int(nums[2]),
-                                    "h": int(nums[3])}
-            if params:
-                tile["params"] = params
-            layout.append(tile)
-        i += 1
-    out = {k: v for k, v in base.items() if k not in ("id", "updated_at")}
-    out.update(name=str(form.get("name") or base.get("name") or "").strip() or base.get("name"),
-               room=str(form.get("room") or "").strip() or None, theme=str(form.get("theme") or base.get("theme")),
-               layout=layout)
-    nf, nt, nb = str(form.get("night_from") or "").strip(), str(form.get("night_to") or "").strip(), \
-        _num(form.get("night_brightness"))
-    if nf or nt:
-        out["night"] = {"from": nf, "to": nt, "brightness": nb if nb is not None else 0.15}
-    else:
-        out.pop("night", None)
-    after, dim = _num(form.get("idle_after")), _num(form.get("idle_dim"))
-    if base.get("idle") or after is not None:
-        calm = [t for t in layout if t["tile"] in ("clock", "weather")] or layout[:1]
-        idle = dict(base.get("idle") or {"layout": calm})
-        if after is not None:
-            idle["after_s"] = int(after)
-        if dim is not None:
-            idle["dim"] = dim
-        out["idle"] = idle
-    return out
+@pages.get(PATH + "/compose")
+async def compose(request: Request, h: Hub = Depends(hub)) -> Response:
+    """The screensaver's tiles for a look and what it shows, for the editor to draw."""
+    _signed_in(request, h)
+    try:
+        return JSONResponse({"layout": wall_editor.idle_layout(dict(request.query_params))}, headers=_headers())
+    except (ws.WallError, ValueError):
+        raise error(400, "bad_request", "The hub doesn't know that look") from None
+
+
+def _signed_in(request: Request, h: Hub) -> dict[str, Any]:
+    _home_only(request, h)
+    claims = _session(request, h)
+    if not claims:
+        raise error(401, "unauthorized", "Sign in again")
+    return claims
 
 
 @pages.post(PATH + "/save")
 async def save(request: Request, h: Hub = Depends(hub)) -> Response:
+    """The editor's whole screen. The answer is for its script: a refusal keeps the page and what was changed on it."""
     claims, form = await _form_session(request, h)
     sid = str(form.get("id") or "")
     new_id = str(form.get("new_id") or sid).strip()
     screens = h.wall.screens()
-    if sid not in screens:
-        return _go("That screen isn't on the hub any more.")
     try:
-        body = screen_from_form(form, screens[sid])
-        h.wall.save_screen(new_id, body)
+        if sid not in screens:
+            raise ws.WallError(404, "not_found", "That screen isn't on the hub any more")
+        if new_id != sid and new_id in screens:
+            raise ws.WallError(409, "taken", f"There is already a screen called {new_id}")
+        saved = h.wall.save_screen(new_id, wall_editor.screen_from_doc(str(form.get("doc") or ""), screens[sid]))
     except ws.WallError as exc:
-        return _go(f"Not saved: {exc.message}", query=f"edit={quote(sid)}", anchor="#editor")
+        return JSONResponse({"error": exc.message}, status_code=exc.status, headers=_headers())
     h.db.log("wall.screen", "saved", person_id=_who(claims), target=new_id)
-    return _go(f"Saved {body.get('name') or new_id}. Tablets showing it change within seconds.",
-               query=f"edit={quote(new_id)}", anchor="#editor")
+    return JSONResponse({"message": f"Saved {saved['name']}. Tablets showing it change within seconds.",
+                         "url": f"{PATH}?{wall_editor.query(new_id)}#editor"}, headers=_headers())
+
+
+@pages.get(PATH + "/photo/{pid}")
+async def photo(pid: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    _signed_in(request, h)
+    path = wallphotos.files(h).get(pid)
+    if path is None:
+        raise error(404, "not_found", "That picture was removed")
+    return FileResponse(path, media_type=wallphotos.TYPES[path.suffix[1:]],
+                        headers={"Cache-Control": "private, max-age=86400"})
+
+
+@pages.post(PATH + "/photos")
+async def photos_add(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    added, why = 0, None
+    for up in form.getlist("photo"):
+        if isinstance(up, str):
+            continue
+        try:
+            wallphotos.add(h, await up.read())
+            added += 1
+        except wallphotos.PhotoError as exc:
+            why = str(exc)
+    if added:
+        h.db.log("wall.photos", "added", person_id=_who(claims), params={"count": added})
+        h.wall._changed(None)
+    if "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"added": added, "error": why}, headers=_headers())
+    return _go(f"Added {added} photo{'s' if added != 1 else ''}. {why or ''}".strip(), anchor="#photos")
+
+
+@pages.post(PATH + "/photos/remove")
+async def photos_remove(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    if not wallphotos.remove(h, str(form.get("id") or "")):
+        return _go("That photo is already gone.", anchor="#photos")
+    h.db.log("wall.photos", "removed", person_id=_who(claims))
+    h.wall._changed(None)
+    return _go("Removed the photo.", anchor="#photos")
 
 
 @pages.post(PATH + "/remove")
