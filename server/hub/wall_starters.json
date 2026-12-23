@@ -230,6 +230,9 @@
   },
   "basement": {
    "id": "basement",
+   "links": [
+    "steam_shower"
+   ],
    "room": "Basement Main Room",
    "theme": "calm_dark",
    "layout": [

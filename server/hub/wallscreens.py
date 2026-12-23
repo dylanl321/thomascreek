@@ -67,7 +67,7 @@ NARROWED: dict[str, tuple[str, str]] = {"doors": ("doors", "look"), "cameras": (
 # Roles that see a screen at all. Guests and phones nobody was given to get nothing.
 VIEWERS = ("admin", "adult", "child", "tablet")
 # Tiles a child-like caller never gets, whatever the screen says (rule 9: kids first).
-CHILD_HIDDEN = ("doors", "cameras", "energy")
+CHILD_HIDDEN = ("doors", "cameras", "energy", "steam")
 
 THEME_COLORS = ("bg", "surface", "text", "muted", "accent", "ok", "warn", "alert")
 
@@ -181,6 +181,12 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
                                                     for k, v in moments.items()):
             raise WallError(400, "bad_screen", "moments maps a house mode to a screen id")
         screen["moments"] = dict(moments)
+    links = raw.get("links")
+    if links is not None:
+        if not isinstance(links, list) or len(links) > 4 or \
+                not all(isinstance(v, str) and ID_RE.match(v) for v in links):
+            raise WallError(400, "bad_screen", "links is up to four screen ids")
+        screen["links"] = list(links)
     idle = raw.get("idle")
     if idle is not None:
         if not isinstance(idle, dict):
@@ -318,15 +324,24 @@ class WallScreens:
     def pick(self, s: Subject, device_id: str | None, want: str | None = None) -> dict[str, Any]:
         """The screen for this caller: an admin may ask for any by id (previewing); a tablet gets the one assigned to
         it, else the one for its room, else the default. A tablet may ask for its own home screen by id ("Stay on
-        home" while a moment would swap it), never another."""
+        home" while a moment would swap it), or one its own screen links to (the basement's steam shower)."""
         screens = self.screens()
         if want:
-            if s.role != "admin" and want != self._home_screen(s, device_id, screens).get("id"):
+            own = self._home_screen(s, device_id, screens)
+            if s.role != "admin" and want != own.get("id") and want not in self._links(own):
                 raise WallError(403, "forbidden", "Only an admin can preview another screen")
             if want not in screens:
                 raise WallError(404, "not_found", "No such wall screen")
             return screens[want]  # a preview shows the screen asked for, never a moment's swap
         return self._moment(screens, self._home_screen(s, device_id, screens))
+
+    @staticmethod
+    def _links(screen: dict[str, Any]) -> list[str]:
+        """The screens this one opens. A saved screen that says nothing keeps its starter's."""
+        links = screen.get("links")
+        if links is None:
+            links = STARTERS.get(screen["id"], {}).get("links")
+        return list(links or [])
 
     def _home_screen(self, s: Subject, device_id: str | None, screens: dict[str, dict[str, Any]]) -> dict[str, Any]:
         sid = self.assignments().get(device_id or "")
@@ -401,6 +416,11 @@ class WallScreens:
         if screen.get("idle"):
             screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"])
         screen.pop("updated_at", None)
+        # What this screen opens (a pill on the top strip); a screen opened that way links nowhere, it goes back.
+        names = self.screens()
+        links = [] if want else self._links(self._home_screen(s, device_id, names))
+        screen["links"] = [{"id": i, "name": names[i].get("name") or i} for i in links
+                           if i in names and i != screen["id"]]
         grid = screen.get("grid") or {"cols": COLS, "rows": ROWS}
         body: dict[str, Any] = {"screen": screen, "theme": theme, "grid": grid,
                                 "tiles": {k: {"label": v} for k, v in TILES.items()}, "behaviour": BEHAVIOUR,

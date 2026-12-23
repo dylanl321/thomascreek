@@ -81,6 +81,8 @@ class Timers:
                 await self.hub.ha.call_service(payload["domain"], payload["service"], payload["data"])
             self.hub.db.log("timer.ha_call", "ok" if runner.is_live("valve.run") else "dry_run",
                             target=payload["data"].get("entity_id"), source="schedule")
+        elif kind in ("steam.off", "steam.fan_off"):
+            await self.hub.wall_tiles.fire(kind, payload)
         elif kind == "guest_pass.end":
             await self.hub.household.end_guest_pass(payload["id"])
         elif kind == "oven.timer":
