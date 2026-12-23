@@ -3,9 +3,9 @@
   {
    "action": "recheck",
    "area": "house",
-   "at": 1798039080.030334,
+   "at": 1798042824.4875667,
    "by": "hub",
-   "id": "fix_1d90aefe7da042fbb62c",
+   "id": "fix_14944676d9604c1f8567",
    "key": "service:mealie",
    "label": "Check every service again",
    "ok": true,
@@ -79,8 +79,8 @@
    "link": "/admin/pipeline",
    "ref": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Ddownloads%253Apipeline-seedbox-stalled",
    "short": "Check soon",
-   "title": "4 downloads need help",
-   "why": "4 downloads barely moving",
+   "title": "4 downloads running slow",
+   "why": "",
    "why_ref": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Ddownloads%253Apipeline-seedbox-stalled"
   },
   {

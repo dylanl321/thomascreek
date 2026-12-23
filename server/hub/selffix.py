@@ -37,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -126,6 +127,21 @@ def log_fix(h: "Hub", *, key: str, area: str, action: str, by: str, ok: bool, wo
 log = log_fix  # the shared entry point for other modules (hub/mediafix.py calls `selffix.log(...)`)
 
 
+def action_label(action_id: str) -> str:
+    """A fix's plain name: ours, the media fixer's (hub/mediafix.py), else the id in words."""
+    if action_id in ACTIONS:
+        return ACTIONS[action_id].label
+    try:
+        from .mediafix import FIXES as MEDIA
+
+        if action_id in MEDIA:
+            return str(MEDIA[action_id].label)
+    except Exception:  # noqa: BLE001
+        pass
+    words = action_id.replace("_", " ").strip()
+    return words[:1].upper() + words[1:]
+
+
 def recent(h: "Hub", since: float | None = None, area: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
     """The fix log, newest first."""
     try:
@@ -140,7 +156,7 @@ def recent(h: "Hub", since: float | None = None, area: str | None = None, limit:
         _log.info("fix log read: %s", type(exc).__name__)
         return []
     return [{"id": r["id"], "at": r["ts"], "key": r["key"], "area": r["area"], "action": r["action"],
-             "label": ACTIONS[r["action"]].label if r["action"] in ACTIONS else r["action"],
+             "label": action_label(r["action"]),
              "by": "hub" if r["by"] == "hub" else "admin", "ok": bool(r["ok"]), "words": r["words"] or "",
              "title": r["title"] or ""} for r in rows]
 
@@ -347,6 +363,64 @@ def is_upkeep(item: dict[str, Any]) -> bool:
     return item.get("level") != "bad"
 
 
+REFUSED = re.compile(r"\b401\b|\b403\b|unauthori[sz]ed|forbidden|refused the (key|login)|invalid (api )?key|"
+                     r"bad credentials|login failed|key is refused|no (password|key|login) (saved|set)", re.I)
+
+
+def _service_of(item: dict[str, Any]) -> str | None:
+    """The service a broken item is about: service:<id>, or the pipeline's downloads:pipeline-<id>-down."""
+    key = str(item.get("key") or "")
+    if item.get("kind") == "service":
+        return key.partition(":")[2] or None
+    m = re.match(r"downloads:pipeline-([a-z_]+)-(down|login)$", key)
+    return m.group(1) if m else None
+
+
+def login_chore(h: "Hub", item: dict[str, Any]) -> dict[str, Any] | None:
+    """A service that is up but has no login saved, or whose login is refused, is a chore for House upkeep
+    ("SeedSync needs its login saved"), never a red "isn't answering" card (Dec 23 2026). None if it isn't that."""
+    sid = _service_of(item)
+    if not sid:
+        return None
+    a = next((x for x in h.adapters if getattr(x, "name", None) == sid), None)
+    cfg = getattr(a, "cfg", None) or getattr(h.config, sid, None)
+    secrets = [n for n in (getattr(cfg, "token_secret", None), getattr(cfg, "password_secret", None)) if n]
+    name = getattr(a, "title", None) or sid.replace("_", " ").title()
+    missing = bool(secrets) and not any(h.vault.has(n) for n in secrets)
+    text = f"{item.get('title') or ''} {item.get('why') or ''}"
+    if not missing and not REFUSED.search(text):
+        return None
+    title = f"{name} needs its login saved" if missing else f"{name} refused the hub's login"
+    why = (f"{name} is set up on the hub but its login isn't saved, so the hub can't read it." if missing else
+           f"{name} answered but turned down the saved login. Save a new one; restarting it won't help.")
+    return {**item, "kind": "key_missing", "key": f"key_missing:{sid}", "level": "warn", "title": title,
+            "why": why, "link": "/admin/connections#keys", "action": "Open",
+            "ref": "thomascreek://hubweb?next=/admin/connections%23keys", "short": "Save its login", "name": name}
+
+
+def login_chores(h: "Hub", found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The list with every missing or refused login turned into one chore per service."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i in found:
+        if i.get("kind") == "key_missing":
+            if i["key"] in seen:
+                continue
+            seen.add(i["key"])
+            out.append(i)
+            continue
+        try:
+            c = login_chore(h, i)
+        except Exception:  # noqa: BLE001 - keep the item as it was
+            c = None
+        if c is None:
+            out.append(i)
+        elif c["key"] not in seen:
+            seen.add(c["key"])
+            out.append(c)
+    return out
+
+
 UpkeepSource = Callable[["Hub", float], list[dict[str, Any]]]
 _SOURCES: dict[str, UpkeepSource] = {}
 
@@ -522,7 +596,7 @@ class SelfFix:
         """GET /v1/upkeep."""
         now = time.time() if now is None else now
         held = self.held(now)
-        fixing = [{"key": k, "title": a.title, "label": ACTIONS[a.action].label if a.action in ACTIONS else a.action,
+        fixing = [{"key": k, "title": a.title, "label": action_label(a.action),
                    "since": a.at} for k, a in self.attempts.items() if k in held]
         fixed = [r for r in recent(self.hub, since=now - FIXED_SHOWN_S, limit=40)]
         every = self.jobs(found, now)

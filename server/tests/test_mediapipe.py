@@ -103,7 +103,8 @@ def test_the_map_headline_counts_titles_and_needs_you_says_the_honest_number(hub
     assert fetch["status"] == "slow" and fetch["counts"]["slow"] == 4 and fetch["counts"]["moving"] == 2
     assert body["counts"]["leftover_rows"] == 43
     item = mp.attention()
-    assert item is not None and item["text"].startswith("4 downloads need help")
+    # Slow downloads wait in House upkeep (warn); only stuck ones reach Home and the push (bad).
+    assert item is not None and item["text"] == "4 downloads running slow" and item["level"] == "warn"
     assert "79" not in item["text"]
     # Every issue has fixes (the contract's ids until hub/mediafix.py answers).
     stale = next(i for i in body["issues"] if i["id"] == "queue-stale")
@@ -113,6 +114,11 @@ def test_the_map_headline_counts_titles_and_needs_you_says_the_honest_number(hub
     # The fix pass gets the facts the apps don't: every leftover row to clear.
     facts = next(i for i in mp.issues() if i["id"] == "queue-stale")["facts"]
     assert len(facts["rows"]) == 43 and facts["rows"][0]["app"] == "radarr"
+    # Hours later New York Minute is still home but not filed: that one is stuck.
+    mp.apply(dec23_reads(), NOW + 3 * HOUR)
+    item = mp.attention()
+    assert item is not None and item["level"] == "bad"
+    assert item["text"].startswith("1 download stuck: "), item["text"]
 
 
 def test_seedbox_full_is_one_bad_issue_with_a_meter():

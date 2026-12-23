@@ -87,11 +87,37 @@ async def live_activity(body: ActivityBody, c: Caller = Depends(caller), h: Hub 
 async def inbox(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     if not c.subject.person_id:
         return {"items": []}
-    rows = h.db.all("SELECT * FROM inbox WHERE person_id=? AND acked_at IS NULL ORDER BY ts DESC LIMIT 200",
+    rows = h.db.all("SELECT * FROM inbox WHERE person_id=? AND acked_at IS NULL ORDER BY ts DESC LIMIT 500",
                     [c.subject.person_id])
+    rows = current_inbox(rows, time.time())
     order = {"act_now": 0, "decision": 1, "maintenance": 2, "fyi": 3}
     rows.sort(key=lambda r: (order.get(r["level"], 9), -r["ts"]))
-    return {"items": [Notifier.item(r) for r in rows]}
+    return {"items": [Notifier.item(r) for r in rows[:200]]}
+
+
+# How long an unread notice stays in the Inbox. A doorbell from Tuesday or "TV has been quiet" from last week
+# isn't news any more; History keeps every one of them. Upkeep notes that clear themselves when fixed
+# (health:, needs_you:) last longest, so a real problem never drops off while it lasts.
+INBOX_KEEP_S = {"act_now": 12 * 3600, "decision": 3 * 86400, "maintenance": 7 * 86400, "fyi": 24 * 3600}
+INBOX_KEEP_DEFAULT_S = 3 * 86400
+
+
+def current_inbox(rows: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+    """The notices worth showing, newest first: within their level's age, and only the newest of each alert
+    group (a problem told again the next day, or the same doorbell twice, is one row)."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for r in sorted(rows, key=lambda r: -float(r["ts"])):
+        group = r.get("group_key")
+        if group:
+            if group in seen:
+                continue
+            seen.add(group)
+        if now - float(r["ts"]) > INBOX_KEEP_S.get(r.get("level") or "", INBOX_KEEP_DEFAULT_S):
+            if not (r.get("level") == "decision" and r.get("actions")):  # an unanswered approval stays
+                continue
+        out.append(r)
+    return out
 
 
 def _inbox_row(h: Hub, c: Caller, item_id: str) -> dict[str, Any]:

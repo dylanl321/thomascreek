@@ -104,8 +104,19 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
                         "ref": APP_REFS["key_missing"], "short": "Needs setting up", "name": f["title"]})
     except Exception as exc:  # noqa: BLE001 - the rest of the list still counts
         log.warning("needs you: features failed: %s", type(exc).__name__)
+    from .selffix import login_chores
+
+    out = login_chores(h, out)  # a missing or refused login is a chore, never "isn't answering" (hub/selffix.py)
     out.sort(key=lambda i: (i["kind"] == "tv_test", 0 if i["level"] == "bad" else 1))
     return out
+
+
+def count_words(items: list[dict[str, str]]) -> str:
+    """"2 things are broken" when all are, else "3 things need you, 1 broken" (never "2 need you, 2 broken")."""
+    n, bad = len(items), sum(1 for i in items if i["level"] == "bad")
+    if bad == n:
+        return f"{n} things are broken"
+    return f"{n} things need you" + (f", {bad} broken" if bad else "")
 
 
 def card_id(found: list[dict[str, str]]) -> str:
@@ -124,8 +135,7 @@ def push_words(new: list[dict[str, str]], total: int) -> tuple[str, str, str]:
             body += f" The hub tried first: {i['tried']}"
         ref = i["ref"]
     else:
-        bad = sum(1 for i in new if i["level"] == "bad")
-        title = f"{len(new)} things need you" + (f", {bad} broken" if bad else "")
+        title = count_words(new)
         body = "; ".join((f"{i['name']}: {i['short'].lower()}" if i["kind"] in ("tv", "tv_test") else i["title"])
                          for i in new[:4])
         if len(new) > 4:

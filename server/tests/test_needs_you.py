@@ -184,7 +184,7 @@ def test_a_long_list_says_how_many_more_and_the_status_line_agrees(hub, people, 
     many2 = [{**broken, "key": f"svc{n}", "title": f"Thing {n} is down", "name": f"Thing {n}"} for n in range(8)]
     hub.needs_you.latest = [broken, *many2]
     card = next(c for c in hub.smart.cards(dylan) if c["rule"] == "needs_you")
-    assert card["title"] == "9 things need you, 9 broken"
+    assert card["title"] == "9 things are broken"
     assert len(card["items"]) == 7 and card["items"][-1]["title"] == "And 3 more"
     # The card lists it, so the status strip on the same screen doesn't say it again.
     status = hub.home.snapshot(dylan)["status"]

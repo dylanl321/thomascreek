@@ -57,6 +57,12 @@ INTEGRATIONS = {
     "smartthings": "SmartThings", "lg_thinq": "LG ThinQ", "myq": "myQ", "ratgdo": "ratgdo", "rainbird": "Rain Bird",
     "opensprinkler": "OpenSprinkler", "bambu_lab": "Bambu Lab",
 }
+IGNORED_PLATFORMS = {"mobile_app"}  # a phone's own sensors (battery, SIM, steps) aren't house devices
+WATCHED_DOMAINS = ("climate", "water_heater", "vacuum", "lock", "alarm_control_panel", "humidifier")
+OFFLINE_GROUP_AT = 3
+DOMAIN_WORDS = {"light": "light", "switch": "switch", "sensor": "sensor", "binary_sensor": "sensor", "climate":
+                "thermostat", "media_player": "player", "camera": "camera", "vacuum": "vacuum", "lock": "lock",
+                "cover": "cover", "fan": "fan", "select": "setting", "number": "setting"}
 SIGN_IN_WORDS = ("auth", "sign", "login", "log in", "credential", "password", "token", "expired", "unauthor",
                  "forbidden", "reauth")
 
@@ -190,16 +196,26 @@ class DeviceSweep:
         Assistant restart sets last_changed to the restart even for a device that died weeks ago."""
         now = now or time.time()
         start = now - HISTORY_DAYS * 86400
-        todo = [e for e, at in self.since.items() if e not in self.dated and at > start + 3600][:60]
-        if not todo:
-            return 0
+        todo_all = [e for e, at in self.since.items() if e not in self.dated and at > start + 3600]
+        changed = 0
+        for i in range(0, min(len(todo_all), 600), 60):  # a few hundred after a restart; 60 ids per recorder read
+            got = await self._date_batch(todo_all[i:i + 60], start, now)
+            if got is None:
+                break
+            changed += got
+        self._save()
+        if changed:
+            self._causes = self._work_out_causes(now)
+        return changed
+
+    async def _date_batch(self, todo: list[str], start: float, now: float) -> int | None:
         try:
             raw = await self.hub.ha.get_json(f"/api/history/period/{_iso(start)}", params={
                 "filter_entity_id": ",".join(todo), "end_time": _iso(now), "minimal_response": "",
                 "no_attributes": ""})
         except Exception as exc:  # noqa: BLE001 - dated from last_changed until the recorder answers
             log.info("recorder read for dead devices failed: %s", type(exc).__name__)
-            return 0
+            return None
         rows_by: dict[str, list[dict[str, Any]]] = {}
         for lst in raw or []:
             if lst:
@@ -213,9 +229,6 @@ class DeviceSweep:
             if at is not None and at < self.since.get(eid, now):
                 self.since[eid] = at
                 changed += 1
-        self._save()
-        if changed:
-            self._causes = self._work_out_causes(now)
         return changed
 
     async def refresh_entries(self) -> None:
@@ -284,15 +297,44 @@ class DeviceSweep:
                 return True
         return False
 
+    def _seen(self, eid: str) -> bool:
+        """Whether a dead entity is worth a fix: something a person would have seen (a device in a room, or a
+        thermostat, appliance, vacuum, lock...). A phone's own sensors, code slots and diagnostics aren't."""
+        from .home import kind_for
+
+        home = self.hub.home
+        meta = home.entity_meta.get(eid) or {}
+        if meta.get("platform") in IGNORED_PLATFORMS:
+            return False
+        if eid.split(".", 1)[0] in WATCHED_DOMAINS:
+            return True
+        st = home.states.get(eid)
+        return bool(st and home.entity_area.get(eid) and kind_for(st) not in (None, "sensor", "select", "garage_lock"))
+
     def _work_out_causes(self, now: float) -> list[dict[str, Any]]:
         groups: dict[str, dict[str, Any]] = {}
         for eid in list(self.since):
-            if not self.hidden(eid, now):
+            if not self.hidden(eid, now) or not self._seen(eid):
                 continue
             key, facts = self._cause_key(eid)
             g = groups.setdefault(key, {"key": key, **facts, "entities": [], "since": now})
             g["entities"].append(eid)
             g["since"] = min(g["since"], self.since[eid])
+        # Many devices of one integration offline at once is one problem, not one per device.
+        by_platform: dict[str, list[str]] = {}
+        for key, g in groups.items():
+            if key.startswith("offline:") and g.get("platform"):
+                by_platform.setdefault(g["platform"], []).append(key)
+        for platform, keys in by_platform.items():
+            if len(keys) < OFFLINE_GROUP_AT:
+                continue
+            merged: dict[str, Any] = {"key": f"offline_many:{platform}", "platform": platform, "entities": [],
+                                      "since": now, "devices": len(keys)}
+            for k in keys:
+                g = groups.pop(k)
+                merged["entities"] += g["entities"]
+                merged["since"] = min(merged["since"], g["since"])
+            groups[f"offline_many:{platform}"] = merged
         return [self._words(g, now) for g in sorted(groups.values(), key=lambda g: g["since"])]
 
     def _label(self, eid: str) -> str:
@@ -302,8 +344,9 @@ class DeviceSweep:
         st = home.states.get(eid) or {}
         name = (st.get("attributes") or {}).get("friendly_name") or ""
         dev = home.ha_devices.get(home.entity_device.get(eid, "")) or {}
-        return clean(name or dev.get("name") or eid.split(".", 1)[1].replace("_", " "),
-                     manufacturer=dev.get("manufacturer"), model=dev.get("model"))
+        label = clean(name or dev.get("name") or eid.split(".", 1)[1].replace("_", " "),
+                      manufacturer=dev.get("manufacturer"), model=dev.get("model"), cut=False)
+        return label or f"An unnamed {DOMAIN_WORDS.get(eid.split('.', 1)[0], 'device')}"
 
     def _words(self, g: dict[str, Any], now: float) -> dict[str, Any]:
         ents = g["entities"]
@@ -349,6 +392,13 @@ class DeviceSweep:
                    "copies are still shown.")
             fix = "In Home Assistant open Settings, Entities, filter on unavailable, and delete these."
             short = "Delete"
+        elif kind == "offline_many":
+            n = g.get("devices") or len(labels)
+            title = f"{n} {integ} devices aren't answering"
+            why = f"{what} stopped answering, the first {how_long} ago."
+            fix = (f"Check {integ} itself first (its hub, bridge or app), then each device's power and Wi-Fi. "
+                   "Each comes back by itself once it answers. If one was removed, delete it in Home Assistant.")
+            short = "Check them"
         else:
             dev = (self.hub.home.ha_devices.get(g.get("device_id") or "") or {})
             name = self._label(main[0]) if main else (dev.get("name") or what)

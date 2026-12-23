@@ -43,7 +43,7 @@ def _ids(body: dict[str, Any], required: bool = True) -> list[str] | None:
 
 
 def _view(h: Hub) -> dict[str, Any]:
-    return {"rows": h.devnames.pending(), "done": h.devnames.done()}
+    return {"rows": h.devnames.pending(), "done": h.devnames.done(), "ai": h.db.kv_get("devices.tidy_ai")}
 
 
 @router.get("/v1/devices/upkeep")
@@ -51,7 +51,8 @@ async def upkeep(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str
     _admin(c)
     sw = h.devsweep
     causes = sw.causes()
-    return {"causes": causes, "hidden": sum(len(x["entities"]) for x in causes),
+    return {"causes": causes, "hidden": sum(1 for e in sw.since if sw.hidden(e)), "entries_ok": sw.entries_ok,
+            "dating": sum(1 for e in sw.since if e not in sw.dated),
             "checked_at": datetime.fromtimestamp(sw.checked_at, tz=timezone.utc).isoformat() if sw.checked_at else None}
 
 

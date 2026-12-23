@@ -100,7 +100,7 @@ def test_home_keeps_one_red_card_and_a_budget(hub):
 
 def test_tv_home_drops_repeats_and_keeps_its_best_rows(hub):
     titles = [{"tmdb_id": n, "title": f"T{n}"} for n in range(20)]
-    rows = {"tiles": None, "continue": None,
+    rows = {"tiles": None, "continue": None, "mylist": None,
             "top10": {"id": "top10", "items": titles[:10]},
             "popular": {"id": "popular", "items": titles[2:12]},       # 80 % already in Top 10
             "mine:1": {"id": "mine:1", "items": titles[:5], "mine": True}}
@@ -111,6 +111,7 @@ def test_tv_home_drops_repeats_and_keeps_its_best_rows(hub):
     got = hub.editor.run(items, _ctx(hub, "tv_home", owner="tv:x"))
     shown = _shown(got)
     assert "popular" not in shown and "mine:1" in shown and "continue" in shown
+    assert "mylist" in shown  # the person's own list is never cut for space
     assert len([s for s in shown if s != "tiles"]) == TV_MAX
     held = {i["id"]: i["held"]["reason"] for i in got if i.get("held")}
     assert held["popular"].startswith("Repeats rows above it")
