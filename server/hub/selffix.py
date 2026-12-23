@@ -572,6 +572,11 @@ def sunday_words(jobs: list[dict[str, Any]], fixed: int, extra: str | None = Non
     return title[:120], body.strip()[:600]
 
 
+def local_when(h: "Hub", ts: float) -> str:
+    """"Sun 10:05" in the hub's time zone."""
+    return datetime.fromtimestamp(ts, ZoneInfo(h.config.hub.timezone)).strftime("%a %H:%M")
+
+
 def next_sunday(h: "Hub", now: float) -> datetime:
     tz = ZoneInfo(h.config.hub.timezone)
     local = datetime.fromtimestamp(now, tz)

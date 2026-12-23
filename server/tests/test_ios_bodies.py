@@ -66,6 +66,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "digest": ("/v1/digest", {}),
     # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
     "ai": ("/v1/ai", {}),
+    # Systems > House upkeep: chores off Home, what the hub is fixing and what it fixed (hub/selffix.py, admins).
+    "upkeep": ("/v1/upkeep", {}),
 }
 
 
@@ -166,6 +168,17 @@ def _routines_and_digest(hub, people) -> None:
         "items": [{"title": "Alerts", "value": "Wind advisory tonight"}], "worded_by": "ai", "facts": ["alerts"]})
 
 
+def _upkeep(hub) -> None:
+    from hub import selffix
+
+    selffix.log(hub, key="service:mealie", area="house", action="recheck", by="hub", ok=True,
+                words="Checked again: it answers now.", title="Recipes is down")
+    hub.self_fix._loaded = True
+    hub.self_fix.attempts["service:homebox"] = selffix.Attempt(action="nas_start", at=1765000000.0,
+                                                               settle_until=9e12, title="Inventory is down")
+    hub.needs_you.checked_at = None
+
+
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     from datetime import datetime
 
@@ -190,6 +203,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     _routines_and_digest(hub, people)
+    _upkeep(hub)
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():

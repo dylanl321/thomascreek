@@ -236,3 +236,13 @@ async def test_when_looking_again_doesnt_help_the_next_safe_fix_is_tried(hub, pe
     log = selffix.recent(hub)
     assert [r["action"] for r in log] == ["nas_start", "recheck"] and log[0]["ok"] and not log[1]["ok"]
     assert hub.needs_you.current() == [] and _inbox(hub, people["dylan"]["id"]) == []
+
+
+def test_the_web_overview_says_what_the_hub_fixed_by_itself(hub, people, home_client):
+    from tests.test_tv_downloads import _sign_in
+
+    selffix.log(hub, key="service:mealie", area="house", action="recheck", by="hub", ok=True,
+                words="Checked again: it answers now.", title="Recipes is down")
+    _sign_in(home_client, people)
+    page = home_client.get("/admin").text
+    assert "Fixed by itself this week" in page and "Recipes is down" in page

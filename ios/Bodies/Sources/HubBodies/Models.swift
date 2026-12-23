@@ -1371,3 +1371,58 @@ struct AISummary: Codable, Hashable {
         var unregistered: Bool?
     }
 }
+
+// MARK: - House upkeep (GET /v1/upkeep, hub/selffix.py)
+
+/// Chores off the Home screen, what the hub is fixing now, and what it fixed by itself this week. Admins only.
+struct UpkeepBody: Codable, Hashable {
+    var jobs: [UpkeepJob]
+    var fixing: [UpkeepFixing]
+    var fixed: [FixRecord]
+    var fixedByItself: Int
+    var nextReminder: String?
+    var summary: String
+}
+
+struct UpkeepJob: Codable, Hashable, Identifiable {
+    var key: String
+    var kind: String
+    /// "Hub", or the name another part of the hub gave its chores ("Smart home devices").
+    var group: String
+    /// warn or bad
+    var level: String
+    var title: String
+    var why: String
+    var short: String?
+    /// Where the iPhone opens it (thomascreek://…).
+    var ref: String?
+    var link: String?
+    /// "Why is this broken?" on the hub web page, when it has one.
+    var whyRef: String?
+    var id: String { key }
+}
+
+struct UpkeepFixing: Codable, Hashable, Identifiable {
+    var key: String
+    var title: String
+    var label: String
+    var since: Double
+    var id: String { key }
+}
+
+/// One row of the hub's fix log: something it (or an admin) fixed or tried.
+struct FixRecord: Codable, Hashable, Identifiable {
+    var id: String
+    var at: Double
+    var key: String
+    /// house or media
+    var area: String
+    var action: String
+    var label: String
+    /// hub (by itself) or admin
+    var by: String
+    var ok: Bool
+    var words: String
+    var title: String
+    var date: Date { Date(timeIntervalSince1970: at) }
+}
