@@ -7,24 +7,33 @@ DELETE /v1/wall/screens/{id}        admin: remove a saved screen (a starter come
 PUT    /v1/wall/themes/{id}         admin: save a theme
 PUT    /v1/wall/devices/{device_id} admin: {screen: id|null} which screen a tablet shows
 
+GET    /v1/wall/data?id=            what the wall's own tiles on that screen show (hub/walltiles.py)
+POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
+POST   /v1/wall/tick                {kind: step|chore, id, person, list?, done?}
+GET    /v1/wall/update?version_code the wall app's own update (hub/phoneapp.py WallApp)
+GET    /v1/wall/update/apk
+
 A tablet learns of a change from the `wall_screen` event on /v1/events and asks again with If-None-Match.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
 
+from ..policy import WALL_PLATFORM
 from ..state import Hub
 from ..wallscreens import WallError
+from ..walltiles import TileError
 from .deps import Caller, caller, error, hub, need
 
 router = APIRouter(prefix="/v1/wall", tags=["wall tablets"])
 
 
-def _fail(exc: WallError):
+def _fail(exc: WallError | TileError):
     return error(exc.status, exc.code, exc.message)
 
 
@@ -100,3 +109,87 @@ async def assign(device_id: str, body: dict[str, Any] = Body(...), c: Caller = D
     except WallError as exc:
         raise _fail(exc) from None
     return {"ok": True, "assign": h.wall.assignments()}
+
+
+@router.get("/data")
+async def data(request: Request, id: str | None = None, c: Caller = Depends(caller),
+               h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The hub's own tiles on this tablet's screen, each under its place (`steam@0,1`)."""
+    try:
+        screen = h.wall.body(c.subject, c.device.get("id"), id)["screen"]
+    except WallError as exc:
+        raise _fail(exc) from None
+    layouts = [screen["layout"], (screen.get("idle") or {}).get("layout") or []]
+    out: dict[str, Any] = {"tiles": await h.wall_tiles.data(request.app, c.subject, layouts)}
+    if any(x["id"] == "steam_shower" for x in screen["links"]) and not c.subject.is_child_like:
+        out["steam"] = h.wall_tiles.steam(c.subject)  # the pill that opens the screen says how long is left
+    return out
+
+
+class Steam(BaseModel):
+    on: bool
+    minutes: int = Field(default=15, ge=1, le=60)
+    temp: int = Field(default=110, ge=60, le=130)
+
+
+@router.post("/steam")
+async def steam(body: Steam, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    if c.subject.is_child_like or c.subject.tv or not h.policy.has(c.subject, "climate.all"):
+        raise error(403, "forbidden", "A grown-up runs the steam shower")
+    try:
+        if body.on:
+            return await h.wall_tiles.steam_start(c.subject, body.minutes, body.temp)
+        return await h.wall_tiles.steam_stop(c.subject)
+    except TileError as exc:
+        raise _fail(exc) from None
+
+
+class Tick(BaseModel):
+    kind: Literal["step", "chore"]
+    id: str = Field(min_length=1, max_length=80)
+    person: str = Field(max_length=60)
+    list: str | None = Field(default=None, max_length=30)
+    done: bool = True
+
+
+@router.post("/tick")
+async def tick(body: Tick, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """A step on a child's list (kept for the day) or one of their chores on the family board."""
+    try:
+        return await h.wall_tiles.tick(c.subject, body.model_dump())
+    except TileError as exc:
+        raise _fail(exc) from None
+
+
+def _wall_only(c: Caller) -> None:
+    if c.subject.role != "admin" and c.device.get("platform") != WALL_PLATFORM:
+        raise error(403, "forbidden", "Only a wall tablet updates itself from here")
+
+
+@router.get("/update")
+async def update(version_code: int | None = None, c: Caller = Depends(caller),
+                 h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The newest `wall-*` build the hub keeps, in the same shape as the phone app's update. The tablet checks the
+    file's sha256 and signer itself before it installs it."""
+    _wall_only(c)
+    build = await h.wall_app.ensure()
+    code = (build or {}).get("version_code")
+    if not build or not isinstance(code, int):
+        why = h.wall_app.last_error or "No wall app build yet"
+        raise error(503, "no_build", f"{why}. The tablet looks again later.")
+    if version_code is not None and version_code >= code:
+        return {"up_to_date": True, "version_code": code}
+    return {"up_to_date": False, "version_code": code, "version_name": build.get("version_name"),
+            "notes": build.get("notes") or "", "size": build.get("size"), "sha256": build.get("sha256"),
+            "signer_sha256": build.get("signer_sha256"), "tag": build.get("tag"), "apk_path": "/v1/wall/update/apk"}
+
+
+@router.get("/update/apk")
+async def update_apk(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    _wall_only(c)
+    build = await h.wall_app.ensure()
+    if not build:
+        raise error(503, "no_build", "No wall app build yet. The tablet looks again later.")
+    h.db.log("wallapp.update", "ok", device_id=c.device["id"], params={"tag": build.get("tag")})
+    return FileResponse(h.wall_app.path, media_type="application/vnd.android.package-archive",
+                        filename=h.wall_app.apk)

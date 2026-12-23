@@ -30,19 +30,21 @@ CHECK_EVERY_S = 10 * 60
 
 
 class PhoneApp:
+    apk, tag_prefix, info, kv, folder, title = APK, TAG_PREFIX, INFO, KV, "phoneapp", "phone app"
+
     def __init__(self, tv_app: Any, data: Path):
         self.tv = tv_app
-        self.dir = data / "phoneapp"
+        self.dir = data / self.folder
         self.last_check = 0.0
         self.last_error: str | None = None
         self._task: asyncio.Task[None] | None = None
 
     @property
     def path(self) -> Path:
-        return self.dir / APK
+        return self.dir / self.apk
 
     def latest(self) -> dict[str, Any] | None:
-        row = self.tv.db.kv_get(KV)
+        row = self.tv.db.kv_get(self.kv)
         return row if isinstance(row, dict) and self.path.is_file() else None
 
     async def ensure(self, now: float | None = None) -> dict[str, Any] | None:
@@ -68,10 +70,10 @@ class PhoneApp:
             self.last_error = None
         except TvAppError as exc:
             self.last_error = exc.message
-            log.warning("phoneapp: %s", exc.message)
+            log.warning("%s: %s", self.folder, exc.message)
         except Exception as exc:  # noqa: BLE001  the kept build still works; the cause goes to the log
             self.last_error = "GitHub didn't answer"
-            log.warning("phoneapp: check failed (%s)", type(exc).__name__)
+            log.warning("%s: check failed (%s)", self.folder, type(exc).__name__)
 
     async def _check(self) -> None:
         async with self.tv._client() as c:
@@ -81,24 +83,24 @@ class PhoneApp:
             r.raise_for_status()
             # GitHub lists releases by tag name, not date ("phone-0.10.0" came after "phone-0.3.0"), so the newest
             # is picked by its version, then by when it was published.
-            found = [x for x in r.json() if str(x.get("tag_name") or "").startswith(TAG_PREFIX)
-                     and not x.get("draft") and any(a.get("name") == APK for a in x.get("assets") or [])]
+            found = [x for x in r.json() if str(x.get("tag_name") or "").startswith(self.tag_prefix)
+                     and not x.get("draft") and any(a.get("name") == self.apk for a in x.get("assets") or [])]
             rel = max(found, key=_release_order) if found else None
             if rel is None:
                 return
             assets = {a.get("name"): a for a in rel.get("assets") or []}
             cur = self.latest()
-            if cur and cur.get("tag") == rel["tag_name"] and (cur.get("version_code") or INFO not in assets):
+            if cur and cur.get("tag") == rel["tag_name"] and (cur.get("version_code") or self.info not in assets):
                 return
-            asset = assets[APK]
+            asset = assets[self.apk]
             if int(asset.get("size") or 0) > MAX_APK:
-                raise TvAppError(502, "too_big", "The phone app in the release is too large")
+                raise TvAppError(502, "too_big", f"The {self.title} in the release is too large")
             info: dict[str, Any] | None = None
-            if INFO in assets:
+            if self.info in assets:
                 try:
-                    info = json.loads((await self.tv._asset(c, assets[INFO])).decode())
+                    info = json.loads((await self.tv._asset(c, assets[self.info])).decode())
                 except ValueError:
-                    raise TvAppError(502, "bad_release", f"{INFO} in {rel['tag_name']} isn't readable") from None
+                    raise TvAppError(502, "bad_release", f"{self.info} in {rel['tag_name']} isn't readable") from None
             apk = await self.tv._asset(c, asset)
         self.store(apk, str(rel["tag_name"]), info)
 
@@ -111,16 +113,18 @@ class PhoneApp:
         try:
             certs = signer_certificates(apk)
         except ValueError as exc:
-            raise TvAppError(502, "unsigned", f"Phone app {tag} isn't properly signed ({exc})") from None
+            raise TvAppError(502, "unsigned", f"{self.title.capitalize()} {tag} isn't properly signed "
+                               f"({exc})") from None
         sha = hashlib.sha256(apk).hexdigest()
         version: dict[str, Any] = {}
         if isinstance(info, dict):
             code = info.get("versionCode")
             if isinstance(code, bool) or not isinstance(code, int) or code < 1:
-                raise TvAppError(502, "bad_release", f"{INFO} in {tag} has no version code")
+                raise TvAppError(502, "bad_release", f"{self.info} in {tag} has no version code")
             want = str(info.get("sha256") or "").lower()
             if want and (not re.fullmatch(r"[0-9a-f]{64}", want) or want != sha):
-                raise TvAppError(502, "bad_hash", f"Phone app {tag} doesn't match its {INFO}; not kept")
+                raise TvAppError(502, "bad_hash", f"{self.title.capitalize()} {tag} doesn't match its "
+                                   f"{self.info}; not kept")
             version = {"version_code": code, "version_name": str(info.get("versionName") or code)[:40],
                        "notes": str(info.get("notes") or "")[:500]}
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -129,13 +133,22 @@ class PhoneApp:
         tmp.replace(self.path)
         row = {"tag": tag, "size": len(apk), "sha256": sha, "signer_sha256": certs[0], "fetched_at": time.time(),
                **version}
-        self.tv.db.kv_set(KV, row)
-        log.info("phoneapp: kept %s (%d bytes)", tag, len(apk))
+        self.tv.db.kv_set(self.kv, row)
+        log.info("%s: kept %s (%d bytes)", self.folder, tag, len(apk))
         return row
+
+
+class WallApp(PhoneApp):
+    """The wall tablets' app, kept the same way from releases tagged `wall-*` (ThomasCreekWall.apk). A tablet that
+    has joined asks for it hourly (`/v1/wall/update`) and updates itself, so a new version needs no cable and no
+    pairing code."""
+
+    apk, tag_prefix, info, kv = "ThomasCreekWall.apk", "wall-", "wall-update.json", "wallapp.latest"
+    folder, title = "wallapp", "wall app"
 
 
 def _release_order(rel: dict[str, Any]) -> tuple[tuple[int, ...], str]:
     """"phone-0.10.0" after "phone-0.9.0"; a tag with no plain version ("phone-0.1.0-test") by its numbers too."""
-    tag = str(rel.get("tag_name") or "")[len(TAG_PREFIX):]
+    tag = str(rel.get("tag_name") or "").partition("-")[2]
     numbers = tuple(int(n) for n in re.findall(r"\d+", tag.split("-")[0]))
     return numbers, str(rel.get("published_at") or rel.get("created_at") or "")

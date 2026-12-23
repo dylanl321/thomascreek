@@ -16,7 +16,8 @@ The tablet app is native Kotlin/Compose (no web view). It draws exactly what thi
     "id": "kitchen", "name": "Kitchen", "room": "kitchen", "theme": "creek",
     "layout": [{"tile": "clock", "x": 0, "y": 1, "w": 3, "h": 2, "params": {}, "access": "full"}],
     "idle": {"after_s": 90, "dim": 0.35, "layout": [ ...tiles... ]},
-    "night": {"from": "22:00", "to": "06:30", "brightness": 0.15}
+    "night": {"from": "22:00", "to": "06:30", "brightness": 0.15},
+    "links": [{"id": "steam_shower", "name": "Steam shower"}]
   },
   "theme": { ...see Theme... },
   "grid": {"cols": 12, "rows": 8},
@@ -51,6 +52,7 @@ asks again with `If-None-Match`. It also asks again on every `house_mode` event,
 | `layout` | 1 to 24 tiles on a **12 x 8 grid** (landscape). Each `{tile, x, y, w, h, params?, source?}`; x 0-11, y 0-7, w/h at least 1, inside the grid, **no overlaps**. Empty cells show the theme background. |
 | `idle` | optional `{after_s 15-3600, dim 0-0.9, layout}`: shown after that long without a touch; a tap or motion wakes the main layout |
 | `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. |
+| `links` | optional, up to four screen ids this screen opens (a pill on the top strip; Back or the idle time returns). A tablet may open those with `?id=`, no others. Left out on a saved starter, the starter's links stay. |
 | `night` | optional `{from "HH:MM", to "HH:MM", brightness 0.01-1}`: screen brightness and the theme's night colors in that window |
 
 A bad screen is refused with one plain line saying which tile and why.
@@ -61,7 +63,7 @@ A bad screen is refused with one plain line saying which tile and why.
 `player`, `volume`, `scope`, `dim`. Unknown params are ignored by the app.
 
 `summary, rooms_bar, clock, weather, room, scenes, people, doors, cameras, now_playing, today, dinner, chores, alerts,
-tree, energy, ask`
+tree, energy, ask, steam, countdown`
 
 - `summary`: the hub's one-line house sentence (the phone's Now line).
 - `rooms_bar`: room chips with a short state; a tap opens that room's panel.
@@ -73,9 +75,38 @@ tree, energy, ask`
   from home) gets locks, garage and cameras, so its tiles are all `full`. Any other device with that role (an iPad, a
   wall tablet away from home) gets `doors` as `look` (state only) and `cameras` as `doorbell` (doorbell picture while
   it rings). The app draws all three; designs need no special look-only variant.
-- A child-like caller never gets `doors`, `cameras` or `energy`; their cells stay empty.
+- A child-like caller never gets `doors`, `cameras`, `energy` or `steam`; their cells stay empty.
 - Tiles read the hub's existing bodies: `/v1/home`, `/v1/family/presence`, weather, `/v1/dinner`, `/v1/tree`.
   `source` is optional and only for a tile that needs a different list.
+
+## What the hub's own tiles show
+
+`GET /v1/wall/data?id=` answers `{"tiles": {"<tile>@<x>,<y>": {...}}}` for the screen the tablet shows (main and idle
+layouts). Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
+plain words to show when there is nothing else (one that fails never takes the others down).
+
+| tile | body | presses |
+|---|---|---|
+| `steam` | `available, on, temp, target, ends_at, lengths_min, temp_range, start_temp, can_start, can_ask, asking` | `POST /v1/wall/steam` `{on: true, minutes, temp}` after a press and hold; `{on: false}` |
+| `countdown` | `title, at, warn_min, alert_min` (`params.target`: `school_bus` or `first_kid_bedtime`) | |
+| `chores` | `title, items[{id, title, done, kind, person, who, list, locked, waiting}]` | `POST /v1/wall/tick` with the item's `kind, id, person, list` and `done`; a chore can't be unticked |
+| `cameras` | `cameras[{id, name, online, snapshot_url}]` | |
+| `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
+| `energy` | `watts` (whole house, or null), `rows[{name, watts}]` | |
+| `ask` | `ready, chips[text]` | the phone's `POST /v1/assistant` |
+
+**Steam shower.** 10, 15, 20 or 30 minutes at 100 to 115 F, and never without an end: the hub stores the switch-off
+before it starts the heat, tries every half minute until Home Assistant answers, survives a restart, and runs the blower
+afterwards. Anyone may
+stop it. A start from a wall tablet only asks: every grown-up's phone gets Approve and Not now, the ask lasts five
+minutes, a "Not now" holds for five more, and the wall itself can't answer it. The room's own switches can't turn it on
+from a wall either: a small child can stand there (Dec 23 2026).
+
+## The app's own update
+
+Releases tagged `wall-<version>` on the TV repository carry `ThomasCreekWall.apk` and `wall-update.json`
+(`versionCode, versionName, sha256, notes`). The hub keeps the newest (`hub/phoneapp.py`, `WallApp`) and the tablet asks
+`GET /v1/wall/update?version_code=` hourly; it checks sha256 and signer, then installs while nobody is using it.
 
 ## Theme (tokens only, no CSS)
 
