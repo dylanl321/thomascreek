@@ -59,6 +59,9 @@ async def test_the_detector_wins_when_it_is_there(hub):
             return {"version": "7", "steps": [{"id": "bring", "status": "slow", "headline": "29 waiting"}],
                     "history": [{"at": 1, "steps": {"bring": {"status": "slow", "moving": 1, "stuck": 0}}}]}
 
+        async def stop(self):
+            return None
+
         async def check(self, slow=False):
             calls.append("check" + (" slow" if slow else ""))
 
@@ -121,3 +124,27 @@ async def test_the_fix_module_gets_the_press_with_its_confirm_token(hub, people,
     done = home_client.post("/admin/media/fix", json={**body, "confirm": "t1"}, headers={"X-CSRF": csrf}).json()
     assert done["message"] == "Removed 140" and done["map"]
     assert got[1][4] == "t1" and got[1][5] == "Dylan"
+
+
+async def test_posters_go_through_the_pages_own_cookie_route(hub, people, home_client):
+    m = mediamap.normalize({"steps": [], "titles": [
+        {"key": "radarr:7", "name": "Wicker", "poster": "/v1/pipeline/poster/radarr:7"},
+        {"key": "radarr:8", "name": "Odd", "poster": "https://elsewhere.example/p.jpg"}]})
+    assert m["titles"][0]["poster"] == "/admin/media/poster/radarr:7" and m["titles"][1]["poster"] is None
+
+    class Fake:
+        def map(self):
+            return None
+
+        async def stop(self):
+            return None
+
+        async def poster(self, key):
+            return (b"\xff\xd8jpeg", "image/jpeg") if key == "radarr:7" else None
+
+    hub.mediapipe = Fake()
+    assert home_client.get("/admin/media/poster/radarr:7").status_code == 401
+    _sign_in(home_client, people)
+    r = home_client.get("/admin/media/poster/radarr:7")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content.startswith(b"\xff\xd8")
+    assert home_client.get("/admin/media/poster/radarr:9").status_code == 204
