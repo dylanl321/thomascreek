@@ -836,7 +836,7 @@ class MediaPipe:
         self.hub = hub
         self.titles: dict[str, dict[str, Any]] = {}
         self.latest: dict[str, Any] | None = None
-        self.issues: dict[str, dict[str, Any]] = {}
+        self.issues_by_id: dict[str, dict[str, Any]] = {}
         self.reads = Reads()
         self._slow_at = 0.0
         self._snap_at = 0.0
@@ -979,11 +979,29 @@ class MediaPipe:
 
     # the pass
     def _fixer(self) -> Any:
+        """hub/mediafix.py's `fixes_for(h, issue_id, step, facts)` with the hub bound (it hides fixes whose service
+        isn't connected), or None before that module is on this hub."""
         try:
             from . import mediafix  # type: ignore[attr-defined]
         except ImportError:
             return None
-        return getattr(mediafix, "fixes_for", None)
+        fn = getattr(mediafix, "fixes_for", None)
+        if fn is None:
+            return None
+        return lambda iid, step, facts: fn(self.hub, iid, step, facts)
+
+    def _title_fixer(self) -> Any:
+        try:
+            from . import mediafix  # type: ignore[attr-defined]
+        except ImportError:
+            return None
+        return getattr(mediafix, "fixes_for_title", None)
+
+    def issues(self) -> list[dict[str, Any]]:
+        """Every open issue with its facts (for the fix pass; the apps get them without facts)."""
+        return [{"id": i["id"], "step": i["step"], "status": i["status"], "count": i["count"],
+                 "facts": i.get("facts") or {}, "title_keys": list(i.get("title_keys") or [])}
+                for i in self.issues_by_id.values()]
 
     async def check(self, now: float | None = None, slow: bool | None = None) -> dict[str, Any]:
         async with self._lock:
@@ -1002,7 +1020,7 @@ class MediaPipe:
         titles, events = build(r, self.titles, now)
         issues = issues_for(r, titles, now)
         self._save(titles, events, now)
-        self.titles, self.issues, self.reads = titles, issues, r
+        self.titles, self.issues_by_id, self.reads = titles, issues, r
         history = self.history(24)["snapshots"]
         body = compose(r, titles, issues, now, self._done_24h(now),
                        [{"at": s["at"], "steps": {k: v["status"] for k, v in s["steps"].items()}} for s in history],
@@ -1035,9 +1053,18 @@ class MediaPipe:
                                    for p in t.get("rows") or []][:40]
         ids = {t.get("issue")} | ({"queue-stale"} if any(p.get("stale") for p in t.get("rows") or []) else set())
         out["issues"] = [{k: v for k, v in i.items() if k != "facts"} | {"fixes": _fixes(self._fixer(), i)}
-                         for i in self.issues.values() if i["id"] in ids]
+                         for i in self.issues_by_id.values() if i["id"] in ids]
         fixes = [f for i in out["issues"] for f in i["fixes"]]
-        if t.get("step") in ("find", "fetch") and t["key"].split(":")[0] in ("radarr", "sonarr"):
+        per_title = self._title_fixer()
+        got = None
+        if per_title is not None:
+            try:
+                got = per_title(self.hub, key, t.get("step"), t.get("status"))
+            except Exception as exc:  # noqa: BLE001 - the card still shows its issue's fixes
+                log.info("fixes_for_title: %s", type(exc).__name__)
+        if isinstance(got, list):
+            fixes.extend(got)
+        elif t.get("step") in ("find", "fetch") and t["key"].split(":")[0] in ("radarr", "sonarr"):
             fixes.append({"id": "search_again", "label": "Search again", "risk": "safe"})
         seen: set[str] = set()
         out["fixes"] = []
