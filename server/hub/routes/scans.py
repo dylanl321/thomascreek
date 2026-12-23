@@ -9,12 +9,14 @@ DELETE /v1/scans/{id}                  admin only
 GET    /v1/scans/house                 every ready scan joined into one house:
                                        {house: {rooms, stories, notes, scans}, plan_url}
 GET    /v1/scans/house/plan.svg        the whole-house floor plan, 404 until a scan is ready
+PUT    /v1/scans/house/layout          {rooms: {name: {beside, side, align} | null}} places rooms by hand -> {house}
 
 The house app's device bearer; admins and adults only (a child, a guest, a pending device or a TV gets 403).
 
 GET /v1/agent/scans, /v1/agent/scans/{id}/zip, /v1/agent/scans/{id}/result.zip, /v1/agent/scans/house,
 /v1/agent/scans/house/plan.svg: an agent login with the
 `scans.read` scope (hub/agentlogins.py), home network only, every read logged. For the Mac tools.
+PUT /v1/agent/scans/house/layout: the same with the `scans.layout` scope (places rooms on the house plan only).
 
 GET /admin/scans/{id}/plan.svg and /admin/scans/house/plan.svg: the plans for the admin page's "Room scans" card
 (admin web sign-in).
@@ -39,6 +41,7 @@ from .deps import Caller, caller, error, hub
 
 router = APIRouter(tags=["scans"])
 SCOPE = "scans.read"
+WRITE_SCOPE = "scans.layout"
 SVG_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
                "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
@@ -158,6 +161,35 @@ async def whole_house_svg(c: Caller = Depends(caller), h: Hub = Depends(hub)) ->
     return await _house_svg(h)
 
 
+class RoomSpot(BaseModel):
+    beside: str = Field(min_length=1, max_length=80)
+    side: str = Field(default="below", max_length=10)
+    align: str = Field(default="start", max_length=10)
+
+
+class LayoutBody(BaseModel):
+    rooms: dict[str, RoomSpot | None] = Field(default_factory=dict, max_length=50)
+
+
+async def _set_layout(h: Hub, body: LayoutBody) -> dict[str, Any]:
+    try:
+        scans.set_layout(h, {k: (v.model_dump() if v else None) for k, v in body.rooms.items()})
+    except scans.ScanError as exc:
+        raise _err(exc) from None
+    whole = await scans.rebuild_house(h)
+    return {"house": whole, "layout": scans.layout(h),
+            "plan_url": "/v1/scans/house/plan.svg" if whole.get("rooms") else None}
+
+
+@router.put("/v1/scans/house/layout")
+async def put_layout(body: LayoutBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    out = await _set_layout(h, body)
+    h.db.log("scans.layout", "ok", person_id=c.subject.person_id, device_id=c.device["id"],
+             params={"rooms": sorted(body.rooms)[:20]})
+    return out
+
+
 @router.get("/v1/scans/{sid}")
 async def one_scan(sid: str, background: BackgroundTasks, c: Caller = Depends(caller),
                    h: Hub = Depends(hub)) -> dict[str, Any]:
@@ -251,6 +283,19 @@ async def agent_house(request: Request, background: BackgroundTasks, h: Hub = De
 async def agent_house_svg(request: Request, h: Hub = Depends(hub)) -> Response:
     _agent(request, h)
     return await _house_svg(h)
+
+
+@router.put("/v1/agent/scans/house/layout")
+async def agent_layout(body: LayoutBody, request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+    _home_only(request, h)
+    row = agentlogins.check(h.db, agentlogins.bearer(request.headers), WRITE_SCOPE)
+    if row is None:
+        h.db.log("agent.scans", "refused", target=request.url.path, params={"scope": WRITE_SCOPE}, source="agent")
+        raise error(401, "unauthorized", "This agent login is unknown, turned off, expired or not allowed to do this")
+    out = await _set_layout(h, body)
+    h.db.log("scans.layout", "ok", target="house", params={"agent": row["name"], "rooms": sorted(body.rooms)[:20]},
+             source="agent")
+    return out
 
 
 @router.get("/v1/agent/scans/{sid}/zip")
