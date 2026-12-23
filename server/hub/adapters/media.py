@@ -115,6 +115,12 @@ class Plex(Adapter):
         items = data.get("MediaContainer", {}).get("Metadata", [])
         return self._item(items[0]) if items else None
 
+    async def marked(self, item_id: str) -> dict[str, Any] | None:
+        """One film or episode as Plex has it, with the intro and credits marks Plex found (`Marker`)."""
+        data = await self.get_json(f"/library/metadata/{quote(item_id)}", params={"includeMarkers": 1})
+        items = data.get("MediaContainer", {}).get("Metadata", [])
+        return items[0] if items else None
+
     async def episodes(self, show_id: str) -> list[dict[str, Any]]:
         data = await self.get_json(f"/library/metadata/{quote(show_id)}/allLeaves")
         return [self._item(m) for m in data.get("MediaContainer", {}).get("Metadata", [])]
