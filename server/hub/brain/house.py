@@ -439,8 +439,11 @@ async def health_detect(b: "Brain", trig: Trigger) -> Finding | None:
                 since = getattr(adapters[h["id"]], "down_since", None)
                 if not since or now - since < SERVICE_DOWN_S:
                     continue
+            refused = "refused the hub's credential" in str(h["error"])
             items.append({"key": f"service:{h['id']}", "kind": "service", "service": h.get("title"),
-                          "error": str(h["error"])[:200], "say": f"{h.get('title')} isn't answering",
+                          "error": str(h["error"])[:200],
+                          "say": f"{h.get('title')} "
+                          + ("won't take the hub's login" if refused else "isn't answering"),
                           "detail": str(h["error"])[:160], **({"since": _clock(b, since)} if since else {})})
     b.memory["health_open"] = len(items)
     await _migrate(b)
@@ -498,6 +501,8 @@ def _plain(b: "Brain", item: dict[str, Any]) -> tuple[str, str]:
     k = item["kind"]
     if k == "service":
         when = f" since {item['since']}" if item.get("since") else ""
+        if "won't take" in item["say"]:
+            return item["say"], f"Refused{when}. Check the saved login; this clears itself once it works."
         return item["say"], f"Not answering{when}. This clears itself when it's back."
     if k == "nas_alert":
         text = str(item.get("text") or "")
@@ -533,6 +538,8 @@ async def health_deliver(b: "Brain", trig: Trigger, finding: Finding, words: dic
             title, body = str(words["title"]), str(words.get("detail") or body)
         elif worded and worded[idx].get("title"):
             title, body = str(worded[idx]["title"]), str(worded[idx].get("value") or body)
+        if item["kind"] == "service":
+            title = item["say"]  # the hub's own words for what's wrong; the model only words the detail
         if item["kind"] == "service" and "clears itself" not in body:
             body = (body.rstrip(".") + ". " if body else "") + "This clears itself when it's back."
         actions, ref = _actions(item)
