@@ -148,3 +148,16 @@ async def test_posters_go_through_the_pages_own_cookie_route(hub, people, home_c
     r = home_client.get("/admin/media/poster/radarr:7")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content.startswith(b"\xff\xd8")
     assert home_client.get("/admin/media/poster/radarr:9").status_code == 204
+
+
+def test_title_journey_keeps_all_seven_steps_when_the_detector_saw_only_one():
+    snap = mediamap.normalize({"steps": [{"id": s, "status": "ok"} for s in mediamap.STEP_IDS],
+                               "titles": [{"key": "radarr:1", "name": "A Film", "step": "file", "status": "stuck",
+                                           "note": "Waiting to be filed"}]})
+    base = mediamap.journey(snap, "radarr:1")
+    got = mediamap._overlay(base["journey"], [{"step": "file", "status": "ok", "at": 100.0,
+                                               "note": "No files found at http://u:p@nas.example.com"}])
+    assert [j["step"] for j in got] == list(mediamap.STEP_IDS)
+    filing = got[4]
+    assert filing["status"] == "stuck" and filing["at"] == 100.0 and "nas.example.com" not in filing["note"]
+    assert [j["status"] for j in got[:4]] == ["ok"] * 4 and got[5]["status"] == "off"
