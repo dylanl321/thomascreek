@@ -112,9 +112,9 @@ enum PackageWriter {
 
         // Colors.
         let rooms = output.rooms
-        let samples = output.photos.map(\.sample)
+        let captured = output.photos
         let roomColors = await Task.detached(priority: .userInitiated) {
-            ColorSampler.sample(rooms: rooms, photos: samples)
+            ColorSampler.sample(rooms: rooms, captured: captured)
         }.value
         let colors = ColorsFile(method: ColorSampler.method, colorSpace: "sRGB", rooms: roomColors)
         try encoder.encode(colors).write(to: folder.appendingPathComponent(PackageFormat.colorsFile))
