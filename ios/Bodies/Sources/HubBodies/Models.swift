@@ -1466,9 +1466,9 @@ struct FixRecord: Codable, Hashable, Identifiable {
 
 // MARK: - Network activity
 
-/// `GET /v1/network/activity` and `/v1/network/activity/summary` (hub/netsense.py): what used the home network,
-/// summed by the hub from the Firewalla's flows, for the view this person may open (the whole house for an admin,
-/// your own devices, or a child's). The hub decides what stands out and writes the summary; the phone only shows it.
+/// `GET /v1/network/activity` and `/v1/network/activity/summary` (hub/netsense.py): what the kids' devices did on
+/// the home network, summed by the hub from the Firewalla's flows, for all the kids or one child. Kids only: the hub
+/// never sends a grown-up's, shared or unassigned device. The hub decides what stands out and writes the summary.
 struct NetworkActivity: Codable, Hashable {
     var period: String
     var since: Double?
@@ -1483,6 +1483,7 @@ struct NetworkActivity: Codable, Hashable {
     var partial: Bool?
     var views: [ViewOption]?
     var summary: Summary?
+    var knownKidDevices: Int?
 
     struct Scope: Codable, Hashable {
         var kind: String
@@ -1517,7 +1518,6 @@ struct NetworkActivity: Codable, Hashable {
         var up: Double
         var down: Double
         var size: String
-        var `private`: Bool?
         var categories: [Category]?
         var sites: [Site]?
         var blocked: Int?

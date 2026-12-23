@@ -6,12 +6,13 @@ daily history per device so it can tell what is unusual, and lets the model writ
 and answer questions about it. Every step has a plain fallback: with AI off, capped or failing, the same
 facts are shown with sentences built by rules.
 
-Who sees what (the household's default for browsing activity):
-  - An admin sees the whole house, except the detail of another grown-up's own devices: those show only how
-    much they used, never which sites or categories.
-  - A grown-up (admin or adult) sees their own devices in full, and each child's.
+Who sees what (Dylan, Dec 23 2026: "Just kids for now. No adults anything"):
+  - Only devices known to belong to a child are counted, shown, remembered or sent to the model. A grown-up's
+    devices, shared household devices and devices nobody has assigned yet are left out everywhere: no totals,
+    sites, summaries, flags or answers about them.
+  - Parents (admin or adult) see all the kids together or one child at a time.
   - Children, guests, shared screens and TVs see nothing here.
-The model only ever gets the slice the asker may see, with names in place of addresses: no IPs, no MACs.
+The model only ever gets the children's slice, with names in place of addresses: no IPs, no MACs.
 
 Device names and owners come from hub/netdevices.py (the device clean-up work) when it is there, else from
 what presence learned about phones and the children's linked devices.
@@ -33,12 +34,12 @@ from . import aiusage
 
 log = logging.getLogger("hub.netsense")
 
-SUMMARY = aiusage.register("network_summary", "Network in plain words",
-                           "Explains what is using the home network and anything unusual, on the admin page and "
-                           "in the app.", area="house")
-ASK = aiusage.register("network_ask", "Questions about the network",
-                       "Answers questions like \"what used the internet last night?\" from Firewalla's flows.",
-                       area="house")
+SUMMARY = aiusage.register("network_summary", "Kids online in plain words",
+                           "Explains what the kids' devices did on the home network and anything unusual, on the "
+                           "admin page and in the app.", area="family")
+ASK = aiusage.register("network_ask", "Questions about the kids online",
+                       "Answers questions like \"what did the kids use last night?\" from Firewalla's flows.",
+                       area="family")
 
 PERIODS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400}
 FRESH_S = 600          # a picture younger than this is served as is
@@ -275,10 +276,12 @@ def _today(hub: Any) -> str:
 
 
 def remember_day(hub: Any, pic: Picture) -> None:
-    """Keep the last 24 h per device under today's date (the latest read of the day wins)."""
+    """Keep the last 24 h per child's device under today's date (the latest read of the day wins)."""
+    people = {p["id"]: p for p in hub.db.people()}
+    kids = kid_macs(people, _owners(hub))
     days = hub.db.kv_get(DAILY_KV) or {}
     days[_today(hub)] = {m: [d["down"] + d["up"], d["up"]] for m, d in pic.devices.items()
-                         if d["down"] + d["up"] > MB}
+                         if m in kids and d["down"] + d["up"] > MB}
     for k in sorted(days)[:-DAILY_KEEP]:
         del days[k]
     hub.db.kv_set(DAILY_KV, days)
@@ -301,9 +304,19 @@ class World:
     hidden: set[str]
 
 
+def kid_macs(people: dict[str, dict[str, Any]], owners: dict[str, str]) -> set[str]:
+    """Devices known to belong to a child: the only ones this feature looks at."""
+    return {m for m, pid in owners.items() if (people.get(pid) or {}).get("role") == "child"}
+
+
 def world(hub: Any, pic: Picture) -> World:
+    """The picture cut down to the children's devices. Nothing else leaves this function."""
     people = {p["id"]: p for p in hub.db.people()}
     owners = _owners(hub)
+    kids = kid_macs(people, owners)
+    pic = Picture(period=pic.period, start=pic.start, end=pic.end, at=pic.at, partial=list(pic.partial),
+                  devices={m: d for m, d in pic.devices.items() if m in kids})
+    owners = {m: pid for m, pid in owners.items() if m in kids}
     names, hidden = {}, set()
     for mac, d in pic.devices.items():
         names[mac], h = _info(hub, mac, d.get("fw_name"))
@@ -359,13 +372,6 @@ def flags(hub: Any, w: World) -> list[dict[str, Any]]:
         elif up > 10 * GB:
             out.append({**base, "level": "note", "kind": "upload",
                         "text": f"{whose} sent out {size(up)}."})
-    busiest = sorted(w.pic.devices.items(), key=lambda kv: -(kv[1]["down"] + kv[1]["up"]))[:10]
-    for mac, d in busiest:
-        name = w.names.get(mac) or ""
-        if mac not in w.hidden and _unnamed(name) and not w.owners.get(mac) and d["down"] + d["up"] > GB:
-            out.append({"mac": mac, "person": None, "level": "note", "kind": "unnamed",
-                        "text": f"A device with no name ({name or 'unnamed'}) used {size(d['down'] + d['up'])}. "
-                                "Naming it makes these summaries clearer."})
     order = {"bad": 0, "warn": 1, "note": 2}
     return sorted(out, key=lambda f: order[f["level"]])
 
@@ -373,44 +379,38 @@ def flags(hub: Any, w: World) -> list[dict[str, Any]]:
 # -- views -----------------------------------------------------------------------
 @dataclass
 class Scope:
-    kind: str                 # "house" or "person"
+    kind: str                 # "kids" (every child) or "person" (one child)
     viewer: dict[str, Any]
     person: dict[str, Any] | None = None
 
     @property
+    def id(self) -> str:
+        return "kids" if self.kind == "kids" or self.person is None else self.person["id"]
+
+    @property
     def title(self) -> str:
-        if self.kind == "house":
-            return "The whole house"
-        assert self.person is not None
-        return "Your devices" if self.person["id"] == self.viewer["id"] else f"{_first(self.person['name'])}'s devices"
+        if self.kind == "kids" or self.person is None:
+            return "The kids"
+        return f"{_first(self.person['name'])}'s devices"
 
 
 def scopes_for(hub: Any, viewer: dict[str, Any]) -> list[dict[str, Any]]:
-    """The views this person may open, for the picker."""
+    """The views this person may open, for the picker: all the kids, then each child."""
     if viewer.get("role") not in ("admin", "adult"):
         return []
-    out = []
-    if viewer["role"] == "admin":
-        out.append({"id": "house", "title": "Whole house"})
-    out.append({"id": viewer["id"], "title": "My devices"})
+    out = [{"id": "kids", "title": "All kids"}]
     for kid in hub.db.people_with_role("child"):
         out.append({"id": kid["id"], "title": _first(kid["name"])})
     return out
 
 
-def _private(w: World, scope: Scope, mac: str) -> bool:
-    """Is this device another grown-up's own, whose detail this viewer doesn't get?"""
-    owner = w.people.get(w.owners.get(mac, ""))
-    return bool(owner and owner.get("role") in ("admin", "adult") and owner["id"] != scope.viewer["id"])
-
-
 def _in_scope(w: World, scope: Scope, mac: str) -> bool:
-    if mac in w.hidden:
+    if mac in w.hidden or mac not in w.pic.devices:
         return False
-    if scope.kind == "house":
-        return True
-    assert scope.person is not None
-    return w.owners.get(mac) == scope.person["id"]
+    owner = w.people.get(w.owners.get(mac, ""))
+    if not owner or owner.get("role") != "child":
+        return False   # world() already dropped these; checked again so no other path can show them
+    return scope.kind == "kids" or (scope.person is not None and owner["id"] == scope.person["id"])
 
 
 def view(hub: Any, w: World, scope: Scope, *, all_flags: list[dict[str, Any]] | None = None,
@@ -419,64 +419,48 @@ def view(hub: Any, w: World, scope: Scope, *, all_flags: list[dict[str, Any]] | 
     devices: list[dict[str, Any]] = []
     cats: dict[str, int] = {}
     domains: dict[str, int] = {}
-    down = up = flows = 0
-    private_total = 0
+    down = up = flows = blocked = 0
     for mac, d in w.pic.devices.items():
         if not _in_scope(w, scope, mac):
             continue
         total = d["down"] + d["up"]
-        down, up, flows = down + d["down"], up + d["up"], flows + d["flows"]
-        owner = w.people.get(w.owners.get(mac, ""))
-        row: dict[str, Any] = {"id": mac, "name": w.names.get(mac) or "Unnamed device", "type": d.get("type") or None,
-                               "owner": _first(owner["name"]) if owner else None,
-                               "owner_id": owner["id"] if owner else None,
-                               "total": total, "down": d["down"], "up": d["up"], "size": size(total)}
-        if _private(w, scope, mac):
-            private_total += total
-            row["private"] = True
-        else:
-            for c, n in d["cats"].items():
-                cats[c] = cats.get(c, 0) + n
-            for dom, n in d["domains"].items():
-                domains[dom] = domains.get(dom, 0) + n
-            top_cats = sorted(((c, n) for c, n in d["cats"].items() if c), key=lambda x: -x[1])[:3]
-            row["categories"] = [{"id": c, "label": label(c), "total": n, "size": size(n)} for c, n in top_cats]
-            row["sites"] = [{"domain": k, "total": n, "size": size(n)}
-                            for k, n in sorted(d["domains"].items(), key=lambda x: -x[1])[:5]]
-            row["blocked"] = d["blocked"]
-        devices.append(row)
+        down, up, flows, blocked = down + d["down"], up + d["up"], flows + d["flows"], blocked + d["blocked"]
+        owner = w.people[w.owners[mac]]
+        for c, n in d["cats"].items():
+            cats[c] = cats.get(c, 0) + n
+        for dom, n in d["domains"].items():
+            domains[dom] = domains.get(dom, 0) + n
+        top_cats = sorted(((c, n) for c, n in d["cats"].items() if c), key=lambda x: -x[1])[:3]
+        devices.append({
+            "id": mac, "name": w.names.get(mac) or "Unnamed device", "type": d.get("type") or None,
+            "owner": _first(owner["name"]), "owner_id": owner["id"],
+            "total": total, "down": d["down"], "up": d["up"], "size": size(total),
+            "categories": [{"id": c, "label": label(c), "total": n, "size": size(n)} for c, n in top_cats],
+            "sites": [{"domain": k, "total": n, "size": size(n)}
+                      for k, n in sorted(d["domains"].items(), key=lambda x: -x[1])[:5]],
+            "blocked": d["blocked"],
+        })
     devices.sort(key=lambda r: -r["total"])
-    known_cats = sum(cats.values())
-    # Categories cover what Firewalla could sort; the rest of the in-scope, non-private traffic is "Everything else".
-    other = max(0, down + up - private_total - known_cats + cats.get("", 0))
-    cats[""] = other
-    if private_total:
-        cats["_private"] = private_total
-    cat_rows = [{"id": c, "label": "Other grown-ups' devices" if c == "_private" else label(c), "total": n,
-                 "size": size(n), "share": round(n / max(1, down + up), 3)}
+    # Categories cover what Firewalla could sort; the rest of the children's traffic is "Everything else".
+    named = sum(n for c, n in cats.items() if c)
+    cats[""] = max(0, down + up - named)
+    cat_rows = [{"id": c, "label": label(c), "total": n, "size": size(n), "share": round(n / max(1, down + up), 3)}
                 for c, n in sorted(cats.items(), key=lambda x: -x[1]) if n > 0]
     macs = {r["id"] for r in devices}
-    fl = []
-    for f in all_flags if all_flags is not None else flags(hub, w):
-        if f["mac"] not in macs:
-            continue
-        if f["mac"] and _private(w, scope, f["mac"]) and f["kind"] != "intel":
-            continue
-        fl.append({k: f[k] for k in ("level", "kind", "text")} | {"device": f["mac"]})
-    blocked_out = sum(d["blocked"] for m, d in w.pic.devices.items() if m in macs and not _private(w, scope, m))
+    found = all_flags if all_flags is not None else flags(hub, w)
+    fl = [{k: f[k] for k in ("level", "kind", "text")} | {"device": f["mac"]} for f in found if f["mac"] in macs]
     return {
         "period": w.pic.period, "since": w.pic.start, "until": w.pic.end, "read_at": w.pic.at,
-        "scope": {"kind": scope.kind, "title": scope.title,
-                  "id": "house" if scope.kind == "house" else scope.person["id"]},  # type: ignore[index]
+        "scope": {"kind": scope.kind, "id": scope.id, "title": scope.title},
         "totals": {"total": down + up, "down": down, "up": up, "flows": flows, "size": size(down + up),
-                   "devices": len(devices), "blocked": blocked_out,
-                   "inbound_blocked": w.pic.inbound_blocked if scope.kind == "house" else None},
+                   "devices": len(devices), "blocked": blocked, "inbound_blocked": None},
         "categories": cat_rows,
         "devices": devices[:top] if top else devices,
         "sites": [{"domain": k, "total": n, "size": size(n)}
                   for k, n in sorted(domains.items(), key=lambda x: -x[1])[:15]],
         "flags": fl,
         "partial": bool(w.pic.partial),
+        "known_kid_devices": sum(1 for pid in w.owners.values() if scope.kind == "kids" or pid == scope.id),
     }
 
 
@@ -491,14 +475,11 @@ def facts_for_model(v: dict[str, Any]) -> dict[str, Any]:
         "whose": v["scope"]["title"],
         "total": v["totals"]["size"], "devices_seen": v["totals"]["devices"],
         "blocked_connections": v["totals"]["blocked"],
-        "blocked_from_outside": v["totals"].get("inbound_blocked"),
         "categories": [{"name": c["label"], "used": c["size"], "share": f"{c['share'] * 100:.0f}%"}
                        for c in v["categories"][:8]],
-        "busiest_devices": [{"name": d["name"], "owner": d.get("owner") or "shared or unknown", "used": d["size"],
-                             "sent_out": size(d["up"]),
-                             **({"detail": "private (another grown-up's)"} if d.get("private") else
-                                {"top": [c["label"] for c in d.get("categories") or []],
-                                 "sites": [s["domain"] for s in (d.get("sites") or [])[:3]]})}
+        "busiest_devices": [{"name": d["name"], "child": d.get("owner"), "used": d["size"],
+                             "sent_out": size(d["up"]), "top": [c["label"] for c in d.get("categories") or []],
+                             "sites": [s["domain"] for s in (d.get("sites") or [])[:3]]}
                             for d in v["devices"][:10]],
         "top_sites": [{"site": s["domain"], "used": s["size"]} for s in v["sites"][:10]],
         "stands_out": [f["text"] for f in v["flags"][:8]],
@@ -510,8 +491,11 @@ def plain_summary(v: dict[str, Any]) -> dict[str, Any]:
     t = v["totals"]
     when = PERIOD_WORDS.get(v["period"], v["period"])
     if not t["total"]:
-        return {"headline": "Quiet", "text": f"Nothing used the network in {when}.", "points": [], "by": "rules"}
-    cats = [c for c in v["categories"] if c["id"] not in ("", "_private")]
+        text = (f"None of the kids' devices used the network in {when}." if v.get("known_kid_devices")
+                else "No devices are assigned to the kids yet, so there's nothing to show. Assign their tablets and "
+                     "phones on the devices page.")
+        return {"headline": "Quiet", "text": text, "points": [], "by": "rules"}
+    cats = [c for c in v["categories"] if c["id"]]
     parts = [f"{v['scope']['title']} used {t['size']} in {when} across {t['devices']} device"
              f"{'' if t['devices'] == 1 else 's'}."]
     if cats:
@@ -526,19 +510,20 @@ def plain_summary(v: dict[str, Any]) -> dict[str, Any]:
 
 
 SYSTEM = (
-    "You explain a family's home network to them in plain, friendly words. You get a summary of what Firewalla "
-    "saw (devices, kinds of traffic, busiest sites, and things the hub's rules flagged).\n\n"
+    "You explain to parents, in plain, friendly words, what their children's devices did on the home network. "
+    "You get a summary of what Firewalla saw for the kids' devices only (devices, kinds of traffic, busiest "
+    "sites, and things the hub's rules flagged).\n\n"
     "Write:\n"
-    "- headline: 2 to 5 words, e.g. \"Quiet evening\", \"Big upload from the dashcam\", \"Worth a look\".\n"
+    "- headline: 2 to 5 words, e.g. \"Quiet evening\", \"Big game download\", \"Worth a look\".\n"
     "- summary: 2 or 3 short sentences a busy parent can skim: how busy the network was, what used it most, and "
     "whether anything needs attention. Use device and people names as given. Say what a site is when it helps "
-    "(\"oculus.com is the Quest headset's game downloads\").\n"
+    "(\"roblox.com is the Roblox game\").\n"
     "- points: up to 4 short lines, only for things worth knowing or doing (most important first). Use the "
     "flagged items; never invent new problems. Empty if nothing stands out.\n\n"
     "Rules: sizes as given (GB, MB). No IP or MAC addresses. Don't moralise or guess at intent; for a child's "
     "device that reached adult or gambling sites, say what happened plainly and suggest checking the Firewalla "
-    "rules for that device. Devices marked private belong to another grown-up: mention only how much they used, "
-    "never what they did. Set unsure true if the facts are too thin to say anything useful."
+    "rules for that device. Talk only about the children's devices given. Set unsure true if the facts are too "
+    "thin to say anything useful."
 )
 
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["headline", "summary", "points", "unsure"],
@@ -584,11 +569,13 @@ async def summary(hub: Any, v: dict[str, Any], *, fresh: bool = False) -> dict[s
 
 
 ASK_SYSTEM = (
-    "You answer a family member's question about their home network, using only the facts given (what Firewalla "
-    "saw in the period, for the devices this person may see). Answer in 1 to 4 short plain sentences. Use device "
+    "You answer a parent's question about their children's use of the home network, using only the facts given "
+    "(what Firewalla saw in the period, for the kids' devices only). Answer in 1 to 4 short plain sentences. "
+    "Use device "
     "and people names as given, sizes as given. If the facts can't answer it (a time of day, a device or site "
     "that isn't listed, a longer period), say so plainly and say what you can tell instead. Never give IP or MAC "
-    "addresses. Devices marked private belong to another grown-up: say only how much they used. Don't moralise."
+    "addresses. You know nothing about grown-ups' or shared devices: if asked, say this only covers the kids. "
+    "Don't moralise."
 )
 
 ASK_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["answer"],
@@ -597,8 +584,7 @@ ASK_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["ans
 
 async def answer(hub: Any, v: dict[str, Any], question: str) -> dict[str, Any]:
     facts = facts_for_model(v)
-    facts["all_devices"] = [{"name": d["name"], "owner": d.get("owner") or "shared or unknown", "used": d["size"]}
-                            for d in v["devices"]]
+    facts["all_devices"] = [{"name": d["name"], "child": d.get("owner"), "used": d["size"]} for d in v["devices"]]
     brain = getattr(hub, "brain", None)
     if brain is None:
         return {"answer": plain_summary(v)["text"], "by": "rules"}
