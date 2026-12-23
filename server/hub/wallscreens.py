@@ -403,7 +403,11 @@ class WallScreens:
         screen.pop("updated_at", None)
         grid = screen.get("grid") or {"cols": COLS, "rows": ROWS}
         body: dict[str, Any] = {"screen": screen, "theme": theme, "grid": grid,
-                                "tiles": {k: {"label": v} for k, v in TILES.items()}, "behaviour": BEHAVIOUR, **extra}
+                                "tiles": {k: {"label": v} for k, v in TILES.items()}, "behaviour": BEHAVIOUR,
+                                # The house's time zone: the wall's clock, night window and Today times use it, not the
+                                # tablet's own setting (the first tablet came set to a European zone).
+                                "tz": self.hub.config.hub.timezone,
+                                **extra}
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
 

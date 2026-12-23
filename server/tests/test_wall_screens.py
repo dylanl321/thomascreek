@@ -217,3 +217,8 @@ def test_a_landscape_moment_never_lands_on_the_portrait_master(hub, home_client,
     ph = _tablet(hub, home_client, "Master Wall Tablet", "android-wall", area="master")
     b = ph.client.get("/v1/wall/screen", headers=ph.h).json()
     assert b["screen"]["id"] == "master" and b["grid"] == {"cols": 8, "rows": 12}
+
+
+def test_the_wall_gets_the_house_time_zone(tablet):
+    body = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
+    assert body["tz"] == "America/New_York"
