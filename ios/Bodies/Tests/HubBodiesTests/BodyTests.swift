@@ -43,6 +43,7 @@ final class BodyTests: XCTestCase {
         "routines": { try self.decoder.decode(RoutinesPage.self, from: $0) },
         "digest": { try self.decoder.decode(DigestPage.self, from: $0) },
         "ai": { try self.decoder.decode(AISummary.self, from: $0) },
+        "network_activity": { try self.decoder.decode(NetworkActivity.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {

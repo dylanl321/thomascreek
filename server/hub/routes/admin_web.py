@@ -379,6 +379,8 @@ border-radius:12px 12px 0 0;background:var(--card);border:1px solid var(--line);
 SUITE_CSS = (Path(__file__).parent / "admin_suite.css").read_text()
 
 ICONS = {
+    "/admin/network": ('<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 15.5a5 5 0 0 1 7 0"/>'
+                       '<circle cx="12" cy="19" r="1"/><path d="M2 9a14.5 14.5 0 0 1 20 0"/>'),
     "/admin": '<path d="M4 13h6V4H4zm10 7h6v-9h-6zM4 20h6v-4H4zm10-11h6V4h-6z"/>',
     "/admin/devices": '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/>',
     "/admin/people": ('<circle cx="9" cy="8" r="3.5"/>'
@@ -396,6 +398,9 @@ ICONS = {
 AREAS = (("/admin", "Overview"), ("/admin/devices", "TVs"), ("/admin/people", "People"),
          ("/admin/watching", "Watching"), ("/admin/media", "Media pipeline"),
          ("/admin/connections", "Connections"), ("/admin/ai", "AI"), ("/admin/updates", "App updates"),
+         ("/admin/watching", "Watching"),
+         ("/admin/connections", "Connections"), ("/admin/network", "Network"), ("/admin/ai", "AI"),
+         ("/admin/updates", "App updates"),
          ("/admin/metrics", "App metrics"),
          ("/admin/security", "Hub and security"))
 AREA_PATHS = {path for path, _ in AREAS}

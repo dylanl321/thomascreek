@@ -17,6 +17,11 @@ struct ParentsSection: View {
                     InfoRow("wifi", "Internet and device time", "Pause, bedtime, extra time", chevron: true)
                 }
             }
+            if store.role == .adult || store.role == .admin {
+                NavigationLink(value: Destination.netActivity) {
+                    InfoRow("network", "Home network", "Yours and the kids' use, in plain words", chevron: true)
+                }
+            }
             ForEach(kids) { k in
                 NavigationLink { KidFavoritesView(kid: k) } label: {
                     InfoRow("star.fill", color: Color(hexString: k.color) ?? Theme.star, "\(k.name)'s favorites", "What shows first on their Home", chevron: true)

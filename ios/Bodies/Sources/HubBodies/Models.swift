@@ -1429,3 +1429,102 @@ struct FixRecord: Codable, Hashable, Identifiable {
     var title: String
     var date: Date { Date(timeIntervalSince1970: at) }
 }
+
+// MARK: - Network activity
+
+/// `GET /v1/network/activity` and `/v1/network/activity/summary` (hub/netsense.py): what used the home network,
+/// summed by the hub from the Firewalla's flows, for the view this person may open (the whole house for an admin,
+/// your own devices, or a child's). The hub decides what stands out and writes the summary; the phone only shows it.
+struct NetworkActivity: Codable, Hashable {
+    var period: String
+    var since: Double?
+    var until: Double?
+    var readAt: Double?
+    var scope: Scope
+    var totals: Totals
+    var categories: [Category]
+    var devices: [Device]
+    var sites: [Site]
+    var flags: [Flag]
+    var partial: Bool?
+    var views: [ViewOption]?
+    var summary: Summary?
+
+    struct Scope: Codable, Hashable {
+        var kind: String
+        var id: String
+        var title: String
+    }
+
+    struct Totals: Codable, Hashable {
+        var total: Double
+        var down: Double
+        var up: Double
+        var size: String
+        var devices: Int
+        var blocked: Int?
+        var inboundBlocked: Int?
+    }
+
+    struct Category: Codable, Hashable, Identifiable {
+        var id: String
+        var label: String
+        var size: String
+        var share: Double
+    }
+
+    struct Device: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var type: String?
+        var owner: String?
+        var ownerId: String?
+        var total: Double
+        var up: Double
+        var down: Double
+        var size: String
+        var `private`: Bool?
+        var categories: [Category]?
+        var sites: [Site]?
+        var blocked: Int?
+
+        struct Category: Codable, Hashable, Identifiable {
+            var id: String
+            var label: String
+            var size: String
+        }
+    }
+
+    struct Site: Codable, Hashable, Identifiable {
+        var domain: String
+        var size: String
+        var id: String { domain }
+    }
+
+    struct Flag: Codable, Hashable, Identifiable {
+        var level: String       // bad | warn | note
+        var kind: String
+        var text: String
+        var device: String?
+        var id: String { "\(kind):\(device ?? ""):\(text)" }
+    }
+
+    struct ViewOption: Codable, Hashable, Identifiable {
+        var id: String
+        var title: String
+    }
+
+    struct Summary: Codable, Hashable {
+        var headline: String
+        var text: String
+        var points: [String]
+        var by: String          // ai | rules
+        var note: String?
+    }
+}
+
+/// `POST /v1/network/ask`: a question about the network, answered in plain words.
+struct NetworkAnswer: Codable, Hashable {
+    var answer: String
+    var by: String
+}
