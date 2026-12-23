@@ -237,3 +237,11 @@ def pytest_unconfigure(config):
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(_SESSION["status"])
+
+
+@pytest.fixture
+def afternoon(hub, monkeypatch):
+    """Today at three. For tests that would otherwise meet the house at dinner or bedtime, when it swaps the wall's
+    screen and keeps quiet pushes back."""
+    three = hub.policy.now().replace(hour=15, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(hub.policy, "now", lambda: three)

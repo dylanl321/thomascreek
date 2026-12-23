@@ -157,6 +157,29 @@ stop it. A start from a wall tablet only asks: every grown-up's phone gets Appro
 minutes, a "Not now" holds for five more, and the wall itself can't answer it. The room's own switches can't turn it on
 from a wall either: a small child can stand there (Dec 23 2026).
 
+## Right now: a camera over the page, and the light
+
+`GET /v1/wall/now` (`hub/wallsignals.py`) answers from what the hub already knows, so it is quick. Read it on a new screen,
+about every 15 s, and on the `wall_now` event.
+
+```json
+{
+  "alert": {"id": "..", "kind": "doorbell|movement", "title": "Someone at Driveway", "big": false, "until": "ISO time",
+            "camera": {"id": "..", "name": "Driveway", "online": true, "snapshot_url": "..", "frame_url": "..", "every_s": 1}},
+  "light": {"color": "#8FB4FF", "level": 0.35, "pulse": false, "why": "Someone at Driveway"}
+}
+```
+
+- `alert` is null when there is nothing. `big` (the doorbell) takes the screen until the door is answered, `until`, or a tap
+  on Close. Anything else is movement (people, animals, packages; never traffic): a small card in a corner that goes at
+  `until`, takes no touches but its own, and never wakes a tablet that is dark. No `camera`: this caller may not see it.
+- It follows the door alerts' switch, quiet hours and kids switch. Movement is never shown in quiet hours; the doorbell is.
+- `light` is the whole answer for the tablet's edge light, the house mode's colour included; null is off. Most urgent first:
+  red pulse for a leak, smoke, gas or carbon monoxide; white flash then blue for the doorbell; amber then red for the last
+  minutes before school; soft blue for movement; orange from locking-up time for an open garage or unlocked door; teal
+  while the steam shower is on; the house mode; violet for a finished washer, dryer or dishwasher; green for a finished
+  3D print. In quiet hours only an alarm, the doorbell and a dim orange. `why` is the line shown beside the colour.
+
 ## The app's own update
 
 Releases tagged `wall-<version>` on the TV repository carry `ThomasCreekWall.apk` and `wall-update.json`

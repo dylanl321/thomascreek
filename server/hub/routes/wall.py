@@ -7,6 +7,7 @@ DELETE /v1/wall/screens/{id}        admin: remove a saved screen (a starter come
 PUT    /v1/wall/themes/{id}         admin: save a theme
 PUT    /v1/wall/devices/{device_id} admin: {screen: id|null} which screen a tablet shows
 
+GET    /v1/wall/now                 a camera to show over the page and the tablet's own light (hub/wallsignals.py)
 GET    /v1/wall/data?id=            what the wall's own tiles on that screen show (hub/walltiles.py)
 POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
 POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
@@ -112,6 +113,16 @@ async def assign(device_id: str, body: dict[str, Any] = Body(...), c: Caller = D
     except WallError as exc:
         raise _fail(exc) from None
     return {"ok": True, "assign": h.wall.assignments()}
+
+
+@router.get("/now")
+async def now(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The doorbell or movement to show over whatever is up, and the light that goes with the house right now."""
+    try:
+        mode = h.wall.body(c.subject, c.device.get("id")).get("light")
+    except WallError as exc:
+        raise _fail(exc) from None
+    return h.wall_signals.now(c.subject, mode)
 
 
 @router.get("/data")

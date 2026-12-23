@@ -399,6 +399,24 @@
      "h": 2
     },
     {
+     "tile": "now_playing",
+     "x": 3,
+     "y": 1,
+     "w": 6,
+     "h": 3,
+     "params": {
+      "player": "Basement Apple TV",
+      "volume": "Denon AVR-S730H"
+     }
+    },
+    {
+     "tile": "weather",
+     "x": 9,
+     "y": 1,
+     "w": 3,
+     "h": 2
+    },
+    {
      "tile": "summary",
      "x": 0,
      "y": 3,
@@ -409,21 +427,17 @@
      }
     },
     {
-     "tile": "now_playing",
-     "x": 3,
-     "y": 1,
-     "w": 9,
-     "h": 3,
-     "params": {
-      "player": "Basement Apple TV",
-      "volume": "Denon AVR-S730H"
-     }
+     "tile": "games",
+     "x": 9,
+     "y": 3,
+     "w": 3,
+     "h": 4
     },
     {
      "tile": "scenes",
      "x": 3,
      "y": 4,
-     "w": 9,
+     "w": 6,
      "h": 3,
      "params": {
       "area": "Basement Main Room",
@@ -434,6 +448,13 @@
        "All off"
       ]
      }
+    },
+    {
+     "tile": "days_until",
+     "x": 0,
+     "y": 5,
+     "w": 3,
+     "h": 2
     },
     {
      "tile": "rooms_bar",
@@ -566,6 +587,46 @@
        "x": 0,
        "y": 5,
        "w": 4,
+       "h": 3
+      }
+     ]
+    },
+    {
+     "name": "Family",
+     "layout": [
+      {
+       "tile": "calendar",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "meals",
+       "x": 4,
+       "y": 0,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "shopping",
+       "x": 8,
+       "y": 0,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "forecast",
+       "x": 0,
+       "y": 5,
+       "w": 6,
+       "h": 3
+      },
+      {
+       "tile": "hourly",
+       "x": 6,
+       "y": 5,
+       "w": 6,
        "h": 3
       }
      ]
