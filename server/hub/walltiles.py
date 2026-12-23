@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -48,6 +49,14 @@ MAX_CAMERAS = 6
 OUTSIDE_WAIT_S = 4.0
 # A meter for the whole house, by name; anything else that reports watts is one appliance.
 WHOLE_HOUSE = ("whole house", "whole home", "house power", "home power", "mains", "main panel", "total power", "grid")
+# How a power meter's name ends in Home Assistant (Emporia, TP-Link and others): the wall says what it measures.
+METER_WORDS = re.compile(
+    r"[\s_]*(power minute average|electric consumption(\s*\[?w\]?)?|current power|power|watts)$", re.I)
+
+
+def _meter_name(name: str) -> str:
+    short = METER_WORDS.sub("", name).strip() or name
+    return short[:1].upper() + short[1:]
 
 
 class TileError(Exception):
@@ -500,8 +509,8 @@ class WallTiles:
             name = str(a.get("friendly_name") or eid)
             if any(w in name.lower() for w in WHOLE_HOUSE):
                 house = max(house or 0.0, watts)
-            elif watts >= 1:
-                rows.append({"name": name.removesuffix(" Power").removesuffix(" power"), "watts": round(watts)})
+            elif watts >= 1 and _meter_name(name).lower() != "balance":  # a panel's own remainder, not a thing
+                rows.append({"name": _meter_name(name), "watts": round(watts)})
         rows.sort(key=lambda r: -r["watts"])
         if house is None and not rows:
             return {"watts": None, "rows": [], "line": "Nothing in the house measures its power yet"}
@@ -516,7 +525,8 @@ class WallTiles:
         except Exception as exc:  # noqa: BLE001  unplugged after the holidays, most of the year
             log.info("wall tree: %s", type(exc).__name__)
             return {"available": False, "line": "The tree isn't plugged in"}
-        return {"available": True, "on": v["on"], "line": v["note"] or v["summary"], "brightness": v["brightness"],
+        now = f"Now: {v['summary']}" if v["on"] and v["vibe"] else v["summary"]
+        return {"available": True, "on": v["on"], "line": v["note"] or now, "brightness": v["brightness"],
                 "vibe": v["vibe"], "vibes": [{"id": x["id"], "name": x["name"]} for x in v["vibes"]]}
 
     def ask(self, s: Subject, tile: dict[str, Any] | None = None) -> dict[str, Any]:

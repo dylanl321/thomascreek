@@ -323,11 +323,15 @@ def test_energy_says_so_when_nothing_measures_it(tablet, hub):
     assert "measures" in _show(hub, tablet, {"tile": "energy"})["energy@0,0"]["line"]
     for eid, name, v, unit in (("sensor.mains", "Whole House Power", "2.4", "kW"),
                                ("sensor.dryer", "Dryer Power", "900", "W"),
+                               ("sensor.panel", "panel B Power Minute Average", "2.6", "kW"),
+                               ("sensor.rest", "Balance Power Minute Average", "2.6", "kW"),
+                               ("sensor.lamp", "Desk Lamp Electric Consumption [W]", "6", "W"),
                                ("sensor.gone", "Gone Power", "unavailable", "W")):
         hub.home.states[eid] = {"entity_id": eid, "state": v, "attributes": {
             "friendly_name": name, "device_class": "power", "unit_of_measurement": unit}}
     got = _show(hub, tablet, {"tile": "energy"})["energy@0,0"]
-    assert got["watts"] == 2400 and got["rows"] == [{"name": "Dryer", "watts": 900}]
+    assert got["watts"] == 2400 and got["rows"] == [
+        {"name": "Panel B", "watts": 2600}, {"name": "Dryer", "watts": 900}, {"name": "Desk Lamp", "watts": 6}]
 
 
 def test_cameras_tree_and_ask(tablet, hub, home_client, people, monkeypatch):
@@ -347,7 +351,8 @@ def test_cameras_tree_and_ask(tablet, hub, home_client, people, monkeypatch):
                 "vibes": [{"id": "candle", "name": "Candle", "symbol": "x"}]}
 
     monkeypatch.setattr(hub, "tree_lights", SimpleNamespace(enabled=True, view=view))
-    assert _show(hub, tablet, *tiles)["tree@4,0"]["vibes"] == [{"id": "candle", "name": "Candle"}]
+    tree = _show(hub, tablet, *tiles)["tree@4,0"]
+    assert tree["vibes"] == [{"id": "candle", "name": "Candle"}] and tree["line"] == "Now: Candle"
 
 
 def test_a_child_gets_no_steam_cameras_or_energy(hub, people):
