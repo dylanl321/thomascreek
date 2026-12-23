@@ -6,6 +6,7 @@ person only hears about the cameras they may see.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime, timedelta
 
@@ -369,8 +370,6 @@ class _Messages:
         self.line, self.delay, self.calls = line, delay, []
 
     async def create(self, **kw):
-        import asyncio
-
         self.calls.append(kw)
         await asyncio.sleep(self.delay)
 
@@ -404,8 +403,12 @@ async def test_claude_words_replace_the_alert_line_quietly_and_reach_history_and
     e = ev(eid="see1")
     assert await hub.alerts.on_frigate(e) == 2
     first = len(sent)
-    line = await hub.camera_sense._see(e, "Front Door")
-    assert line == "Delivery driver leaving a box on the porch"
+    for _ in range(100):  # the alert started the look in the background
+        if "see1" in hub.camera_sense.seen() and not hub.camera_sense._seeing:
+            break
+        await asyncio.sleep(0.01)
+    line = "Delivery driver leaving a box on the porch"
+    assert await hub.camera_sense._see(e, "Front Door") is None  # never twice for one event
     content = msgs.calls[0]["messages"][0]["content"]
     assert content[0]["type"] == "image" and content[0]["source"]["media_type"] == "image/jpeg"
     assert hub.alerts.history(people["dylan"]["id"], kind="camera")[0]["body"] == line
@@ -422,7 +425,7 @@ async def test_no_picture_goes_out_when_frigate_described_it_or_the_day_is_spent
     e = {**ev(eid="see2"), "data": {"description": "A man waves at the door."}}
     await hub.alerts.on_frigate(e)
     assert sent[0]["body"] == "A man waves at the door."
-    await __import__("asyncio").sleep(0)
+    await asyncio.sleep(0)
     assert msgs.calls == []
     monkeypatch.setattr("hub.camerasense.SEE_PER_DAY", 0)
     assert await hub.camera_sense.see(ev(eid="see3"), "Front Door") is None and msgs.calls == []
