@@ -146,6 +146,8 @@ async def refresh(h: Any, who: str, row_id: str) -> dict[str, Any] | None:
             return None
         answer = await tvask.ask(h, str(row.get("text") or ""), kids=bool(row.get("kids")), who=who,
                                  timeout_s=REFRESH_TIMEOUT_S)
+        if answer.get("loading"):
+            return None  # the library is still loading after a start: try again on a later Home, keep the titles
         items = _clean(answer.get("items") or [], bool(row.get("kids")))
         rows = load(h, who)  # read again: the row may have been renamed or removed while the model thought
         for r in rows:

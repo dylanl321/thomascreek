@@ -83,50 +83,59 @@ MEMO_MAX = 200
 
 
 CARDS_TTL_S = 600.0  # the library as cards, kept between asks: building it takes seconds on the house's library
-_building: set[Any] = set()
+_building: dict[Any, threading.Thread] = {}
 _build_lock = threading.Lock()
 
 
-def _cards_cached(h: Any, kids: bool, *, cold: bool = False) -> list[dict[str, Any]]:
-    """The cards, built once and kept. When they are old or the catalog changed, this ask still answers from the kept
-    ones and a worker builds the new set behind it (Dec 12 2026: a cold build took 4.6 s of an 8.2 s ask).
+# How long an ask waits for a first build of the cards it has none of. A small library is built in that time; the
+# house's takes a minute or two right after a start (Dec 23 2026 live: 53 to 122 s), and the ask says the library is
+# still loading instead of keeping a screen waiting past its 31 s timeout.
+BUILD_WAIT_S = 0.8
 
-    `cold`: the snapshot isn't parsed yet after a start. The cards are built from catalog.db's rows instead, without
-    the folded catalog's clean names, and the first ask after the parse builds the full set behind it (Dec 23 2026
-    live: the first asks after a deploy waited 61 s for the parse)."""
+
+def _cards_cached(h: Any, kids: bool, *, cold: bool = False,
+                  wait_s: float | None = None) -> list[dict[str, Any]] | None:
+    """The cards, built once and kept, or None while the first build runs. One build at a time per audience, in a
+    worker thread that every concurrent ask shares (Dec 23 2026 live: a plain and a full ask after a restart each
+    built the library on its own, 53 and 122 s). When the kept cards are old or the catalog changed, the ask answers
+    from them while the worker builds the new set.
+
+    `cold`: the snapshot isn't parsed yet after a start; the build reads catalog.db's rows instead, without the
+    folded catalog's clean names, and the first ask after the parse builds the full set behind it. `wait_s`: how
+    long to wait for a first build (BUILD_WAIT_S; `warm` waits for it whole)."""
     from .tvexplore import _allowed
 
     key = (kids, frozenset(_allowed(h)) if kids else None)
     memo = h.__dict__.setdefault("_tvask_cards", {})
-    if cold:
-        with _cold_lock:  # the plain and the full ask arrive together: one build, the other waits for it
-            hit = memo.get(key)
-            if hit:
-                return hit[2]
-            doc = _index_doc(h)
-            if doc is None:
-                return []
-            cards = _cards(h, kids, doc=doc, canonical=False)
-            memo[key] = (None, time.monotonic(), cards)  # no snapshot: the next warm ask builds the full set
-            return cards
-    catalog = getattr(h, "tv_catalog", None)
-    doc = catalog.load() if catalog is not None else None
     hit = memo.get(key)
-    if hit and hit[0] is doc and time.monotonic() - hit[1] < CARDS_TTL_S:
-        return hit[2]
+    if cold:
+        if hit:
+            return hit[2]
+        doc = None
+    else:
+        catalog = getattr(h, "tv_catalog", None)
+        doc = catalog.load() if catalog is not None else None
+        if hit and hit[0] is doc and time.monotonic() - hit[1] < CARDS_TTL_S:
+            return hit[2]
+    worker = _start_build(h, key, kids, doc, cold)
     if hit:
-        with _build_lock:
-            if (id(h), key) in _building:
-                return hit[2]
-            _building.add((id(h), key))
-        threading.Thread(target=_build, args=(h, key, kids, doc), daemon=True, name="tvask-cards").start()
         return hit[2]
-    cards = _cards(h, kids)
-    memo[key] = (doc, time.monotonic(), cards)
-    return cards
+    worker.join(BUILD_WAIT_S if wait_s is None else wait_s)
+    found = memo.get(key)
+    return found[2] if found else None
 
 
-_cold_lock = threading.Lock()
+def _start_build(h: Any, key: Any, kids: bool, doc: Any, cold: bool) -> threading.Thread:
+    """The running build for this audience, or a new one."""
+    flight = (id(h), key)
+    with _build_lock:
+        running = _building.get(flight)
+        if running is not None and running.is_alive():
+            return running
+        worker = threading.Thread(target=_build, args=(h, key, kids, doc, cold), daemon=True, name="tvask-cards")
+        _building[flight] = worker
+        worker.start()
+        return worker
 
 
 def index_ready(h: Any) -> bool:
@@ -147,19 +156,37 @@ def _index_doc(h: Any) -> dict[str, Any] | None:
         return None
 
 
-def _build(h: Any, key: Any, kids: bool, doc: Any) -> None:
+def _build(h: Any, key: Any, kids: bool, doc: Any, cold: bool = False) -> None:
+    started = time.monotonic()
     try:
-        h.__dict__.setdefault("_tvask_cards", {})[key] = (doc, time.monotonic(), _cards(h, kids))
+        if cold:
+            rows = _index_doc(h)
+            if rows is None:
+                return
+            # No snapshot to compare with: the next warm ask builds the full set behind these.
+            h.__dict__.setdefault("_tvask_cards", {})[key] = (None, time.monotonic(),
+                                                              _cards(h, kids, doc=rows, canonical=False))
+        else:
+            h.__dict__.setdefault("_tvask_cards", {})[key] = (doc, time.monotonic(), _cards(h, kids))
+        log.info("tv ask: %s cards built in %.1f s%s", "kids'" if kids else "grown-ups'",
+                 time.monotonic() - started, " from catalog.db" if cold else "")
     except Exception:  # noqa: BLE001  the kept cards stay; the next ask tries again
         log.exception("tv ask: building the cards failed")
     finally:
         with _build_lock:
-            _building.discard((id(h), key))
+            if _building.get((id(h), key)) is threading.current_thread():
+                _building.pop((id(h), key), None)
+
+
+def start_warm(h: Any) -> None:
+    """Start building the grown-ups' cards without waiting for them."""
+    _cards_cached(h, False, wait_s=0.0)
 
 
 def warm(h: Any) -> None:
-    """Build the grown-ups' cards before anyone asks (after a start and after a catalog refresh)."""
-    _cards_cached(h, False)
+    """Build the grown-ups' cards before anyone asks (after a start and after a catalog refresh), sharing the build
+    an ask may have started."""
+    _cards_cached(h, False, wait_s=600.0)
 
 
 # A provider files podcasts and soundtracks among its films; they are no answer to "something to watch" (Dec 23 2026
@@ -687,8 +714,8 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
     t0 = time.monotonic()
     build = partial(_cards_cached, h, kids, cold=True) if cold else partial(_cards_cached, h, kids)
     cards = await asyncio.to_thread(build)
-    if not cards and cold:
-        return loading(text)
+    if cards is None or (not cards and cold):
+        return loading(text)  # the first build runs on behind this answer; the apps say the library is loading
     timing["cards"] = round((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
     found = await asyncio.to_thread(plain_match, cards, text)

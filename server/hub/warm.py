@@ -39,6 +39,14 @@ async def after_serving(h: Any) -> None:
     if cat is None:
         return
     try:
+        from . import tvask
+
+        # Start the Ask cards first, in their own worker, beside the lineup below: they take a minute or two on the
+        # house's library after a start, and an ask meanwhile says the library is loading (Dec 23 2026 live).
+        await asyncio.to_thread(tvask.start_warm, h)
+    except Exception as exc:  # noqa: BLE001
+        log.info("warm: ask cards not started (%s)", type(exc).__name__)
+    try:
         home = await h.smart.weather._location()
     except Exception:  # noqa: BLE001 - the lineup without a home market, as the route does
         home = None
