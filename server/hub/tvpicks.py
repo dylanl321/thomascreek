@@ -700,13 +700,25 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
     from .tvhome import layout
     from .upnext import _history
 
+    from . import together
+
     kids = profile == "kids"
     now = h.policy.now()
     cards = pool(h, profile)
+    group = together.members(h, who)
+    if group:
+        # Watching together: only the group's own history, never one person's (hub/together.py).
+        fallback_history = False
     history = (_history(h, who) if who else {}) or (_history(h, profile) if fallback_history else {})
     watched = seen(h, history, cards)
     prefs = None
-    if who and who.startswith("person:"):
+    if group:
+        prefs = together.prefs(h, group)
+        watched = [item for item in watched if item["key"] not in prefs["hidden"]]
+        cards = [card for card in cards if not tastes_avoided(card, prefs)]
+        if prefs["hidden"]:
+            base = _without_hidden(base, prefs)
+    elif who and who.startswith("person:"):
         # This person's own choices (hub/taste.py): forgotten and paused plays, More/Less, "Not for me".
         from . import taste as tastes
 
@@ -716,13 +728,20 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
         if prefs["hidden"]:
             base = _without_hidden(base, prefs)
     taken = {key_of(card) for row in base.get("rows") or [] for card in row.get("items") or []}
+    shared = together.row(h, group, cards, watched_together=watched, taken=taken, now=now.timestamp()) \
+        if group else None
+    if shared is not None:
+        # The group's own row picks first; the other personal rows don't repeat it.
+        taken = taken | {key_of(card) for card in shared["items"]}
     extra = plain_rows(cards, watched, kids=kids, now=now, taken=taken, prefs=prefs)
+    if shared is not None:
+        extra = {together.ROW_ID: shared, **extra}
     hero, heroes = plain_hero(base, watched, now.timestamp(), prefs)
     hero_reason = _hero_line(hero, watched, now.timestamp(), prefs) if watched and hero else None
     source = "rules"
 
     curator: Curator | None = getattr(h, "explore_curator", None)
-    if curator is not None and not kids and who:
+    if curator is not None and not kids and who and not group:
         pick_pool = _pick_pool(cards, watched, taken, extra, prefs)
         season_pool = (extra.get("season") or {}).get("items") or []
         rows_for_model = [r for r in base.get("rows") or [] if r.get("id") in BASE_REASONS] + list(extra.values())
@@ -751,6 +770,8 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
     if prefs is not None and prefs["hidden"]:
         rows = _without_hidden({"rows": rows}, prefs)["rows"]
     order = personal_order(watched) if prefs is not None else ORDER
+    if group:
+        order = {**order, together.ROW_ID: -1}
     rows.sort(key=lambda row: order.get(str(row.get("id")), 50))
     if hero is not None:
         hero = dict(hero)
@@ -764,6 +785,12 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
 
 
 HERO_STEPS = 6
+
+
+def tastes_avoided(card: dict[str, Any], prefs: dict[str, Any]) -> bool:
+    from .taste import avoided
+
+    return avoided(card, prefs)
 
 
 def personal_order(watched: list[dict[str, Any]]) -> dict[str, float]:

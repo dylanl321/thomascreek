@@ -35,6 +35,8 @@ def _scope(h: Hub, viewer: dict[str, Any], want: str | None, *, preview: bool = 
     want = (want or "").strip() or "kids"
     if want == "kids":
         return netsense.Scope("kids", viewer)
+    if want == "house":
+        raise error(403, "kids_only", "This only covers the kids' devices")
     person = h.db.person(want)
     if person is None or person.get("role") == "pending":
         raise error(404, "not_found", "No such person")

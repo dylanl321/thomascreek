@@ -328,6 +328,16 @@ class Planner:
         else:
             shown = list(default)
         tucked = [x for x in default if x not in shown]
+        # The house mode (housemode.py, through the screen editor): sections it lifts go first, sections it hides
+        # are tucked away. The person's own hidden sections still win; a safety card still pins Right now below.
+        mode_id, fx = self._mode_effects()
+        if fx:
+            mode_hide = {x for x in fx.get("hide") or [] if x != "rightnow"}
+            tucked += [x for x in shown if x in mode_hide]
+            shown = [x for x in shown if x not in mode_hide]
+            lifted = [x for x in dict.fromkeys(fx.get("first") or []) if x in allowed and x not in mode_hide]
+            shown = lifted + [x for x in shown if x not in lifted]
+            tucked = [x for x in tucked if x not in lifted]
 
         # Cards: the model's order, then the rest by priority; safety always first.
         keys = self.card_keys(cards)
@@ -377,7 +387,21 @@ class Planner:
             "generated_at": (datetime.fromtimestamp(raw["at"], self.hub.policy.tz).isoformat()
                              if raw and raw.get("at") else None),
         }
+        if mode_id:
+            plan["mode"] = mode_id  # the house mode that shaped this plan
         return plan, out_cards
+
+    def _mode_effects(self) -> tuple[str | None, dict[str, Any]]:
+        """The house mode's id and effects (housemode.py), or (None, {}) without that module or on any failure."""
+        hm = getattr(self.hub, "housemode", None)
+        if hm is None:
+            return None, {}
+        try:
+            cur = hm.current() or {}
+            return cur.get("id"), dict(cur.get("effects") or {})
+        except Exception as exc:  # noqa: BLE001
+            log.info("house mode unavailable for the Home plan: %s", exc)
+            return None, {}
 
     def _maybe_ask(self, pid: str, s: "Subject", sit: dict[str, Any], key: str) -> None:
         now = time.time()

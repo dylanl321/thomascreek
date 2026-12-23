@@ -64,21 +64,23 @@ class World:
                 "polygonCorners": corners, "completedEdges": [], "curve": None, "parentIdentifier": None, "story": 0}
 
     def opening(self, kind: str, wall: Dict, a, b, t: float, width: float, height: float, bottom: float = 0.0) -> Dict:
-        pa, pb = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), None
+        pa = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
         p = self.pt(pa)
         m = wall["transform"]
         cat = {"door": {"isOpen": True}} if kind == "door" else {kind: {}}
         return {"identifier": _uid(self.rng), "category": cat, "confidence": {"high": {}},
                 "dimensions": [width, height, 0],
                 "transform": m[:12] + [p[0], self.floor_y + bottom + height / 2, p[1], 1],
-                "polygonCorners": [], "completedEdges": [], "curve": None, "parentIdentifier": wall["identifier"], "story": 0}
+                "polygonCorners": [], "completedEdges": [], "curve": None, "parentIdentifier": wall["identifier"],
+                "story": 0}
 
     def obj(self, category: str, center, size, yaw_deg: float = 0.0, bottom: float = 0.0) -> Dict:
         p = self.pt(center)
         ux, uz = self.dir(math.radians(yaw_deg))
         return {"identifier": _uid(self.rng), "category": {category: {}}, "confidence": {"high": {}},
                 "dimensions": list(size),
-                "transform": _cols((ux, 0, uz), (0, 1, 0), (-uz, 0, ux), (p[0], self.floor_y + bottom + size[1] / 2, p[1])),
+                "transform": _cols((ux, 0, uz), (0, 1, 0), (-uz, 0, ux),
+                                   (p[0], self.floor_y + bottom + size[1] / 2, p[1])),
                 "parentIdentifier": None, "story": 0, "attributes": {}}
 
     def world3(self, p, y: float = 0.0) -> List[float]:
@@ -107,8 +109,49 @@ def room_json(world: World, poly, doors=(), objects=(), sections=(), windows=(),
             "openings": open_list, "windows": win_list, "objects": [world.obj(*o) for o in objects], "sections": secs}
 
 
+def capture_json(world: World, floors, walls, doors=(), objects=(), sections=(), windows=(),
+                 floor_ys: Optional[Sequence[float]] = None) -> Dict:
+    """A capture of several rooms in one walk: any floors, any walls (a, b) and doors on any wall.
+
+    doors: (wall index, t along it, width, "door" | "opening"); windows: (wall index, t, width).
+    floor_ys: height of each floor relative to world.floor_y (stories); walls/doors follow the floor they touch.
+    """
+    base_y = world.floor_y
+    ys = list(floor_ys or [0.0] * len(floors))
+    floor_list = []
+    for poly, dy in zip(floors, ys, strict=True):
+        world.floor_y = base_y + dy
+        floor_list.append(world.floor(poly))
+    wall_list, wall_y = [], []
+    for w in walls:
+        a, b = w[0], w[1]
+        dy = w[2] if len(w) > 2 else 0.0
+        world.floor_y = base_y + dy
+        wall_list.append(world.wall(a, b))
+        wall_y.append(dy)
+    door_list, open_list, win_list = [], [], []
+    for (wi, t, width, kind) in doors:
+        world.floor_y = base_y + wall_y[wi]
+        a, b = walls[wi][0], walls[wi][1]
+        (door_list if kind == "door" else open_list).append(world.opening(kind, wall_list[wi], a, b, t, width, 2.05))
+    for (wi, t, width) in windows:
+        world.floor_y = base_y + wall_y[wi]
+        a, b = walls[wi][0], walls[wi][1]
+        win_list.append(world.opening("window", wall_list[wi], a, b, t, width, 1.2, bottom=0.9))
+    objs = []
+    for o in objects:
+        dy = o[4] if len(o) > 4 else 0.0
+        world.floor_y = base_y + dy
+        objs.append(world.obj(*o[:4]))
+    world.floor_y = base_y
+    secs = [{"label": lab, "center": world.world3(c), "story": 0} for lab, c in sections]
+    return {"version": 2, "story": 0, "walls": wall_list, "floors": floor_list, "doors": door_list,
+            "openings": open_list, "windows": win_list, "objects": objs, "sections": secs}
+
+
 def write_package(folder: str, rooms: List[Tuple[str, str, Dict]], areas=(), colors: Optional[Dict[str, str]] = None,
-                  package_id: str = "20261115-090000-test") -> str:
+                  package_id: str = "20261115-090000-test", extra: Optional[Dict] = None,
+                  files: Optional[Dict[str, object]] = None, photos: Sequence[Dict] = ()) -> str:
     os.makedirs(folder, exist_ok=True)
     entries = []
     for i, (name, desc, raw) in enumerate(rooms):
@@ -120,11 +163,22 @@ def write_package(folder: str, rooms: List[Tuple[str, str, Dict]], areas=(), col
                 "roomName": rooms[0][0], "description": rooms[0][1], "createdAt": "2026-11-15T14:00:00Z",
                 "units": "meters", "rooms": entries, "photosFile": "photos.json", "photoCount": 0,
                 "colorsFile": "colors.json", "areas": list(areas), "files": []}
+    manifest.update(extra or {})
+    for name, body in (files or {}).items():
+        full = os.path.join(folder, name)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        if isinstance(body, bytes):
+            with open(full, "wb") as fb:
+                fb.write(body)
+        else:
+            with open(full, "w") as fh:
+                json.dump(body, fh)
     with open(os.path.join(folder, "manifest.json"), "w") as fh:
         json.dump(manifest, fh)
     with open(os.path.join(folder, "colors.json"), "w") as fh:
         json.dump({"method": "test", "colorSpace": "sRGB", "rooms": [
-            {"roomIndex": 0, "entries": [{"id": k, "kind": "x", "hex": v, "sampleCount": 25} for k, v in (colors or {}).items()]}]}, fh)
+            {"roomIndex": 0, "entries": [{"id": k, "kind": "x", "hex": v, "sampleCount": 25}
+                                         for k, v in (colors or {}).items()]}]}, fh)
     with open(os.path.join(folder, "photos.json"), "w") as fh:
-        json.dump({"convention": "test", "photos": []}, fh)
+        json.dump({"convention": "test", "photos": list(photos)}, fh)
     return folder

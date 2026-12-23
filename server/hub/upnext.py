@@ -18,6 +18,7 @@ from .tvexplore import _clean_name, ready_items
 
 log = logging.getLogger("hub.upnext")
 
+GROUP_PREFIX = "group:"
 KV = "tv.watch"   # the old one-document history; DB() moves it into the watch_history table
 KV_RECORDINGS = "dvr.recordings"
 KV_PLEX = "tv.plex.episodes"   # {"shows": {show_id: {"at","title","rating","episodes":[…]}}, "of": {episode_id: show_id}}
@@ -47,15 +48,21 @@ TITLES = {
 
 
 def remember(db: Any, profile: str, playing: dict[str, Any] | None, now: float | None = None, *,
-             person: str | None = None, tv: str | None = None) -> None:
+             person: str | None = None, tv: str | None = None, together: list[str] | None = None) -> None:
     """Count a play. The same title reporting progress does not count twice in half an hour.
 
     The profile bucket (adult or kids) always counts. A named person gets their own bucket, and so does
-    the TV, which is what a TV with nobody picked reads back."""
+    the TV, which is what a TV with nobody picked reads back. People watching together with [person]
+    (`together`, hub/together.py) each count it as their own too, and the group gets a bucket of its own: what
+    they watch together, the only history a shared screen shows."""
     if profile not in ("adult", "kids") or not isinstance(playing, dict):
         return
     now = time.time() if now is None else now
-    for key in (profile, who_key(person=person), who_key(tv=tv)):
+    companions = [pid for pid in together or [] if pid and pid != person] if person else []
+    keys = [profile, who_key(person=person), who_key(tv=tv)]
+    if companions:
+        keys += [who_key(person=pid) for pid in companions] + [who_key(group=[person or "", *companions])]
+    for key in dict.fromkeys(keys):
         if not key:
             continue
         bucket = db.watch_bucket(key)
@@ -64,8 +71,14 @@ def remember(db: Any, profile: str, playing: dict[str, Any] | None, now: float |
             db.watch_save(key, bucket, updated)
 
 
-def who_key(*, person: str | None = None, tv: str | None = None) -> str | None:
-    """The history bucket of one person or one TV."""
+def who_key(*, person: str | None = None, tv: str | None = None, group: list[str] | None = None) -> str | None:
+    """The history bucket of one person, one TV, or people watching together (`group:<ids>`, in id order so the
+    same people make the same bucket whoever picked first)."""
+    ids = sorted({str(pid) for pid in group or [] if pid})
+    if len(ids) > 1:
+        return GROUP_PREFIX + "+".join(ids)
+    if ids:
+        return who_key(person=ids[0])
     if person:
         return f"person:{person}"[:80]
     if tv:
@@ -127,12 +140,12 @@ def _add(bucket: dict[str, Any], playing: dict[str, Any], now: float) -> dict[st
 
 
 def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = None,
-          timing: dict[str, float] | None = None) -> dict[str, Any]:
+          timing: dict[str, float] | None = None, fallback: bool = True) -> dict[str, Any]:
     """Rows for one profile. Kids only see kids' titles. Empty groups are left out.
 
     `who` is a person's or a TV's bucket (see who_key). It is used when it has any history; a person or TV
     with none yet gets the profile's rows, so a new TV is not empty. `timing` (optional) is filled with the
-    milliseconds each row took, for the route's Server-Timing."""
+    milliseconds each row took, for the route's Server-Timing. `fallback` False keeps an empty history empty."""
     now = time.time() if now is None else now
     kids = profile == "kids"
     marks = timing if timing is not None else {}
@@ -144,7 +157,11 @@ def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = N
         marks[name] = round((at - clock) * 1000, 1)
         clock = at
 
-    history = (_history(h, who) if who else {}) or _history(h, profile)
+    # People watching together (`group:` bucket) get only what they watched together: the profile's rows mix
+    # everyone's viewing, so a shared screen never falls back to them.
+    if who and who.startswith(GROUP_PREFIX):
+        fallback = False
+    history = (_history(h, who) if who else {}) or (_history(h, profile) if fallback else {})
     lap("history")
     seen: set[str] = set()
     rows = [_row("continue", _continue(h, history, kids), seen)]

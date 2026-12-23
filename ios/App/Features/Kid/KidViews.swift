@@ -55,6 +55,7 @@ struct KidHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
+                KidBedtimeCountdown()
                 if !store.reachable { KidNap() }
                 ForEach(kidSections) { kidSection($0) }
             }
@@ -375,6 +376,7 @@ struct KidWatchView: View {
         let little = store.me?.style == .little
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                KidBedtimeCountdown()
                 SectionTile(symbol: "list.bullet.rectangle", title: little ? "What's on" : "TV guide",
                             detail: little ? "Cartoons on the TV" : "Shows and movies on your TV") { router.go(.tvGuide) }
                 SentShelf(tint: little ? Theme.little : Theme.kid)

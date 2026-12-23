@@ -25,8 +25,10 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
+from .. import kidbedtime
 from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks
-from .. import tvsport
+from .. import tvhome, tvsport
+from .. import together
 from .. import tvwho
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
@@ -71,12 +73,30 @@ def _kids_for(h: Hub, c: Caller, person: str | None) -> tuple[bool, str | None]:
     return kids, None
 
 
+def _tv_group(h: Hub, c: Caller, person: str | None) -> list[dict[str, Any]]:
+    """Everyone watching together on the calling TV (hub/tvwho.py `with`), the person it names first; [] for one
+    person, nobody, or a phone."""
+    subject = c.subject
+    if not getattr(subject, "tv", False) or not subject.tv_id:
+        return []
+    named = person if person and any(p["id"] == person for p in household(h.db)) else subject.person_id
+    return tvwho.group(h, subject.tv_id, named)
+
+
+def _group_key(group: list[dict[str, Any]]) -> str | None:
+    return who_key(group=[p["id"] for p in group])
+
+
 def child_ratings(h: Hub, c: Caller, person: str | None = None) -> set[str] | None:
     """The ratings this caller may see when it is a child or watches as one (`kidratings`), or None for a
     grown-up. A kids' TV or a child's screen with nobody named gets the strictest child's level."""
     from .. import kidratings
 
     subject = c.subject
+    group = _tv_group(h, c, person)
+    if group:
+        # Watching together: a child in the group narrows it to the strictest child's level (hub/together.py).
+        return together.allowed(h, group)
     child = None
     if person:
         found = next((p for p in household(h.db) if p["id"] == person), None)
@@ -231,6 +251,10 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
         if found is not None and found.get("role") == "child":
             kids = True
         who = who_key(person=(found or {}).get("id") or subject.person_id, tv=subject.tv_id)
+        group = _tv_group(h, c, person)
+        if group:
+            # Watching together: the group's page, and a child in it makes it the kids' one.
+            who, kids = _group_key(group), kids or together.kids(group)
     else:
         watching, narrowed = watcher(h, c, person)
         kids = kids or narrowed
@@ -240,7 +264,12 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
     body = tvpicks.personal_feed(h, "kids" if kids else "adult", who)
     body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
     body = {**body, "house_mode": h.housemode.public()}  # which mode the house is in and why (housemode.py)
-    return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
+    body = tvhome.edit(h, body, who, subject, kids=kids)  # the house's one editor: 8 to 10 rows (editor.py)
+    if not kids:
+        return _polished(body)
+    # Before a child's bedtime only what ends in time stays (kidbedtime), after the level's narrowing.
+    bedtime = kidbedtime.for_screen(h, c.subject, person)
+    return _polished(kidbedtime.fit(_narrow(h, c, body, person, kids=True), bedtime))
 
 
 @router.get("/row")
@@ -261,11 +290,15 @@ async def row_more(row_id: str = Query(alias="id", min_length=1, max_length=120)
         if found is not None and found.get("role") == "child":
             kids = True
         who = who_key(person=(found or {}).get("id") or subject.person_id, tv=subject.tv_id)
+        group = _tv_group(h, c, person)
+        if group:
+            who, kids = _group_key(group), kids or together.kids(group)
     else:
         watching, narrowed = watcher(h, c, person)
         kids = kids or narrowed
         who = who_key(person=watching)
         person = watching
+
     def allowed(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # Narrowed before paging, so every page is full and `total` counts only what this child may see.
         return list(_narrow(h, c, {"items": items}, person, kids=True)["items"]) if kids else items
@@ -366,6 +399,9 @@ def tv_watcher(h: Hub, c: Caller, person: str | None) -> tuple[bool, str | None,
         if found is not None and found.get("role") == "child":
             kids = True
         named = (found or {}).get("id") or c.subject.person_id
+        group = _tv_group(h, c, person)
+        if group:
+            return kids or together.kids(group), _group_key(group), named
         return kids, who_key(person=named, tv=c.subject.tv_id), named
     watching, kids = watcher(h, c, person)
     return kids, who_key(person=watching), watching
@@ -580,6 +616,10 @@ async def up_next(response: Response, profile: str | None = None, person: str | 
     if getattr(subject, "tv", False):
         named = person if person and any(p["id"] == person for p in household(h.db)) else None
         who = who_key(person=named or subject.person_id, tv=subject.tv_id)
+        group = _tv_group(h, c, person)
+        if group:
+            # Watching together: Continue watching is what the group watched together, nobody's own.
+            who, kids = _group_key(group), kids or together.kids(group)
     else:
         watching, narrowed = watcher(h, c, person)
         kids = kids or narrowed
@@ -615,7 +655,8 @@ async def channel_health(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> 
 async def bedtime(profile: str = "kids", c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """The rules and whether that profile is in the warning or locked right now."""
     _media(h, c)
-    return h.tv_bedtime.status(_profile(c, profile))
+    tv_id = c.subject.tv_id if getattr(c.subject, "tv", False) else None
+    return h.tv_bedtime.status(_profile(c, profile), tv_id=tv_id)
 
 
 @router.put("/bedtime")

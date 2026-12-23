@@ -10,6 +10,7 @@ struct FamilyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if NowLayout.on { NowAskBar().padding(.top, 6) }
                 TodaySection().padding(.top, 6)
                 if isParent { ApprovalsSection() }
                 LazyVGrid(columns: grid, spacing: 10) {

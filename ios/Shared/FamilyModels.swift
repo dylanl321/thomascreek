@@ -64,6 +64,12 @@ struct Bedtime: Codable, Hashable {
     var active: Bool?
     var minutesLeft: Int?
     var extendedUntil: String?
+    /// The hub's one bedtime rule (kidbedtime): "day", "wind_down" (the half hour before) or "bedtime".
+    var phase: String?
+    /// The sentence every kids' screen shows, written by the hub.
+    var line: String?
+    /// Minutes to bedtime during wind-down.
+    var countdown: Int?
 }
 
 struct Departure: Codable, Hashable {

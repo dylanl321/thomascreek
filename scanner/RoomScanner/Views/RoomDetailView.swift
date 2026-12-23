@@ -63,6 +63,22 @@ struct RoomDetailView: View {
                     if let sizeText { stat(sizeText, "on phone") }
                 }
 
+                HubSection(scan: scan)
+
+                if let loaded {
+                    let doorCount = DoorFinder.doors(in: loaded.rooms).count
+                    NavigationLink {
+                        DoorsView(scan: scan, loaded: loaded)
+                    } label: {
+                        Label(doorCount == 0 ? "Doors" : "Doors (\(doorCount)): where each one leads",
+                              systemImage: "door.left.hand.open")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                }
+
                 if let zip = scan.zipURL {
                     ShareLink(item: zip) {
                         Label("Send scan (AirDrop, Files…)", systemImage: "square.and.arrow.up")
@@ -75,6 +91,8 @@ struct RoomDetailView: View {
                     Text("Also saved in Files › On My iPhone › Room Scanner › Exports.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+
+                ObjectPhotoStrip(folder: scan.folder)
 
                 if let entries = loaded?.colors?.rooms.flatMap(\.entries).filter({ $0.hex != nil }), !entries.isEmpty {
                     Text("Sampled colors").font(.headline)
@@ -89,6 +107,10 @@ struct RoomDetailView: View {
                             }
                         }
                     }
+                }
+
+                if let notes = loaded?.voiceNotes, !notes.isEmpty {
+                    VoiceNotesList(notes: notes, roomNames: loaded?.manifest.rooms.map(\.name) ?? [])
                 }
             }
             .padding()

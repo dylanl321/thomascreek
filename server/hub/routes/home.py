@@ -42,6 +42,9 @@ def _bedtime_data(ev: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"state": data.get("state"), "profile": data.get("profile")}
     if data.get("minutes_left") is not None:
         out["minutes_left"] = data["minutes_left"]
+    for key in ("phase", "name", "wake_label"):  # kidbedtime (Dec 2026): optional, older apps ignore them
+        if data.get(key):
+            out[key] = data[key]
     return out
 
 
@@ -71,6 +74,8 @@ def shape_event(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | None
             return None
         return ev
     if ev.get("type") == "bedtime" and (ev.get("data") or {}).get("state"):
+        if (ev.get("data") or {}).get("install_id"):
+            return None  # one kids' TV's own state; phones follow the house's kids' profile
         if s.role in ("pending", "guest"):
             return None
         return {"type": "bedtime", "data": _bedtime_data(ev)}
@@ -128,6 +133,12 @@ def _shape_for_tv(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | No
         profile = "kids" if s.is_child_like else "adult"
         if data.get("profile") not in (None, profile):
             return None
+        if data.get("install_id") not in (None, s.tv_id):
+            return None
+        if profile == "kids":
+            # A kids' TV follows the child picked on it (kidbedtime), so it is told its own state, not the house's.
+            mine = h.tv_bedtime.status("kids", tv_id=s.tv_id)
+            return {"type": "bedtime", "data": _bedtime_data({"data": mine})}
         return {"type": "bedtime", "data": _bedtime_data(ev)}
     if kind == "inbox":
         data = {k: v for k, v in (ev.get("data") or {}).items()

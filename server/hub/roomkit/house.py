@@ -6,7 +6,10 @@ door or opening in a placed room is matched with one of the same width in the ne
 room is turned so the two doors face each other through one wall, and the fit with the least
 overlap (and the most other doors that also line up) wins. Placements are kept square (quarter
 turns) and on the grid, and rooms are nudged so neighbouring walls meet at one wall thickness.
-A config file can fix a room's story, placement, or which doors join, when the guess is wrong.
+A config file can fix a room's story, placement, or which doors join, when the guess is wrong, and a
+door whose plan says where it leads (`leads_to` naming another room, from the app or a voice note)
+joins the two rooms the same way. Stories are stacked so their stairs line up: from the scan itself
+when two stories come from one session, else by matching the flights' footprints.
 """
 from __future__ import annotations
 
@@ -15,6 +18,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import geometry as g
 from .geometry import Pt
+
+# A join: (placed room, its door or None for any, pending room, its door or None for any).
+Forced = Tuple[str, Optional[str], str, Optional[str]]
 
 FORMAT = "tc-house-plan/1"
 WALL = 0.15          # gap between two rooms' interior faces where they share a wall
@@ -35,16 +41,17 @@ class Placement:
         r = g.rot2(v, self.q * QUARTER)
         return (round(r[0], 6), round(r[1], 6))
 
-    def matrix(self):
+    def matrix(self) -> List[List[float]]:
         # rot2(a) == three.js rotation.y = -a
         return g.mat_yaw_translate(-self.q * QUARTER, self.x, self.y, self.z)
 
     def to_dict(self) -> Dict:
         return {"quarter_turns": self.q, "rotation_y": round(-self.q * QUARTER, 6), "x": round(self.x, 3),
-                "y": round(self.y, 3), "z": round(self.z, 3), "matrix": [round(v, 6) for v in g.mat_to_list(self.matrix())]}
+                "y": round(self.y, 3), "z": round(self.z, 3),
+                "matrix": [round(v, 6) for v in g.mat_to_list(self.matrix())]}
 
     @staticmethod
-    def from_matrix(m, grid: float) -> "Placement":
+    def from_matrix(m: List[List[float]], grid: float) -> "Placement":
         angle = math.atan2(m[2][0], m[0][0])          # where local +x lands, as a plain 2D angle
         q = int(round(angle / QUARTER)) % 4
         return Placement(q, g.snap(m[0][3], grid), g.snap(m[2][3], grid), m[1][3])
@@ -68,8 +75,8 @@ def _doorways(plan: Dict) -> List[Dict]:
         L = g.dist(a, b) or 1.0
         t = (o["offset"] + o["width"] / 2) / L
         c = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
-        out.append({"id": o["id"], "kind": o["kind"], "width": o["width"], "center": c,
-                    "normal": tuple(w.get("normal") or g.outward_normal(a, b))})
+        out.append({"id": o["id"], "source_id": o.get("source_id"), "kind": o["kind"], "width": o["width"],
+                    "center": c, "normal": tuple(w.get("normal") or g.outward_normal(a, b))})
     for w in plan["walls"]:
         if w.get("open"):
             a, b = tuple(w["a"]), tuple(w["b"])
@@ -100,15 +107,20 @@ def _overlap_total(poly: Sequence[Pt], others: List[List[Pt]]) -> float:
     return sum(g.polygon_overlap(poly, o, 0.1) for o in others)
 
 
-def _door_fits(placed: Dict[str, Tuple[Dict, Placement]], plan: Dict, grid: float, forced: Optional[Tuple] = None):
-    """Every way to join `plan` to a placed room through a doorway, best first."""
-    fits = []
+def _id_match(door: Dict, wanted: Optional[str]) -> bool:
+    return wanted is None or door["id"] == wanted or (door.get("source_id") is not None and door["source_id"] == wanted)
+
+
+def _door_fits(placed: Dict[str, Tuple[Dict, Placement]], plan: Dict, grid: float,
+               forced: Optional[Forced] = None) -> List[Tuple[str, Dict, Dict, Placement]]:
+    """Every way to join `plan` to a placed room through a doorway."""
+    fits: List[Tuple[str, Dict, Dict, Placement]] = []
     mine = _doorways(plan)
     for name, (other, pl) in placed.items():
         theirs = [dict(d, center=pl.pt(d["center"]), normal=pl.vec(d["normal"])) for d in _doorways(other)]
         for da in theirs:
             for db in mine:
-                if forced and (name != forced[0] or da["id"] != forced[1] or db["id"] != forced[3]):
+                if forced and (name != forced[0] or not _id_match(da, forced[1]) or not _id_match(db, forced[3])):
                     continue
                 if not forced and abs(da["width"] - db["width"]) > 0.25:
                     continue
@@ -126,7 +138,8 @@ def _door_fits(placed: Dict[str, Tuple[Dict, Placement]], plan: Dict, grid: floa
     return fits
 
 
-def _score(plan: Dict, cand: Placement, placed_polys: List[List[Pt]], placed: Dict, da: Dict, db: Dict) -> Tuple[float, float]:
+def _score(plan: Dict, cand: Placement, placed_polys: List[List[Pt]], placed: Dict, da: Dict,
+           db: Dict) -> Tuple[float, float]:
     poly = _placed_outline(plan, cand)
     overlap = _overlap_total(poly, placed_polys)
     agree = 0
@@ -172,6 +185,125 @@ def _settle(plan: Dict, pl: Placement, others: List[List[Pt]], grid: float) -> P
     return Placement(pl.q, g.snap(pl.x, 0.01), g.snap(pl.z, 0.01), pl.y)
 
 
+def _norm(name: str) -> str:
+    s = name.strip().lower()
+    for lead in ("the ", "a ", "an ", "our ", "my "):
+        if s.startswith(lead):
+            s = s[len(lead):]
+            break
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+def door_links_from_plans(plans: List[Dict]) -> List[List[Optional[str]]]:
+    """Joins asked for by the plans themselves: a door whose `leads_to` names another room in the house.
+    When that room has a door leading back (or the same RoomPlan door), the two doors are paired."""
+    by_norm = {_norm(p["name"]): p for p in plans}
+    out: List[List[Optional[str]]] = []
+    seen = set()
+    for p in plans:
+        for o in p.get("openings", []):
+            if o.get("kind") not in ("door", "opening") or not o.get("leads_to") or o.get("outside"):
+                continue
+            other = by_norm.get(_norm(str(o["leads_to"])))
+            if other is None or other["name"] == p["name"]:
+                continue
+            back = next((q for q in other.get("openings", []) if q.get("source_id") and
+                         q.get("source_id") == o.get("source_id")), None)
+            if back is None:
+                back = next((q for q in other.get("openings", []) if q.get("kind") in ("door", "opening") and
+                             _norm(str(q.get("leads_to") or "")) == _norm(p["name"])), None)
+            key = tuple(sorted([(p["name"], o["id"]), (other["name"], back["id"] if back else "")]))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append([p["name"], o["id"], other["name"], back["id"] if back else None])
+    return out
+
+
+def apply_config_door_links(plans: List[Dict], links: List[Dict]) -> List[str]:
+    """house-config.json "door_links": [{"room", "door_id", "leads_to"}] written onto the plans' doors, so
+    floorplan.py joins rooms the same way the hub does. door_id is the plan's id or the RoomPlan id."""
+    notes = []
+    by_norm = {_norm(p["name"]): p for p in plans}
+    for lk in links:
+        plan = by_norm.get(_norm(str(lk.get("room") or "")))
+        door = None
+        if plan is not None:
+            door = next((o for o in plan.get("openings", []) if lk.get("door_id") in (o["id"], o.get("source_id"))),
+                        None)
+        if door is None:
+            notes.append(f"door link {lk.get('room')} {lk.get('door_id')}: no such room or door")
+            continue
+        target = str(lk.get("leads_to") or "").strip()
+        other = by_norm.get(_norm(target))
+        door.update(leads_to=other["name"] if other else target, leads_to_room=other is not None,
+                    leads_to_source="config")
+    return notes
+
+
+def _stairs_in(plan: Dict, pl: Placement) -> List[Dict]:
+    out = []
+    for o in plan.get("objects", []):
+        if o.get("category") != "stairs":
+            continue
+        w, _, d = o["size"]
+        c = pl.pt((o["position"][0], o["position"][2]))
+        up = o.get("up")
+        out.append({"center": c, "run": max(w, d), "width": min(w, d),
+                    "up": pl.vec((up[0], up[1])) if up else None, "known": bool(o.get("up_known"))})
+    return out
+
+
+def _compose(story_pl: Placement, pl: Placement) -> Placement:
+    c = story_pl.pt((pl.x, pl.z))
+    return Placement(story_pl.q + pl.q, c[0], c[1], pl.y)
+
+
+def _align_story(story: int, placed_story: Dict[str, Tuple[Dict, Placement]],
+                 done: Dict[int, Dict[str, Tuple[Dict, Placement]]], grid: float) -> Tuple[Placement, Optional[str]]:
+    """Where a story goes relative to the stories already placed: one rigid move for all its rooms."""
+    neighbours = [s for s in (story - 1, story + 1) if s in done]
+    # 1. a room from the same scan session as a room on a placed story: the scan says where
+    for s in neighbours:
+        for p, pl in placed_story.values():
+            mate = next(((o, opl) for o, opl in done[s].values() if o["source"]["package"] == p["source"]["package"]),
+                        None)
+            if mate is None:
+                continue
+            o, opl = mate
+            m = g.mat_mul(g.mat_mul(opl.matrix(), g.mat_inverse_rigid(g.mat_from_list(o["to_session"]))),
+                          g.mat_from_list(p["to_session"]))
+            want = Placement.from_matrix(m, grid)
+            q = (want.q - pl.q) % 4
+            turned = Placement(q).pt((pl.x, pl.z))
+            return Placement(q, g.snap(want.x - turned[0], 0.01), g.snap(want.z - turned[1], 0.01)), "same scan"
+    # 2. stairs on both stories with the same size: put one flight over the other
+    mine = [st for p, pl in placed_story.values() for st in _stairs_in(p, pl)]
+    for s in neighbours:
+        theirs = [st for p, pl in done[s].values() for st in _stairs_in(p, pl)]
+        best: Optional[Tuple[float, Placement]] = None
+        for a in theirs:
+            for b in mine:
+                if abs(a["run"] - b["run"]) > 0.5 or abs(a["width"] - b["width"]) > 0.4:
+                    continue
+                for q in range(4):
+                    rot = Placement(q)
+                    if a["up"] is None or b["up"] is None:
+                        continue
+                    up_b = rot.vec(b["up"])
+                    dot = up_b[0] * a["up"][0] + up_b[1] * a["up"][1]
+                    if abs(dot) < 0.7 or (a["known"] and b["known"] and dot < 0.7):
+                        continue
+                    cb = rot.pt(b["center"])
+                    cand = Placement(q, g.snap(a["center"][0] - cb[0], 0.01), g.snap(a["center"][1] - cb[1], 0.01))
+                    score = abs(a["run"] - b["run"]) + abs(a["width"] - b["width"]) + (0 if dot > 0 else 1) + 0.01 * q
+                    if best is None or score < best[0]:
+                        best = (score, cand)
+        if best is not None:
+            return best[1], "stairs"
+    return Placement(), None
+
+
 def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.05) -> Dict:
     config = config or {}
     notes: List[str] = []
@@ -180,13 +312,22 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
         by_story.setdefault(_story_of(p, config), []).append(p)
     rooms_out: List[Dict] = []
     story_heights: Dict[int, float] = {s: max(p.get("height", 2.5) for p in ps) for s, ps in by_story.items()}
-    links = config.get("links", [])
+    config_links = [lk for lk in config.get("links", []) if len(lk) == 4]
+    plan_links = door_links_from_plans(plans)
+    # config links win over the plans' own door links (later entries win below)
+    links: List[Tuple[List, str]] = [(lk, "door link") for lk in plan_links]
+    links += [(lk, "config link") for lk in config_links]
+    done: Dict[int, Dict[str, Tuple[Dict, Placement]]] = {}
+    aligned: Dict[int, Optional[str]] = {}
+    order = sorted(by_story, key=lambda s: (abs(s), -s))
 
-    for story, ps in sorted(by_story.items()):
+    for story in order:
+        ps = by_story[story]
         placed: Dict[str, Tuple[Dict, Placement]] = {}
         method: Dict[str, str] = {}
         linked: Dict[str, Optional[str]] = {}
-        root_name = config.get("root", {}).get(str(story)) if isinstance(config.get("root"), dict) else config.get("root")
+        root_cfg = config.get("root")
+        root_name = root_cfg.get(str(story)) if isinstance(root_cfg, dict) else root_cfg
         root = next((p for p in ps if p["name"] == root_name), None) or max(ps, key=lambda p: g.area(_outline(p)))
         placed[root["name"]] = (root, Placement())
         method[root["name"]] = "root"
@@ -195,14 +336,16 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
             rc = config.get("rooms", {}).get(p["name"], {})
             if p["name"] not in placed and "place" in rc:
                 pr = rc["place"]
-                placed[p["name"]] = (p, Placement(int(pr.get("quarter_turns", 0)), float(pr.get("x", 0)), float(pr.get("z", 0))))
+                fixed = Placement(int(pr.get("quarter_turns", 0)), float(pr.get("x", 0)), float(pr.get("z", 0)))
+                placed[p["name"]] = (p, fixed)
                 method[p["name"]] = "config"
         pending = [p for p in ps if p["name"] not in placed]
         while pending:
             progress = False
             # 1. same scan session as a placed room: use the scan transforms
             for p in list(pending):
-                mate = next(((o, pl) for o, pl in placed.values() if o["source"]["package"] == p["source"]["package"]), None)
+                pkg_id = p["source"]["package"]
+                mate = next(((o, pl) for o, pl in placed.values() if o["source"]["package"] == pkg_id), None)
                 if not mate:
                     continue
                 o, pl = mate
@@ -221,12 +364,13 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
             # 2. explicit links from the config, then 3. the best doorway fit
             best = None
             for p in pending:
-                forced = None
-                for lk in links:
-                    if len(lk) == 4 and lk[2] == p["name"] and lk[0] in placed:
-                        forced = (lk[0], lk[1], p["name"], lk[3])
-                    elif len(lk) == 4 and lk[0] == p["name"] and lk[2] in placed:
-                        forced = (lk[2], lk[3], p["name"], lk[1])
+                forced: Optional[Forced] = None
+                forced_by = ""
+                for lk, kind in links:
+                    if lk[2] == p["name"] and lk[0] in placed:
+                        forced, forced_by = (lk[0], lk[1], p["name"], lk[3]), kind
+                    elif lk[0] == p["name"] and lk[2] in placed:
+                        forced, forced_by = (lk[2], lk[3], p["name"], lk[1]), kind
                 polys = [_placed_outline(x, xp) for x, xp in placed.values()]
                 for name, da, db, cand in _door_fits(placed, p, grid, forced):
                     score, overlap = _score(p, cand, polys, placed, da, db)
@@ -235,11 +379,11 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                     elif overlap > 0.5:
                         continue
                     if best is None or score > best[0]:
-                        best = (score, p, cand, name, da, db, forced)
+                        best = (score, p, cand, name, da, db, forced_by if forced else "")
             if best:
-                _, p, cand, name, da, db, forced = best
+                _, p, cand, name, da, db, how = best
                 placed[p["name"]] = (p, cand)
-                method[p["name"]] = "config link" if forced else "shared doorway"
+                method[p["name"]] = how or "shared doorway"
                 linked[p["name"]] = f"{name} ({da['id']} = {db['id']})"
                 pending.remove(p)
                 progress = True
@@ -254,6 +398,14 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                     cursor += (px1 - px0) + 1.0
                     notes.append(f"{p['name']}: no shared doorway found; set a link or a placement in the config")
                 pending = []
+        if story != order[0]:
+            move, story_how = _align_story(story, placed, done, grid)
+            aligned[story] = story_how
+            if story_how:
+                placed = {n: (p, _compose(move, pl)) for n, (p, pl) in placed.items()}
+            else:
+                notes.append(f"story {story}: no stairs or shared scan to line it up with the next story")
+        done[story] = placed
         y = 0.0
         if story < 0:
             y = -sum(story_heights.get(s, 2.5) + 0.3 for s in range(story, 0))
@@ -265,6 +417,8 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                               "placement": pl.to_dict(), "method": method.get(name, "?"), "linked_to": linked.get(name),
                               "outline": [list(q) for q in _placed_outline(p, pl)], "height": p.get("height", 2.5)})
     names = {-1: "Basement", 0: "Main floor", 1: "Upstairs"}
-    return {"format": FORMAT, "units": "meters", "up": "+Y",
-            "stories": [{"level": s, "name": names.get(s, f"Level {s}"), "height": story_heights[s]} for s in sorted(by_story)],
+    rooms_out.sort(key=lambda r: (r["story"], [p["name"] for p in plans].index(r["name"])))
+    stories = [{"level": s, "name": names.get(s, f"Level {s}"), "height": story_heights[s],
+                "aligned_by": aligned.get(s)} for s in sorted(by_story)]
+    return {"format": FORMAT, "units": "meters", "up": "+Y", "stories": stories,
             "wall_thickness": WALL, "rooms": rooms_out, "notes": notes}

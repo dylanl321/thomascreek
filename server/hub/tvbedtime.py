@@ -1,7 +1,8 @@
 """Bedtime for a TV profile.
 
-Kids start with a limit and a night window taken from the household bedtime, so
-nothing has to be set. A few minutes before either one, the TV and the parents
+Kids start with a limit and a night window taken from the children's own bedtimes
+(kidbedtime: one rule for every screen), so nothing has to be set. A kids' TV follows
+the child picked on it, else the strictest child. A few minutes before either one, the TV and the parents
 hear a warning. At the limit the picture stops and, if the house has a bedtime
 scene, the lights dim. A parent can add time from the phone.
 """
@@ -37,7 +38,7 @@ class TvBedtime:
             self._task.cancel()
             self._task = None
 
-    def rules(self, profile: str) -> dict[str, Any]:
+    def rules(self, profile: str, tv_id: str | None = None, now: datetime | None = None) -> dict[str, Any]:
         saved = self._saved().get(profile) if profile in ("kids", "adult") else None
         saved = saved if isinstance(saved, dict) else {}
         if profile == "adult" and "daily_minutes" not in saved and "from" not in saved:
@@ -46,6 +47,14 @@ class TvBedtime:
         daily = saved.get("daily_minutes", 90 if profile == "kids" else None)
         start = saved.get("from", self.hub.config.child_policy.bedtime if profile == "kids" else None)
         end = saved.get("to", self.hub.config.smart.wake_time if profile == "kids" else None)
+        if profile == "kids":
+            # The night window is the child's bedtime, the same one the phones and house mode use. A TV-only time
+            # saved before Dec 2026 is no longer read, so there is one bedtime per child.
+            from . import kidbedtime
+
+            child = kidbedtime.for_tv(self.hub, tv_id, now=self._now(now))
+            if child is not None:
+                start, end = child["bedtime"], child.get("wake") or end
         warn = saved.get("warn_minutes", 10)
         scene = saved.get("scene", None)
         return {
@@ -78,9 +87,14 @@ class TvBedtime:
         self.hub.db.kv_set(KV, all_rules)
         return self.status(profile)
 
-    def status(self, profile: str, now: datetime | None = None) -> dict[str, Any]:
-        rules = self.rules(profile)
+    def status(self, profile: str, now: datetime | None = None, tv_id: str | None = None) -> dict[str, Any]:
         moment = self._now(now)
+        rules = self.rules(profile, tv_id, moment)
+        child = None
+        if profile == "kids":
+            from . import kidbedtime
+
+            child = kidbedtime.for_tv(self.hub, tv_id, now=moment)
         used = self._used(profile, moment)
         extend = self._extension(profile, moment)
         warn = rules["warn_minutes"]
@@ -104,7 +118,19 @@ class TvBedtime:
                 minutes_left = left if minutes_left is None else min(minutes_left, left)
             elif state == "unlocked":
                 minutes_left = left
+        room_left = cap is None or used < int(cap) + (extend or 0)
+        if child is not None and child.get("extended_until") and state == "locked" and room_left:
+            # A parent gave this child more time from the phone: the TV waits too.
+            state = "warning" if (child.get("minutes_left") or 0) <= warn and child.get("minutes_left") else "unlocked"
+            minutes_left = child.get("minutes_left")
         out = {**rules, "state": state, "scene": self._scene_id(rules)}
+        if child is not None:
+            out["person_id"] = child.get("person_id")
+            out["name"] = child.get("name")
+            out["wake_label"] = child.get("wake_label")
+            out["phase"] = child.get("phase")
+            if child.get("phase") == "wind_down":
+                out["bedtime_in"] = child.get("minutes_left")
         if minutes_left is not None and state != "locked":
             out["minutes_left"] = minutes_left
         elif state == "locked" and cap is not None and max(0, int(cap) + (extend or 0) - used) <= 0:
@@ -129,7 +155,29 @@ class TvBedtime:
                 await self._dim(current.get("scene"))
             if current["state"] == "warning" and previous != "warning":
                 await self._ping(current)
+        # Each kids' TV follows its own child, so a TV's own change of state is sent too (the event stream reshapes
+        # it per TV: routes/home.py). The lights and the parents' notice above follow the house's kids' profile.
+        for tv_id in self._kids_tvs():
+            current = self.status("kids", moment, tv_id)
+            key = f"kids:{tv_id}"
+            # The phase counts too, and each minute of wind-down: the TV reloads its Home on the event, and the hub
+            # keeps only the shows that still end before bedtime (kidbedtime.fit).
+            winding = current.get("phase") == "wind_down"
+            mark = f"{current['state']}|{current.get('phase') or ''}|{current.get('bedtime_in') if winding else ''}"
+            if self._announced(key) == mark:
+                continue
+            previous = self._announced(key)
+            self._announce(key, mark)
+            if previous is None and current["state"] == "unlocked" and not winding:
+                continue
+            event = {**_event(current), "install_id": tv_id}
+            self.hub.bus.publish({"type": "bedtime", "data": event})
+            sent.append(event)
         return sent
+
+    def _kids_tvs(self) -> list[str]:
+        return [tv_id for tv_id, tv in self.hub.tv_app.tvs().items()
+                if tv.get("status") == "approved" and tv.get("profile") == "kids"]
 
     def extend(self, profile: str, minutes: int, now: datetime | None = None) -> dict[str, Any]:
         moment = self._now(now)
@@ -261,6 +309,9 @@ def _event(current: dict[str, Any]) -> dict[str, Any]:
     data: dict[str, Any] = {"state": current["state"], "profile": current["profile"]}
     if "minutes_left" in current:
         data["minutes_left"] = current["minutes_left"]
+    for key in ("phase", "name", "wake_label"):
+        if current.get(key):
+            data[key] = current[key]
     return data
 
 
