@@ -36,7 +36,9 @@ KV_ASKED = "tv.catalog.ai.asked"
 # (Dec 22 2026)
 # 8: sports events keep their whole name, a leading "The" alone goes to the model, series years 2 apart split
 # (Dec 23 2026)
-FINGERPRINT_VERSION = 8
+# 9: a word in front of a bare year is the title ("Tau - 2018"); one TMDB id never holds two film years
+# (Dec 23 2026)
+FINGERPRINT_VERSION = 9
 SAME_PROVIDER_MAX = 8
 
 
@@ -983,7 +985,10 @@ def _split_apart(group: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         parts = [p for part in parts for p in _split_by(part, lambda row: row["parsed"].region)]
     # Series too: two years apart is another show of the same name more often than one show dated twice (Dec 23
     # 2026: Marvel's "What If...?" 2021 held Netflix's "WHAT / IF" 2019; Eden 2019/2021). One TMDB id keeps it whole.
-    if len({str(row["ids"]["tmdb"]).lower() for row in group if row["ids"].get("tmdb")}) == 1:
+    # Films are never kept whole by an id: a provider's wrong TMDB id glued Abigail 2019 into Abigail 2024 and
+    # 47 Meters Down 2017 into its 2019 sequel (Dec 23 2026, live).
+    if group[0]["kind"] == "series" and len(
+            {str(row["ids"]["tmdb"]).lower() for row in group if row["ids"].get("tmdb")}) == 1:
         return parts
     return [p for part in parts for p in _split_years(part, 1)]
 
@@ -1116,6 +1121,12 @@ def _place(group: list[dict[str, Any]], items: dict[str, dict[str, Any]], previo
         # shared id must never pour a different film into this one (it played instead of "The Dark Knight").
         item_id = _new_id(group[0]["kind"], group[0], keyed=True)
         current = items.get(item_id)
+    if current and not forced and current.get("sources") and group[0]["kind"] == "movie":
+        held_year, year_now = current.get("year"), _title_year(group)[1]
+        if isinstance(held_year, int) and year_now and abs(held_year - year_now) > 1:
+            # One TMDB id on two films of one name years apart (a provider's wrong id: Abigail 2019 and 2024).
+            item_id = _new_id("movie", group[0], keyed=True, year=year_now)
+            current = items.get(item_id)
     current = current or {"id": item_id, "kind": group[0]["kind"], "sources": []}
     by_key = {source_key(source["provider"], current.get("kind") or group[0]["kind"], source["stream_id"]): source
               for source in current.get("sources") or []}
@@ -1226,10 +1237,10 @@ def _pair_id(left: dict[str, Any], right: dict[str, Any]) -> str:
     return hashlib.sha256((left["kind"] + "\n" + "\n".join(ends)).encode()).hexdigest()[:20]
 
 
-def _new_id(kind: str, row: dict[str, Any], keyed: bool = False) -> str:
+def _new_id(kind: str, row: dict[str, Any], keyed: bool = False, year: int | None = None) -> str:
     hard = row["ids"].get("tmdb") or row["ids"].get("imdb") or row["ids"].get("tvg_id")
     if hard and keyed:
-        hard = f"{hard}|{row['parsed'].key}"
+        hard = f"{hard}|{row['parsed'].key}" + (f"|{year}" if year else "")
     identity = f"{kind}|{hard}" if hard else f"{kind}|{row['parsed'].key}|{row['parsed'].year}|{row['parsed'].variant}|{row['parsed'].timeshift}|{row['parsed'].region}"
     if row.get("apart"):
         identity += "|" + str(row["key"])  # one of a crowded provider's copies, kept as its own title
