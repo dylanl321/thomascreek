@@ -1,0 +1,777 @@
+{
+ "_note": "Starter wall tablet screens and themes: design direction A (Calm) from the thread \"Design the wall tablet screens\" (Dec 23 2026, canvas artifact 3BUMAWkcCPvUqosQqdASYf). Not final: Dylan still picks a direction. Swap this file (or save screens on the hub) to change the look; nothing else changes. Checked by tests/test_wall_screens.py.",
+ "themes": {
+  "calm_dark": {
+   "name": "Calm Dark",
+   "colors": {
+    "bg": "#0f1416",
+    "surface": "#1a2226",
+    "text": "#e8eef0",
+    "muted": "#9fb0b5",
+    "accent": "#5fd0b2",
+    "ok": "#62c96f",
+    "warn": "#e8b04a",
+    "alert": "#e5665a"
+   },
+   "radius": 26,
+   "type": {
+    "scale": 1.0,
+    "family": "system"
+   },
+   "background": {
+    "dim": 0
+   },
+   "night": {
+    "colors": {
+     "bg": "#080706",
+     "surface": "#140f0b",
+     "text": "#d9a47a",
+     "muted": "#a07e63",
+     "accent": "#c98d60",
+     "ok": "#c98d60",
+     "warn": "#e7b287",
+     "alert": "#e5665a"
+    }
+   }
+  },
+  "calm_light": {
+   "name": "Calm Light",
+   "colors": {
+    "bg": "#f3efe7",
+    "surface": "#ffffff",
+    "text": "#1b2326",
+    "muted": "#5b6a6e",
+    "accent": "#1f7a66",
+    "ok": "#1f7a66",
+    "warn": "#c98a1a",
+    "alert": "#c2473b"
+   },
+   "radius": 24,
+   "type": {
+    "scale": 1.0,
+    "family": "system"
+   }
+  }
+ },
+ "screens": {
+  "kitchen": {
+   "id": "kitchen",
+   "room": "Kitchen",
+   "theme": "calm_dark",
+   "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "weather",
+     "x": 0,
+     "y": 2,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "summary",
+     "x": 0,
+     "y": 4,
+     "w": 4,
+     "h": 1
+    },
+    {
+     "tile": "people",
+     "x": 0,
+     "y": 6,
+     "w": 4,
+     "h": 1
+    },
+    {
+     "tile": "dinner",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 3,
+     "params": {
+      "action": "preheat"
+     }
+    },
+    {
+     "tile": "today",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 3,
+     "params": {
+      "rows": [
+       "chores",
+       "bedtimes",
+       "next_event",
+       "shopping"
+      ]
+     }
+    },
+    {
+     "tile": "room",
+     "x": 4,
+     "y": 3,
+     "w": 8,
+     "h": 4,
+     "params": {
+      "area": "Kitchen",
+      "scenes": [
+       "Bright",
+       "Cooking",
+       "Dinner",
+       "Off"
+      ]
+     }
+    },
+    {
+     "tile": "rooms_bar",
+     "x": 0,
+     "y": 7,
+     "w": 10,
+     "h": 1,
+     "params": {
+      "areas": [
+       "Living Room",
+       "Dining Room",
+       "Upstairs",
+       "Basement Main Room"
+      ]
+     }
+    },
+    {
+     "tile": "ask",
+     "x": 10,
+     "y": 7,
+     "w": 2,
+     "h": 1
+    }
+   ],
+   "idle": {
+    "after_s": 60,
+    "background": "creek_dusk",
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 3,
+      "params": {
+       "style": "hero"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 2,
+      "y": 4,
+      "w": 8,
+      "h": 1,
+      "params": {
+       "style": "line"
+      }
+     },
+     {
+      "tile": "summary",
+      "x": 1,
+      "y": 7,
+      "w": 10,
+      "h": 1,
+      "params": {
+       "style": "dots",
+       "max": 3
+      }
+     }
+    ]
+   },
+   "moments": {
+    "morning_rush": "family_day",
+    "school_day": "family_day",
+    "dinner": "dinner"
+   },
+   "name": "Kitchen"
+  },
+  "basement": {
+   "id": "basement",
+   "room": "Basement Main Room",
+   "theme": "calm_dark",
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1,
+     "params": {
+      "takeover": true
+     }
+    },
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 1,
+     "w": 3,
+     "h": 2
+    },
+    {
+     "tile": "summary",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "scope": "room"
+     }
+    },
+    {
+     "tile": "now_playing",
+     "x": 3,
+     "y": 1,
+     "w": 9,
+     "h": 3,
+     "params": {
+      "player": "Basement Apple TV",
+      "volume": "Denon AVR-S730H"
+     }
+    },
+    {
+     "tile": "scenes",
+     "x": 3,
+     "y": 4,
+     "w": 9,
+     "h": 3,
+     "params": {
+      "area": "Basement Main Room",
+      "scenes": [
+       "Movie",
+       "Calm",
+       "Bright",
+       "All off"
+      ]
+     }
+    },
+    {
+     "tile": "rooms_bar",
+     "x": 0,
+     "y": 7,
+     "w": 9,
+     "h": 1,
+     "params": {
+      "areas": [
+       "Kitchen",
+       "Basement Bathroom",
+       "Basement Office"
+      ]
+     }
+    },
+    {
+     "tile": "ask",
+     "x": 9,
+     "y": 7,
+     "w": 3,
+     "h": 1
+    }
+   ],
+   "idle": {
+    "after_s": 90,
+    "background": "creek_dusk",
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 3,
+      "params": {
+       "style": "hero"
+      }
+     },
+     {
+      "tile": "now_playing",
+      "x": 3,
+      "y": 6,
+      "w": 6,
+      "h": 1,
+      "params": {
+       "style": "line"
+      }
+     }
+    ]
+   },
+   "name": "Basement Main Room"
+  },
+  "master": {
+   "id": "master",
+   "room": "Master",
+   "theme": "calm_dark",
+   "night": {
+    "from": "21:00",
+    "to": "06:30"
+   },
+   "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 7,
+     "h": 3,
+     "params": {
+      "style": "hero"
+     }
+    },
+    {
+     "tile": "weather",
+     "x": 0,
+     "y": 3,
+     "w": 7,
+     "h": 1,
+     "params": {
+      "style": "line",
+      "with_indoor": "Upstairs"
+     }
+    },
+    {
+     "tile": "summary",
+     "x": 0,
+     "y": 5,
+     "w": 7,
+     "h": 2,
+     "params": {
+      "scope": "house",
+      "tone": "quiet"
+     }
+    },
+    {
+     "tile": "doors",
+     "x": 0,
+     "y": 7,
+     "w": 6,
+     "h": 1
+    },
+    {
+     "tile": "scenes",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 2,
+     "params": {
+      "scenes": [
+       "Goodnight"
+      ],
+      "style": "one_big"
+     }
+    },
+    {
+     "tile": "room",
+     "x": 8,
+     "y": 2,
+     "w": 4,
+     "h": 4,
+     "params": {
+      "area": "Master",
+      "style": "list"
+     }
+    },
+    {
+     "tile": "scenes",
+     "x": 8,
+     "y": 6,
+     "w": 4,
+     "h": 2,
+     "params": {
+      "kind": "wake_lights",
+      "default": "06:30"
+     }
+    }
+   ],
+   "idle": {
+    "after_s": 30,
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 3,
+      "y": 2,
+      "w": 6,
+      "h": 3,
+      "params": {
+       "style": "hero",
+       "dim": 0.4
+      }
+     }
+    ]
+   },
+   "name": "Master"
+  },
+  "family_day": {
+   "id": "family_day",
+   "room": "Kitchen",
+   "theme": "calm_light",
+   "light": {
+    "color": "#62c96f",
+    "level": 0.6,
+    "countdown_to": "bus"
+   },
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1,
+     "params": {
+      "style": "moment_chip",
+      "back_button": true
+     }
+    },
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 1,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "target": "school_bus",
+      "warn_min": 10,
+      "alert_min": 3,
+      "line": "shoes_on_by"
+     }
+    },
+    {
+     "tile": "weather",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "style": "what_to_wear"
+     }
+    },
+    {
+     "tile": "today",
+     "x": 0,
+     "y": 5,
+     "w": 3,
+     "h": 3,
+     "params": {
+      "scope": "school",
+      "people": [
+       "theo",
+       "adeline"
+      ]
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 3,
+     "y": 1,
+     "w": 4,
+     "h": 7,
+     "params": {
+      "person": "theo",
+      "list": "get_ready",
+      "steps": [
+       "Dressed",
+       "Breakfast",
+       "Teeth",
+       "Backpack",
+       "Shoes and coat"
+      ],
+      "style": "big"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 7,
+     "y": 1,
+     "w": 5,
+     "h": 7,
+     "params": {
+      "person": "adeline",
+      "list": "get_ready",
+      "steps": [
+       "Dressed",
+       "Breakfast",
+       "Teeth",
+       "Backpack",
+       "Shoes and coat"
+      ],
+      "style": "big"
+     }
+    }
+   ],
+   "return": {
+    "when": [
+     "bus_departed",
+     "room_empty_10m",
+     "mode_changed"
+    ]
+   },
+   "name": "Kitchen"
+  },
+  "dinner": {
+   "id": "dinner",
+   "room": "Kitchen",
+   "theme": "calm_light",
+   "light": {
+    "color": "#e8b04a",
+    "level": 0.7,
+    "pulse": true,
+    "pulse_while": "called"
+   },
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1,
+     "params": {
+      "style": "moment_chip",
+      "back_button": true
+     }
+    },
+    {
+     "tile": "dinner",
+     "x": 0,
+     "y": 1,
+     "w": 7,
+     "h": 3,
+     "params": {
+      "style": "timer",
+      "actions": [
+       "+5 min",
+       "Recipe"
+      ]
+     }
+    },
+    {
+     "tile": "dinner",
+     "x": 0,
+     "y": 4,
+     "w": 7,
+     "h": 4,
+     "params": {
+      "style": "call_button",
+      "call": "/v1/dinner"
+     }
+    },
+    {
+     "tile": "people",
+     "x": 7,
+     "y": 1,
+     "w": 5,
+     "h": 4,
+     "params": {
+      "style": "coming",
+      "show": "where_or_seen_call"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 7,
+     "y": 5,
+     "w": 5,
+     "h": 3,
+     "params": {
+      "list": "before_dinner",
+      "style": "list_with_names"
+     }
+    }
+   ],
+   "return": {
+    "when": [
+     "mode_changed",
+     "room_empty_10m"
+    ]
+   },
+   "name": "Kitchen"
+  },
+  "default": {
+   "id": "default",
+   "name": "Any room",
+   "room": null,
+   "theme": "calm_dark",
+   "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "weather",
+     "x": 0,
+     "y": 2,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "summary",
+     "x": 0,
+     "y": 4,
+     "w": 4,
+     "h": 1
+    },
+    {
+     "tile": "people",
+     "x": 0,
+     "y": 5,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "today",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 4
+    },
+    {
+     "tile": "scenes",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 4
+    },
+    {
+     "tile": "rooms_bar",
+     "x": 4,
+     "y": 4,
+     "w": 8,
+     "h": 1
+    },
+    {
+     "tile": "now_playing",
+     "x": 4,
+     "y": 5,
+     "w": 8,
+     "h": 2
+    }
+   ],
+   "idle": {
+    "after_s": 90,
+    "dim": 0.35,
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 0,
+      "y": 0,
+      "w": 8,
+      "h": 5
+     },
+     {
+      "tile": "weather",
+      "x": 8,
+      "y": 0,
+      "w": 4,
+      "h": 5
+     },
+     {
+      "tile": "summary",
+      "x": 0,
+      "y": 5,
+      "w": 12,
+      "h": 2
+     }
+    ]
+   },
+   "moments": {
+    "morning_rush": "family_day",
+    "school_day": "family_day",
+    "dinner": "dinner"
+   }
+  }
+ },
+ "behaviour": {
+  "walk_up": {
+   "far": {
+    "show": "idle",
+    "brightness": 0.3
+   },
+   "approaching": {
+    "distance_m": 2,
+    "show": "idle",
+    "brightness": 1.0,
+    "glance": "hub picks one line (e.g. 'Bus in 22 min \u00b7 coat and boots')",
+    "light": {
+     "level_boost": 0.3,
+     "ms": 800
+    }
+   },
+   "at_screen": {
+    "show": "layout",
+    "on": "touch_or_0.6m"
+   },
+   "back_to_idle": {
+    "after_s_without_touch": 60,
+    "or": "room_empty"
+   }
+  },
+  "moment_switch": {
+   "announce": {
+    "style": "top_strip",
+    "seconds": 5,
+    "text": "hub picked.why",
+    "button": "Stay on home"
+   },
+   "transition": {
+    "kind": "crossfade",
+    "ms": 600
+   },
+   "stay_on_home_holds_min": 30
+  }
+ },
+ "light_language": {
+  "calm_evening": {
+   "color": "#5fd0b2",
+   "level": 0.15,
+   "hours": "sunset-21:00"
+  },
+  "walk_up": {
+   "color": "#ffffff",
+   "level_boost": 0.3,
+   "ms": 800
+  },
+  "dinner_called": {
+   "color": "#e8b04a",
+   "level": 0.8,
+   "pulse": true
+  },
+  "bus_countdown": {
+   "colors": {
+    "ok": "#62c96f",
+    "warn_min_10": "#e8b04a",
+    "alert_min_3": "#e5665a"
+   }
+  },
+  "doorbell": {
+   "flash": "#ffffff",
+   "then": "#8fb4ff",
+   "while": "someone_at_door"
+  },
+  "needs_grown_up": {
+   "color": "#e5665a",
+   "level": 0.6,
+   "pulse": "slow",
+   "only": "safety items"
+  },
+  "bedtime": {
+   "color": "#b49cf0",
+   "level": 0.3,
+   "from": "bedtime-10m",
+   "then": "fade_off"
+  },
+  "night": {
+   "off": true,
+   "motion_glow": {
+    "color": "#e8b04a",
+    "level": 0.05
+   }
+  }
+ }
+}

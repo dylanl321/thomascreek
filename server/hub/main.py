@@ -35,6 +35,7 @@ from .routes import sport as sport_routes
 from .routes import routines as routines_routes
 from .routes import ai as ai_routes
 from .routes import ai_web
+from .routes import wall as wall_routes
 from .vault import Vault, load_master_key
 
 SWITCH_INTERVAL_S = 0.001  # see `run`
@@ -354,6 +355,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(familyread_routes.router)  # photo to board/list/recipe drafts, dinner ideas (hub/familyread.py)
     app.include_router(ai_routes.router)  # the AI page and "Why is this broken?" (hub/aiusage.py, hub/whybroken.py)
     app.include_router(ai_web.pages)
+    app.include_router(wall_routes.router)  # wall tablet screens (hub/wallscreens.py)
     for r in (auth.router, alerts.router, home.router, people.router, media_requests.router, media.router, family.router, feasts.router, trips.router, network.router,
               cameras.router, kitchen.router, nas.router, printers.router, remotes.router, tvapp.router, tvapp.tv_router, tvguide.router, tvphone.router, tvpress.router, phonelogs.router, phoneproviders.router, catalog.router, iptvplay.router, tvfleet.router, tvpair.router, tvs.router, tvs.tv_router, home_alerts.router, tvcameras.router, ambient.router, art.router, dvr.router, titles.router, layout.router, recipes.router, search.router, lights.router, tree.router, appupdate.router, lights.pages, admin_web.api, admin_web.pages, people_web.pages, playlists_web.pages, ambient_web.pages, fleet_web.pages, downloads.router, cloud.router, agentpair.router, agentrooms.router, threadfin_routes.router, tvxtream_routes.router,
               assistant.router, brain.router, youtube.router, smart.router, weather.router, climate.router, me.router, household.router, household.pages):
