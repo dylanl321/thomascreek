@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { @MainActor in
             DoorbellLive.shared.sync()
             NowPlayingLive.shared.sync()
+            HouseMomentLive.shared.sync()
             PresenceMonitor.shared.start()   // arrive/leave events relaunch the app in the background
             WatchBridge.shared.activate()
         }

@@ -408,6 +408,9 @@ class Kitchen:
         sess.timer_ends = time.time() + minutes * 60
         self._cancel_timer(eid)
         self.hub.timers.add(sess.timer_ends, "oven.timer", {"entity_id": eid})
+        from . import lockscreen
+
+        lockscreen.kick(self.hub)  # the countdown goes on the Lock Screen
         # Also set the oven's own kitchen timer so it beeps in the kitchen. Best effort.
         if self.hub.actions.is_live("oven.set"):
             try:
@@ -439,6 +442,9 @@ class Kitchen:
                 log.warning("oven auto off failed: %s", exc)
         if sess:
             sess.timer_ends = None
+        from . import lockscreen
+
+        lockscreen.kick(self.hub)
         body = f"{label} turned off, as you asked." if turned_off else f"{label} is still on."
         actions = [] if turned_off else [{"id": "off", "title": "Turn off", "destructive": True}]
         await self._notify(sess, f"Time's up: {what}", body, eid, actions, urgent=True)

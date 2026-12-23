@@ -123,8 +123,15 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
         return counts
     now = time.time() if now is None else now
     stamp = int(now)
+    from . import lockscreen
+
     for person in h.db.people_with_role(*ROLES):
         tvs = tvs_for(h, person) if wants(h, person["id"]) else []
+        # Something else owns this person's Lock Screen (hub/lockscreen.py): Now playing steps aside. It is not
+        # started again for the same TVs and titles afterwards, so the phone doesn't buzz with what it already showed.
+        yielded = _sig(tvs) if tvs and lockscreen.blocks(h, person["id"], "now_playing", now) else None
+        if yielded:
+            tvs = []
         sig = _sig(tvs)
         content = state(tvs)
         for device in h.db.devices(person["id"]):
@@ -139,7 +146,7 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
                         await _send(h, t["token"], t.get("env"), {"aps": {
                             "timestamp": stamp, "event": "end", "content-state": content, "dismissal-date": stamp}})
                         counts["ended"] += 1
-                    h.db.kv_set(KV_LIVE + did, None)
+                    h.db.kv_set(KV_LIVE + did, {"tokens": [], "sig": yielded, "started_at": now} if yielded else None)
                 elif st.get("started_at") and now - float(st["started_at"]) >= START_WAIT_S:
                     h.db.kv_set(KV_LIVE + did, None)
                 # A start that never came back is kept for START_WAIT_S, so a channel that drops and comes back (a
@@ -198,9 +205,11 @@ def kick(h: Any) -> None:
         return
 
     async def run() -> None:
+        from . import lockscreen
+
         try:
             await asyncio.sleep(2)
-            await sync(h)
+            await lockscreen.sync(h)  # chooses who owns each Lock Screen, then syncs Now playing
         except Exception as exc:  # noqa: BLE001
             log.info("now playing sync failed: %s", type(exc).__name__)
         finally:

@@ -311,6 +311,9 @@ class LiveToken(BaseModel):
     # The Now playing activity (#204): its push-to-start token, and one running activity's update token.
     now_playing_start_token: str | None = Field(default=None, max_length=400, pattern="^[0-9a-fA-F]+$")
     now_playing_activity_token: str | None = Field(default=None, max_length=400, pattern="^[0-9a-fA-F]+$")
+    # The one House moment card on the Lock Screen (hub/lockscreen.py): push-to-start, and one card's update token.
+    lock_start_token: str | None = Field(default=None, max_length=400, pattern="^[0-9a-fA-F]+$")
+    lock_activity_token: str | None = Field(default=None, max_length=400, pattern="^[0-9a-fA-F]+$")
     env: Literal["production", "sandbox"] = "production"
 
 
@@ -318,6 +321,15 @@ class LiveToken(BaseModel):
 async def live_token(body: LiveToken, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """The phone's ActivityKit push-to-start token, so the doorbell can open a Live Activity; or one ring's
     update token, so the hub can end it."""
+    if body.lock_start_token or body.lock_activity_token:
+        from .. import lockscreen
+
+        if body.lock_start_token:
+            lockscreen.set_start_token(h, c.device["id"], body.lock_start_token, body.env)
+        if body.lock_activity_token:
+            lockscreen.add_activity(h, c.device["id"], body.activity_id or "", body.lock_activity_token, body.env)
+        lockscreen.kick(h)
+        return {"ok": True}
     if body.now_playing_start_token or body.now_playing_activity_token:
         from .. import nowplaying_live
 
