@@ -15,6 +15,7 @@ final class BodyTests: XCTestCase {
         "inbox": { try self.decoder.decode(InboxList.self, from: $0) },
         "activity": { try self.decoder.decode(ActivityList.self, from: $0) },
         "search": { try self.decoder.decode(SearchResults.self, from: $0) },
+        "assistant_suggest": { try self.decoder.decode(AskSuggestions.self, from: $0) },
         "tv_explore": { try self.decoder.decode(TVFeed.self, from: $0) },
         "tv_upnext": { try (self.decoder.decode(TVFeed.self, from: $0), self.decoder.decode(UpNextPage.self, from: $0)) },
         "tv_guide": { try self.decoder.decode(TVGuidePage.self, from: $0) },

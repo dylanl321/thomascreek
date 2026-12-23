@@ -89,7 +89,7 @@ final class Router {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
             showAssistant = true
-            AssistantModel.shared.send(q, screen: screenName)
+            AssistantModel.shared.send(q, screen: screenName, place: screenKey)
         }
     }
 
@@ -97,6 +97,12 @@ final class Router {
     var screenName: String {
         let top = paths[tab]?.last.map { " › \(String(describing: $0))" } ?? ""
         return tab.rawValue.capitalized + top
+    }
+
+    /// The same place as a short key for the hub, `tab/kind:id` (`house/room:living_room`), so Ask can name
+    /// the thing on screen and offer chips for it.
+    var screenKey: String {
+        tab.rawValue + "/" + (paths[tab]?.last?.askKey ?? "")
     }
 
     func path(_ tab: AppTab) -> Binding<[Destination]> {
@@ -348,3 +354,20 @@ final class Router {
 }
 
 struct MoveRequest: Identifiable, Hashable { var id: String }
+
+extension Destination {
+    /// `room("abc")` -> `room:abc`, `climate` -> `climate`, `trip(4)` -> `trip:4`: the case name and its first id.
+    var askKey: String {
+        guard let c = Mirror(reflecting: self).children.first, let kind = c.label else { return String(describing: self) }
+        return kind + (Self.firstID(c.value).map { ":" + String($0.prefix(160)) } ?? "")
+    }
+
+    private static func firstID(_ v: Any) -> String? {
+        let m = Mirror(reflecting: v)
+        if m.displayStyle == .optional || m.displayStyle == .tuple { return m.children.first.flatMap { firstID($0.value) } }
+        if let s = v as? String { return s }
+        if let i = v as? Int { return String(i) }
+        if let a = v as? [String] { return a.first }
+        return nil
+    }
+}

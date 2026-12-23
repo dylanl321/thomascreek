@@ -1,0 +1,30 @@
+{
+ "about": "Room Kitchen (room id kitchen)",
+ "chips": [
+  {
+   "kind": "do",
+   "request": {
+    "body": {
+     "action": "steps.run",
+     "params": {
+      "label": "Kitchen off",
+      "steps": [
+       {
+        "action": "light.set",
+        "params": {
+         "on": false
+        },
+        "target": "light.kitchen"
+       }
+      ]
+     }
+    },
+    "method": "POST",
+    "path": "/v1/actions",
+    "summary": "Turn off Kitchen"
+   },
+   "text": "Turn off Kitchen"
+  }
+ ],
+ "ready": false
+}
