@@ -82,7 +82,7 @@ On a screen, a page or the screensaver (a page or screensaver without one shows 
 `player`, `volume`, `scope`, `dim`. Unknown params are ignored by the app.
 
 `summary, rooms_bar, clock, weather, room, scenes, people, doors, cameras, now_playing, today, dinner, chores, alerts,
-tree, energy, ask, steam, countdown`
+tree, energy, ask, steam, countdown, media`
 
 - `summary`: the hub's one-line house sentence (the phone's Now line).
 - `rooms_bar`: room chips with a short state; a tap opens that room's panel.
@@ -117,6 +117,7 @@ plain words to show when there is nothing else (one that fails never takes the o
 | `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
 | `energy` | `watts` (whole house, or null), `rows[{name, watts}]` | |
 | `ask` | `ready, chips[text]` | the phone's `POST /v1/assistant` |
+| `media` | `title, media{now, items[]}` | see Watch |
 
 ### Cards
 
@@ -135,6 +136,26 @@ bins, trips, days_until, games, bedtimes, house_mode, activity, systems, note, p
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
 - A trip kept from the children never shows on a wall. `activity` is words only, and only what the children are told too.
 - An app older than 0.3.0 gets its screens without cards and pages.
+
+**Watch.** Films and shows, played on the room's TV (Dylan, Dec 23 2026: "press a show and have it play on the projector. Via
+Apple TV"). `params.player` is that TV's media player in Home Assistant (or the TV's own name), `params.name` what the room
+calls it ("Projector"); without `player` it is the only TV in the tablet's room. Only sent to app 0.4.0 and newer. What is
+offered is that TV's own Home for whoever it plays for (its Continue watching, its rows, a child's level when the TV is a
+kids' one or a child is picked on it), and never the provider's grown-up section. Which TV comes from the tile, never the call.
+`params.style: "now"` shows only what is on and its buttons (sent back as `style`), for a page that is up while something plays.
+
+- An item is `{id, title, line?, poster_url?, progress?, play?}`: `id` opens its page; `play` (an episode in Continue
+  watching) starts at once.
+- `now` is `{name, tv, ready, state, line, title?, poster_url?, position_s?, duration_s?, position_age_s?, buttons[{key,
+  title}]}`. `state` is `off, idle, playing, paused, working` (a start under way: `line` says where it is; ask again every
+  1 to 2 s) or `failed` (`line` says what to do). Draw only the buttons sent.
+- `GET /v1/wall/media`: `{title, now, rows[{id, title, items}]}`. `GET /v1/wall/media/now`: `now`.
+- `GET /v1/wall/media/title?ref=<id>`: `{id, kind: movie|series, title, line?, plot?, poster_url?, note?, play?{id, label},
+  seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}]}`.
+- `GET /v1/wall/media/search?q=`: `{q, items[]}`, two letters or more.
+- `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
+  hub turns the TV on, opens Thomas Creek TV and hands it the title. A start that fails is taken back, so nothing plays later.
+- `POST /v1/wall/media/press` `{key}`: a key from `now.buttons`.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
 picture last. `params.style` is `grid` (default), `one_big` (the `lead` large, the rest beside it) or `single` (only the

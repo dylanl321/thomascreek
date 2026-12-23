@@ -1,0 +1,243 @@
+"""Watch on the wall: a film or a show picked on a tablet plays on the room's TV (hub/wallmedia.py)."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+import pytest
+
+from hub import upnext
+
+from .test_tv_api import Key, _enroll
+from .test_wall_screens import _tablet
+
+ATV = "tv_wall_media_theater_01"
+EID = "media_player.theater_box"
+ROOM = "basement_main_room"
+FILM = "vod:thomas-creek:1"
+SHOW = "series:thomas-creek:9"
+
+
+class Plex:
+    enabled = True
+
+    async def metadata(self, ident):
+        return {"70": {"id": "70", "title": "Up", "kind": "movie", "rating": "PG", "year": 2009, "duration_s": 5760},
+                "71": {"id": "71", "title": "Heat", "kind": "movie", "rating": "R", "year": 1995},
+                "80": {"id": "80", "title": "Bluey", "kind": "show", "rating": "TV-Y"},
+                "81": {"id": "81", "title": "Bluey: Camping", "kind": "episode", "rating": "TV-Y", "show": "Bluey",
+                       "show_id": "80", "season": 1, "episode": 4}}.get(ident)
+
+    async def episodes(self, _show):
+        return [{"id": "81", "kind": "episode", "title": "Bluey: Camping", "season": 1, "episode": 4}]
+
+
+@pytest.fixture
+def tablet(hub, home_client, people, monkeypatch):
+    hub.config.hub.dry_run = False
+    _enroll(home_client, Key(), ATV, "Theater box")
+    hub.tv_app.set_tv(ATV, status="approved", media_entity=EID)
+    rows = hub.tv_app.tvs()
+    rows[ATV]["model"] = "AppleTV14,1"
+    hub.tv_app._save_tvs(rows)
+    hub.home.states[EID] = {"entity_id": EID, "state": "off", "attributes": {
+        "friendly_name": "Theater Box", "supported_features": 0xFFFFF}}
+    hub.home.entity_area[EID] = ROOM
+    hub.tv_catalog.ingest(
+        vod=[{"stream_id": 1, "name": "EN - Dune (2021)", "category_id": "6"},
+                {"stream_id": 2, "name": "Dune After Dark", "category_id": "7"},
+                {"stream_id": 3, "name": "Dune Buggies", "category_id": "5"}],
+        vod_categories=[{"category_id": "6", "category_name": "Drama"},
+                        {"category_id": "7", "category_name": "FOR ADULTS"},
+                          {"category_id": "5", "category_name": "Kids"}],
+        series=[{"series_id": 9, "name": "Monk", "category_id": "6"}],
+        series_categories=[{"category_id": "6", "category_name": "Drama"}])
+    hub.tv_app.set_kids_categories(["Kids"])
+    hub.tv_catalog.store_series({"info": {"name": "Monk"}, "episodes": {"1": [
+        {"id": "501", "episode_num": 1, "title": "Pilot"}, {"id": "502", "episode_num": 2, "title": "Two"}]}}, SHOW)
+    monkeypatch.setattr(hub, "plex", Plex())
+
+    async def no_check():
+        return None
+
+    monkeypatch.setattr(hub.tv_catalog, "ensure", no_check)
+    hub.wall_media.pause = lambda _s: asyncio.sleep(0.003)
+    hub.wall.save_screen("theater", {"layout": [{"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}], "pages": [
+        {"name": "Watch", "layout": [{"tile": "media", "x": 0, "y": 0, "w": 12, "h": 8,
+                                      "params": {"player": "Theater Box", "name": "Projector"}}]}]})
+    ph = _tablet(hub, home_client, "Theater Wall", "android-wall", area=ROOM)
+    hub.wall.assign(ph.device_id, "theater")
+    return ph
+
+
+def _get(ph, path, **params):
+    return ph.client.get(f"/v1/wall/media{path}", headers=ph.h, params=params)
+
+
+def _play(ph, ref):
+    return ph.client.post("/v1/wall/media/play", headers=ph.h, json={"ref": ref})
+
+
+def _plays(hub, **playing):
+    rows = hub.tv_app.tvs()
+    rows[ATV].update(playing=playing or None, foreground=True, state_at=time.time() + 1)
+    hub.tv_app._save_tvs(rows)
+
+
+def _until(ph, state):
+    for _ in range(200):
+        now = _get(ph, "/now").json()
+        if now["state"] == state:
+            return now
+        time.sleep(0.01)
+    raise AssertionError(now)
+
+
+def _box(hub, takes=True, plays=True):
+    """The Apple TV as the hub meets it: Home Assistant turns it on, the link opens the app, the app takes the title."""
+
+    async def call(domain, service, data):
+        hub.calls.append((domain, service, data))
+        if service == "turn_on":
+            hub.home.states[EID]["state"] = "idle"
+        if service == "play_media" and takes:
+            asyncio.get_running_loop().call_later(0.01, take)
+
+    def take():
+        for c in hub.tv_app.pending_commands(ATV):
+            hub.tv_app.ack_commands(ATV, [c["id"]])
+            if plays:
+                _plays(hub, title=c["title"], **{k: c[k] for k in ("movie_id", "series_id", "episode_id") if c.get(k)})
+
+    hub.ha.call_service = call
+
+
+def test_a_film_starts_on_a_tv_that_was_off(hub, tablet):
+    _box(hub)
+    r = _play(tablet, FILM)
+    assert r.status_code == 200, r.text
+    assert r.json()["message"] == "Starting Dune" and r.json()["now"]["state"] == "working"
+    now = _until(tablet, "playing")
+    assert now["title"] == "Dune" and now["name"] == "Projector"
+    services = [c[1] for c in hub.calls]
+    assert services.index("turn_on") < services.index("play_media")
+    link = next(c[2] for c in hub.calls if c[1] == "play_media")
+    assert link["media_content_type"] == "url" and link["media_content_id"].startswith("thomascreek://")
+
+
+def test_an_episode_names_its_show(hub, tablet):
+    _box(hub)
+    assert _play(tablet, "ep:thomas-creek:502").json()["message"] == "Starting Monk · S1E2"
+    assert _until(tablet, "playing")["title"] == "Monk · S1E2"
+    assert _play(tablet, "81").json()["message"] == "Starting Bluey · S1E4"
+
+
+def test_an_app_that_never_opens_says_so_and_plays_nothing_later(hub, tablet):
+    _box(hub, takes=False)
+    _play(tablet, FILM)
+    now = _until(tablet, "failed")
+    assert "didn't open on" in now["line"]
+    assert [c[1] for c in hub.calls].count("play_media") == 2, "opened once more before giving up"
+    assert hub.tv_app.pending_commands(ATV) == []
+
+
+def test_a_title_the_app_took_but_does_not_play(hub, tablet):
+    _box(hub, plays=False)
+    _play(tablet, FILM)
+    assert "isn't playing it" in _until(tablet, "failed")["line"]
+
+
+def test_the_last_press_wins_and_stop_ends_a_start(hub, tablet):
+    hub.wall_media.pause = lambda _s: asyncio.sleep(0.05)
+    _plays(hub, title="Old", movie_id="vod:thomas-creek:3")
+    hub.home.states[EID]["state"] = "playing"
+    _play(tablet, FILM)
+    _play(tablet, "vod:plex:70")
+    for _ in range(50):
+        waiting = [c["title"] for c in hub.tv_app.pending_commands(ATV)]
+        if waiting:
+            break
+        time.sleep(0.01)
+    assert waiting == ["Up"]
+    assert tablet.client.post("/v1/wall/media/press", headers=tablet.h, json={"key": "stop"}).status_code == 200
+    assert [c["action"] for c in hub.tv_app.pending_commands(ATV)] == ["stop"]
+    assert _get(tablet, "/now").json()["state"] != "working"
+
+
+def test_search_finds_both_libraries_and_never_the_grown_up_section(hub, tablet):
+    hub.db.kv_set("tv.plex.index", [{"kind": "movie", "id": "72", "title": "Dune", "year": 2021, "rating": "PG-13"}])
+    got = _get(tablet, "/search", q="dune").json()["items"]
+    assert [(i["id"], i["title"]) for i in got] == [("vod:plex:72", "Dune"), ("vod:thomas-creek:3", "Dune Buggies")]
+    assert _get(tablet, "/search", q="for adults dune").json()["items"] == []
+    assert _play(tablet, "vod:thomas-creek:2").status_code == 404
+    assert _get(tablet, "/search", q="d").status_code == 400
+
+
+def test_a_show_goes_on_where_that_tv_stopped(hub, tablet, monkeypatch):
+    page = _get(tablet, "/title", ref=SHOW).json()
+    assert page["title"] == "Monk" and page["play"] == {"id": "ep:thomas-creek:501", "label": "Play S1 E1"}
+    assert [e["number"] for e in page["seasons"][0]["episodes"]] == [1, 2]
+    history = {"series": {SHOW: {"episode_id": "ep:thomas-creek:501", "position_s": 600, "duration_s": 2400}}}
+    monkeypatch.setattr(upnext, "_history", lambda _h, _who: history)
+    page = _get(tablet, "/title", ref=SHOW).json()
+    assert page["play"]["label"] == "Resume S1 E1" and page["seasons"][0]["episodes"][0]["progress"] == 0.25
+    history["series"][SHOW]["position_s"] = 2390
+    assert _get(tablet, "/title", ref=SHOW).json()["play"]["label"] == "Play S1 E2"
+    rows = _get(tablet, "").json()["rows"]
+    assert rows[0]["id"] == "continue"
+    assert _get(tablet, "/title", ref="series:plex:80").json()["play"]["id"] == "81"
+
+
+def test_a_childs_tv_offers_and_plays_only_what_a_child_may_have(hub, tablet):
+    _box(hub)
+    hub.tv_app.set_tv(ATV, profile="kids")
+    hub.db.kv_set("tv.plex.index", [{"kind": "movie", "id": "71", "title": "Dune Heat", "year": 1995, "rating": "R"}])
+    found = {i["id"] for i in _get(tablet, "/search", q="dune").json()["items"]}
+    assert FILM not in found and "vod:plex:71" not in found
+    for ref in (FILM, "vod:plex:71", "ep:thomas-creek:501"):
+        assert _play(tablet, ref).status_code == 404, ref
+    assert _get(tablet, "/title", ref=SHOW).status_code == 404
+    assert _play(tablet, "81").status_code == 200
+
+
+def test_who_may_and_what_is_missing(hub, tablet, home_client, people):
+    kitchen = _tablet(hub, home_client, "Kitchen Wall", "android-wall")
+    assert _get(kitchen, "").status_code == 404, "no Watch tile on its screen"
+    assert _get(kitchen, "", id="theater").status_code == 403
+    theo = people["phones"]["Theo"]
+    assert _get(theo, "", id="theater").status_code in (403, 404)
+    hub.tv_app.set_tv(ATV, media_entity=None)
+    hub.tv_app.set_tv(ATV, name="Another box")
+    r = _play(tablet, FILM)
+    assert r.status_code == 409 and "hasn't joined" in r.text
+    tile = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["media@0,0"]
+    assert "hasn't joined" in tile["line"] and tile["media"]["now"]["ready"] is False
+
+
+def test_only_a_wall_app_that_draws_it_gets_the_page(hub, tablet):
+    def pages(version):
+        b = tablet.client.get(f"/v1/wall/screen?app={version}", headers=tablet.h).json()
+        return [p["name"] for p in b["screen"].get("pages") or []]
+
+    assert pages("0.3.0") == [] and pages("0.4.0") == ["Watch"]
+    tile = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["media@0,0"]
+    assert tile["title"] == "Watch on the projector" and tile["media"]["now"]["state"] == "off"
+
+
+def test_a_view_for_what_is_on_has_its_buttons_and_nothing_to_pick(hub, tablet):
+    screen = {"layout": [{"tile": "media", "x": 0, "y": 0, "w": 12, "h": 4,
+                          "params": {"player": "Theater Box", "name": "Projector", "style": "now"}}]}
+    hub.wall.save_screen("theater", screen)
+    hub.home.states[EID]["state"] = "on"
+    _plays(hub, title="Ice", kind="movie", movie_id="vod:plex:72")
+    tablet.client.get("/v1/wall/screen?app=0.4.0", headers=tablet.h)
+    tile = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["media@0,0"]
+    assert tile["style"] == "now" and tile["media"]["items"] == []
+    assert tile["media"]["now"]["title"] == "Ice" and tile["media"]["now"]["buttons"]
+
+
+def test_practice_mode_starts_nothing(hub, tablet):
+    hub.config.hub.dry_run = True
+    r = _play(tablet, FILM)
+    assert r.json()["dry_run"] and not hub.tv_app.pending_commands(ATV) and not hub.calls
