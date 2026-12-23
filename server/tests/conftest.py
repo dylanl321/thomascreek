@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import base64
 import copy
+import os
 import secrets
+import sys
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -118,7 +121,7 @@ def config() -> Config:
 
 
 @pytest.fixture
-def hub(tmp_path, config) -> Hub:
+def hub(tmp_path, config) -> Iterator[Hub]:
     vault = Vault(tmp_path / "vault.json", secrets.token_bytes(32))
     h = Hub(config, vault, DB(tmp_path / "hub.db"))
     h.home.states = {s["entity_id"]: copy.deepcopy(s) for s in STATES}
@@ -133,7 +136,14 @@ def hub(tmp_path, config) -> Hub:
         h.calls.append((domain, service, data))  # type: ignore[attr-defined]
 
     h.ha.call_service = call_service  # type: ignore[method-assign]
-    return h
+    yield h
+    # Close what the hub opened: an unclosed hub kept a dozen files open each, and closing them all at interpreter
+    # exit took 1.5 to 16 minutes after the suite had passed (Dec 23 2026).
+    metrics = getattr(getattr(h, "metrics", None), "store", None)
+    stores = (metrics, getattr(getattr(h, "tv_catalog", None), "index", None), h.db)
+    for store in stores:
+        if store is not None and hasattr(store, "close"):
+            store.close()
 
 
 @pytest.fixture
@@ -198,3 +208,22 @@ def _fold_index_rebuilds_at_once():
     iptvcanon.REFRESH_EVERY_S = 0.0
     yield
     iptvcanon.REFRESH_EVERY_S = saved
+
+
+# The suite leaves a few GB of objects behind (module caches that outlive each test's hub), and freeing them after the
+# summary line took 1.5 minutes in the cloud and up to 16 on a busy Mac before premerge saw the exit (Dec 23 2026).
+# The results are written by then, so the process ends at once with pytest's own status. HUB_TESTS_FULL_EXIT=1 keeps
+# the normal exit (to look for objects that warn while being freed).
+_SESSION: dict[str, int] = {}
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _SESSION["status"] = int(exitstatus)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    if "status" in _SESSION and not os.environ.get("HUB_TESTS_FULL_EXIT"):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(_SESSION["status"])
