@@ -45,6 +45,9 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     # The Cameras screen: search in plain words and last night's note (a fake Frigate, hub/camerasense.py).
     "cameras_search": ("/v1/cameras/search", {"q": "when did the package arrive"}),
     "cameras_overnight": ("/v1/cameras/overnight", {}),
+    "cameras_events": ("/v1/cameras/events", {"kind": "package"}),
+    "cameras_days": ("/v1/cameras/days", {}),
+    "cameras_recordings": ("/v1/cameras/140_frontdoor/recordings", {}),
 }
 
 
@@ -94,6 +97,16 @@ def _fake_cameras(hub) -> None:
     _fake_frigate(hub, [_e("140_driveway", "car", start + 600, eid="ev-car"),
                         _e("140_frontdoor", "person", start + 3 * 3600, eid="ev-person", zones=["front_porch"]),
                         _e("140_frontdoor", "package", end - 900, eid="ev-package")])
+
+    async def summary(timezone=None):
+        return [{"camera": "140_frontdoor", "day": "2026-11-17", "label": "package", "count": 1},
+                {"camera": "140_driveway", "day": "2026-11-16", "label": "car", "count": 2}]
+
+    async def recordings(camera, timezone=None):
+        return [{"day": "2026-11-17", "hours": [{"hour": "6", "duration": 3600, "events": 1}]}]
+
+    hub.frigate.events_summary = summary
+    hub.frigate.recordings_summary = recordings
 
 
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:

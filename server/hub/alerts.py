@@ -404,6 +404,8 @@ class Alerts:
             self._opened(e.get("id"), who, image=image, title=title, body=body, ref=ref,
                          group=f"cam:{cam}", category="CAMERA_PACKAGE", extra=extra, came_from=came,
                          cam_title=cam_title)
+            if n:
+                sense.see_soon(e, cam_title)
             return n
         group = next((g for g, labels in LABEL_GROUPS.items() if label in labels), None)
         if not group:
@@ -438,6 +440,7 @@ class Alerts:
         self._opened(e.get("id"), who, image=image, title=title, body=body, ref=ref, group=f"cam:{cam}",
                      category=f"CAMERA_{group.upper()}", extra=extra, came_from=came, cam_title=cam_title,
                      nobody_home=empty)
+        sense.see_soon(e, cam_title)
         return n
 
     def _camera_people(self, cam: str) -> list[dict[str, Any]]:
@@ -470,8 +473,10 @@ class Alerts:
             return 0
         info["image"] = image
         try:
-            line = self.hub.camera_sense.describe(e, info.get("cam_title") or "", came_from=info.get("came_from"),
-                                                 nobody_home=bool(info.get("nobody_home")))
+            sense = self.hub.camera_sense
+            line = None if info.get("seen") else sense.describe(e, info.get("cam_title") or "",
+                                                                 came_from=info.get("came_from"),
+                                                                 nobody_home=bool(info.get("nobody_home")))
             if line and info.get("cam_title"):
                 info["body"] = line
         except Exception as exc:  # noqa: BLE001  keep the first words
@@ -481,6 +486,23 @@ class Alerts:
                 pid, info["title"], info["body"], cat="cameras", level=info["level"], ref=info["ref"],
                 group_key=info["group"], category=info["category"], silent=silent, image=image,
                 interruption=info["interruption"], extra=info["extra"],
+            )
+        return len(info["people"])
+
+    async def retell_frigate(self, event_id: str, line: str) -> int:
+        """Claude's words for the picture arrived: replace the alert's second line in place (same push group) and
+        in the history. Nothing new rings."""
+        info = self._frigate_open.get(str(event_id))
+        self.hub.db.execute("UPDATE alert_log SET body=? WHERE payload LIKE ?",
+                            [line, f'%"event_id": {json.dumps(event_id)}%'])
+        if not info:
+            return 0
+        info["body"], info["seen"] = line, True
+        for pid, _silent in info["people"]:
+            await self.hub.notify.push_update(
+                pid, info["title"], line, cat="cameras", level=info["level"], ref=info["ref"],
+                group_key=info["group"], category=info["category"], silent=True, image=info.get("image"),
+                interruption="passive", extra=info["extra"],
             )
         return len(info["people"])
 

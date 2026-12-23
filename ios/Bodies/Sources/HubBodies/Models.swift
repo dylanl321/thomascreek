@@ -776,6 +776,14 @@ struct CameraEvent: Codable, Hashable, Identifiable {
 
     var date: Date { ISO.parse(start) ?? .distantPast }
     var title: String { (subLabel?.isEmpty == false ? subLabel! : label).capitalized }
+    /// person, car, package or animal: the hub's kinds (hub/camerasense.py KIND_LABELS).
+    static func kind(of label: String) -> String {
+        switch label.lowercased() {
+        case "car", "truck", "motorcycle", "bus", "bicycle": "car"
+        case "dog", "cat", "deer", "bear", "horse", "fox", "raccoon", "bird", "squirrel", "rabbit", "skunk": "animal"
+        default: label.lowercased()
+        }
+    }
     var symbol: String {
         switch label.lowercased() {
         case "person", "face": "figure.walk"
@@ -810,6 +818,36 @@ struct CameraSearch: Codable {
     var items: [CameraEvent]
     var by: String?
     var count: Int?
+}
+
+/// GET /v1/cameras/days: each day Frigate still keeps events for, newest first.
+struct CameraDays: Codable {
+    var days: [Day]
+    struct Day: Codable, Hashable, Identifiable {
+        var day: String
+        var count: Int
+        var kinds: [String: Int]?
+        var cameras: [String: Int]?
+        var id: String { day }
+        /// Local midnight of that day.
+        var date: Date? {
+            let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"
+            f.timeZone = .current
+            return f.date(from: day)
+        }
+    }
+}
+
+/// GET /v1/cameras/{id}/recordings: the days and hours Frigate keeps video for, newest first.
+struct CameraRecordings: Codable {
+    var camera: String
+    var days: [Day]
+    struct Day: Codable, Hashable, Identifiable {
+        var day: String
+        var hours: [Hour]
+        var id: String { day }
+    }
+    struct Hour: Codable, Hashable { var hour: Int; var minutes: Int; var events: Int? }
 }
 
 /// GET /v1/cameras/overnight: what the cameras saw last night, in two or three sentences.

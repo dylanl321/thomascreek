@@ -1,0 +1,20 @@
+{
+ "items": [
+  {
+   "camera": "140_frontdoor",
+   "camera_name": "Front Door",
+   "clip_url": null,
+   "end": "2026-11-17T11:15:20+00:00",
+   "id": "ev-package",
+   "label": "package",
+   "line": "A package was left at the front door",
+   "score": null,
+   "snapshot_url": "/v1/cameras/events/ev-package/snapshot.jpg",
+   "start": "2026-11-17T11:15:00+00:00",
+   "sub_label": null,
+   "thumb_url": "/v1/cameras/events/ev-package/thumb.jpg",
+   "zones": []
+  }
+ ],
+ "next_before": null
+}

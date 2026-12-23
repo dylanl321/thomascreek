@@ -276,3 +276,161 @@ def test_animal_words(hub, q, labels):
         assert f.labels[-len(labels):] == labels
     else:
         assert "fox" in f.labels and f.cameras == ["140_backyard"]
+
+
+# -- history by day and by camera ---------------------------------------------
+def _summary_rows():
+    return [{"camera": "140_frontdoor", "day": "2026-12-21", "label": "person", "count": 4},
+            {"camera": "140_frontdoor", "day": "2026-12-21", "label": "package", "count": 1},
+            {"camera": "140_driveway", "day": "2026-12-21", "label": "truck", "count": 2},
+            {"camera": "140_backyard", "day": "2026-12-20", "label": "fox", "count": 3},
+            {"camera": "140_backyard", "day": "bad", "label": "fox", "count": 3}]
+
+
+def test_days_count_by_kind_and_camera_for_this_person_only(hub, people, home_client):
+    _fake_frigate(hub, [])
+
+    async def summary(timezone=None):
+        return _summary_rows()
+
+    hub.frigate.events_summary = summary
+    r = home_client.get("/v1/cameras/days", headers=people["phones"]["Dylan"].h).json()["days"]
+    assert [d["day"] for d in r] == ["2026-12-21", "2026-12-20"]
+    assert r[0]["count"] == 7 and r[0]["kinds"] == {"person": 4, "package": 1, "car": 2}
+    assert r[0]["cameras"] == {"140_frontdoor": 5, "140_driveway": 2}
+    hub.home.entity_area["camera.140_backyard"] = "yard"
+    hub.db.update("people", "id", people["avery"]["id"], {"denies": [{"action": "camera.view", "areas": ["yard"]}]})
+    r = home_client.get("/v1/cameras/days", headers=people["phones"]["Avery"].h).json()["days"]
+    assert [d["day"] for d in r] == ["2026-12-21"]
+    assert home_client.get("/v1/cameras/days", headers=people["phones"]["Theo"].h).status_code == 403
+
+
+def test_events_by_kind_and_day_with_lines_and_camera_denies(hub, people, home_client):
+    now = time.time()
+    calls = _fake_frigate(hub, [_e("140_frontdoor", "package", now - 300), _e("140_driveway", "truck", now - 200),
+                                _e("140_backyard", "fox", now - 100)])
+    h = people["phones"]["Dylan"].h
+    r = home_client.get("/v1/cameras/events", params={"kind": "car", "after": now - 3600}, headers=h).json()
+    assert [i["label"] for i in r["items"]] == ["truck"] and r["items"][0]["line"] == "A truck pulled into the driveway"
+    assert calls[-1]["after"] == now - 3600
+    assert home_client.get("/v1/cameras/events", params={"kind": "ufo"}, headers=h).status_code == 400
+    hub.home.entity_area["camera.140_backyard"] = "yard"
+    hub.db.update("people", "id", people["avery"]["id"], {"denies": [{"action": "camera.view", "areas": ["yard"]}]})
+    ha = people["phones"]["Avery"].h
+    r = home_client.get("/v1/cameras/events", headers=ha).json()
+    assert {i["camera"] for i in r["items"]} == {"140_frontdoor", "140_driveway"}
+    assert home_client.get("/v1/cameras/events", params={"camera": "140_backyard"}, headers=ha).status_code == 404
+
+
+def test_recordings_by_day_and_hour_and_a_clamped_clip(hub, people, home_client):
+    _fake_frigate(hub, [])
+    asked = []
+
+    async def summary(camera, timezone=None):
+        return [{"day": "2026-12-22", "events": 9, "hours": [{"hour": "18", "duration": 3600, "events": 4},
+                                                              {"hour": "7", "duration": 1500.0, "events": 0},
+                                                              {"hour": "3", "duration": 0}]},
+                {"day": "2026-12-21", "hours": [{"hour": "23", "duration": 600}]}]
+
+    class Resp:
+        content = b"mp4"
+
+    async def clip(camera, start, end):
+        asked.append((camera, start, end))
+        return Resp()
+
+    hub.frigate.recordings_summary = summary
+    hub.frigate.recording_clip = clip
+    h = people["phones"]["Dylan"].h
+    r = home_client.get("/v1/cameras/140_frontdoor/recordings", headers=h).json()
+    assert r["days"][0] == {"day": "2026-12-22", "hours": [{"hour": 7, "minutes": 25, "events": 0},
+                                                           {"hour": 18, "minutes": 60, "events": 4}]}
+    got = home_client.get("/v1/cameras/140_frontdoor/recording.mp4", params={"start": 1000, "seconds": 9999}, headers=h)
+    assert got.status_code == 200 and got.content == b"mp4" and asked[-1] == ("140_frontdoor", 1000, 1180)
+    assert home_client.get("/v1/cameras/nope/recordings", headers=h).status_code == 404
+    kid = people["phones"]["Theo"].h
+    assert home_client.get("/v1/cameras/140_frontdoor/recordings", headers=kid).status_code == 403
+
+
+# -- the picture, when Frigate has no words -----------------------------------
+class _Block:
+    type = "text"
+
+    def __init__(self, text):
+        self.text = text
+
+
+class _Usage:
+    input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens = 900, 15, 0, 0
+
+
+class _Messages:
+    def __init__(self, line, delay=0.0):
+        self.line, self.delay, self.calls = line, delay, []
+
+    async def create(self, **kw):
+        import asyncio
+
+        self.calls.append(kw)
+        await asyncio.sleep(self.delay)
+
+        class R:
+            content = [_Block('{"line": "%s"}' % self.line)]
+            model = kw["model"]
+            usage = _Usage()
+        return R()
+
+
+def _see_on(hub, line, delay=0.0):
+    _brain_on(hub, "{}")
+    msgs = _Messages(line, delay)
+
+    class Client:
+        messages = msgs
+
+    hub.brain.router.provider._anthropic = lambda: Client()
+
+    async def snap(_eid, height=None):
+        assert height == 360
+        return b"\xff\xd8jpg"
+
+    hub.frigate.event_snapshot = snap
+    return msgs
+
+
+async def test_claude_words_replace_the_alert_line_quietly_and_reach_history_and_search(hub, people, sent):
+    hub.frigate._info = dict(CAMS)
+    msgs = _see_on(hub, "Delivery driver leaving a box on the porch.")
+    e = ev(eid="see1")
+    assert await hub.alerts.on_frigate(e) == 2
+    first = len(sent)
+    line = await hub.camera_sense._see(e, "Front Door")
+    assert line == "Delivery driver leaving a box on the porch"
+    content = msgs.calls[0]["messages"][0]["content"]
+    assert content[0]["type"] == "image" and content[0]["source"]["media_type"] == "image/jpeg"
+    assert hub.alerts.history(people["dylan"]["id"], kind="camera")[0]["body"] == line
+    assert hub.camera_sense.seen()["see1"] == line
+    assert hub.db.one("SELECT COUNT(*) AS n FROM ai_runs WHERE job='camera_see'", [])["n"] == 1
+    assert len(sent) == first  # nothing new rang
+    rows = hub.camera_sense.lines([{"id": "see1", "camera": "140_frontdoor", "label": "person"}])
+    assert frigate_description(rows[0]) == line
+
+
+async def test_no_picture_goes_out_when_frigate_described_it_or_the_day_is_spent(hub, people, sent, monkeypatch):
+    hub.frigate._info = dict(CAMS)
+    msgs = _see_on(hub, "Someone")
+    e = {**ev(eid="see2"), "data": {"description": "A man waves at the door."}}
+    await hub.alerts.on_frigate(e)
+    assert sent[0]["body"] == "A man waves at the door."
+    await __import__("asyncio").sleep(0)
+    assert msgs.calls == []
+    monkeypatch.setattr("hub.camerasense.SEE_PER_DAY", 0)
+    assert await hub.camera_sense.see(ev(eid="see3"), "Front Door") is None and msgs.calls == []
+
+
+async def test_a_slow_answer_is_dropped(hub, people, monkeypatch):
+    hub.frigate._info = dict(CAMS)
+    monkeypatch.setattr("hub.camerasense.SEE_TIMEOUT_S", 0.05)
+    _see_on(hub, "Too late", delay=1.0)
+    assert await hub.camera_sense._see(ev(eid="see4"), "Front Door") is None
+    assert "see4" not in hub.camera_sense.seen()

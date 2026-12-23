@@ -41,7 +41,12 @@ STORY_S = 120.0            # a sighting on another camera this soon before is th
 VISIT_GAP_S = 300.0        # sightings of one kind on one camera this close are one visit in a summary
 NIGHT_FROM, NIGHT_TO = "22:00", "06:30"
 SUMMARY_KV = "cameras.overnight"
-SUMMARY_JOB, SEARCH_JOB = "camera_overnight", "camera_search"
+SUMMARY_JOB, SEARCH_JOB, SEE_JOB = "camera_overnight", "camera_search", "camera_see"
+SEEN_KV = "cameras.seen"   # event id -> the line Claude wrote from its picture (last SEEN_KEEP)
+SEEN_KEEP = 500
+SEE_PER_DAY = 150          # pictures sent to Claude a day, at most
+SEE_TIMEOUT_S = 4.0        # the alert already went out; a slower answer is dropped
+SEE_HEIGHT = 360           # a small snapshot: quick to send, enough for one sentence
 MODEL_TIMEOUT_S = 8.0
 MAX_LINE = 110
 FEATURES: dict[str, Any] = {}
@@ -50,6 +55,9 @@ if aiusage is not None:  # pragma: no cover - depends on the AI settings change
         SUMMARY_JOB: aiusage.register(SUMMARY_JOB, "Overnight camera note",
                                       "Two or three sentences each morning on what the cameras logged overnight "
                                       "(event list only, no pictures).", area="house"),
+        SEE_JOB: aiusage.register(SEE_JOB, "Camera alert pictures",
+                                  "When Frigate has no description, Claude looks at a small snapshot of an alert and "
+                                  "writes one line, a few seconds after the alert.", area="house"),
         SEARCH_JOB: aiusage.register(SEARCH_JOB, "Camera search in plain words",
                                      "Reads a question like \"when did the package arrive\" when the word rules "
                                      "can't (question only, no pictures).", area="house"),
@@ -62,6 +70,8 @@ NOUNS = {"person": "someone", "package": "a package", "car": "a car", "truck": "
 PACKAGE_WORDS = r"\b(packages?|parcels?|deliver(y|ies|ed)|amazon|ups|fedex|usps|dhl|box)\b"
 PERSON_WORDS = (r"\b(person|people|someone|somebody|anyone|anybody|visitors?|man|woman|kids?|guy|stranger|knock"
                 r"|came by|came to)\b")
+KIND_LABELS = {"person": ["person"], "car": sorted(CARS), "package": ["package"], "animal": sorted(ANIMALS)}
+CLIP_MAX_S = 180           # one recording clip from the hub, at most
 PLURALS = {"person": "people", "package": "packages", "car": "cars", "animal": "animals"}
 
 
@@ -98,8 +108,9 @@ def _zones(e: dict[str, Any]) -> list[str]:
 
 
 def frigate_description(e: dict[str, Any]) -> str | None:
-    """What Frigate's own (local) model said about this event, when it has that feature on."""
-    d = (e.get("data") or {}).get("description") or e.get("description")
+    """What Frigate's own (local) model said about this event, when it has that feature on, or the line Claude
+    wrote from its picture (`seen`, filled in by CameraSense.lines)."""
+    d = (e.get("data") or {}).get("description") or e.get("description") or e.get("seen")
     if not isinstance(d, str):
         return None
     d = " ".join(d.split())
@@ -231,6 +242,130 @@ class CameraSense:
             line += " while nobody's home"
         return line if len(line) <= MAX_LINE else line[: MAX_LINE - 1].rstrip() + "…"
 
+    # -- the picture, when Frigate has no words for it ---------------------
+    SEE_SYSTEM = (
+        "You write the second line of a home security camera alert from one snapshot. In at most 12 words, say "
+        "what is happening (who or what, doing what, where), plainly, like \"Delivery driver leaving a box on the "
+        "porch\". Describe only what you can see; never guess a name, age, race or intent. If the picture shows "
+        "nothing clear, return an empty line. Return JSON.")
+    SEE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["line"],
+                  "properties": {"line": {"type": "string"}}}
+
+    def seen(self) -> dict[str, str]:
+        return dict(self.hub.db.kv_get(SEEN_KV) or {})
+
+    def lines(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Put the lines Claude already wrote for these events on them (`seen`)."""
+        got = self.seen()
+        for e in rows:
+            if e.get("id") in got and not e.get("seen"):
+                e["seen"] = got[e["id"]]
+        return rows
+
+    def _see_budget(self) -> bool:
+        day = self.hub.policy.now().strftime("%Y-%m-%d")
+        n = self.hub.db.kv_get("cameras.see_today") or {}
+        if n.get("day") != day:
+            n = {"day": day, "n": 0}
+        if n["n"] >= SEE_PER_DAY:
+            return False
+        n["n"] += 1
+        self.hub.db.kv_set("cameras.see_today", n)
+        return True
+
+    def see_soon(self, e: dict[str, Any], cam_title: str) -> None:
+        """After an alert went out: when Frigate wrote nothing, have Claude look at the picture, then replace the
+        alert's second line. Runs in the background; the alert never waits for it."""
+        if frigate_description(e) or not e.get("id") or not self._ai_ready():
+            return
+        feature = FEATURES.get(SEE_JOB)
+        if feature is not None and aiusage.blocked(self.hub, feature.id):
+            return
+        try:
+            asyncio.get_running_loop().create_task(self._see(e, cam_title))
+        except RuntimeError:
+            return
+
+    async def _see(self, e: dict[str, Any], cam_title: str) -> str | None:
+        eid = str(e["id"])
+        try:
+            line = await asyncio.wait_for(self.see(e, cam_title), SEE_TIMEOUT_S + 3)
+        except asyncio.TimeoutError:
+            return None
+        except Exception as exc:  # noqa: BLE001  the alert keeps Frigate's words
+            log.info("camera picture line: %s", type(exc).__name__)
+            return None
+        if line:
+            try:
+                await self.hub.alerts.retell_frigate(eid, line)
+            except Exception as exc:  # noqa: BLE001
+                log.info("camera picture line update: %s", exc)
+        return line
+
+    async def see(self, e: dict[str, Any], cam_title: str) -> str | None:
+        """One line from the event's snapshot (small, with the box drawn), or None."""
+        import base64
+
+        from .brain.models import cost
+
+        if not self._see_budget():
+            return None
+        jpg = b""
+        for wait in (0.0, 0.8, 1.5):  # the snapshot is often a moment behind the first message
+            if wait:
+                await asyncio.sleep(wait)
+            try:
+                jpg = await self.hub.frigate.event_snapshot(str(e["id"]), height=SEE_HEIGHT)
+            except Exception:  # noqa: BLE001
+                jpg = b""
+            if jpg[:2] == b"\xff\xd8":
+                break
+        if jpg[:2] != b"\xff\xd8":
+            return None
+        brain = self.hub.brain
+        model = brain.cfg.cheap_model
+        client = brain.router.provider._anthropic() if hasattr(brain.router.provider, "_anthropic") else None
+        if client is None:
+            return None
+        hint = f"Camera: {cam_title}. Detector said: {e.get('label') or 'something'}."
+        t0 = time.monotonic()
+        resp = await asyncio.wait_for(client.messages.create(
+            model=model, max_tokens=80,
+            system=[{"type": "text", "text": self.SEE_SYSTEM, "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                             "data": base64.b64encode(jpg).decode()}},
+                {"type": "text", "text": hint}]}],
+            output_config={"format": {"type": "json_schema", "schema": self.SEE_SCHEMA}},
+        ), SEE_TIMEOUT_S)
+        ms = int((time.monotonic() - t0) * 1000)
+        text = "".join(getattr(b, "text", "") or "" for b in resp.content if getattr(b, "type", "") == "text")
+        from .brain.models import parse_json
+
+        line = " ".join(str((parse_json(text) or {}).get("line") or "").split()).strip(" .")
+        line = line[:MAX_LINE]
+        u = getattr(resp, "usage", None)
+        tin, tout = getattr(u, "input_tokens", 0) or 0, getattr(u, "output_tokens", 0) or 0
+        cached, cw = getattr(u, "cache_read_input_tokens", 0) or 0, getattr(u, "cache_creation_input_tokens", 0) or 0
+        feature = FEATURES.get(SEE_JOB)
+        if feature is not None:
+            aiusage.record(self.hub, feature.id, model=getattr(resp, "model", None) or model, usage=u, trigger="event")
+        else:
+            brain.log_run(job=SEE_JOB, trigger=f"event:{e.get('camera')}", input_summary=hint,
+                          model=getattr(resp, "model", None) or model, tier="cheap", tokens_in=tin + cw,
+                          tokens_out=tout, tokens_cached=cached, cost_usd=cost(model, tin, tout, cached, cw),
+                          latency_ms=ms, decision={"line": line}, action="see",
+                          outcome="answered" if line else "nothing")
+        if not line:
+            return None
+        line = _cap(line)
+        seen = self.seen()
+        seen[str(e["id"])] = line
+        if len(seen) > SEEN_KEEP:
+            seen = dict(list(seen.items())[-SEEN_KEEP:])
+        self.hub.db.kv_set(SEEN_KV, seen)
+        return line
+
     # -- reading Frigate ---------------------------------------------------
     async def events_between(self, after: float, before: float | None, cams: set[str], *,
                              labels: list[str] | None = None, names: list[str] | None = None,
@@ -253,8 +388,55 @@ class CameraSense:
             if len(page) < min(100, limit) or not isinstance(last, (int, float)) or (cursor and last >= cursor):
                 break
             cursor = float(last)
-        return [e for e in rows if e.get("camera") in cams and not e.get("false_positive")
-                and (e.get("start_time") or 0) >= after]
+        return self.lines([e for e in rows if e.get("camera") in cams and not e.get("false_positive")
+                           and (e.get("start_time") or 0) >= after])
+
+    # -- history by day and by camera ------------------------------------
+    async def days(self, s: Subject, camera: str | None = None) -> list[dict[str, Any]]:
+        """Every day Frigate still has events for, newest first, with counts by kind and camera (this person's
+        cameras only)."""
+        cams = self.allowed_cameras(s)
+        if camera:
+            cams &= {camera}
+        if not cams:
+            return []
+        rows = await self.hub.frigate.events_summary(str(self.hub.policy.tz))
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows if isinstance(rows, list) else []:
+            cam, day = r.get("camera"), str(r.get("day") or "")
+            if cam not in cams or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                continue
+            n = int(r.get("count") or 0)
+            if n <= 0:
+                continue
+            d = out.setdefault(day, {"day": day, "count": 0, "kinds": {}, "cameras": {}})
+            k = kind_of(str(r.get("label") or ""))
+            d["count"] += n
+            d["kinds"][k] = d["kinds"].get(k, 0) + n
+            d["cameras"][cam] = d["cameras"].get(cam, 0) + n
+        return [out[k] for k in sorted(out, reverse=True)]
+
+    async def recordings(self, cam: str) -> list[dict[str, Any]]:
+        """Days and hours Frigate keeps recordings for on one camera, newest first: [{day, hours: [{hour,
+        minutes, events}]}]."""
+        rows = await self.hub.frigate.recordings_summary(cam, str(self.hub.policy.tz))
+        out: list[dict[str, Any]] = []
+        for r in rows if isinstance(rows, list) else []:
+            day = str(r.get("day") or "")
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                continue
+            hours: list[dict[str, int]] = []
+            for h in r.get("hours") or []:
+                try:
+                    hour = int(str(h.get("hour")).split(":")[0])
+                except (TypeError, ValueError):
+                    continue
+                mins = round(float(h.get("duration") or 0) / 60)
+                if 0 <= hour < 24 and mins > 0:
+                    hours.append({"hour": hour, "minutes": min(60, mins), "events": int(h.get("events") or 0)})
+            if hours:
+                out.append({"day": day, "hours": sorted(hours, key=lambda x: int(x["hour"]))})
+        return sorted(out, key=lambda d: d["day"], reverse=True)
 
     # -- the overnight summary --------------------------------------------
     def night(self, day: datetime | None = None) -> tuple[float, float, str]:
