@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from .. import sportfollow
+from .. import sportfollow, walltiles
 from ..home import iso
 from ..notify import Notifier, categories_for
 from ..policy import ROLES
@@ -158,6 +158,13 @@ async def inbox_act(item_id: str, body: InboxAct, request: Request, c: Caller = 
     if body.action == "open":
         # "Why?" opens the notice's link in the app; an older app sends it here instead.
         return {"ok": True, "message": "Tap the notice to see why."}
+    if group.startswith(walltiles.STEAM_ASK):
+        try:
+            out = await h.wall_tiles.steam_answer(c.subject, group[len(walltiles.STEAM_ASK):], body.action == "approve")
+        except walltiles.TileError as exc:
+            raise error(exc.status, exc.code, exc.message) from None
+        await h.notify.clear_group(group, reason="answered")
+        return {"ok": True, "message": out.get("message")}
     if body.action == "recheck" and group.startswith("health:service:"):
         from .. import whybroken
 

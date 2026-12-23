@@ -154,6 +154,9 @@ class ActionRunner:
         if action in OFFLINE_CHECKED and st.get("state") == "unavailable":
             name = st.get("attributes", {}).get("friendly_name") or target_id
             raise ActionError(409, "offline", f"{name} is offline in Home Assistant. Check it has power.")
+        if s.role == "tablet" and self.hub.wall_tiles.heats_steam(str(target_id)) and \
+                not (params.get("on") is False or (params.get("hvac") == "off" and not params.keys() - {"hvac"})):
+            raise ActionError(403, "forbidden", "Use the steam shower's own screen: a grown-up says yes on their phone")
         target = Target(entity_id=target_id, area=home.entity_area.get(target_id), kind=kind)
         d = self.hub.policy.decide(s, action, target, params)
         p = {**params, **d.clamp}

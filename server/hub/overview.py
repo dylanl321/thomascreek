@@ -56,6 +56,7 @@ CHANGE_WORDS: dict[str, str] = {
     "app.release": "Released an iPhone build",
     "phoneapp.update": "Updated the phone app",
     "wallapp.update": "Updated a wall tablet",
+    "steam.ask": "Asked for the steam shower at a wall tablet",
     "steam.start": "Started the steam shower",
     "steam.stop": "Stopped the steam shower",
     "steam.auto_off": "Steam shower switched off on time",
