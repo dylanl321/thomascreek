@@ -26,6 +26,25 @@ from .deps import hub
 
 pages = APIRouter(tags=["admin-web"], include_in_schema=False)
 PATH = "/admin/links"
+ICON = ('<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/>'
+        '<path d="M8 7.5l7.5 1M7 8.5l1.5 7M16.5 10l-6 6"/>')
+
+
+def _badge(h: Hub) -> tuple[int, str]:
+    ends = links.loose_ends(h)
+    return len(ends), "bad" if any(e["level"] == "bad" for e in ends) else "warn"
+
+
+def _register() -> None:
+    """Put the page in the side menu, with a loose-ends badge, where the menu takes registrations (PR #589)."""
+    from . import admin_web
+
+    add_page, add_badge = getattr(admin_web, "add_page", None), getattr(admin_web, "add_badge", None)
+    if add_page is not None:
+        add_page(PATH, "How it connects", group="Hub", after="/admin/connections", icon=ICON,
+                 words="loose ends links rooms")
+    if add_badge is not None:
+        add_badge(PATH, _badge)
 LEVEL = {"ok": "ok", "warn": "warn", "bad": "bad", "off": "off"}
 TABS = (("loose", "Loose ends"), ("tvs", "TVs"), ("people", "People"), ("rooms", "Rooms"), ("playlists", "Playlists"))
 
@@ -188,7 +207,7 @@ async def links_page(request: Request, h: Hub = Depends(hub)) -> Response:
         return HTMLResponse(_login_page(), headers=_headers())
     # The panel rides on this page itself until the shared page shell (admin_web._page) adds it for every page.
     page = _page("How it connects", _body(h, request))
-    if "id=lk " not in page:
+    if "id=lk " not in page:  # the shared shell (admin_web._panel, PR #589) adds it once merged
         page = page.replace("</body>", PANEL + "</body>", 1)
     return HTMLResponse(page, headers=_headers())
 
@@ -253,5 +272,7 @@ w.querySelector('.lkbg').onclick=close;w.querySelector('.lkx').onclick=close;
 document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!w.hidden)close()});window.tcOpen=show})();
 </script>"""
 
+
+_register()
 
 __all__ = ["PANEL", "card_html", "pages", "ref_link"]
