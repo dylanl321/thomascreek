@@ -390,9 +390,11 @@ ICONS = {
     "/admin/updates": '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/>',
     "/admin/security": '<path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/>',
     "/admin/metrics": '<path d="M4 20V10m6 10V4m6 16v-7m4 7H3"/>',
+    "/admin/media": ('<path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/><circle cx="3" cy="15" r="1.5"/>'
+                     '<circle cx="21" cy="9" r="1.5"/>'),
 }
 AREAS = (("/admin", "Overview"), ("/admin/devices", "TVs"), ("/admin/people", "People"),
-         ("/admin/watching", "Watching"),
+         ("/admin/watching", "Watching"), ("/admin/media", "Media pipeline"),
          ("/admin/connections", "Connections"), ("/admin/ai", "AI"), ("/admin/updates", "App updates"),
          ("/admin/metrics", "App metrics"),
          ("/admin/security", "Hub and security"))
@@ -425,6 +427,15 @@ def _counts(h: Hub) -> dict[str, tuple[int, str]]:
         n = len(keys) + len(down)
         if n:
             out["/admin/connections"] = (n, "bad" if down or any(r["state"] == "bad" for r in keys) else "warn")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        mp = getattr(h, "mediapipe", None)
+        m = mp.map() if mp is not None and hasattr(mp, "map") else None
+        issues = [i for i in (m or {}).get("issues") or []
+                  if isinstance(i, dict) and i.get("status") in ("stuck", "slow")]
+        if issues:
+            out["/admin/media"] = (len(issues), "bad" if any(i.get("status") == "stuck" for i in issues) else "warn")
     except Exception:  # noqa: BLE001
         pass
     return out
