@@ -60,8 +60,8 @@ def test_each_problem_is_pushed_to_admins_once(hub, people, home_client, monkeyp
 
 def test_a_told_problem_that_comes_back_is_not_told_again_for_a_week(hub, people):
     watch = hub.needs_you
-    item = {"kind": "tv", "key": "tv:1:limited control", "level": "warn", "title": "Den: limited control",
-            "why": "", "ref": "thomascreek://tvs/1", "short": "Limited control", "name": "Den"}
+    item = {"kind": "tv", "key": "tv:1:home screen differs", "level": "bad", "title": "Den: home screen differs",
+            "why": "", "ref": "thomascreek://tvs/1", "short": "Home screen differs", "name": "Den"}
     t = 1_000_000.0
     assert watch.due([item], t) == []
     assert watch.due([item], t + needsyou.WARN_FOR_S + 1) == [item]
@@ -77,16 +77,20 @@ def test_a_told_problem_that_comes_back_is_not_told_again_for_a_week(hub, people
     assert watch.due([item], back + needsyou.WARN_FOR_S + 1) == [item]
 
 
-def test_a_warning_waits_longer_and_kinds_told_elsewhere_stay_quiet(hub, people):
+def test_warnings_are_chores_and_kinds_told_elsewhere_stay_quiet(hub, people):
     watch = hub.needs_you
     now = hub.started_at + needsyou.STARTUP_GRACE_S + 1
     warn = {"kind": "key_missing", "key": "key_missing:plex", "level": "warn",
             "title": "Plex is on but its key isn't saved",
             "why": "", "ref": "thomascreek://hubweb", "short": "Check soon", "name": "Plex"}
     elsewhere = {**warn, "kind": "key_check", "key": "key:plex:bad", "level": "bad"}
-    assert watch.due([warn, elsewhere], now) == []
-    assert watch.due([warn, elsewhere], now + needsyou.BAD_FOR_S + 1) == []
-    assert watch.due([warn, elsewhere], now + needsyou.WARN_FOR_S + 1) == [warn]
+    waiting = {**warn, "kind": "devices", "key": "devices_pending", "title": "1 device waiting"}
+    assert watch.due([warn, elsewhere, waiting], now) == []
+    assert watch.due([warn, elsewhere, waiting], now + needsyou.BAD_FOR_S + 1) == []
+    # A warning is a chore for House upkeep, never pushed (phones waiting are pushed by the sign-in route).
+    assert watch.due([warn, elsewhere, waiting], now + needsyou.WARN_FOR_S + 1) == []
+    watch.latest, watch.checked_at = [warn, elsewhere, waiting], now
+    assert [i["key"] for i in watch.current()] == ["key:plex:bad", "devices_pending"]  # someone waiting stays on Home
 
 
 def test_several_new_problems_go_out_as_one_push():
@@ -169,7 +173,12 @@ def test_a_long_list_says_how_many_more_and_the_status_line_agrees(hub, people, 
     hub.needs_you.latest, hub.needs_you.checked_at = [broken, *many], 1.0
     dylan = subj(hub, people["dylan"], people["phones"]["Dylan"])
     card = next(c for c in hub.smart.cards(dylan) if c["rule"] == "needs_you")
-    assert card["title"] == "9 things need you, 1 broken"
+    # The eight warnings are chores (House upkeep): Home shows only the broken thing.
+    assert card["title"] == "Camera feeds is down" and not card.get("items")
+    many2 = [{**broken, "key": f"svc{n}", "title": f"Thing {n} is down", "name": f"Thing {n}"} for n in range(8)]
+    hub.needs_you.latest = [broken, *many2]
+    card = next(c for c in hub.smart.cards(dylan) if c["rule"] == "needs_you")
+    assert card["title"] == "9 things need you, 9 broken"
     assert len(card["items"]) == 7 and card["items"][-1]["title"] == "And 3 more"
     status = hub.home.snapshot(dylan)["status"]
     assert status["level"] == "attention" and "Camera feeds is down" in status["line"]

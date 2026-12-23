@@ -14,6 +14,11 @@ The push tells each problem once:
   working or expire soon (`keycheck`), services that don't answer (the house brain's health watch), phones
   waiting to be approved (`routes/auth`), and push itself being off (it can't be pushed).
 - New items found in one pass go out as one push, and every push replaces the last one on the Lock Screen.
+
+Fix first, tell after (Dec 23 2026, hub/selffix.py): each pass the hub first tries its own safe fix for anything
+broken and looks again. What it fixed is never pushed and never on the Home card (it goes in the fix log); what it is
+still fixing is held; what it tried in vain is pushed at once with what was tried. Warnings are chores: they leave
+the Home card and the push for the House upkeep list under Systems, with one reminder on Sunday.
 """
 
 from __future__ import annotations
@@ -113,6 +118,8 @@ def push_words(new: list[dict[str, str]], total: int) -> tuple[str, str, str]:
         i = new[0]
         title = i["title"] if i["kind"] not in ("tv", "tv_test") else f"{i['name']}: {i['short'].lower()}"
         body = i["why"] or "Open to see what to do."
+        if i.get("tried"):
+            body += f" The hub tried first: {i['tried']}"
         ref = i["ref"]
     else:
         bad = sum(1 for i in new if i["level"] == "bad")
@@ -137,8 +144,8 @@ class NeedsYou:
         self.first_seen: dict[str, float] = {}
         self._task: asyncio.Task[None] | None = None
 
-    def current(self) -> list[dict[str, str]]:
-        """The list as of the last check (worked out now if there hasn't been one)."""
+    def everything(self) -> list[dict[str, str]]:
+        """The whole list as of the last check, chores included (worked out now if there hasn't been one)."""
         if self.checked_at is None:
             try:
                 self.latest = items(self.hub)
@@ -147,6 +154,20 @@ class NeedsYou:
                 log.info("needs you: %s", type(exc).__name__)
                 return []
         return self.latest
+
+    def current(self) -> list[dict[str, str]]:
+        """What the Home card shows: real problems the hub isn't fixing right now. Chores wait in House upkeep."""
+        from .selffix import is_upkeep
+
+        sf = getattr(self.hub, "self_fix", None)
+        held = sf.held() if sf is not None else set()
+        out = []
+        for i in self.everything():
+            if is_upkeep(i) or i["key"] in held:
+                continue
+            t = sf.tried(i["key"]) if sf is not None else None
+            out.append({**i, "tried": t.words} if t is not None else i)
+        return out
 
     def due(self, found: list[dict[str, str]], now: float) -> list[dict[str, str]]:
         """The items to push now, and the told list brought up to date. Updates `first_seen` too."""
@@ -159,9 +180,17 @@ class NeedsYou:
         told = {k: v for k, v in told.items() if now - float(v.get("seen") or v.get("t") or 0) < FORGET_S}
         for k in live & told.keys():
             told[k]["seen"] = now
+        from .selffix import is_upkeep
+
+        sf = getattr(self.hub, "self_fix", None)
+        held = sf.held(now) if sf is not None else set()
         out = []
         for i in found:
-            if i["key"] in told or i["kind"] in TOLD_ELSEWHERE:
+            if i["key"] in told or i["kind"] in TOLD_ELSEWHERE or i["key"] in held or is_upkeep(i):
+                continue
+            t = sf.tried(i["key"]) if sf is not None else None
+            if t is not None:  # the hub already waited and tried: tell now, with what it tried
+                out.append({**i, "tried": t.words})
                 continue
             if now - self.first_seen[i["key"]] < (BAD_FOR_S if i["level"] == "bad" else WARN_FOR_S):
                 continue
@@ -179,11 +208,25 @@ class NeedsYou:
         now = time.time() if now is None else now
         before = {i["key"] for i in self.latest}
         found = items(self.hub, now)
+        starting = now - self.hub.started_at < STARTUP_GRACE_S
+        sf = getattr(self.hub, "self_fix", None)
+        if sf is not None and not starting:
+            for i in found:
+                self.first_seen.setdefault(i["key"], now)
+            try:
+                found = await sf.heal(found, self.first_seen, now)  # fix first, tell after
+            except Exception as exc:  # noqa: BLE001 - telling still works without healing
+                log.info("needs you: self-fix failed: %s", type(exc).__name__)
         self.latest, self.checked_at = found, now
         if {i["key"] for i in found} != before:
             self.hub.bus.publish({"type": "smart", "data": {}})  # Home redraws the card
-        if now - self.hub.started_at < STARTUP_GRACE_S:
+        if starting:
             return []
+        if sf is not None:
+            try:
+                await sf.sunday(found, now)
+            except Exception as exc:  # noqa: BLE001
+                log.info("needs you: upkeep reminder failed: %s", type(exc).__name__)
         new = self.due(found, now)
         if not new:
             return []

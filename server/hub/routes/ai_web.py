@@ -155,7 +155,7 @@ async def _form(request: Request, h: Hub) -> tuple[dict[str, Any], Any]:
 async def why_fix(request: Request, h: Hub = Depends(hub)) -> Response:
     claims, form = await _form(request, h)
     key, fix = str(form.get("key") or "")[:200], str(form.get("fix") or "")[:40]
-    ok, msg = await whybroken.apply(h, key, fix)
+    ok, msg = await whybroken.apply(h, key, fix, by=f"admin:{claims.get('per') or 'web'}")
     h.db.log("why.fix", "ok" if ok else "failed", person_id=claims.get("per"), device_id=claims.get("dev"),
              target=fix, params={"key": key}, detail=None if ok else msg, source="web")
     return RedirectResponse(f"/admin/why?key={quote(key)}&m={quote(msg)}", status_code=303)
