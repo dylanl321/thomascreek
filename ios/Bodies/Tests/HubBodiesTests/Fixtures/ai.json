@@ -134,6 +134,18 @@
    "title": "House mode: wall tablet screens"
   },
   {
+   "about": "Explains what the kids' devices did on the home network and anything unusual, on the admin page and in the app.",
+   "area": "family",
+   "area_title": "Family",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "network_summary",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Kids online in plain words"
+  },
+  {
    "about": "Lights on in empty rooms; TVs and windows when the last person leaves.",
    "area": "brain",
    "area_title": "House brain",
@@ -168,18 +180,6 @@
    "on": true,
    "runs": 0,
    "title": "Network device names"
-  },
-  {
-   "about": "Explains what is using the home network and anything unusual, on the admin page and in the app.",
-   "area": "house",
-   "area_title": "House",
-   "brain_job": false,
-   "cost_usd": 0.0,
-   "id": "network_summary",
-   "last_run": null,
-   "on": true,
-   "runs": 0,
-   "title": "Network in plain words"
   },
   {
    "about": "Folds low-priority notices into one push a few times a day.",
@@ -242,16 +242,16 @@
    "title": "Plan our dinners"
   },
   {
-   "about": "Answers questions like \"what used the internet last night?\" from Firewalla's flows.",
-   "area": "house",
-   "area_title": "House",
+   "about": "Answers questions like \"what did the kids use last night?\" from Firewalla's flows.",
+   "area": "family",
+   "area_title": "Family",
    "brain_job": false,
    "cost_usd": 0.0,
    "id": "network_ask",
    "last_run": null,
    "on": true,
    "runs": 0,
-   "title": "Questions about the network"
+   "title": "Questions about the kids online"
   },
   {
    "about": "Turns a flyer, a list or a recipe page into events, chores, shopping or a recipe to check.",

@@ -35,14 +35,14 @@
   "trips.view"
  ],
  "device": {
-  "id": "dev_71458c9a35b54a0d83a4",
+  "id": "dev_a3777fd34e9047d3b6a0",
   "name": "Parent's iPhone",
   "status": "active"
  },
  "dry_run": true,
  "person": {
   "avatar": null,
-  "id": "per_e095527764bd41f1b2ad",
+  "id": "per_b3079ddd694c407ea050",
   "name": "Parent",
   "role": "admin",
   "ui_style": "standard"
