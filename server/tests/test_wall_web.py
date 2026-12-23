@@ -1,0 +1,154 @@
+"""The Wall tablets page (/admin/wall): tablets with what they show and why, Fully Kiosk tablets from Home Assistant,
+setup steps while none run our app, and the screen and theme editors (hub/routes/wall_web.py)."""
+
+from __future__ import annotations
+
+import json
+import re
+
+from hub.routes import wall_web
+from hub.wallscreens import KV_SCREENS
+
+from .conftest import Phone
+
+
+def _sign_in(people, client) -> str:
+    url = people["phones"]["Dylan"].secure_post("/v1/admin/web-link", {}).json()["url"]
+    assert client.get(url, follow_redirects=False).status_code == 303
+    page = client.get("/admin").text
+    return re.search(r"name=csrf value=([0-9a-f]+)", page).group(1)
+
+
+def _tablet(hub, client, name: str, area: str = "kitchen", platform: str = "android-wall") -> Phone:
+    person = hub.db.add_person(name, "tablet", areas=[area])
+    ph = Phone(client, name)
+    ph.enroll()
+    hub.db.update("devices", "id", ph.device_id, {"person_id": person["id"], "status": "active",
+                                                   "platform": platform, "app_version": "0.1.0"})
+    ph.sign_in()
+    return ph
+
+
+def _no_fully(monkeypatch, rows=None, fail=False):
+    async def render(tpl):
+        if fail:
+            raise RuntimeError("down")
+        return json.dumps(rows or [])
+    wall_web._fully.update(at=0.0, rows=None, error=None)
+    monkeypatch.setattr(wall_web, "FULLY_TTL_S", 0)
+    return render
+
+
+def test_the_page_is_home_only_and_signed_in(hub, people, home_client, away_client):
+    assert away_client.get("/admin/wall").status_code == 403
+    assert "Sign in with the app" in home_client.get("/admin/wall").text
+
+
+def test_empty_state_shows_setup_steps_rooms_and_screens(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch, rows=[
+        {"name": "Kitchen Tablet", "model": "rk3566", "area": "Kitchen", "battery": "100", "screen": "on"},
+        {"name": "Master", "model": "YC-SM08P", "area": "Master", "battery": None, "screen": "unavailable"}]))
+    monkeypatch.setattr(type(hub.ha), "enabled", property(lambda self: True), raising=False)
+    _sign_in(people, home_client)
+    page = home_client.get("/admin/wall").text
+    assert "No tablet runs our wall app yet" in page and "Install the wall app" in page
+    assert "Wall tablets" in page and "href=/admin/wall class=on" in page.replace("'", "")
+    # Fully Kiosk tablets come from Home Assistant, with a state for each.
+    assert "Kitchen Tablet" in page and "screen on" in page and "not answering in Home Assistant" in page
+    # Every starter screen is drawn, and Right now names the rooms.
+    for sid in ("default", "kitchen", "master", "basement"):
+        assert f"id='s-{sid}'" in page
+    assert page.count("class=wscreen") >= 8 and "A tablet in each room would show" in page
+    # Never a photo: the page draws layouts only.
+    assert "<img" not in page
+
+
+def test_fully_kiosk_failure_says_so(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch, fail=True))
+    monkeypatch.setattr(type(hub.ha), "enabled", property(lambda self: True), raising=False)
+    _sign_in(people, home_client)
+    text = home_client.get("/admin/wall").text
+    assert "answer about the Fully Kiosk tablets" in text
+
+
+def test_a_tablet_shows_its_screen_version_and_can_be_reassigned(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    tab = _tablet(hub, home_client, "Kitchen Wall Tablet")
+    tab.client.get("/v1/wall/screen", headers=tab.h)
+    csrf = _sign_in(people, home_client)
+    page = home_client.get("/admin/wall").text
+    assert "Kitchen Wall Tablet" in page and "app 0.1.0" in page and "Showing now:" in page
+    assert "no problems reported this week" in page
+    r = home_client.post("/admin/wall/assign", follow_redirects=False,
+                         data={"csrf": csrf, "device": tab.device_id, "screen": "basement"})
+    assert r.status_code == 303 and hub.wall.assignments()[tab.device_id] == "basement"
+    assert tab.client.get("/v1/wall/screen", headers=tab.h).json()["screen"]["id"] == "basement"
+    home_client.post("/admin/wall/assign", data={"csrf": csrf, "device": tab.device_id, "screen": ""})
+    assert tab.device_id not in hub.wall.assignments()
+    # A bad csrf is refused.
+    assert home_client.post("/admin/wall/assign", data={"csrf": "x", "device": tab.device_id,
+                                                        "screen": "basement"}).status_code == 403
+
+
+def test_another_device_with_the_tablet_role_is_marked(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    _tablet(hub, home_client, "Den iPad", area="master", platform="iOS")
+    _sign_in(people, home_client)
+    assert "not our wall app" in home_client.get("/admin/wall").text
+
+
+def test_the_editor_saves_checks_copies_and_puts_the_starter_back(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    csrf = _sign_in(people, home_client)
+    page = home_client.get("/admin/wall?edit=kitchen").text
+    assert "id=wedit" in page and "id=wprev" in page
+    form = {"csrf": csrf, "id": "kitchen", "new_id": "kitchen", "name": "Kitchen two", "room": "Kitchen",
+            "theme": "creek",
+            "tile_0": "clock", "x_0": "0", "y_0": "0", "w_0": "4", "h_0": "2", "params_0": "",
+            "tile_1": "room", "x_1": "4", "y_1": "0", "w_1": "4", "h_1": "4", "params_1": '{"area":"kitchen"}',
+            "tile_2": "weather", "x_2": "8", "y_2": "0", "w_2": "4", "h_2": "2", "drop_2": "1",
+            "tile_3": "", "x_3": "", "y_3": "", "w_3": "", "h_3": "",
+            "night_from": "22:00", "night_to": "06:30", "night_brightness": "0.2", "idle_after": "120",
+            "idle_dim": "0.3"}
+    r = home_client.post("/admin/wall/save", data=form, follow_redirects=False)
+    assert r.status_code == 303 and "Saved" in r.headers["location"]
+    saved = hub.wall.screens()["kitchen"]
+    assert saved["name"] == "Kitchen two" and [t["tile"] for t in saved["layout"]] == ["clock", "room"]
+    assert saved["layout"][1]["params"] == {"area": "kitchen"} and saved["theme"] == "creek"
+    assert saved["night"] == {"from": "22:00", "to": "06:30", "brightness": 0.2}
+    assert saved["idle"]["after_s"] == 120 and saved["idle"]["layout"]  # idle tiles kept
+    # Overlapping tiles are refused in plain words, and nothing changes.
+    bad = {**form, "x_1": "2", "name": "Broken"}
+    r = home_client.post("/admin/wall/save", data=bad, follow_redirects=False)
+    assert "Not%20saved" in r.headers["location"] and hub.wall.screens()["kitchen"]["name"] == "Kitchen two"
+    # A new id saves a copy.
+    home_client.post("/admin/wall/save", data={**form, "new_id": "kitchen_copy"})
+    assert "kitchen_copy" in hub.wall.screens()
+    # Putting the starter back removes the saved one.
+    home_client.post("/admin/wall/remove", data={"csrf": csrf, "id": "kitchen"})
+    assert "kitchen" not in (hub.db.kv_get(KV_SCREENS) or {}) and hub.wall.screens()["kitchen"]["name"] == "Kitchen"
+
+
+def test_removing_a_saved_screen_unassigns_its_tablets(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    tab = _tablet(hub, home_client, "Kitchen Wall Tablet")
+    hub.wall.save_screen("mine", {"layout": [{"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}]})
+    hub.wall.assign(tab.device_id, "mine")
+    csrf = _sign_in(people, home_client)
+    home_client.post("/admin/wall/remove", data={"csrf": csrf, "id": "mine"})
+    assert "mine" not in hub.wall.screens() and tab.device_id not in hub.wall.assignments()
+
+
+def test_the_theme_editor_saves_day_and_night_colours(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    csrf = _sign_in(people, home_client)
+    assert "type=color" in home_client.get("/admin/wall?theme=creek").text
+    data = {"csrf": csrf, "id": "creek", "name": "Creek", "radius": "12", "scale": "1.1",
+            **{f"c_{k}": "#112233" for k in ("bg", "surface", "text", "muted", "accent", "ok", "warn", "alert")},
+            "n_bg": "#000000"}
+    r = home_client.post("/admin/wall/theme", data=data, follow_redirects=False)
+    assert r.status_code == 303
+    t = hub.wall.themes()["creek"]
+    assert t["colors"]["accent"] == "#112233" and t["radius"] == 12 and t["night"]["colors"]["bg"] == "#000000"
+    bad = home_client.post("/admin/wall/theme", data={**data, "c_bg": "red"}, follow_redirects=False)
+    assert "Not%20saved" in bad.headers["location"]
