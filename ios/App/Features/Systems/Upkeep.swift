@@ -33,10 +33,13 @@ struct UpkeepView: View {
                         }
                     }
                 }
-                ForEach(Self.groups(b.jobs), id: \.0) { group, jobs in
-                    Section(group == "Hub" ? "To do" : group) {
+                ForEach(Self.groups(b.jobs, notes: b.notes ?? []), id: \.0) { group, jobs in
+                    Section {
+                        if let note = b.notes?.first(where: { $0.group == group }) {
+                            Text(note.text).font(.subheadline).foregroundStyle(Theme.fg)
+                        }
                         ForEach(jobs) { job in UpkeepJobRow(job: job) { open($0) } }
-                    }
+                    } header: { Text(group == "Hub" ? "To do" : group) }
                 }
                 if b.jobs.isEmpty {
                     Section("To do") {
@@ -72,12 +75,17 @@ struct UpkeepView: View {
     }
 
     /// Jobs by group, the hub's own first, in the order the hub sent them.
-    static func groups(_ jobs: [UpkeepJob]) -> [(String, [UpkeepJob])] {
+    /// A group with only a summary line (nothing to do there) still shows, so the line is seen.
+    static func groups(_ jobs: [UpkeepJob], notes: [UpkeepNote] = []) -> [(String, [UpkeepJob])] {
         var order: [String] = []
         var by: [String: [UpkeepJob]] = [:]
         for j in jobs {
             if by[j.group] == nil { order.append(j.group) }
             by[j.group, default: []].append(j)
+        }
+        for n in notes where by[n.group] == nil {
+            order.append(n.group)
+            by[n.group] = []
         }
         order.sort { ($0 == "Hub" ? 0 : 1) < ($1 == "Hub" ? 0 : 1) }
         return order.map { ($0, by[$0] ?? []) }
