@@ -24,6 +24,7 @@ struct NowView: View {
                 NowTopBar()
                 NowAskBar()
                 NowModeLine()
+                if let mode = home?.houseMode { HouseModeStrip(mode: mode) }
                 if let alert = store.doorAlert { DoorAlertCard(alert: alert) }
                 if let bedtime = store.tvBedtime, bedtime.state != "unlocked" { TVBedtimeCard(notice: bedtime) }
                 VPNNotice()
@@ -126,7 +127,8 @@ struct NowModeLine: View {
     private var line: String {
         let home = store.home
         var bits: [String] = []
-        if let mode = home?.modes?.first(where: { $0.active == true }) { bits.append(mode.name) }
+        // The house mode has its own strip under this line; a manual Home Assistant mode that's on still shows here.
+        if home?.houseMode == nil, let mode = home?.modes?.first(where: { $0.active == true }) { bits.append(mode.name) }
         let people = home?.people ?? []
         let inside = people.filter { $0.home == true }.count
         if !people.isEmpty { bits.append(inside == 0 ? "Nobody home" : "\(inside) home") }
@@ -146,26 +148,72 @@ struct NowModeLine: View {
     }
 }
 
-/// What the house is looking after on its own, folded into one quiet line. It opens House upkeep for people who
-/// may see it; the hub's editor will send a proper "handled today" list, and until then this counts status items
-/// that aren't broken (broken ones already reach the Needs you card).
+/// What the house is looking after on its own, folded into one quiet line. With the hub's editor (`handled`) it lists
+/// what was held back and why; from an older hub it counts status items that aren't broken (broken ones reach the
+/// Needs you card) and opens House upkeep.
 struct NowHandledLine: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
+    @State private var showList = false
 
     var body: some View {
-        let items = (store.home?.status.items ?? []).filter { $0.level != "bad" }
-        if store.me?.can(.systems) == true, !items.isEmpty {
-            Button { router.show(.systems) } label: {
-                Label {
-                    Text(items.count == 1 ? "1 thing being looked after" : "\(items.count) things being looked after")
-                } icon: {
-                    Image(systemName: "checkmark.circle").foregroundStyle(Theme.accent)
-                }
+        if let handled = store.home?.handled, handled.count > 0 {
+            row(handled.count == 1 ? "1 thing handled for you" : "\(handled.count) things handled for you") { showList = true }
+                .sheet(isPresented: $showList) { HandledSheet(handled: handled).presentationDetents([.medium, .large]).personalStyle() }
+        } else if store.me?.can(.systems) == true {
+            let items = (store.home?.status.items ?? []).filter { $0.level != "bad" }
+            if !items.isEmpty {
+                row(items.count == 1 ? "1 thing being looked after" : "\(items.count) things being looked after") { router.show(.systems) }
+            }
+        }
+    }
+
+    private func row(_ text: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label { Text(text) } icon: { Image(systemName: "checkmark.circle").foregroundStyle(Theme.accent) }
                 .font(.footnote).foregroundStyle(Theme.dim)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The list behind "handled for you": each card the editor held back, with the hub's reason.
+struct HandledSheet: View {
+    @Environment(HomeStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    let handled: Handled
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(handled.items ?? []) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title).font(.body)
+                        if let why = item.reason ?? Self.label(item.by) { Text(why).font(.footnote).foregroundStyle(Theme.dim) }
+                    }
+                }
+                if store.me?.can(.systems) == true {
+                    Button("House upkeep") { dismiss(); router.show(.systems) }
+                }
             }
-            .buttonStyle(.plain)
+            .navigationTitle("Handled for you")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+
+    static func label(_ by: String?) -> String? {
+        switch by {
+        case "expire": "Its moment passed"
+        case "merge": "Shown with another card about the same thing"
+        case "fix": "Fixed itself"
+        case "devices": "A device that isn't answering, hidden for now"
+        case "mode": "Not for this house mode"
+        case "learn": "You usually wave this away"
+        case "place": "Better in the evening digest"
+        default: nil
         }
     }
 }
