@@ -203,3 +203,24 @@ def test_series_two_years_apart_split_unless_one_tmdb_id_holds_them(hub):
     shows = _titles(hub.db, kind="series")
     assert sum(1 for title, _y, _n in shows if title.lower().startswith("what")) == 2
     assert sum(1 for title, _y, _n in shows if title == "Beat Bugs") == 1
+
+
+def test_a_title_that_looks_like_a_tag_keeps_its_name_and_one_tmdb_id_never_holds_two_film_years(hub):
+    """Dec 23 2026, live: "Tau - 2018" and "[REC]" were shown as a bare year and folded with other films of that year;
+    a wrong TMDB id kept Abigail 2019 inside Abigail 2024."""
+    from hub.iptvnorm import strip_tags
+
+    assert strip_tags("Tau - 2018") == "Tau - 2018"
+    assert strip_tags("[REC] (2007)") == "[REC] (2007)"
+    assert strip_tags("[US] Ana - 2020") == "Ana - 2020"
+    assert strip_tags("Gr - 1883") == "1883"
+    observe(hub.db, [
+        _film("Strong", "1", "Tau - 2018"),
+        _film("Strong", "2", "AR-SUBS - [Cargo] (2018)"),
+        _film("thomas-creek", "3", "Abigail (2024)", tmdb="1"),
+        _film("Strong", "4", "EN - Abigail (2024)", tmdb="1"),
+        _film("Strong", "5", "EN - Abigail (2019)", tmdb="1"),
+    ])
+    films = _titles(hub.db)
+    assert sum(1 for _t, year, _n in films if year == 2018) == 2
+    assert ("Abigail", 2024, 2) in films and ("Abigail", 2019, 1) in films
