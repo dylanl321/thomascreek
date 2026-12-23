@@ -585,7 +585,8 @@ class Config(BaseModel):
         default_factory=lambda: ServiceConfig(enabled=False, token_secret="prowlarr.api_key"))
     seedbox: ServiceConfig = Field(
         default_factory=lambda: ServiceConfig(enabled=True, password_secret="seedbox.password"))
-    seedsync: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False))
+    seedsync: ServiceConfig = Field(
+        default_factory=lambda: ServiceConfig(enabled=False, password_secret="seedsync.password"))
     media_fix: MediaFixConfig = Field(default_factory=MediaFixConfig)
     mealie: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="mealie.token"))
     homebox: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, password_secret="homebox.password"))

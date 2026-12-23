@@ -367,3 +367,34 @@ async def test_seedsync_settings_are_sent_encoded_twice(hub):
     assert p["preview"]["items"][0]["detail"] == "1 → 4"
     await ss.set_config("lftp", "remote_path", "/a b")
     assert got[-1] == "/server/config/set/lftp/remote_path/%252Fa%2520b"
+
+
+async def test_an_app_that_refuses_the_hubs_key_is_up_and_never_restarted(hub, monkeypatch):
+    from hub.adapters.base import ServiceError, Unreachable
+
+    hub.truenas.cfg.enabled, hub.truenas.cfg.url = True, "wss://nas.invalid"
+    p, s = hub.prowlarr, hub.seedsync
+    p.cfg.enabled, p.cfg.url = True, "http://prowlarr.invalid"
+    s.cfg.enabled, s.cfg.url = True, "http://seedsync.invalid"
+
+    async def refused() -> None:
+        raise ServiceError("Indexers (Prowlarr) refused the hub's credential", 401)
+
+    async def gone() -> None:
+        raise Unreachable("cannot reach SeedSync")
+
+    monkeypatch.setattr(p, "ping", refused)
+    monkeypatch.setattr(s, "ping", gone)
+    out = await mediafix.run(hub, "service_restart", dry_run=True)
+    assert out["preview"]["count"] == 1 and "SeedSync" in out["preview"]["summary"]
+    assert "Prowlarr" not in out["preview"]["summary"]
+
+
+def test_seedsync_behind_a_login_uses_the_saved_user_and_password(hub):
+    s = hub.seedsync
+    assert s.auth_headers() == {}
+    hub.vault.set("seedsync.username", "dylan")
+    hub.vault.set("seedsync.password", "pw-very-secret")
+    import base64
+
+    assert s.auth_headers()["Authorization"] == "Basic " + base64.b64encode(b"dylan:pw-very-secret").decode()
