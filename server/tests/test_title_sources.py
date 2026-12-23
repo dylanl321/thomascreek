@@ -77,3 +77,23 @@ def test_missing_and_wrong_ids_say_so(hub, people):
     assert dylan.client.get(PATH, headers=dylan.h).status_code == 400
     assert dylan.client.get(PATH, headers=dylan.h, params={"movie_id": "series:thomas-creek:50"}).status_code == 400
     assert dylan.client.get(PATH, headers=dylan.h, params={"movie_id": "vod:thomas-creek:nope"}).status_code == 404
+
+
+def test_plex_never_claims_another_film_of_the_same_name(hub, people):
+    from hub.titlesources import _plex_match
+
+    rows = [{"kind": "movie", "id": "1", "title": "Dune", "year": 1984, "tmdb": 841},
+            {"kind": "movie", "id": "2", "title": "Dune", "year": 2021, "tmdb": None},
+            {"kind": "movie", "id": "3", "title": "Spider-Man", "year": 2002, "tmdb": 557}]
+    hub.db.kv_set(PLEX_INDEX, rows)
+
+    def match(title, year, tmdb=None):
+        return (_plex_match(hub, "movie", title, year, tmdb) or {}).get("id")
+
+    assert match("Dune", 2021) == "2" and match("Dune", 1984) == "1"
+    assert match("Dune", 1984, "9999") is None  # its own TMDB id says it is a different film
+    assert match("Dune", None) is None  # no year: two films carry the name, so neither is claimed
+    assert match("Dune", 2000) is None
+    assert match("Spiderman", 2002) == "3" and match("Spiderman", None) == "3"
+    hub.db.kv_set(PLEX_INDEX, rows[:1])  # a new index is read, not the one held
+    assert match("Spiderman", 2002) is None

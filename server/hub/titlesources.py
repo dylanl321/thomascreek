@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import adultcontent, iptvcanon, iptvplay, kidratings
-from .iptvnorm import loose_key, parse
+from .iptvnorm import parse
 
 QUALITY_WORDS = {"2160p": "4K", "1080p": "1080p", "720p": "720p", "sd": "SD"}
 LANGUAGE_WORDS = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
@@ -44,36 +44,57 @@ def _row(h: Any, ref: str) -> dict[str, Any] | None:
     return row
 
 
-def _plex_rows(h: Any) -> list[dict[str, Any]]:
+class _Plex:
+    """The Plex index by id, TMDB id and loose name, made once per saved index: parsing every name in the library on
+    each title page would take longer than the rest of the answer."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.by_id: dict[tuple[str, str], dict[str, Any]] = {}
+        self.by_tmdb: dict[tuple[str, str], dict[str, Any]] = {}
+        self.by_name: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in rows:
+            kind = "series" if row.get("kind") == "series" else "movie"
+            self.by_id[(kind, str(row["id"]))] = row
+            if row.get("tmdb"):
+                self.by_tmdb.setdefault((kind, str(row["tmdb"])), row)
+            name = parse(str(row["title"]), row.get("year"), titles=True).loose
+            if name:
+                self.by_name.setdefault((kind, name), []).append(row)
+
+
+_PLEX: dict[int, tuple[float | None, _Plex]] = {}
+
+
+def _plex_index(h: Any) -> _Plex:
     from .tvexplore import PLEX_INDEX
 
-    raw = h.db.kv_get(PLEX_INDEX) or []
-    return [r for r in raw if isinstance(r, dict) and r.get("id") and r.get("title")] if isinstance(raw, list) else []
-
-
-def _plex_of(h: Any, kind: str, plex_id: str) -> dict[str, Any] | None:
-    return next((r for r in _plex_rows(h) if str(r["id"]) == plex_id and (r.get("kind") or "movie") == kind), None)
+    stamp = h.db.kv_stamp(PLEX_INDEX)
+    held = _PLEX.get(id(h.db))
+    if held is not None and held[0] == stamp:
+        return held[1]
+    raw = h.db.kv_get(PLEX_INDEX)
+    made = _Plex([r for r in raw if isinstance(r, dict) and r.get("id") and r.get("title")]
+                 if isinstance(raw, list) else [])
+    _PLEX[id(h.db)] = (stamp, made)
+    return made
 
 
 def _plex_match(h: Any, kind: str, title: str, year: int | None, tmdb: str | None) -> dict[str, Any] | None:
-    """The Plex film or show that is this title: the same TMDB id, else the same loose name and year."""
-    rows = [r for r in _plex_rows(h) if (r.get("kind") or "movie") == kind]
-    if tmdb:
-        hit = next((r for r in rows if str(r.get("tmdb") or "") == tmdb), None)
-        if hit is not None:
-            return hit
-    want = loose_key(parse(title, year, titles=True).key) if title else ""
-    if not want:
-        return None
-    for r in rows:
-        if loose_key(parse(str(r["title"]), r.get("year"), titles=True).key) != want:
-            continue
-        theirs = r.get("year")
-        if year is None or theirs is None or abs(int(theirs) - year) <= 1:
-            if tmdb and r.get("tmdb") and str(r["tmdb"]) != tmdb:
-                continue  # two films of one name: a TMDB id each, never one title
-            return r
-    return None
+    """The Plex film or show that is this title: the same TMDB id, else the same loose name and a year within one.
+    Without a year on both sides the name alone decides only when Plex holds one title of that name."""
+    plex = _plex_index(h)
+    if tmdb and (kind, tmdb) in plex.by_tmdb:
+        return plex.by_tmdb[(kind, tmdb)]
+    name = parse(title, year, titles=True).loose if title else ""
+    named = plex.by_name.get((kind, name)) or [] if name else []
+    # Two films of one name: a TMDB id each, never one title.
+    named = [r for r in named if not (tmdb and r.get("tmdb"))]
+    if year is not None:
+        dated = [r for r in named if r.get("year") is not None and abs(int(r["year"]) - year) <= 1]
+        if dated:
+            return min(dated, key=lambda r: abs(int(r["year"]) - year))
+        named = [r for r in named if r.get("year") is None]
+    return named[0] if len(named) == 1 else None
 
 
 def _item_for(h: Any, kind: str, title: str, year: int | None, tmdb: str | None) -> dict[str, Any] | None:
@@ -114,7 +135,7 @@ def sources(h: Any, ref: str, *, allowed: set[str] | None) -> dict[str, Any] | N
     own_plex = len(parts) == 3 and parts[1] == PLEX
     title_row: dict[str, Any] | None
     if own_plex:
-        plex = _plex_of(h, kind, parts[2])
+        plex = _plex_index(h).by_id.get((kind, parts[2]))
         if plex is None:
             return None
         title_row = {"name": plex["title"], "year": plex.get("year"), "tmdb": plex.get("tmdb"),
@@ -131,9 +152,9 @@ def sources(h: Any, ref: str, *, allowed: set[str] | None) -> dict[str, Any] | N
             return None
         item = iptvplay._holding(h, ref)
         plex = None
-    names = {lg["provider"]: lg.get("name") or lg["provider"] for lg in iptvplay.logins(h)}
-    names.update(iptvplay.provider_names(h))
-    order = {p["id"]: i for i, p in enumerate(iptvplay.providers(h))}
+    providers = iptvplay.providers(h)
+    names = {**{p["id"]: p["name"] for p in providers}, **iptvplay.provider_names(h)}
+    order = {p["id"]: i for i, p in enumerate(providers)}
     main = iptvcanon.MAIN_PROVIDER
     raw = list((item or {}).get("sources") or [])
     if item is None and not own_plex:
