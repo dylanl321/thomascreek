@@ -614,12 +614,31 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     ox = [p[0] for p in out["Basement Office"]]
     oz = [p[1] for p in out["Basement Office"]]
     bx = [p[0] for p in out["Basement Bath"]]
-    bz = [p[1] for p in out["Basement Bath"]]
+    bz = oz2 = [p[1] for p in out["Basement Bath"]]
     assert abs(min(bx) - min(ox)) < 0.05 and abs(min(bz) - (max(oz) + 0.15)) < 0.05, out
 
     bad = avery.client.put("/v1/scans/house/layout", headers=avery.h,
                            json={"rooms": {"Basement Bath": {"beside": "Office", "side": "under"}}})
     assert bad.status_code == 400 and "above, below" in bad.text
+
+    # The biggest room can be put beside a smaller one, and a room can be turned to face the right way.
+    r = avery.client.put("/v1/scans/house/layout", headers=avery.h, json={"rooms": {
+        "Basement Bath": {"turn": 90},
+        "Basement Office": {"beside": "Basement Bath", "side": "left", "align": "end", "turn": 180}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["layout"]["rooms"]["Basement Bath"] == {"turn": 90}
+    built = {x["name"]: x for x in json.loads((scans.house_dir(hub) / "house.json").read_text())["rooms"]}
+    bath, office = built["Basement Bath"], built["Basement Office"]
+    assert bath["method"] == "root" and office["method"] == "placed by hand"
+    assert (bath["placement"]["quarter_turns"], office["placement"]["quarter_turns"]) == (1, 2)
+    bx, bz = [p[0] for p in bath["outline"]], [p[1] for p in bath["outline"]]
+    assert abs((max(bx) - min(bx)) - (max(oz2) - min(oz2))) < 0.05  # as wide now as it was deep
+    ox, oz = [p[0] for p in office["outline"]], [p[1] for p in office["outline"]]
+    assert abs(max(ox) - (min(bx) - 0.15)) < 0.05 and abs(max(oz) - max(bz)) < 0.05, built
+    bad = avery.client.put("/v1/scans/house/layout", headers=avery.h, json={"rooms": {"Basement Bath": {"turn": 45}}})
+    assert bad.status_code == 400 and "90" in bad.text
+    assert avery.client.put("/v1/scans/house/layout", headers=avery.h,
+                            json={"rooms": {"Basement Office": None}}).status_code == 200
 
     _, reader = agentlogins.create(hub.db, "reader", scopes=("scans.read",))
     assert home_client.put("/v1/agent/scans/house/layout", headers={"authorization": f"Bearer {reader}"},
