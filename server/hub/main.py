@@ -25,7 +25,7 @@ from .routes import tvxtream as tvxtream_routes
 from .routes import admin_web, agentpair, agentrooms, alerts, ambient, ambient_web, cloud, people_web, playlists_web, appupdate, art, assistant, auth, brain, cameras, catalog, climate, downloads, dvr, family, feasts, fleet_web, home, home_alerts, household, iptvplay, kitchen, layout, lights, me, media, media_requests, nas, network, people, printers, recipes, remotes, search, smart, titles, tree, trips, tvapp, tvfleet, tvguide, tvcameras, tvpair, tvphone, tvs, weather, youtube
 from .routes.deps import http_error_handler
 from .state import Hub
-from .timings import HOST_EVERY_S, HostLoad, TimingMiddleware, Timings
+from .timings import HOST_EVERY_S, HostLoad, MeasuredPool, TimingMiddleware, Timings
 from .routes import sends as sends_routes
 from .routes import metrics as metrics_routes
 from .routes import taste as taste_routes
@@ -53,6 +53,10 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         feed_task = None
         follow_task = None
         if start_background:
+            # Worker threads that say how long a job waited for one (#474), on /v1/ping/timings as `pool`.
+            pool = MeasuredPool()
+            asyncio.get_running_loop().set_default_executor(pool)
+            app.state.pool = pool
             # A hub whose loop is stuck restarts itself and leaves a note on where (see watchdog.py).
             from .watchdog import Watchdog
 
@@ -194,7 +198,12 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
                 "proxies": len(hub._proxies), "callers": tally, "now_playing": _now_playing(),
                 "sidecar": _sidecar(), "canon": _canon(),
                 "host": host.last(), "host_hour": host.hour(),
-                "routes": t.summary(window_s=float(window) if window else None), "slow": t.slow()}
+                "pool": _pool(window), "routes": t.summary(window_s=float(window) if window else None),
+                "slow": t.slow()}
+
+    def _pool(window: int | None) -> dict[str, Any] | None:
+        pool = getattr(app.state, "pool", None)
+        return pool.summary(window_s=float(window) if window else None) if pool is not None else None
 
     def _sidecar() -> dict[str, Any]:
         from . import sidecar
