@@ -94,8 +94,11 @@ def test_the_beat_is_well_under_the_sample_limit():
     assert watchdog.BEAT_S * 2 <= watchdog.SAMPLE_S
 
 
-def _spin(stop):
-    while not stop.is_set():
+def _spin(started, stop):
+    # A plain list, not stop.is_set(): a sample taken inside threading.py counts the thread as waiting, which made
+    # this test fail now and then on a loaded Mac (Dec 23 2026).
+    started.set()
+    while not stop:
         sum(range(1000))
 
 
@@ -106,17 +109,20 @@ def test_a_stall_names_the_threads_that_were_working_and_not_the_waiting_ones(tm
     clock = Clock()
     dog = Watchdog(tmp_path, exit_fn=lambda: None, clock=clock)
     dog._loop_ident = threading.get_ident()
-    stop = threading.Event()
-    busy = threading.Thread(target=_spin, args=(stop,), name="busy-one", daemon=True)
-    idle = threading.Thread(target=stop.wait, name="idle-one", daemon=True)
+    started, done = threading.Event(), threading.Event()
+    stop: list[bool] = []
+    busy = threading.Thread(target=_spin, args=(started, stop), name="busy-one", daemon=True)
+    idle = threading.Thread(target=done.wait, name="idle-one", daemon=True)
     busy.start()
     idle.start()
     try:
+        assert started.wait(5)
         dog.last = clock.now
         clock.now += 5
         dog.sample()
     finally:
-        stop.set()
+        stop.append(True)
+        done.set()
         busy.join()
         idle.join()
     seen = dog.samples[0]["busy"]
