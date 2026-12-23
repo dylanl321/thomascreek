@@ -412,7 +412,16 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
     home = (now or {}).get("home_screen") or shown
     rooms = ", ".join(a.replace("_", " ") for a in t["areas"]) or "no room set"
     room_move = ""
-    if t["ours"] and (person["id"] in house_record_ids(h) or person.get("role") == "tablet"):
+    owned = t["ours"] and person["id"] not in house_record_ids(h) and person.get("role") != "tablet"
+    if owned:
+        # A wall tablet approved as someone's device carries that person's rights (an admin's, even). It belongs to
+        # the house and a room (Dylan, Dec 23 2026): one step moves it there and drops the person's rights at once.
+        rooms = "not in a room"
+        room_move = (f"<div class=pill-warn style='display:inline-block;margin-top:8px'>Approved as "
+                     f"{e(str(person.get('name')))}'s device, so it has their {e(str(person.get('role')))} rights. "
+                     f"Move it to a room to make it the house's.</div>"
+                     + _room_form(csrf, t["id"], room_list, None, action="move", button="Move to this room"))
+    elif t["ours"]:
         room_move = "<div class=dim style='margin-top:6px'>Move to another room</div>" + _room_form(
             csrf, t["id"], room_list, (t["areas"] or [None])[0], action="move", button="Move")
     pr = problems(h, t["id"])
@@ -888,12 +897,18 @@ async def move(request: Request, h: Hub = Depends(hub)) -> Response:
     area = str(form.get("room") or "")
     if d is None or d["status"] != "active" or d.get("platform") != WALL_PLATFORM:
         return _go("That tablet isn't on the hub any more.")
+    if d["id"] == claims.get("dev"):
+        return _go("That's the device this page is signed in with, so it stays as it is.")
     names = dict(await rooms(h))
     if area not in names:
         return _go("Pick a room.")
+    was = h.db.person(d.get("person_id")) if d.get("person_id") else None
     place(h, d, area, names[area])
     h.db.log("device.assign", "moved", person_id=_who(claims), device_id=claims.get("dev"), target=d["id"],
              params={"room": area}, source="web")
+    if was and was["id"] not in house_record_ids(h) and was.get("role") != "tablet":
+        return _go(f"{d['name']} is the house's now, in {names[area]}. It no longer has {was['name']}'s rights.",
+                   anchor=f"#t-{d['id']}")
     return _go(f"{d['name']} is in {names[area]} now.", anchor=f"#t-{d['id']}")
 
 
