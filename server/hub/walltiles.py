@@ -24,6 +24,7 @@ from .db import new_id
 from .home import iso
 from .policy import WALL_PLATFORM, Subject
 from .smart import clock, hm
+from .wallcards import CARDS, WallCards
 
 log = logging.getLogger("hub.walltiles")
 
@@ -76,23 +77,26 @@ def _first(name: Any) -> str:
 class WallTiles:
     def __init__(self, hub: Any):
         self.hub = hub
+        self.cards = WallCards(hub)
 
     # ------------------------------------------------------------ the tiles on one screen
 
     async def data(self, app: Any, s: Subject, layouts: list[list[dict[str, Any]]]) -> dict[str, Any]:
         makers = {"steam": self.steam, "countdown": self.countdown, "chores": self.chores, "cameras": self.cameras,
                   "energy": self.energy, "ask": self.ask, "tree": self.tree}
-        out: dict[str, Any] = {}
-        for t in (t for layout in layouts for t in layout):
-            make = makers.get(t["tile"])
-            if make is None or key(t) in out:
-                continue
+        wanted = {key(t): t for layout in layouts for t in layout if t["tile"] in makers or t["tile"] in CARDS}
+
+        async def one(t: dict[str, Any]) -> dict[str, Any]:
             try:
-                got = make(s, t)
-                out[key(t)] = await got if asyncio.iscoroutine(got) else got
+                make = makers.get(t["tile"])
+                got: Any = make(s, t) if make else self.cards.make(t["tile"], s, t)
+                return dict(await got if asyncio.iscoroutine(got) else got)
             except Exception as exc:  # noqa: BLE001  one tile failing never takes the others down
                 log.warning("wall tile %s failed: %s", t["tile"], type(exc).__name__)
-                out[key(t)] = {"line": "The hub couldn't read this just now"}
+                return {"line": "The hub couldn't read this just now"}
+
+        # All at once: a screen with several pages asks many services, and the slowest one sets the wait.
+        out = dict(zip(wanted, await asyncio.gather(*(one(t) for t in wanted.values())), strict=True))
         return out
 
     # ------------------------------------------------------------ steam shower
@@ -436,6 +440,8 @@ class WallTiles:
         """Tick (or untick) one step, or say one of a child's chores is done."""
         if s.role not in ("admin", "adult", "tablet") or s.tv:
             raise TileError(403, "forbidden", "Not available")
+        if body.get("kind") == "shopping":
+            return await self._tick_shopping(s, str(body.get("id") or ""), body.get("done") is not False)
         child = next((k for k in self.hub.db.people_with_role("child") if k["id"] == body.get("person")), None)
         what = str(body.get("id") or "")[:80]
         if child is None or not what:
@@ -468,6 +474,21 @@ class WallTiles:
             raise TileError(503, "unavailable", "The family board didn't answer. Try again.") from None
         item["done"] = True  # the board is read again within minutes; the wall shows the tick now
         self.hub.db.log("chores.done", "ok", person_id=child["id"], device_id=s.device_id, target=what)
+        self._changed()
+        return {"ok": True}
+
+    async def _tick_shopping(self, s: Subject, item: str, done: bool) -> dict[str, Any]:
+        if not item.replace("-", "").isalnum():
+            raise TileError(404, "not_found", "That isn't on the list any more")
+        if not self.hub.actions.is_live("shopping.add"):
+            self.hub.db.log("shopping.check", "dry_run", person_id=s.person_id, device_id=s.device_id, target=item)
+            return {"ok": True, "dry_run": True, "message": "Practice mode: the list was not changed"}
+        try:
+            await self.cards.tick_shopping(item, done)
+        except Exception as exc:  # noqa: BLE001
+            log.info("wall shopping: %s", type(exc).__name__)
+            raise TileError(503, "unavailable", "The shopping list didn't answer. Try again.") from None
+        self.hub.db.log("shopping.check", "ok", person_id=s.person_id, device_id=s.device_id, target=item)
         self._changed()
         return {"ok": True}
 

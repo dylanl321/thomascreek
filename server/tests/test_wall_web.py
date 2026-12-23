@@ -6,8 +6,9 @@ from __future__ import annotations
 import json
 import re
 
+from hub import wallphotos
 from hub.routes import wall_web
-from hub.wallscreens import KV_SCREENS
+from hub.wallscreens import KV_SCREENS, STARTERS
 
 from .conftest import Phone
 
@@ -24,7 +25,7 @@ def _tablet(hub, client, name: str, area: str = "kitchen", platform: str = "andr
     ph = Phone(client, name)
     ph.enroll()
     hub.db.update("devices", "id", ph.device_id, {"person_id": person["id"], "status": "active",
-                                                   "platform": platform, "app_version": "0.1.0"})
+                                                   "platform": platform, "app_version": "0.3.0"})
     ph.sign_in()
     return ph
 
@@ -77,7 +78,7 @@ def test_a_tablet_shows_its_screen_version_and_can_be_reassigned(hub, people, ho
     tab.client.get("/v1/wall/screen", headers=tab.h)
     csrf = _sign_in(people, home_client)
     page = home_client.get("/admin/wall").text
-    assert "Kitchen Wall Tablet" in page and "app 0.1.0" in page and "Showing now:" in page
+    assert "Kitchen Wall Tablet" in page and "app 0.3.0" in page and "Showing now:" in page
     assert "no problems reported this week" in page
     r = home_client.post("/admin/wall/assign", follow_redirects=False,
                          data={"csrf": csrf, "device": tab.device_id, "screen": "basement"})
@@ -97,36 +98,88 @@ def test_another_device_with_the_tablet_role_is_marked(hub, people, home_client,
     assert "not our wall app" in home_client.get("/admin/wall").text
 
 
+def _save(client, csrf, sid, doc, new_id=None):
+    return client.post("/admin/wall/save", data={"csrf": csrf, "id": sid, "new_id": new_id or sid,
+                                                 "doc": json.dumps(doc)})
+
+
 def test_the_editor_saves_checks_copies_and_puts_the_starter_back(hub, people, home_client, monkeypatch):
     monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
     csrf = _sign_in(people, home_client)
     page = home_client.get("/admin/wall?edit=kitchen").text
-    assert "id=wedit" in page and "id=wprev" in page
-    form = {"csrf": csrf, "id": "kitchen", "new_id": "kitchen", "name": "Kitchen two", "room": "Kitchen",
-            "theme": "creek",
-            "tile_0": "clock", "x_0": "0", "y_0": "0", "w_0": "4", "h_0": "2", "params_0": "",
-            "tile_1": "room", "x_1": "4", "y_1": "0", "w_1": "4", "h_1": "4", "params_1": '{"area":"kitchen"}',
-            "tile_2": "weather", "x_2": "8", "y_2": "0", "w_2": "4", "h_2": "2", "drop_2": "1",
-            "tile_3": "", "x_3": "", "y_3": "", "w_3": "", "h_3": "",
-            "night_from": "22:00", "night_to": "06:30", "night_brightness": "0.2", "idle_after": "120",
-            "idle_dim": "0.3"}
-    r = home_client.post("/admin/wall/save", data=form, follow_redirects=False)
-    assert r.status_code == 303 and "Saved" in r.headers["location"]
+    assert "id=wecanvas" in page and "id=wetabs" in page
+    clock = {"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}
+    doc = {"name": "Kitchen two", "room": "Kitchen", "theme": "creek", "page_name": "Home",
+           "layout": [clock, {"tile": "room", "x": 4, "y": 0, "w": 4, "h": 4, "params": {"area": "kitchen"}}],
+           "pages": [{"name": "Week", "layout": [{"tile": "calendar", "x": 0, "y": 0, "w": 6, "h": 8}],
+                      "background": {"kind": "sky", "motion": "weather"}}],
+           "background": {"kind": "gradient", "colors": ["#0b1430", "#27406b"], "motion": "snow", "glass": 0.5},
+           "night": {"from": "22:00", "to": "06:30", "brightness": 0.2},
+           "idle": {"after_s": 120, "dim": 0.3, "style": "clock", "shows": ["heads_up", "weather"], "layout": [clock]}}
+    r = _save(home_client, csrf, "kitchen", doc)
+    assert r.status_code == 200 and "Saved" in r.json()["message"]
     saved = hub.wall.screens()["kitchen"]
     assert saved["name"] == "Kitchen two" and [t["tile"] for t in saved["layout"]] == ["clock", "room"]
     assert saved["layout"][1]["params"] == {"area": "kitchen"} and saved["theme"] == "creek"
     assert saved["night"] == {"from": "22:00", "to": "06:30", "brightness": 0.2}
-    assert saved["idle"]["after_s"] == 120 and saved["idle"]["layout"]  # idle tiles kept
+    assert saved["idle"]["after_s"] == 120 and saved["idle"]["shows"] == ["heads_up", "weather"]
+    assert saved["pages"][0]["background"]["kind"] == "sky" and saved["background"]["motion"] == "snow"
+    assert saved["moments"] == STARTERS["kitchen"]["moments"]  # what the editor doesn't show stays
     # Overlapping tiles are refused in plain words, and nothing changes.
-    bad = {**form, "x_1": "2", "name": "Broken"}
-    r = home_client.post("/admin/wall/save", data=bad, follow_redirects=False)
-    assert "Not%20saved" in r.headers["location"] and hub.wall.screens()["kitchen"]["name"] == "Kitchen two"
-    # A new id saves a copy.
-    home_client.post("/admin/wall/save", data={**form, "new_id": "kitchen_copy"})
+    bad = {**doc, "name": "Broken", "pages": [{"name": "Week", "layout": [clock, clock]}]}
+    r = _save(home_client, csrf, "kitchen", bad)
+    assert r.status_code == 400 and "Week" in r.json()["error"] and "overlaps" in r.json()["error"]
+    assert hub.wall.screens()["kitchen"]["name"] == "Kitchen two"
+    # Taking the pages and the background off again.
+    _save(home_client, csrf, "kitchen", {**doc, "pages": [], "background": None})
+    assert not {"pages", "background"} & set(hub.wall.screens()["kitchen"])
+    # A new id saves a copy, never over another screen.
+    assert _save(home_client, csrf, "kitchen", doc, "kitchen_copy").json()["url"].endswith("edit=kitchen_copy#editor")
     assert "kitchen_copy" in hub.wall.screens()
+    assert _save(home_client, csrf, "kitchen", doc, "basement").status_code == 409
     # Putting the starter back removes the saved one.
     home_client.post("/admin/wall/remove", data={"csrf": csrf, "id": "kitchen"})
     assert "kitchen" not in (hub.db.kv_get(KV_SCREENS) or {}) and hub.wall.screens()["kitchen"]["name"] == "Kitchen"
+
+
+def test_the_editor_arranges_the_screensaver(hub, people, home_client):
+    assert home_client.get("/admin/wall/compose?style=clock").status_code == 401
+    _sign_in(people, home_client)
+    r = home_client.get("/admin/wall/compose?style=photo&shows=heads_up,weather&cols=8&rows=12&face=analog").json()
+    assert [t["tile"] for t in r["layout"]] == ["heads_up", "clock", "weather"]
+    assert r["layout"][1]["params"]["face"] == "analog"
+    assert home_client.get("/admin/wall/compose?style=nope").status_code == 400
+
+
+def test_photos_are_kept_shown_to_the_house_and_removed(hub, people, home_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(wallphotos, "folder", lambda h: tmp_path / "wall_photos")
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    jpeg = b"\xff\xd8\xff\xe0" + b"x" * 40
+    assert home_client.get("/admin/wall/photo/0123456789abcdef").status_code == 401
+    csrf = _sign_in(people, home_client)
+    r = home_client.post("/admin/wall/photos", data={"csrf": csrf}, headers={"Accept": "application/json"},
+                         files=[("photo", ("a.jpg", jpeg)), ("photo", ("b.jpg", jpeg)), ("photo", ("c.txt", b"hi"))])
+    assert r.json()["error"] == "That isn't a JPEG, PNG or WebP picture"
+    [pid] = wallphotos.files(hub)
+    page = home_client.get("/admin/wall")
+    assert f"/admin/wall/photo/{pid}" in page.text and "img-src 'self'" in page.headers["content-security-policy"]
+    assert home_client.get(f"/admin/wall/photo/{pid}").content == jpeg
+    tab = _tablet(hub, home_client, "Kitchen Wall Tablet")
+    hub.wall.save_screen("mine", {"layout": [{"tile": "photo", "x": 0, "y": 0, "w": 4, "h": 4}],
+                                  "background": {"kind": "album"}, "idle": {"style": "photo", "background": {
+                                      "kind": "photo", "photos": [pid]}}})
+    hub.wall.assign(tab.device_id, "mine")
+    screen = tab.client.get("/v1/wall/screen", headers=tab.h).json()["screen"]
+    assert screen["background"]["images"] == screen["idle"]["background"]["images"] == [f"/v1/wall/photos/{pid}"]
+    assert "style" not in screen["idle"]
+    got = tab.client.get(f"/v1/wall/photos/{pid}", headers=tab.h)
+    assert got.content == jpeg and got.headers["content-type"] == "image/jpeg"
+    assert home_client.get(f"/v1/wall/photos/{pid}").status_code in (401, 403)
+    tiles = tab.client.get("/v1/wall/data", headers=tab.h).json()["tiles"]
+    assert tiles["photo@0,0"]["card"]["images"] == [f"/v1/wall/photos/{pid}"]
+    home_client.post("/admin/wall/photos/remove", data={"csrf": csrf, "id": pid})
+    assert not wallphotos.files(hub)
+    assert tab.client.get(f"/v1/wall/photos/{pid}", headers=tab.h).status_code == 404
 
 
 def test_removing_a_saved_screen_unassigns_its_tablets(hub, people, home_client, monkeypatch):

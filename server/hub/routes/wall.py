@@ -9,7 +9,8 @@ PUT    /v1/wall/devices/{device_id} admin: {screen: id|null} which screen a tabl
 
 GET    /v1/wall/data?id=            what the wall's own tiles on that screen show (hub/walltiles.py)
 POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
-POST   /v1/wall/tick                {kind: step|chore, id, person, list?, done?}
+POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
+GET    /v1/wall/photos/{id}         one of the family's pictures for backgrounds and photo frames (hub/wallphotos.py)
 GET    /v1/wall/update?version_code the wall app's own update (hub/phoneapp.py WallApp)
 GET    /v1/wall/update/apk
 
@@ -24,9 +25,10 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from .. import wallphotos
 from ..policy import WALL_PLATFORM
 from ..state import Hub
-from ..wallscreens import WallError
+from ..wallscreens import VIEWERS, WallError
 from ..walltiles import TileError
 from .deps import Caller, caller, error, hub, need
 
@@ -120,6 +122,7 @@ async def data(request: Request, id: str | None = None, c: Caller = Depends(call
     except WallError as exc:
         raise _fail(exc) from None
     layouts = [screen["layout"], (screen.get("idle") or {}).get("layout") or []]
+    layouts += [p["layout"] for p in screen.get("pages") or []]
     out: dict[str, Any] = {"tiles": await h.wall_tiles.data(request.app, c.subject, layouts)}
     if any(x["id"] == "steam_shower" for x in screen["links"]) and not c.subject.is_child_like:
         out["steam"] = h.wall_tiles.steam(c.subject)  # the pill that opens the screen says how long is left
@@ -145,9 +148,9 @@ async def steam(body: Steam, c: Caller = Depends(caller), h: Hub = Depends(hub))
 
 
 class Tick(BaseModel):
-    kind: Literal["step", "chore"]
+    kind: Literal["step", "chore", "shopping"]
     id: str = Field(min_length=1, max_length=80)
-    person: str = Field(max_length=60)
+    person: str = Field(default="", max_length=60)
     list: str | None = Field(default=None, max_length=30)
     done: bool = True
 
@@ -159,6 +162,17 @@ async def tick(body: Tick, c: Caller = Depends(caller), h: Hub = Depends(hub)) -
         return await h.wall_tiles.tick(c.subject, body.model_dump())
     except TileError as exc:
         raise _fail(exc) from None
+
+
+@router.get("/photos/{pid}")
+async def photo(pid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    if c.subject.role not in VIEWERS:
+        raise error(403, "forbidden", "Wall pictures are for the household's own devices")
+    path = wallphotos.files(h).get(pid)
+    if path is None:
+        raise error(404, "not_found", "That picture was removed")
+    return FileResponse(path, media_type=wallphotos.TYPES[path.suffix[1:]],
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 def _wall_only(c: Caller) -> None:

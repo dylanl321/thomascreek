@@ -22,7 +22,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .policy import Subject
+from . import wallphotos
+from .policy import WALL_PLATFORM, Subject
+from .wallcards import CARDS
 
 KV_SCREENS = "wall.screens"     # {id: screen}
 KV_THEMES = "wall.themes"       # {id: theme}
@@ -58,6 +60,7 @@ TILES: dict[str, str] = {
     "tree": "Christmas tree",
     "energy": "Energy",
     "ask": "Ask Thomas Creek",
+    **{k: v[0] for k, v in CARDS.items()},  # drawn by one plain card (hub/wallcards.py)
 }
 
 # How much a tile may do follows the caller's own rights (hub/policy.py): `doors` without the doors capability comes
@@ -67,7 +70,28 @@ NARROWED: dict[str, tuple[str, str]] = {"doors": ("doors", "look"), "cameras": (
 # Roles that see a screen at all. Guests and phones nobody was given to get nothing.
 VIEWERS = ("admin", "adult", "child", "tablet")
 # Tiles a child-like caller never gets, whatever the screen says (rule 9: kids first).
-CHILD_HIDDEN = ("doors", "cameras", "energy", "steam")
+CHILD_HIDDEN = ("doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on",
+                "ovens")
+# The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
+CARDS_FROM = (0, 3, 0)
+MAX_PAGES = 8                   # besides the first
+
+# What may lie behind the tiles, for a screen, one of its pages or its screensaver. Without one, the theme's own.
+BACKGROUNDS: dict[str, str] = {
+    "color": "One colour", "gradient": "Blended colours", "sky": "Sky, following the time of day and the weather",
+    "photo": "A photo", "album": "Photos, one after another",
+}
+MOTIONS: dict[str, str] = {
+    "none": "Nothing", "weather": "Follow the weather", "snow": "Snow", "rain": "Rain", "stars": "Stars",
+    "leaves": "Falling leaves", "bubbles": "Bubbles", "fireflies": "Fireflies",
+}
+# The screensaver's ready-made looks and what may be on it, arranged by compose_idle().
+IDLE_STYLES: dict[str, str] = {
+    "clock": "Big clock", "photo": "Photo frame", "dashboard": "Dashboard", "blank": "Only the background",
+}
+IDLE_SHOWS = ("heads_up", "weather", "hourly", "forecast", "calendar", "now_playing", "summary", "days_until", "trips",
+              "meals", "games", "bins", "appliances", "bedtimes", "sun", "people", "note", "photo")
+FACES = {"digital": "Digital", "bold": "Bold", "stacked": "Stacked", "analog": "Hands", "words": "In words"}
 
 THEME_COLORS = ("bg", "surface", "text", "muted", "accent", "ok", "warn", "alert")
 
@@ -156,6 +180,95 @@ def _layout(raw: Any, where: str, cols: int = COLS, rows: int = ROWS) -> list[di
     return out
 
 
+def check_background(raw: Any, where: str) -> dict[str, Any] | None:
+    """A background as the tablet draws it, or None for the theme's own."""
+    if raw is None or isinstance(raw, str):  # the starters' old name for one ("creek_dusk") was never drawn
+        return None
+    if not isinstance(raw, dict):
+        raise WallError(400, "bad_screen", f"{where}: a background is an object")
+    kind = raw.get("kind")
+    if kind in (None, "", "theme"):
+        return None
+    if kind not in BACKGROUNDS:
+        raise WallError(400, "bad_screen", f"{where}: a background is one of {', '.join(BACKGROUNDS)}")
+
+    def num(key: str, lo: float, hi: float, default: float) -> float:
+        v = raw.get(key, default)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            raise WallError(400, "bad_screen", f"{where}: background {key} is from {lo:g} to {hi:g}")
+        return v
+
+    out: dict[str, Any] = {"kind": kind}
+    if kind in ("color", "gradient"):
+        colors = raw.get("colors")
+        if not isinstance(colors, list) or not 1 <= len(colors) <= 4 or \
+                not all(isinstance(c, str) and COLOR_RE.match(c) for c in colors):
+            raise WallError(400, "bad_screen", f"{where}: pick one to four colours like #1B2A25")
+        out["colors"] = colors[:1] if kind == "color" else colors
+        if kind == "gradient":
+            out["angle"] = int(num("angle", 0, 360, 160))
+    if kind in ("photo", "album"):
+        photos = raw.get("photos") or []
+        if not isinstance(photos, list) or not all(isinstance(p, str) and wallphotos.ID_RE.match(p) for p in photos):
+            raise WallError(400, "bad_screen", f"{where}: photos is a list of picture ids")
+        out["photos"] = photos[:1] if kind == "photo" else photos[:wallphotos.MAX_PHOTOS]
+        if kind == "album":
+            out["every_s"] = int(num("every_s", 5, 3600, 30))
+    motion = raw.get("motion") or "none"
+    if motion not in MOTIONS:
+        raise WallError(400, "bad_screen", f"{where}: background motion is one of {', '.join(MOTIONS)}")
+    out.update(motion=motion, dim=float(num("dim", 0, 0.9, 0.0)), blur=int(num("blur", 0, 25, 0)),
+               glass=float(num("glass", 0, 1, 0.75)))
+    return out
+
+
+def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROWS, face: str = "digital"
+                 ) -> list[dict[str, Any]]:
+    """The screensaver's tiles for a ready-made look: the clock where the look puts it, the rest shared out evenly."""
+    if style not in IDLE_STYLES:
+        raise WallError(400, "bad_screen", f"The screensaver is one of {', '.join(IDLE_STYLES)}")
+    face = face if face in FACES else "digital"
+    shows = [k for k in IDLE_SHOWS if k in shows]
+    out: list[dict[str, Any]] = []
+
+    def put(tile: str, x: int, y: int, w: int, h: int, **params: Any) -> None:
+        out.append({"tile": tile, "x": x, "y": y, "w": w, "h": h, "params": {"bare": True, **params}})
+
+    if "heads_up" in shows:
+        put("heads_up", 0, 0, cols, 1)
+        shows.remove("heads_up")
+    if style == "blank":
+        return out
+    tall = rows > cols
+    clock: tuple[int, int, int, int]
+    if style == "photo":  # everything low, so the picture stays clear
+        half = cols if tall else cols // 2
+        clock = (0, rows - (6 if tall and shows else 3), half, 3)
+        area = (0, rows - 3, cols, 3) if tall else (half, rows - 3, cols - half, 3)
+        shows = shows[:2]
+    elif style == "dashboard" and not tall:
+        side = cols // 3
+        clock = (0, 1, side, 3)
+        area = (side, 1, cols - side, rows - 1)
+        if "weather" in shows:
+            put("weather", 0, 4, side, rows - 4)
+            shows.remove("weather")
+    else:
+        edge = cols // 6
+        clock = (edge, 1, cols - 2 * edge, 3) if shows else (edge, rows // 2 - 2, cols - 2 * edge, 4)
+        area = (0, 4, cols, rows - 4)
+    put("clock", *clock, style="hero", face=face)
+    ax, ay, aw, ah = area
+    lines = max(1, min(ah // 2, -(-len(shows) // max(1, aw // 4))))
+    for n in range(lines):
+        row = shows[n::lines]
+        top, bottom = ah * n // lines, ah * (n + 1) // lines
+        for i, k in enumerate(row):
+            left, right = aw * i // len(row), aw * (i + 1) // len(row)
+            put(k, ax + left, ay + top, right - left, bottom - top)
+    return out
+
+
 def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     if not ID_RE.match(sid):
         raise WallError(400, "bad_screen", "A screen id is lower-case letters, digits, - or _")
@@ -177,6 +290,25 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     screen: dict[str, Any] = {"id": sid, "name": name, "room": room, "theme": theme,
                               "grid": {"cols": cols, "rows": rows},
                               "layout": _layout(raw.get("layout"), "layout", cols, rows)}
+    background = check_background(raw.get("background"), "The screen")
+    if background:
+        screen["background"] = background
+    if raw.get("page_name"):
+        screen["page_name"] = str(raw["page_name"])[:30]
+    pages = raw.get("pages")
+    if pages:
+        if not isinstance(pages, list) or len(pages) > MAX_PAGES:
+            raise WallError(400, "bad_screen", f"A screen has at most {MAX_PAGES} pages after its first")
+        screen["pages"] = []
+        for i, p in enumerate(pages):
+            if not isinstance(p, dict):
+                raise WallError(400, "bad_screen", f"Page {i + 2} is an object")
+            called = str(p.get("name") or f"Page {i + 2}")[:30]
+            page: dict[str, Any] = {"name": called, "layout": _layout(p.get("layout"), called, cols, rows)}
+            own = check_background(p.get("background"), called)
+            if own:
+                page["background"] = own
+            screen["pages"].append(page)
     moments = raw.get("moments")
     if moments is not None:
         if not isinstance(moments, dict) or not all(isinstance(k, str) and isinstance(v, str) and ID_RE.match(v)
@@ -197,8 +329,20 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
         dim = idle.get("dim", 0.0)
         if not isinstance(dim, (int, float)) or not 0 <= dim <= 0.9:
             raise WallError(400, "bad_screen", "idle dim is from 0 to 0.9")
+        style = idle.get("style")
+        shows = idle.get("shows")
+        shows = [str(k) for k in shows if k in IDLE_SHOWS] if isinstance(shows, list) else []
+        tiles = idle.get("layout")
+        if style and tiles is None:
+            tiles = compose_idle(style, shows, cols, rows, str(idle.get("face") or "digital"))
+        behind = check_background(idle.get("background"), "The screensaver")
+        # Only a background and nothing on it is a fair screensaver.
         screen["idle"] = {"after_s": after, "dim": float(dim),
-                          "layout": _layout(idle.get("layout"), "idle layout", cols, rows)}
+                          "layout": [] if behind and tiles == [] else _layout(tiles, "The screensaver", cols, rows)}
+        if behind:
+            screen["idle"]["background"] = behind
+        if style in IDLE_STYLES:
+            screen["idle"].update(style=style, shows=shows, face=str(idle.get("face") or "digital")[:20])
     night = raw.get("night")
     if night is not None:
         if not isinstance(night, dict) or not TIME_RE.match(str(night.get("from"))) \
@@ -415,9 +559,19 @@ class WallScreens:
         extra = screen.pop("_extra", None) or {}
         themes = self.themes()
         theme = themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]]
-        screen["layout"] = self._for(s, screen["layout"])
+        cards = self._draws_cards(device_id)
+        screen["layout"] = self._for(s, screen["layout"], cards)
+        self._pictures(screen)
         if screen.get("idle"):
-            screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"])
+            screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"], cards)
+            self._pictures(screen["idle"])
+            for k in ("style", "shows", "face"):  # the page's own notes, not the tablet's
+                screen["idle"].pop(k, None)
+        pages = [{**p, "layout": self._for(s, p["layout"], cards)} for p in screen.pop("pages", None) or []]
+        for p in pages:
+            self._pictures(p)
+        if cards and any(p["layout"] for p in pages):
+            screen["pages"] = [p for p in pages if p["layout"]]
         screen.pop("updated_at", None)
         # What this screen opens (a pill on the top strip); a screen opened that way links nowhere, it goes back.
         names = self.screens()
@@ -434,10 +588,28 @@ class WallScreens:
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
 
-    def _for(self, s: Subject, layout: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _draws_cards(self, device_id: str | None) -> bool:
+        d = self.hub.db.device(device_id) if device_id else None
+        if d is None or d.get("platform") != WALL_PLATFORM:
+            return True
+        got = [int(n) for n in re.findall(r"\d+", str(d.get("app_version") or ""))[:3]]
+        return not got or tuple(got) >= CARDS_FROM
+
+    def _pictures(self, part: dict[str, Any]) -> None:
+        """Where the tablet reads a background's photos. An album with none chosen is every photo."""
+        bg = part.get("background")
+        if not isinstance(bg, dict):
+            part.pop("background", None)
+        elif bg.get("kind") in ("photo", "album"):
+            got = wallphotos.paths(self.hub, bg.pop("photos", None))
+            bg["images"] = got[:1] if bg["kind"] == "photo" else got
+
+    def _for(self, s: Subject, layout: list[dict[str, Any]], cards: bool = True) -> list[dict[str, Any]]:
         out = []
         for t in layout:
             kind = t["tile"]
+            if kind in CARDS and not cards:
+                continue
             if s.is_child_like and kind in CHILD_HIDDEN:
                 continue  # its cells stay empty: the tablet draws the theme's background there
             cap, narrowed = NARROWED.get(kind, (None, "full"))

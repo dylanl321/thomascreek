@@ -186,8 +186,31 @@
    ],
    "idle": {
     "after_s": 60,
-    "background": "creek_dusk",
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.1
+    },
+    "style": "clock",
+    "shows": [
+     "heads_up",
+     "weather",
+     "hourly",
+     "calendar"
+    ],
+    "face": "digital",
     "layout": [
+     {
+      "tile": "heads_up",
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
      {
       "tile": "clock",
       "x": 2,
@@ -195,28 +218,39 @@
       "w": 8,
       "h": 3,
       "params": {
-       "style": "hero"
+       "bare": true,
+       "style": "hero",
+       "face": "digital"
       }
      },
      {
       "tile": "weather",
-      "x": 2,
+      "x": 0,
       "y": 4,
-      "w": 8,
-      "h": 1,
+      "w": 4,
+      "h": 4,
       "params": {
-       "style": "line"
+       "bare": true
       }
      },
      {
-      "tile": "summary",
-      "x": 1,
-      "y": 7,
-      "w": 10,
-      "h": 1,
+      "tile": "hourly",
+      "x": 4,
+      "y": 4,
+      "w": 4,
+      "h": 4,
       "params": {
-       "style": "dots",
-       "max": 3
+       "bare": true
+      }
+     },
+     {
+      "tile": "calendar",
+      "x": 8,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
       }
      }
     ]
@@ -226,7 +260,118 @@
     "school_day": "family_day",
     "dinner": "dinner"
    },
-   "name": "Kitchen"
+   "name": "Kitchen",
+   "pages": [
+    {
+     "name": "This week",
+     "layout": [
+      {
+       "tile": "calendar",
+       "x": 0,
+       "y": 0,
+       "w": 5,
+       "h": 8
+      },
+      {
+       "tile": "forecast",
+       "x": 5,
+       "y": 0,
+       "w": 7,
+       "h": 2
+      },
+      {
+       "tile": "meals",
+       "x": 5,
+       "y": 2,
+       "w": 4,
+       "h": 6
+      },
+      {
+       "tile": "shopping",
+       "x": 9,
+       "y": 2,
+       "w": 3,
+       "h": 4
+      },
+      {
+       "tile": "bins",
+       "x": 9,
+       "y": 6,
+       "w": 3,
+       "h": 1
+      },
+      {
+       "tile": "house_mode",
+       "x": 9,
+       "y": 7,
+       "w": 3,
+       "h": 1
+      }
+     ]
+    },
+    {
+     "name": "House",
+     "layout": [
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "lights_on",
+       "x": 4,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "thermostats",
+       "x": 8,
+       "y": 0,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "appliances",
+       "x": 0,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "activity",
+       "x": 4,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "systems",
+       "x": 8,
+       "y": 5,
+       "w": 4,
+       "h": 3
+      }
+     ]
+    },
+    {
+     "name": "Cameras",
+     "layout": [
+      {
+       "tile": "cameras",
+       "x": 0,
+       "y": 0,
+       "w": 12,
+       "h": 8,
+       "params": {
+        "style": "grid"
+       }
+      }
+     ]
+    }
+   ]
   },
   "basement": {
    "id": "basement",
@@ -314,8 +459,30 @@
    ],
    "idle": {
     "after_s": 90,
-    "background": "creek_dusk",
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.1
+    },
+    "style": "clock",
+    "shows": [
+     "heads_up",
+     "weather",
+     "now_playing"
+    ],
+    "face": "digital",
     "layout": [
+     {
+      "tile": "heads_up",
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
      {
       "tile": "clock",
       "x": 2,
@@ -323,17 +490,29 @@
       "w": 8,
       "h": 3,
       "params": {
-       "style": "hero"
+       "bare": true,
+       "style": "hero",
+       "face": "digital"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 0,
+      "y": 4,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true
       }
      },
      {
       "tile": "now_playing",
-      "x": 3,
-      "y": 6,
+      "x": 6,
+      "y": 4,
       "w": 6,
-      "h": 1,
+      "h": 4,
       "params": {
-       "style": "line"
+       "bare": true
       }
      }
     ]
@@ -342,7 +521,71 @@
     "wind_down": "wind_down",
     "bedtime": "wind_down"
    },
-   "name": "Basement Main Room"
+   "name": "Basement Main Room",
+   "pages": [
+    {
+     "name": "House",
+     "layout": [
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "lights_on",
+       "x": 4,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "thermostats",
+       "x": 8,
+       "y": 0,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "appliances",
+       "x": 0,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "activity",
+       "x": 4,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "systems",
+       "x": 8,
+       "y": 5,
+       "w": 4,
+       "h": 3
+      }
+     ]
+    },
+    {
+     "name": "Cameras",
+     "layout": [
+      {
+       "tile": "cameras",
+       "x": 0,
+       "y": 0,
+       "w": 12,
+       "h": 8,
+       "params": {
+        "style": "grid"
+       }
+      }
+     ]
+    }
+   ]
   },
   "master": {
    "id": "master",
@@ -454,7 +697,42 @@
    },
    "orientation": "portrait",
    "_hardware": "YC-SM08P 8-inch portrait, no camera: walk-up uses the proximity sensor only",
-   "name": "Master"
+   "name": "Master",
+   "pages": [
+    {
+     "name": "Tomorrow",
+     "layout": [
+      {
+       "tile": "forecast",
+       "x": 0,
+       "y": 0,
+       "w": 8,
+       "h": 2
+      },
+      {
+       "tile": "calendar",
+       "x": 0,
+       "y": 2,
+       "w": 8,
+       "h": 6
+      },
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 8,
+       "w": 8,
+       "h": 2
+      },
+      {
+       "tile": "thermostats",
+       "x": 0,
+       "y": 10,
+       "w": 8,
+       "h": 2
+      }
+     ]
+    }
+   ]
   },
   "family_day": {
    "id": "family_day",
@@ -876,28 +1154,72 @@
    ],
    "idle": {
     "after_s": 90,
-    "dim": 0.35,
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.1
+    },
+    "style": "clock",
+    "shows": [
+     "heads_up",
+     "weather",
+     "hourly",
+     "calendar"
+    ],
+    "face": "digital",
     "layout": [
      {
-      "tile": "clock",
+      "tile": "heads_up",
       "x": 0,
       "y": 0,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
       "w": 8,
-      "h": 5
+      "h": 3,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "digital"
+      }
      },
      {
       "tile": "weather",
-      "x": 8,
-      "y": 0,
+      "x": 0,
+      "y": 4,
       "w": 4,
-      "h": 5
+      "h": 4,
+      "params": {
+       "bare": true
+      }
      },
      {
-      "tile": "summary",
-      "x": 0,
-      "y": 5,
-      "w": 12,
-      "h": 2
+      "tile": "hourly",
+      "x": 4,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "calendar",
+      "x": 8,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
      }
     ]
    },
@@ -905,7 +1227,118 @@
     "morning_rush": "family_day",
     "school_day": "family_day",
     "dinner": "dinner"
-   }
+   },
+   "pages": [
+    {
+     "name": "This week",
+     "layout": [
+      {
+       "tile": "calendar",
+       "x": 0,
+       "y": 0,
+       "w": 5,
+       "h": 8
+      },
+      {
+       "tile": "forecast",
+       "x": 5,
+       "y": 0,
+       "w": 7,
+       "h": 2
+      },
+      {
+       "tile": "meals",
+       "x": 5,
+       "y": 2,
+       "w": 4,
+       "h": 6
+      },
+      {
+       "tile": "shopping",
+       "x": 9,
+       "y": 2,
+       "w": 3,
+       "h": 4
+      },
+      {
+       "tile": "bins",
+       "x": 9,
+       "y": 6,
+       "w": 3,
+       "h": 1
+      },
+      {
+       "tile": "house_mode",
+       "x": 9,
+       "y": 7,
+       "w": 3,
+       "h": 1
+      }
+     ]
+    },
+    {
+     "name": "House",
+     "layout": [
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "lights_on",
+       "x": 4,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "thermostats",
+       "x": 8,
+       "y": 0,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "appliances",
+       "x": 0,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "activity",
+       "x": 4,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "systems",
+       "x": 8,
+       "y": 5,
+       "w": 4,
+       "h": 3
+      }
+     ]
+    },
+    {
+     "name": "Cameras",
+     "layout": [
+      {
+       "tile": "cameras",
+       "x": 0,
+       "y": 0,
+       "w": 12,
+       "h": 8,
+       "params": {
+        "style": "grid"
+       }
+      }
+     ]
+    }
+   ]
   },
   "all_tiles": {
    "id": "all_tiles",
@@ -968,7 +1401,355 @@
      "w": 4,
      "h": 1
     }
-   ]
+   ],
+   "page_name": "Hub tiles",
+   "pages": [
+    {
+     "name": "This week",
+     "layout": [
+      {
+       "tile": "calendar",
+       "x": 0,
+       "y": 0,
+       "w": 5,
+       "h": 8
+      },
+      {
+       "tile": "forecast",
+       "x": 5,
+       "y": 0,
+       "w": 7,
+       "h": 2
+      },
+      {
+       "tile": "meals",
+       "x": 5,
+       "y": 2,
+       "w": 4,
+       "h": 6
+      },
+      {
+       "tile": "shopping",
+       "x": 9,
+       "y": 2,
+       "w": 3,
+       "h": 4
+      },
+      {
+       "tile": "bins",
+       "x": 9,
+       "y": 6,
+       "w": 3,
+       "h": 1
+      },
+      {
+       "tile": "house_mode",
+       "x": 9,
+       "y": 7,
+       "w": 3,
+       "h": 1
+      }
+     ]
+    },
+    {
+     "name": "House",
+     "layout": [
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "lights_on",
+       "x": 4,
+       "y": 0,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "thermostats",
+       "x": 8,
+       "y": 0,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "appliances",
+       "x": 0,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "activity",
+       "x": 4,
+       "y": 4,
+       "w": 4,
+       "h": 4
+      },
+      {
+       "tile": "systems",
+       "x": 8,
+       "y": 5,
+       "w": 4,
+       "h": 3
+      }
+     ]
+    },
+    {
+     "name": "Weather",
+     "background": {
+      "kind": "sky",
+      "motion": "weather",
+      "glass": 0.55,
+      "dim": 0.1
+     },
+     "layout": [
+      {
+       "tile": "hourly",
+       "x": 0,
+       "y": 0,
+       "w": 8,
+       "h": 2
+      },
+      {
+       "tile": "sun",
+       "x": 8,
+       "y": 0,
+       "w": 4,
+       "h": 3
+      },
+      {
+       "tile": "forecast",
+       "x": 0,
+       "y": 2,
+       "w": 8,
+       "h": 2
+      },
+      {
+       "tile": "heads_up",
+       "x": 0,
+       "y": 4,
+       "w": 8,
+       "h": 1
+      },
+      {
+       "tile": "games",
+       "x": 0,
+       "y": 5,
+       "w": 4,
+       "h": 3
+      },
+      {
+       "tile": "bedtimes",
+       "x": 4,
+       "y": 5,
+       "w": 4,
+       "h": 3
+      },
+      {
+       "tile": "trips",
+       "x": 8,
+       "y": 3,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "days_until",
+       "x": 8,
+       "y": 5,
+       "w": 4,
+       "h": 3
+      }
+     ]
+    },
+    {
+     "name": "More",
+     "background": {
+      "kind": "gradient",
+      "colors": [
+       "#0b1430",
+       "#27406b",
+       "#8fa9c9"
+      ],
+      "angle": 180,
+      "motion": "snow",
+      "glass": 0.6
+     },
+     "layout": [
+      {
+       "tile": "photo",
+       "x": 0,
+       "y": 0,
+       "w": 5,
+       "h": 4
+      },
+      {
+       "tile": "note",
+       "x": 5,
+       "y": 0,
+       "w": 4,
+       "h": 2,
+       "params": {
+        "text": "Write anything here"
+       }
+      },
+      {
+       "tile": "printer",
+       "x": 9,
+       "y": 0,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "ovens",
+       "x": 5,
+       "y": 2,
+       "w": 7,
+       "h": 2
+      },
+      {
+       "tile": "clock",
+       "x": 0,
+       "y": 4,
+       "w": 4,
+       "h": 4,
+       "params": {
+        "face": "analog"
+       }
+      },
+      {
+       "tile": "clock",
+       "x": 4,
+       "y": 4,
+       "w": 4,
+       "h": 2,
+       "params": {
+        "face": "words"
+       }
+      },
+      {
+       "tile": "clock",
+       "x": 8,
+       "y": 4,
+       "w": 4,
+       "h": 4,
+       "params": {
+        "face": "stacked"
+       }
+      },
+      {
+       "tile": "clock",
+       "x": 4,
+       "y": 6,
+       "w": 4,
+       "h": 2,
+       "params": {
+        "face": "bold"
+       }
+      }
+     ]
+    },
+    {
+     "name": "Cameras",
+     "layout": [
+      {
+       "tile": "cameras",
+       "x": 0,
+       "y": 0,
+       "w": 12,
+       "h": 8,
+       "params": {
+        "style": "grid"
+       }
+      }
+     ]
+    }
+   ],
+   "idle": {
+    "after_s": 60,
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.1
+    },
+    "style": "dashboard",
+    "shows": [
+     "heads_up",
+     "weather",
+     "hourly",
+     "forecast",
+     "calendar"
+    ],
+    "face": "digital",
+    "layout": [
+     {
+      "tile": "heads_up",
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 0,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "clock",
+      "x": 0,
+      "y": 1,
+      "w": 4,
+      "h": 3,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "digital"
+      }
+     },
+     {
+      "tile": "hourly",
+      "x": 4,
+      "y": 1,
+      "w": 4,
+      "h": 3,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "calendar",
+      "x": 8,
+      "y": 1,
+      "w": 4,
+      "h": 3,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "forecast",
+      "x": 4,
+      "y": 4,
+      "w": 8,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
   }
  },
  "behaviour": {

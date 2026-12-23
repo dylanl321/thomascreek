@@ -50,14 +50,30 @@ asks again with `If-None-Match`. It also asks again on every `house_mode` event,
 | `room` | Home Assistant area id or null; a tablet without an assigned screen gets the screen for its room |
 | `theme` | a theme id |
 | `layout` | 1 to 24 tiles on a **12 x 8 grid** (landscape). Each `{tile, x, y, w, h, params?, source?}`; x 0-11, y 0-7, w/h at least 1, inside the grid, **no overlaps**. Empty cells show the theme background. |
-| `idle` | optional `{after_s 15-3600, dim 0-0.9, layout}`: shown after that long without a touch; a tap or motion wakes the main layout |
+| `idle` | optional `{after_s 15-3600, dim 0-0.9, layout}`: shown after that long without a touch; a tap or motion wakes the main layout. Also `background`, and `style`, `shows`, `face`: the Wall tablets page's own notes, from which the hub arranges the layout when none is sent (`compose_idle`); they are not sent to the tablet |
+| `page_name`, `pages` | optional: the first page's name, and up to eight more, `[{name, layout, background?}]`, each on the same grid. The tablet swipes between them and goes back to the first with the screensaver. |
+| `background` | optional, what lies behind the tiles (see Backgrounds); without one the theme's own |
 | `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. |
 | `links` | optional, up to four screen ids this screen opens (a pill on the top strip; Back or the idle time returns). A tablet may open those with `?id=`, no others. Left out on a saved starter, the starter's links stay. |
 | `night` | optional `{from "HH:MM", to "HH:MM", brightness 0.01-1}`: screen brightness and the theme's night colors in that window |
 
 A bad screen is refused with one plain line saying which tile and why.
 
+## Backgrounds
+
+On a screen, a page or the screensaver (a page or screensaver without one shows the first page's):
+`{"kind": "gradient", "colors": ["#0b1430", "#27406b"], "angle": 180, "motion": "snow", "dim": 0, "blur": 0, "glass": 0.6}`
+
+- `kind`: `color` (one colour), `gradient` (2 to 4, `angle` 0-360 as in CSS), `sky` (the app draws it from the time of day
+  and `/v1/home`'s weather), `photo`, `album` (`every_s` 5-3600).
+- `photos`: ids of the family's pictures (`hub/wallphotos.py`, added on the Wall tablets page). The tablet gets `images`
+  instead: paths under `/v1/wall/photos/`. An album with none chosen is every picture.
+- `motion`: `none, weather, snow, rain, stars, leaves, bubbles, fireflies`. `dim` 0-0.9, `blur` 0-25 (made once on the
+  picture, never per frame), `glass` 0-1: how solid the tiles are over it.
+
 ## Tiles (fixed set)
+
+`params.bare: true` on any tile leaves its box out. `clock` takes `face`: `digital, bold, stacked, analog, words`.
 
 `params` is free-form per tile (up to 2 KB), e.g. `style` (hero/line/dots/list/one_big), `scenes`, `area`/`areas`,
 `player`, `volume`, `scope`, `dim`. Unknown params are ignored by the app.
@@ -77,14 +93,15 @@ tree, energy, ask, steam, countdown`
   from home) gets locks, garage and cameras, so its tiles are all `full`. Any other device with that role (an iPad, a
   wall tablet away from home) gets `doors` as `look` (state only) and `cameras` as `doorbell` (doorbell picture while
   it rings). The app draws all three; designs need no special look-only variant.
-- A child-like caller never gets `doors`, `cameras`, `energy` or `steam`; their cells stay empty.
+- A child-like caller never gets `doors`, `cameras`, `energy`, `steam` or the cards that run the house
+  (`CHILD_HIDDEN`); their cells stay empty.
 - Tiles read the hub's existing bodies: `/v1/home`, `/v1/family/presence`, weather, `/v1/dinner`, `/v1/tree`.
   `source` is optional and only for a tile that needs a different list.
 
 ## What the hub's own tiles show
 
-`GET /v1/wall/data?id=` answers `{"tiles": {"<tile>@<x>,<y>": {...}}}` for the screen the tablet shows (main and idle
-layouts). Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
+`GET /v1/wall/data?id=` answers `{"tiles": {"<tile>@<x>,<y>": {...}}}` for the screen the tablet shows (every
+page and the screensaver). Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
 plain words to show when there is nothing else (one that fails never takes the others down).
 
 | tile | body | presses |
@@ -96,6 +113,24 @@ plain words to show when there is nothing else (one that fails never takes the o
 | `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
 | `energy` | `watts` (whole house, or null), `rows[{name, watts}]` | |
 | `ask` | `ready, chips[text]` | the phone's `POST /v1/assistant` |
+
+### Cards
+
+Every other tile the hub fills (`hub/wallcards.py`, `CARDS`) is a card: `{title, line?, hide?, card}`. The tablet draws the
+card and doesn't know what it is about, so **a new kind of tile is a function on the hub and no app build**. A card has any
+of `icon, big, sub, tone, progress` · `text` · `columns[{top, icon, big, sub, tone}]` ·
+`rows[{group, icon, name, value, sub, tone, at, progress, done, tick, buttons}]` · `buttons[{title, action, target, params}]`
+(sent to `POST /v1/actions` as they stand) · `images[path], every_s`. `tone` is `ok, warn, alert, accent`; `at` counts down;
+`tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
+
+`hourly, forecast, sun, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
+bins, trips, days_until, games, bedtimes, house_mode, activity, systems, note, photo`
+
+- Settings: `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
+  `photo.photos/every_s`, and `title` on any card.
+- `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
+- A trip kept from the children never shows on a wall. `activity` is words only, and only what the children are told too.
+- An app older than 0.3.0 gets its screens without cards and pages.
 
 **Steam shower.** 10, 15, 20 or 30 minutes at 100 to 115 F, and never without an end: the hub stores the switch-off
 before it starts the heat, tries every half minute until Home Assistant answers, survives a restart, and runs the blower
@@ -136,7 +171,7 @@ hub with the same ids.
 ## Hardware to design for
 
 Three tablets (Kitchen, Master, Basement main room), landscape, assume 1280x800 at about 160 dpi and weak GPUs: no
-blur, no video backgrounds, still images only. One grid cell is about 106 x 100 dp at 1280x800.
+live blur, no video backgrounds, still images only. One grid cell is about 106 x 100 dp at 1280x800.
 
 ## Hub web page
 
