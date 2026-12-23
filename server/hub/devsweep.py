@@ -351,7 +351,14 @@ class DeviceSweep:
     def _words(self, g: dict[str, Any], now: float) -> dict[str, Any]:
         ents = g["entities"]
         main = [e for e in ents if e.split(".", 1)[0] in MAIN_DOMAINS] or ents
-        labels = list(dict.fromkeys(self._label(e) for e in main if self._label(e)))
+        # One name per device: a light and its "do not disturb" switch are one thing to fix.
+        home = self.hub.home
+        per_device: dict[str, str] = {}
+        for e in sorted(main, key=lambda x: (x.split(".", 1)[0] not in WATCHED_DOMAINS + ("light", "fan"), x)):
+            dev = (home.entity_meta.get(e) or {}).get("device_id") or home.entity_device.get(e) or e
+            if dev not in per_device and (lab := self._label(e)):
+                per_device[dev] = lab
+        labels = list(dict.fromkeys(per_device.values()))
         shown = ", ".join(labels[:4]) + (f" and {len(labels) - 4} more" if len(labels) > 4 else "")
         what = shown or f"{len(ents)} entities"
         how_long = ago(now - g["since"])
