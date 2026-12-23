@@ -25,7 +25,8 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
-from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks
+from .. import tvsport
 from .. import tvwho
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key

@@ -27,10 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from .policy import Subject, Target
 
-try:  # the hub's AI page (switch + month cost per feature); older hubs log through brain.log_run below
-    from . import aiusage  # type: ignore[attr-defined]
-except ImportError:  # pragma: no cover - until the AI settings change is on main
-    aiusage = None
+from . import aiusage  # the hub's AI page: one switch and one monthly limit per feature
 
 if TYPE_CHECKING:
     from .state import Hub

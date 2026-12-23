@@ -13,15 +13,12 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
+from .. import aiusage  # the hub's AI page: one switch and one monthly limit per feature
+
 if TYPE_CHECKING:
     from . import Brain
 
 log = logging.getLogger("hub.brain")
-
-try:  # the hub's AI page (one switch and one monthly limit per feature); older hubs don't have it yet
-    from .. import aiusage  # type: ignore[attr-defined]
-except ImportError:  # pragma: no cover
-    aiusage = None
 
 
 def register(fid: str, title: str, about: str, area: str = "house") -> str:
