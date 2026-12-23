@@ -74,6 +74,19 @@ enum DollhouseScene {
             return simd_dot(simd_normalize(outward), viewDirection) > 0.3
         }
 
+        // Rooms scanned with Next room share walls; RoomPlan gives each room its own copy. Draw one.
+        var drawnWalls: [(center: simd_float3, axis: simd_float3, length: Float)] = []
+        func isDuplicate(_ wall: CapturedRoom.Surface) -> Bool {
+            let c = position(wall.transform)
+            let a = simd_normalize(simd_make_float3(wall.transform.columns.0))
+            for w in drawnWalls where simd_distance(w.center, c) < 0.3 && abs(simd_dot(w.axis, a)) > 0.95
+                && abs(w.length - wall.dimensions.x) < max(0.3, 0.3 * w.length) {
+                return true
+            }
+            drawnWalls.append((c, a, wall.dimensions.x))
+            return false
+        }
+
         for room in rooms {
             for floor in room.floors {
                 let floorColor = color(colors[floor.identifier.uuidString], fallback: "#C8A27A")
@@ -82,7 +95,7 @@ enum DollhouseScene {
                     ?? panel(floor.transform, floor.dimensions, thickness: 0.05, color: floorColor)
                 root.addChildNode(node)
             }
-            for wall in room.walls {
+            for wall in room.walls where !isDuplicate(wall) {
                 root.addChildNode(wallNode(wall, cut: isCameraSide(position(wall.transform)),
                                            color: color(colors[wall.identifier.uuidString], fallback: "#EDE6DA")))
             }
@@ -135,6 +148,30 @@ enum DollhouseScene {
         root.addChildNode(camera)
 
         return Built(scene: scene, camera: camera, center: SCNVector3(center.x, center.y, center.z))
+    }
+
+    /// Height of a room's floor: its floor surface, or the bottom of its lowest wall.
+    static func floorHeight(_ room: CapturedRoom) -> Float {
+        if let floor = room.floors.first { return floor.transform.columns.3.y }
+        let bottoms = room.walls.map { $0.transform.columns.3.y - $0.dimensions.y / 2 }
+        return bottoms.min() ?? 0
+    }
+
+    /// Room indexes grouped by storey, lowest first: floors more than 1.5 m apart are different storeys.
+    static func storeys(_ rooms: [CapturedRoom]) -> [[Int]] {
+        let sorted = rooms.indices.sorted { floorHeight(rooms[$0]) < floorHeight(rooms[$1]) }
+        var groups: [[Int]] = []
+        var groupBase: Float = 0
+        for i in sorted {
+            let y = floorHeight(rooms[i])
+            if groups.isEmpty || y - groupBase > 1.5 {
+                groups.append([i])
+                groupBase = y
+            } else {
+                groups[groups.count - 1].append(i)
+            }
+        }
+        return groups
     }
 
     /// Offscreen render for the home-screen list.
