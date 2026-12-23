@@ -203,7 +203,7 @@
    ]
   }
  ],
- "generated_at": "2026-12-23T14:16:11.213927+00:00",
+ "generated_at": "2026-12-23T14:20:18.994824+00:00",
  "house_mode": {
   "by": null,
   "can_set": true,
@@ -267,19 +267,19 @@
  "people": [
   {
    "avatar": null,
-   "id": "per_6f3025af3e0045d9a5f1",
+   "id": "per_ef9f60dbb4b9494eae05",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_bdb38d08bdaf49b4ac30",
+   "id": "per_fb1e51b86a91428fb4da",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_b0638693e99d4fc0ba9d",
+   "id": "per_c8e677f427d04e888860",
    "name": "Child",
    "role": "child"
   }
@@ -312,6 +312,10 @@
    },
    {
     "id": "modes",
+    "show": true
+   },
+   {
+    "id": "kids",
     "show": true
    },
    {
@@ -464,53 +468,24 @@
     {
      "kind": "open",
      "primary": false,
-     "title": "Why: Home Assistant live upda?",
+     "title": "What's wrong?",
      "url": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Dservice%253Aha_live"
     }
    ],
    "eyebrow": "Needs you",
-   "id": "needs_you:3275ebe02e",
+   "id": "needs_you:04038cd689",
    "items": [
     {
      "level": "bad",
      "title": "Home Assistant live updates",
      "url": "thomascreek://systems",
-     "value": "Down"
-    },
-    {
-     "level": "warn",
-     "title": "Living room",
-     "url": "thomascreek://tvs/tv_office_0123456789",
-     "value": "Limited control"
-    },
-    {
-     "level": "warn",
-     "title": "Home Assistant",
-     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
-     "value": "Key missing"
-    },
-    {
-     "level": "warn",
-     "title": "Claude API key",
-     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
-     "value": "Missing"
+     "value": "Not answering"
     },
     {
      "level": "warn",
      "title": "Push notifications",
      "url": "thomascreek://hubweb?next=/admin/connections%23keys",
      "value": "Off"
-    },
-    {
-     "level": "warn",
-     "title": "Inventory",
-     "url": "thomascreek://hubweb?next=/admin/connections%23keys",
-     "value": "Needs setting up"
-    },
-    {
-     "title": "And 2 more",
-     "url": "thomascreek://hubweb",
-     "value": "Hub web page"
     }
    ],
    "priority": 62,
@@ -518,7 +493,7 @@
    "rule": "needs_you",
    "symbol": "exclamationmark.triangle.fill",
    "tint": "bad",
-   "title": "8 things need you, 1 broken",
+   "title": "2 things need you, 1 broken",
    "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
   },
   {
@@ -580,8 +555,8 @@
  "status": {
   "covered": true,
   "ha_live": false,
-  "level": "attention",
-  "line": "Home Assistant live updates is down"
+  "level": "ok",
+  "line": "Nothing else needs you"
  },
  "systems": {
   "apps": {
@@ -700,12 +675,36 @@
    },
    {
     "box": null,
-    "enabled": false,
+    "enabled": true,
     "error": null,
     "id": "firewalla",
     "last_ok": null,
-    "ok": false,
+    "ok": true,
     "title": "Network"
+   },
+   {
+    "enabled": false,
+    "error": null,
+    "id": "prowlarr",
+    "last_ok": null,
+    "ok": false,
+    "title": "Indexers (Prowlarr)"
+   },
+   {
+    "enabled": false,
+    "error": null,
+    "id": "seedbox",
+    "last_ok": null,
+    "ok": false,
+    "title": "Seedbox"
+   },
+   {
+    "enabled": false,
+    "error": null,
+    "id": "seedsync",
+    "last_ok": null,
+    "ok": false,
+    "title": "SeedSync"
    },
    {
     "enabled": false,

@@ -44,7 +44,7 @@
  ],
  "paused": false,
  "person": {
-  "id": "per_8d98029df3ad40fd88a8",
+  "id": "per_ef9f60dbb4b9494eae05",
   "name": "Parent",
   "role": "admin"
  },
@@ -58,6 +58,6 @@
    "title": "Cartoon Show"
   }
  ],
- "when": "evening",
- "when_label": "evenings"
+ "when": "morning",
+ "when_label": "mornings"
 }

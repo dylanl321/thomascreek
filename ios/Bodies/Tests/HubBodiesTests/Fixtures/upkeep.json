@@ -3,9 +3,9 @@
   {
    "action": "recheck",
    "area": "house",
-   "at": 1798035013.3861403,
+   "at": 1798035618.782677,
    "by": "hub",
-   "id": "fix_503b2fb369f448458a88",
+   "id": "fix_905436171efe433c9dad",
    "key": "service:mealie",
    "label": "Check every service again",
    "ok": true,
@@ -42,9 +42,21 @@
    "level": "warn",
    "link": "/admin/connections#keys",
    "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
-   "short": "Check soon",
-   "title": "Home Assistant is on but its key isn't saved",
-   "why": "",
+   "short": "Key missing",
+   "title": "Home Assistant needs its key",
+   "why": "it's switched on but no key is saved",
+   "why_ref": null
+  },
+  {
+   "group": "Hub",
+   "key": "key_missing:firewalla",
+   "kind": "key_missing",
+   "level": "warn",
+   "link": "/admin/connections#keys",
+   "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
+   "short": "Key missing",
+   "title": "Network needs its key",
+   "why": "it's switched on but no key is saved",
    "why_ref": null
   },
   {
@@ -54,10 +66,22 @@
    "level": "warn",
    "link": "/admin/connections#keys",
    "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
-   "short": "Check soon",
+   "short": "Missing",
    "title": "No Claude API key",
    "why": "the assistant and house brain are off",
    "why_ref": null
+  },
+  {
+   "group": "Hub",
+   "key": "downloads:pipeline-seedbox-stalled",
+   "kind": "downloads",
+   "level": "warn",
+   "link": "/admin/pipeline",
+   "ref": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Ddownloads%253Apipeline-seedbox-stalled",
+   "short": "Check soon",
+   "title": "4 downloads need help",
+   "why": "4 downloads barely moving",
+   "why_ref": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Ddownloads%253Apipeline-seedbox-stalled"
   },
   {
    "group": "Hub",
@@ -97,5 +121,5 @@
   }
  ],
  "next_reminder": "2026-12-27T10:00:00-05:00",
- "summary": "6 jobs to do, the hub fixed 1 thing by itself this week."
+ "summary": "8 jobs to do, the hub fixed 1 thing by itself this week."
 }
