@@ -240,6 +240,24 @@ class IptvMatchConfig(BaseModel):
     daily_tokens: int = 100000
 
 
+class MediaFixConfig(BaseModel):
+    """Pipeline fixes (hub/mediafix.py). Safe fixes run by themselves when `auto` is on (the admin page can switch
+    each one); fixes that remove torrents or files never do."""
+    enabled: bool = True
+    auto: bool = True
+    # The NAS app behind each part of the chain, for "Restart the app that stopped". A part not listed is never
+    # restarted. The hub itself is never restarted from here.
+    nas_apps: dict[str, str] = Field(default_factory=lambda: {
+        "radarr": "radarr", "sonarr": "sonarr", "prowlarr": "prowlarr", "seedsync": "seedsync", "plex": "plex",
+        "jellyseerr": "jellyseerr"})
+    # Folder (as Radarr and Sonarr see it) SeedSync copies into, for "Scan the download folder". Empty: hidden.
+    import_paths: dict[str, str] = Field(default_factory=dict)
+    seedsync_parallel: int = Field(default=4, ge=1, le=16)
+    dead_after_h: float = Field(default=48.0, ge=6)
+    restart_wait_s: float = Field(default=150.0, ge=10, le=600)
+    search_wait_s: float = Field(default=40.0, ge=0, le=300)
+
+
 class AssistantConfig(BaseModel):
     """Ask Thomas Creek (hub/assistant.py)."""
 
@@ -541,6 +559,13 @@ class Config(BaseModel):
     sonarr: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="sonarr.api_key"))
     radarr: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="radarr.api_key"))
     truenas: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="truenas.api_key"))
+    # The rest of the download chain (hub/adapters/pipeline.py). seedbox.extra.quota_gib: the seedbox's quota.
+    prowlarr: ServiceConfig = Field(
+        default_factory=lambda: ServiceConfig(enabled=False, token_secret="prowlarr.api_key"))
+    seedbox: ServiceConfig = Field(
+        default_factory=lambda: ServiceConfig(enabled=True, password_secret="seedbox.password"))
+    seedsync: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False))
+    media_fix: MediaFixConfig = Field(default_factory=MediaFixConfig)
     mealie: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="mealie.token"))
     homebox: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, password_secret="homebox.password"))
     family_board: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="family_board.admin_token"))

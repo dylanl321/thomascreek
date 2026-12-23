@@ -72,6 +72,11 @@ DESCRIPTIONS = {
     "jellyseerr.api_key": "Jellyseerr API key",
     "sonarr.api_key": "Sonarr API key",
     "radarr.api_key": "Radarr API key",
+    "prowlarr.api_key": "Prowlarr API key",
+    "seedbox.url": "Seedbox qBittorrent web address",
+    "seedbox.username": "Seedbox qBittorrent user name",
+    "seedbox.password": "Seedbox qBittorrent password",
+    "seedsync.password": "SeedSync login password (only behind a login)",
     "truenas.api_key": "TrueNAS API key",
     "mealie.token": "Mealie API token",
     "homebox.password": "Homebox password",
@@ -116,7 +121,7 @@ def _expected(h: Hub) -> list[str]:
     cfg = h.config
     names = []
     for svc in ("home_assistant", "plex", "jellyseerr", "sonarr", "radarr", "truenas", "mealie", "homebox",
-                "family_board", "show_player", "frigate", "trek"):
+                "family_board", "show_player", "frigate", "trek", "prowlarr", "seedbox"):
         c = getattr(cfg, svc)
         if not getattr(c, "enabled", False):
             continue
@@ -543,6 +548,11 @@ SECTIONS: list[dict[str, Any]] = [
         ("jellyseerr.api_key", "Jellyseerr API key", "text", "Jellyseerr: Settings, General, API Key."),
         ("sonarr.api_key", "Sonarr API key", "text", "Sonarr: Settings, General, Security, API Key."),
         ("radarr.api_key", "Radarr API key", "text", "Radarr: Settings, General, Security, API Key."),
+        ("prowlarr.api_key", "Prowlarr API key", "text", "Prowlarr: Settings, General, Security, API Key."),
+        ("seedbox.url", "Seedbox qBittorrent address", "text",
+         "The address of the seedbox's qBittorrent web page (on Ultra.cc: the qBittorrent link on your dashboard)."),
+        ("seedbox.username", "Seedbox qBittorrent user name", "text", "The user name for that page."),
+        ("seedbox.password", "Seedbox qBittorrent password", "text", "The password for that page."),
     ]},
     {"title": "NAS (storage and apps)", "service": "truenas", "fields": [
         ("truenas.api_key", "TrueNAS API key", "text", "TrueNAS: user menu (top right), API Keys, Add."),
