@@ -99,7 +99,7 @@
    "id": "AA:00:00:00:00:01",
    "name": "Parent's iPhone",
    "owner": "Parent",
-   "owner_id": "per_ef9f60dbb4b9494eae05",
+   "owner_id": "per_e095527764bd41f1b2ad",
    "sites": [
     {
      "domain": "instagram.com",
@@ -117,7 +117,7 @@
    "id": "AA:00:00:00:00:02",
    "name": "Grown-up's iPhone",
    "owner": "Grown-up",
-   "owner_id": "per_fb1e51b86a91428fb4da",
+   "owner_id": "per_eb65c24e874b4c158ac8",
    "private": true,
    "size": "2.0 GB",
    "total": 2147483648,
@@ -144,7 +144,7 @@
    "id": "AA:00:00:00:00:03",
    "name": "Child's iPad",
    "owner": "Child",
-   "owner_id": "per_c8e677f427d04e888860",
+   "owner_id": "per_3ae986afa3ae480bbd89",
    "sites": [
     {
      "domain": "roblox.com",
@@ -174,13 +174,13 @@
  ],
  "partial": false,
  "period": "24h",
- "read_at": 1798035619.5495043,
+ "read_at": 1798035946.9739869,
  "scope": {
   "id": "house",
   "kind": "house",
   "title": "The whole house"
  },
- "since": 1797949219.5495043,
+ "since": 1797949546.9739869,
  "sites": [
   {
    "domain": "netflix.com",
@@ -217,18 +217,18 @@
   "total": 18295554048,
   "up": 0
  },
- "until": 1798035619.5495043,
+ "until": 1798035946.9739869,
  "views": [
   {
    "id": "house",
    "title": "Whole house"
   },
   {
-   "id": "per_ef9f60dbb4b9494eae05",
+   "id": "per_e095527764bd41f1b2ad",
    "title": "My devices"
   },
   {
-   "id": "per_c8e677f427d04e888860",
+   "id": "per_3ae986afa3ae480bbd89",
    "title": "Child"
   }
  ]
