@@ -98,3 +98,19 @@ def test_card_page_and_panel(hub, people, home_client):
     assert re.search(r"Login two.*Kids", page, re.S)
     assert "user-not-shown" not in page and "A grown-up film" not in page
     assert "doesn't know this one" in home_client.get("/admin/links/card?ref=tv:nope").text
+
+
+def test_test_tvs_stay_out_and_childrens_devices_point_at_network(hub, people, home_client):
+    _house(hub, people, home_client)
+    tvs = hub.tv_app.tvs()
+    tvs[TV_ID].update(name="Dylan's MacBook Pro", ip="10.9.9.9")  # a simulator: never on the network list
+    hub.tv_app._save_tvs(tvs)
+    hub.db.kv_set("netdev.suggest", {MAC_STRAY_TV: {"owner": people["theo"]["id"], "why": "name"}})
+    links.forget(hub)
+    ends = links.loose_ends(hub)
+    assert not any(e["ref"] == f"tv:{TV_ID}" for e in ends)
+    kid = next(e for e in ends if e.get("page") == "/admin/network/devices")
+    assert "Theo" in kid["text"] and kid["ref"] == ""
+    _sign_in(home_client, people)
+    page = home_client.get("/admin/links?tab=loose").text
+    assert "href='/admin/network/devices'" in page

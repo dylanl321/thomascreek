@@ -111,6 +111,12 @@ def _table(head: list[str], rows: list[str]) -> str:
             f"<tbody>{''.join(rows)}</tbody></table></div>")
 
 
+def _end_link(e: dict[str, str]) -> str:
+    if e.get("ref"):
+        return ref_link(e["ref"], e["text"])
+    return f"<a href='{html.escape(e.get('page') or PATH, quote=True)}'>{html.escape(e['text'])}</a>"
+
+
 def _tab_body(h: Hub, g: links.Graph, tab: str) -> str:
     by = lambda kind: sorted((n for n in g.nodes.values() if n["kind"] == kind),  # noqa: E731
                              key=lambda n: str(n["name"]).lower())
@@ -168,7 +174,7 @@ def _tab_body(h: Hub, g: links.Graph, tab: str) -> str:
         return "<div class='card pad'>Every TV, phone, login and network device joins up. Nothing to tidy.</div>"
     items = "".join(
         f"<div class=item><span class='sev {e['level']}'></span><div class=grow>"
-        f"<div class=t>{ref_link(e['ref'], e['text'])}</div><div class=s>{html.escape(e['next'])}</div></div></div>"
+        f"<div class=t>{_end_link(e)}</div><div class=s>{html.escape(e['next'])}</div></div></div>"
         for e in ends)
     return ("<p class=lede>Places where two pages disagree or something isn't joined up: a TV the network can't "
             "see, a login held by a TV that's off, a phone with no owner.</p>"
