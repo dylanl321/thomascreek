@@ -50,6 +50,8 @@ struct RoomDetailView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
 
+                ObjectPhotoStrip(folder: scan.folder)
+
                 if let entries = loaded?.colors?.rooms.flatMap(\.entries).filter({ $0.hex != nil }), !entries.isEmpty {
                     Text("Sampled colors").font(.headline)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {

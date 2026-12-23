@@ -36,6 +36,7 @@ short notice, and its description, photos and markers go with it.
 | `photos/photo_NNN.jpg` | auto-captured camera frames (landscape sensor orientation) |
 | `photos.json` | per photo: camera-to-world transform (4x4 column-major), intrinsics (3x3 column-major, full-res pixels), timestamp, room index |
 | `colors.json` | sampled sRGB hex per wall, floor, door, window, opening and object, keyed by RoomPlan identifier. A photo only counts when it sees the room side of a surface and no furniture or wall is in the way |
+| `objectphotos.json`, `objects/*.jpg` | schema 3: one crop per RoomPlan object (furniture, appliances, stairs) from the photo that sees it best (box fills 15-60% of the frame, central, from the front, close, not hidden by other objects or walls). Projected box plus 12% padding, turned upright, at most 1280 px, JPEG 0.85. `box` is in source-photo pixels. See `docs/upload-contract.md` |
 | `worldmap.arworldmap` | `ARWorldMap` (NSKeyedArchiver) for relocalizing later scans |
 | `thumbnail.png` | dollhouse preview render |
 
