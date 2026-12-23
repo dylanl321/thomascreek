@@ -159,3 +159,10 @@ def test_test_tvs_and_stale_copies_fold_away_and_out_of_every_count(hub, people,
     assert "stays" in kept.headers["location"] and hub.tv_app.tvs()[TV_ID]["status"] == "approved"
     gone = home_client.post("/admin/devices/tv_old_01234567890ab/remove", data={"csrf": csrf}, follow_redirects=False)
     assert gone.status_code == 303 and hub.tv_app.tvs()["tv_old_01234567890ab"]["status"] == "revoked"
+
+
+def test_a_walk_test_sim_and_a_mac_script_are_test_tvs():
+    assert tvstate.is_test({"name": "Walk test Apple TV sim", "model": "AppleTV14,1"}, {})
+    assert tvstate.is_test({"name": "Claude adult-filter check", "model": "Mac script"}, {})
+    assert not tvstate.is_test({"name": "Basement Office TV", "model": "SmartTV 4K"}, {})
+    assert not tvstate.is_test({"name": "Simpsons room", "model": "Hisense 55A6"}, {})
