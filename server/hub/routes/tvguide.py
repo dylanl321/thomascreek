@@ -25,6 +25,7 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
+from .. import kidbedtime
 from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks
 from .. import tvsport
 from .. import tvwho
@@ -241,6 +242,11 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
     body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
     body = {**body, "house_mode": h.housemode.public()}  # which mode the house is in and why (housemode.py)
     return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
+    if not kids:
+        return _polished(body)
+    # Before a child's bedtime only what ends in time stays (kidbedtime), after the level's narrowing.
+    bedtime = kidbedtime.for_screen(h, c.subject, person)
+    return _polished(kidbedtime.fit(_narrow(h, c, body, person, kids=True), bedtime))
 
 
 @router.get("/row")
@@ -615,7 +621,8 @@ async def channel_health(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> 
 async def bedtime(profile: str = "kids", c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """The rules and whether that profile is in the warning or locked right now."""
     _media(h, c)
-    return h.tv_bedtime.status(_profile(c, profile))
+    tv_id = c.subject.tv_id if getattr(c.subject, "tv", False) else None
+    return h.tv_bedtime.status(_profile(c, profile), tv_id=tv_id)
 
 
 @router.put("/bedtime")

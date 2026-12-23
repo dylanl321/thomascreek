@@ -18,7 +18,7 @@ struct KidBedtime: ViewModifier {
             .task { if store.role == .child { await family.load(force: true) } }
             .onReceive(timer) { now in
                 tick = now
-                if store.role == .child, Calendar.current.component(.minute, from: now) % 10 == 0 {
+                if store.role == .child, Calendar.current.component(.minute, from: now) % 5 == 0 {
                     Task { await family.load(force: true) }
                 }
             }
@@ -32,6 +32,48 @@ struct KidBedtime: ViewModifier {
 
 extension View {
     func kidBedtime() -> some View { modifier(KidBedtime()) }
+}
+
+// MARK: - The half hour before bedtime
+
+/// On a child's Home and Watch screens in the hub's wind-down: how long until bed, in big friendly numbers.
+/// The TVs show the same sentence and keep only shows that finish in time.
+struct KidBedtimeCountdown: View {
+    @Environment(HomeStore.self) private var store
+    @State private var family = FamilyStore.shared
+    @State private var tick = Date.now
+    private let timer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    private var little: Bool { store.me?.style == .little }
+    private var left: Int? { _ = tick; return family.windDownLeft }
+
+    var body: some View {
+        Group {
+            if store.role == .child, let left {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle().fill(Color.indigo.opacity(0.25))
+                        Image(systemName: "moon.zzz.fill").font(.title2).foregroundStyle(.yellow)
+                    }
+                    .frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(left == 1 ? "Bedtime in 1 minute" : "Bedtime in \(left) minutes")
+                            .font(Theme.kidFont(little ? 24 : 20)).foregroundStyle(.white)
+                        Text(little ? "Time to get ready for bed" : "Shows that finish in time are on the TV")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                    }
+                    Spacer()
+                    if little { SayButton(text: "Bedtime in \(left) minutes. Time to get ready for bed.").foregroundStyle(.white) }
+                }
+                .padding(14)
+                .background(LinearGradient(colors: [Color(red: 0.13, green: 0.12, blue: 0.32), Color(red: 0.28, green: 0.2, blue: 0.48)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .onReceive(timer) { tick = $0 }
+    }
 }
 
 struct NightScreen: View {
