@@ -16,7 +16,7 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import iptvplay, pipeline, playlistsview, provgrade, streamtest, titlelab
+from .. import iptvcanon, iptvplay, pipeline, playlistsview, provgrade, streamtest, titlelab
 from ..state import Hub
 from .admin_health import ago
 from . import admin_ui as ui, iptvread_html, playlists_health as draw
@@ -275,7 +275,23 @@ def _copy_cells(kind: str, copies: list[dict[str, Any]]) -> list[str]:
     return [f"{len(copies)}", written, category, quality, tmdb, art]
 
 
-def _find_html(found: dict[str, Any], kind: str, csrf: str) -> str:
+def _auto_html(stats: dict[str, Any], csrf: str) -> str:
+    """The sure rule's tally above the Find box: how many look-alikes the hub combined itself, and how many wait."""
+    e = html.escape
+    auto, left = int(stats.get("auto") or 0), stats.get("left")
+    latest = ", ".join(e(str(r.get("title") or "")) + (f" ({e(str(r['year']))})" if r.get("year") else "")
+                       for r in stats.get("latest") or [])
+    words = (f"<b>{auto:,}</b> look-alike {'title' if auto == 1 else 'titles'} combined by the hub on its own (same "
+             f"name and year, nothing contradicting it)" + (f", latest {latest}" if latest else "") + ". ")
+    if left is not None:
+        words += (f"<b>{left:,}</b> {'pair is' if left == 1 else 'pairs are'} left to decide: the model looks at "
+                  "them after each list read, and the doubtful ones show a Combine button below. ")
+    button = (f"<form method=post action=/admin/playlists/settle class=inline>{_hidden(csrf, '', '')}"
+              f"<button class=ghost2>Combine the sure ones now</button></form>")
+    return (f"<div class=pl-auto>{words}<span class=s>Each one can be undone with Separate.</span> {button}</div>")
+
+
+def _find_html(found: dict[str, Any], kind: str, csrf: str, auto: dict[str, Any] | None = None) -> str:
     e = html.escape
     q = found.get("query") or ""
     opts = "".join(f"<option value='{k}'{' selected' if k == kind else ''}>{w}</option>"
@@ -285,6 +301,8 @@ def _find_html(found: dict[str, Any], kind: str, csrf: str) -> str:
             f"<input id=labq name=q value='{e(q)}' placeholder='Gladiator, ESPN, The Office…' autofocus "
             f"minlength=2>"
             f"<select name=kind aria-label=Kind>{opts}</select><button>Find</button></form>")
+    if auto is not None:
+        form = _auto_html(auto, csrf) + form
     if len(q) < 2:
         return form + ("<p class=dim>Type at least two letters. Every provider is shown for each title, "
                        "carrying it or not.</p>")
@@ -377,6 +395,8 @@ _FIND_STYLE = """<style>
 .pl-copies{margin:0;padding-left:16px}.pl-copies li{margin:2px 0}.pl-copies form{display:inline;margin-left:6px}
 .pl-copies button{padding:1px 8px;font-size:12px;min-height:0}
 details summary{cursor:pointer;color:var(--accent,#7aa7ff)}
+.pl-auto{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:rgba(60,160,120,.08);
+border:1px solid rgba(60,160,120,.30)}.pl-auto form{display:inline;margin-left:6px}
 .pl-twin{margin:6px 0 10px;padding:8px 12px;border-radius:10px;background:rgba(255,190,60,.10);
 border:1px solid rgba(255,190,60,.35)}.pl-twin form{display:inline;margin:0 6px}
 </style>"""
@@ -535,8 +555,6 @@ def _back(form: Any, msg: str) -> RedirectResponse:
 @pages.post("/admin/playlists/combine")
 async def combine_titles(request: Request, h: Hub = Depends(hub)) -> Response:
     """Fold a title the matcher kept apart into another (iptvcanon.merge: saved as an override, nothing deleted)."""
-    from .. import iptvcanon
-
     claims, form = await _form_session(request, h)
     keep, other = str(form.get("keep") or "")[:120], str(form.get("other") or "")[:120]
     done = await asyncio.to_thread(iptvcanon.merge, h.db, [keep, other]) if keep and other and keep != other else {}
@@ -547,11 +565,20 @@ async def combine_titles(request: Request, h: Hub = Depends(hub)) -> Response:
     return _back(form, ok if done else "Couldn't combine those: one of them has changed since the page opened.")
 
 
+@pages.post("/admin/playlists/settle")
+async def settle_sure_now(request: Request, h: Hub = Depends(hub)) -> Response:
+    """Run the sure rule now instead of after the next list read."""
+    claims, form = await _form_session(request, h)
+    n = await asyncio.to_thread(iptvcanon.settle_sure, h.db)
+    h.db.log("admin.catalog_settle", "ok", person_id=claims.get("per"), device_id=claims.get("dev"),
+             target=str(n), source="web")
+    return _back(form, f"Combined {n} more look-alike {'title' if n == 1 else 'titles'}." if n
+                 else "Nothing more is sure enough to combine on its own.")
+
+
 @pages.post("/admin/playlists/separate")
 async def separate_copy(request: Request, h: Hub = Depends(hub)) -> Response:
     """Take one provider copy out of a folded title (iptvcanon.split), for a copy that is a different film."""
-    from .. import iptvcanon
-
     claims, form = await _form_session(request, h)
     item_id = str(form.get("id") or "")[:120]
     provider, stream_id = str(form.get("provider") or "")[:80], str(form.get("stream_id") or "")[:80]
@@ -597,7 +624,8 @@ async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
         else:
             titlelab.add_plex(found, plex, kind=kind or None)
         titlelab.pair_twins(found)
-        body = _FIND_STYLE + _find_html(found, kind, csrf)
+        auto = await asyncio.to_thread(iptvcanon.auto_stats, h.db)
+        body = _FIND_STYLE + _find_html(found, kind, csrf, auto)
         if item_id:
             results = await asyncio.to_thread(_test_html, h, item_id)
             body = (f"<h2>Stream test</h2>{results}" + _POLL % json.dumps(item_id).replace("<", "\\u003c")

@@ -148,5 +148,9 @@ def test_combine_and_separate_save_overrides_from_the_find_tab(hub, people, home
                            follow_redirects=False)
     assert got.status_code == 303
     assert calls == [("merge", ["t1", "t2"]), ("split", "t1", "thomas-creek", "2")]
+    assert "combined by the hub on its own" in page and "Combine the sure ones now" in page
+    monkeypatch.setattr(iptvcanon, "settle_sure", lambda db: 4)
+    got = home_client.post("/admin/playlists/settle", data={"csrf": csrf}, follow_redirects=False)
+    assert got.status_code == 303 and "Combined+4" in got.headers["location"].replace("%20", "+")
     assert home_client.post("/admin/playlists/combine", data={"keep": "t1", "other": "t2"},
                             follow_redirects=False).status_code in (401, 403)
