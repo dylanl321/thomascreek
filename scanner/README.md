@@ -16,6 +16,11 @@ stylized dollhouse models used by the Thomas Creek app. It's a separate app (bun
 4. **Send.** The share button sends the zip (AirDrop to the Mac, Save to Files, iCloud Drive).
    Every scan is also in Files › On My iPhone › Room Scanner (`Rooms/` unzipped, `Exports/` zips).
 
+The screen stays awake while scanning, and Cancel asks first once there is something to lose.
+On a saved scan, the **…** menu renames it (fixes a name the description got wrong; the zip is
+rewritten, the folder id stays) or deletes it after a confirmation. The **ⓘ** button on the home
+screen has scanning tips, space used and the app version.
+
 **Next room** (optional) finishes the current room and keeps the same AR session, so rooms line up
 automatically and are merged with StructureBuilder. The app then waits: walk to the next room (or up
 or down the stairs) and tap **Start**, so the walk there isn't scanned into either room. The chip at
@@ -56,6 +61,7 @@ short notice, and its description, photos and markers go with it.
 | `photos/photo_NNN.jpg` | auto-captured camera frames (landscape sensor orientation) |
 | `photos.json` | per photo: camera-to-world transform (4x4 column-major), intrinsics (3x3 column-major, full-res pixels), timestamp, room index |
 | `colors.json` | sampled sRGB hex per wall, floor, door, window, opening and object, keyed by RoomPlan identifier. A photo only counts when it sees the room side of a surface and no furniture or wall is in the way |
+| `objectphotos.json`, `objects/*.jpg` | schema 3: one crop per RoomPlan object (furniture, appliances, stairs) from the photo that sees it best (box fills 15-60% of the frame, central, from the front, close, not hidden by other objects or walls). Projected box plus 12% padding, turned upright, at most 1280 px, JPEG 0.85. `box` is in source-photo pixels. See `docs/upload-contract.md` |
 | `worldmap.arworldmap` | `ARWorldMap` (NSKeyedArchiver) for relocalizing later scans |
 | `thumbnail.png` | dollhouse preview render |
 | `doorlinks.json` | which room each door or opening leads to: `{"links": [{"roomIndex", "doorId", "leadsTo", "leadsToRoomIndex", "outside", "position", "source": "user/marked/voice", "timestamp"}]}`. Manifest: `doorLinksFile`. Also `manifest.stairs` (`position`, `roomIndex`, `end`: bottom/top, `timestamp`, `source`: marked/auto), `manifest.scanMode` (`rooms`/`walkthrough`) and `rooms[].level`. Full contract: `scanner/docs/upload-contract.md` |

@@ -11,7 +11,12 @@ through a shared doorway. house-config.json can fix anything the guess gets wron
     {"root": "Living Room",
      "rooms": {"Movie Room": {"story": -1},
                "Garage Apartment": {"place": {"quarter_turns": 1, "x": 6.2, "z": -3.0}}},
-     "links": [["Kitchen", "opening_1", "Hall", "door_2"]]}
+     "links": [["Kitchen", "opening_1", "Hall", "door_2"]],
+     "door_links": [{"room": "Kitchen", "door_id": "door_1", "leads_to": "Garage"}]}
+
+A door whose plan.json says where it leads (`leads_to`, from the app's door list, a Door marker or a
+voice note, written by scan2room.py) joins the two rooms when it names another room; `door_links` in
+the config adds or changes one (door_id is the plan's door id or its RoomPlan id). `links` still win.
 """
 from __future__ import annotations
 
@@ -21,10 +26,10 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server"))
 
-from roomkit.house import assemble  # noqa: E402
-from roomkit.svg import house_svg  # noqa: E402
+from hub.roomkit.house import apply_config_door_links, assemble  # noqa: E402
+from hub.roomkit.svg import house_svg  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_DIR = os.path.join(REPO, "models", "dollhouse", "scanned")
@@ -54,6 +59,8 @@ def main(argv=None) -> int:
     if os.path.isfile(config_path):
         with open(config_path) as fh:
             config = json.load(fh)
+    for note in apply_config_door_links(plans, config.get("door_links") or []):
+        print(f"  ! {note}", file=sys.stderr)
     house = assemble(plans, config)
     with open(os.path.join(args.dir, "house.json"), "w") as fh:
         json.dump(house, fh, indent=2)

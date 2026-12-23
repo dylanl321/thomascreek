@@ -1,5 +1,6 @@
 import RoomPlan
 import SwiftUI
+import UIKit
 
 /// Say which room it is -> scan -> saved package. No other questions.
 struct ScanFlowView: View {
@@ -11,6 +12,8 @@ struct ScanFlowView: View {
     @State private var controller: ScanController?
     @State private var saving = false
     @State private var errorText: String?
+    @State private var skippedText: String?
+    @State private var savedSummary: ScanSummary?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -36,6 +39,11 @@ struct ScanFlowView: View {
         } message: {
             Text(errorText ?? "")
         }
+        .alert("Some rooms were left out", isPresented: Binding(get: { skippedText != nil }, set: { if !$0 { skippedText = nil } })) {
+            Button("OK") { onDone(savedSummary) }
+        } message: {
+            Text(skippedText ?? "")
+        }
     }
 
     private var describeScreen: some View {
@@ -54,6 +62,11 @@ struct ScanFlowView: View {
                     .focused($focused)
                     .submitLabel(.go)
                     .onSubmit(start)
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Label("Saved as \(RoomLibrary.roomName(from: text))", systemImage: "tag")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
                 Label("Tap the mic on the keyboard to say it instead of typing.", systemImage: "mic")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -90,11 +103,21 @@ struct ScanFlowView: View {
         let controller = ScanController(description: description, mode: walkthrough ? .walkthrough : .rooms)
         controller.onComplete = { output in
             saving = true
+            // Keep saving if the phone is locked or the app is left right after Done.
+            let background = UIApplication.shared.beginBackgroundTask(withName: "Save scan")
             Task { @MainActor in
+                defer { UIApplication.shared.endBackgroundTask(background) }
                 do {
                     let summary = try await PackageWriter.write(output, library: library)
                     saving = false
-                    onDone(summary)
+                    if output.skippedRooms.isEmpty {
+                        onDone(summary)
+                    } else {
+                        // The save overlay hid the notice; say it now, before showing the result.
+                        savedSummary = summary
+                        skippedText = "RoomPlan couldn't build \(output.skippedRooms.joined(separator: ", ")). "
+                            + "Scan \(output.skippedRooms.count == 1 ? "it" : "them") again as a new scan."
+                    }
                 } catch {
                     saving = false
                     errorText = error.localizedDescription
@@ -113,6 +136,15 @@ private struct ScanningScreen: View {
     @State private var nextText = ""
     @State private var marking = false
     @State private var showingRooms = false
+    @State private var confirmingCancel = false
+    @StateObject private var heat = ThermalWatch()
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Voice notes keep listening between rooms; they stop once the scan is done or failed.
+    private var voiceAllowed: Bool {
+        if case .failed = controller.phase { return false }
+        return true
+    }
 
     var body: some View {
         ZStack {
@@ -121,9 +153,15 @@ private struct ScanningScreen: View {
 
             VStack {
                 HStack {
-                    Button("Cancel", action: onCancel)
-                        .buttonStyle(.bordered)
-                        .tint(.white)
+                    Button("Cancel") {
+                        if controller.hasProgress, !isFailed {
+                            confirmingCancel = true
+                        } else {
+                            onCancel()
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
                     Spacer()
                     Button {
                         showingRooms = true
@@ -147,14 +185,34 @@ private struct ScanningScreen: View {
                         .background(.ultraThinMaterial, in: Capsule())
                 }
                 .padding()
+                if let alert = controller.alertNotice {
+                    Button { controller.alertNotice = nil } label: {
+                        Label(alert, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .multilineTextAlignment(.leading)
+                            .padding(12)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal)
+                    .accessibilityHint("Tap to dismiss")
+                }
+                if let warning = heat.warning {
+                    Label(warning, systemImage: "thermometer.high")
+                        .font(.footnote)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.orange.opacity(0.85), in: Capsule())
+                        .foregroundStyle(.white)
+                }
                 if let notice = controller.notice {
                     Text(notice)
                         .font(.footnote)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .task {
+                        .task(id: notice) {
+                            // Keyed by the text, so a second notice gets its own 4 seconds.
                             try? await Task.sleep(for: .seconds(4))
-                            controller.notice = nil
+                            if controller.notice == notice { controller.notice = nil }
                         }
                 }
                 Spacer()
@@ -187,6 +245,7 @@ private struct ScanningScreen: View {
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                     Button("Close", action: onCancel).buttonStyle(.borderedProminent)
                 }
+                VoiceNotesBar(voice: controller.voice, enabled: voiceAllowed)
                 Button {
                     marking = true
                 } label: {
@@ -225,7 +284,21 @@ private struct ScanningScreen: View {
                 .padding()
             }
         }
-        .onAppear { controller.start() }
+        .onAppear {
+            controller.start()
+            // A room takes a minute or two of walking without touching the screen; don't let it lock.
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { controller.returnedToForeground() }
+        }
+        .confirmationDialog("Throw away this scan?", isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button("Throw away", role: .destructive, action: onCancel)
+            Button("Keep scanning", role: .cancel) {}
+        } message: {
+            Text("The rooms, photos and marked areas from this scan won't be saved. Tap Done to keep them.")
+        }
         .alert("Which room is next?", isPresented: $askingNext) {
             TextField("Kitchen, through the opening behind the couch", text: $nextText)
             Button("Finish this room") { controller.nextRoom(description: nextText) }
@@ -248,6 +321,13 @@ private extension ScanningScreen {
         let number = "Room \(controller.finishedRooms.count + 1)"
         guard let name = controller.currentRoomName else { return number }
         return "\(number) · \(name)"
+    }
+}
+
+private extension ScanningScreen {
+    var isFailed: Bool {
+        if case .failed = controller.phase { return true }
+        return false
     }
 }
 

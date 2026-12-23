@@ -3,8 +3,9 @@ import UIKit
 
 /// Everything written into one scan package. Bump `currentSchemaVersion` when the layout changes.
 enum PackageFormat {
-    /// 2 added `areas` (area markers). Readers treat a missing field as "none".
-    static let currentSchemaVersion = 2
+    /// 2 added `areas` (area markers). 3 added the optional files in scanner/docs/upload-contract.md
+    /// (objectphotos.json, voicenotes.json, doorlinks.json). Readers treat a missing field as "none".
+    static let currentSchemaVersion = 3
     static let manifestFile = "manifest.json"
     static let photosFile = "photos.json"
     static let colorsFile = "colors.json"
@@ -13,6 +14,8 @@ enum PackageFormat {
     static let structureUSDZFile = "structure.usdz"
     static let thumbnailFile = "thumbnail.png"
     static let photosFolder = "photos"
+    static let voiceNotesFile = "voicenotes.json"
+    static let voiceFolder = "voice"
     /// Which room each door leads to (Door markers, the Doors list, voice). See ScanMarkers.swift.
     static let doorLinksFile = "doorlinks.json"
 
@@ -85,6 +88,10 @@ struct Manifest: Codable {
     var reviewFile: String?
     /// Spots marked during the scan ("Mark area"): named parts of a shared space, or "not this room".
     var areas: [AreaMarker]?
+    /// objectphotos.json: one photo crop per RoomPlan object (ObjectPhotos.swift).
+    var objectPhotosFile: String?
+    /// Spoken notes during the scan (voicenotes.json, clips in voice/). Missing means none.
+    var voiceNotesFile: String?
     /// "rooms" or "walkthrough" (ScanMode). Missing means "rooms".
     var scanMode: String?
     /// Ends of stairs, marked by hand or found from the phone's height.

@@ -192,6 +192,7 @@ enum DoorLinksStore {
     }
 
     /// Writes doorlinks.json, points the manifest at it and lists it, then rebuilds the zip.
+    @MainActor
     static func save(_ links: [DoorLink], scan: ScanSummary, library: RoomLibrary) async throws {
         let folder = scan.folder
         let manifestURL = folder.appendingPathComponent(PackageFormat.manifestFile)
@@ -205,7 +206,7 @@ enum DoorLinksStore {
         try encoder.encode(manifest).write(to: manifestURL)
         let zip = library.exportsDir.appendingPathComponent("\(scan.id).zip")
         try await Task.detached(priority: .userInitiated) { try PackageWriter.zipFolder(folder, to: zip) }.value
-        await MainActor.run { library.reload() }
+        library.reload()
     }
 
     /// Replace what the person said about one door: their pick wins over a marker for that door,
