@@ -587,7 +587,7 @@ def _settle_stories(plans: list[dict[str, Any]], house_mod: Any) -> None:
 
 
 def layout(h: Any) -> dict[str, Any]:
-    """Rooms placed by hand on the whole-house plan: {"rooms": {name: {"beside", "side", "align"}}}."""
+    """Rooms placed by hand on the whole-house plan: {"rooms": {name: {"beside", "side", "align", "turn"}}}."""
     raw = h.db.kv_get(KV_LAYOUT)
     return raw if isinstance(raw, dict) and isinstance(raw.get("rooms"), dict) else {"rooms": {}}
 
@@ -607,13 +607,20 @@ def set_layout(h: Any, rooms: dict[str, dict[str, Any] | None]) -> dict[str, Any
         beside = " ".join(str(spot.get("beside") or "").split())[:80]
         side = str(spot.get("side") or "below").lower()
         align = str(spot.get("align") or "start").lower()
+        turn = spot.get("turn")
+        if turn is not None and turn not in (0, 90, 180, 270):
+            raise ScanError(400, "bad_layout", "Turn the room by 0, 90, 180 or 270 degrees, clockwise on the plan.")
+        if not beside and turn is not None:
+            now[name] = {"turn": turn}  # stays where its doors put it, facing this way
+            continue
         if not beside or _room_key(beside) == _room_key(name):
             raise ScanError(400, "bad_layout", f"Say which room {name} sits beside.")
         if side not in house_mod.SIDES:
             raise ScanError(400, "bad_layout", "The side is above, below, left or right, as seen on the plan.")
         if align not in ("start", "end", "center"):
             raise ScanError(400, "bad_layout", "Line it up with the start, the end or the center of that room.")
-        now[name] = {"beside": beside, "side": side, "align": align}
+        now[name] = {"beside": beside, "side": side, "align": align,
+                     **({"turn": turn} if turn is not None else {})}
     rec = {"rooms": now, "updated_at": time.time()}
     h.db.kv_set(KV_LAYOUT, rec)
     return rec
@@ -624,8 +631,10 @@ def _house_config(plans: list[dict[str, Any]], spots: dict[str, Any]) -> dict[st
     rooms: dict[str, Any] = {}
     for name, spot in spots.items():
         me, other = by_key.get(_room_key(name)), by_key.get(_room_key(str(spot.get("beside") or "")))
+        if me and spot.get("turn") is not None:
+            rooms[me] = {"turn": int(spot["turn"]) // 90}
         if me and other and me != other:
-            rooms[me] = {"beside": {"room": other, "side": spot.get("side"), "align": spot.get("align")}}
+            rooms.setdefault(me, {})["beside"] = {"room": other, "side": spot.get("side"), "align": spot.get("align")}
     return {"rooms": rooms}
 
 
