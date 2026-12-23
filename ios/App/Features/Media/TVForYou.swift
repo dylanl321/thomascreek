@@ -14,9 +14,12 @@ struct TVForYouRows: View {
     @State private var feed: TVFeed?
     @State private var next: TVFeed?
     @State private var failed = false
+    @State private var asking = ""
+    @State private var makingRow = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if profile == nil && feed != nil { askField }
             if let feed {
                 if let hero = feed.hero ?? feed.rows.first?.items.first {
                     HeroCard(item: hero) { open(hero) }
@@ -24,6 +27,13 @@ struct TVForYouRows: View {
                 ForEach((next?.rows ?? []) + feed.rows) { row in
                     if !row.items.isEmpty {
                         SectionHeader(row.title)
+                            .contextMenu {
+                                if row.mine == true {
+                                    Button(role: .destructive) { Task { await removeRow(row) } } label: {
+                                        Label("Remove this row", systemImage: "minus.circle")
+                                    }
+                                }
+                            }
                         if let reason = row.reason, !reason.isEmpty {
                             Text(reason).font(.footnote).foregroundStyle(.secondary).lineLimit(1).padding(.top, -10)
                         }
@@ -50,6 +60,48 @@ struct TVForYouRows: View {
             } else { LoadingCard() }
         }
         .task(id: profile) { await load() }
+    }
+
+    /// "Ask for a row": a sentence becomes a row on this person's Home, on the TVs too (`POST /v1/tv/rows`).
+    private var askField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wand.and.stars").foregroundStyle(.secondary)
+            TextField("Ask for a row, like “cozy Christmas films”", text: $asking)
+                .submitLabel(.done)
+                .onSubmit { Task { await makeRow() } }
+                .disabled(makingRow)
+            if makingRow { ProgressView() }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func makeRow() async {
+        let text = asking.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, !makingRow else { return }
+        makingRow = true
+        defer { makingRow = false }
+        do {
+            let made: TVAskedRow = try await HubClient.shared.post("/v1/tv/rows", ["text": text])
+            asking = ""
+            if var f = feed {
+                f.rows.removeAll { $0.id == made.row.id }
+                f.rows.insert(made.row, at: 0)
+                feed = f
+            }
+            store.show("Added to your Home on every screen", made.row.title)
+        } catch {
+            store.show(error.localizedDescription, "Couldn't make that row", isError: true)
+        }
+    }
+
+    private func removeRow(_ row: TVFeedRow) async {
+        do {
+            _ = try await HubClient.shared.raw("DELETE", "/v1/tv/rows/\(row.id)")
+            feed?.rows.removeAll { $0.id == row.id }
+        } catch {
+            store.show(error.localizedDescription, row.title, isError: true)
+        }
     }
 
     private func load() async {

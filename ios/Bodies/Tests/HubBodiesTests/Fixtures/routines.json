@@ -1,0 +1,46 @@
+{
+ "enabled": true,
+ "never_includes": "Locks, garage doors, gates, ovens and other appliances, water, alarms, cameras and the network are never suggested.",
+ "routines": [
+  {
+   "accepted_at": 1765000000.0,
+   "accepted_by": "per_9f337171d4964c13b1ba",
+   "accepted_by_name": "Parent",
+   "days": "daily",
+   "detail": "That happened on 20 of the last 28 days.",
+   "devices": [
+    {
+     "entity_id": "light.kitchen",
+     "name": "Kitchen"
+    }
+   ],
+   "enabled": true,
+   "id": "rtn_1",
+   "last_result": "1 changed, 0 left alone",
+   "last_run": "2026-11-16T22:30:00-05:00",
+   "on": false,
+   "time": "22:30",
+   "title": "Turn off Kitchen",
+   "when": "10:30 pm, every day"
+  }
+ ],
+ "suggestions": [
+  {
+   "days": "weekdays",
+   "detail": "That happened on 20 of the last 28 days.",
+   "devices": [
+    {
+     "entity_id": "light.living_room",
+     "name": "Living room"
+    }
+   ],
+   "id": "rsg_1",
+   "of": 20,
+   "on": false,
+   "seen": 14,
+   "time": "23:00",
+   "title": "Turn off Living room at 11 pm?",
+   "when": "11 pm, weekdays"
+  }
+ ]
+}

@@ -4,6 +4,7 @@ endpoint Home Assistant automations call to send an alert through the app."""
 from __future__ import annotations
 
 import hmac
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -148,6 +149,40 @@ async def history(kind: str | None = None, before: float | None = None, limit: i
 def _admin(c: Caller) -> None:
     if c.subject.role != "admin":
         raise error(403, "forbidden", "Only Dylan can change this")
+
+
+@router.get("/timings")
+async def timings(hours: float = 24, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """How long recent alerts took to reach the TVs, the inbox and Apple, stage by stage (hub/alertlife.py)."""
+    _admin(c)
+    out = h.alerts.timings.summary(since=time.time() - max(0.1, min(hours, 168)) * 3600)
+    out["feed"] = ("frigate_websocket" if h.frigate_ws_on else "mqtt" if h.frigate.mqtt_connected else "http_poll")
+    return out
+
+
+class Seen(BaseModel):
+    group: str | None = Field(default=None, max_length=200)
+    inbox_id: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/seen")
+async def seen(body: Seen, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """This phone opened an alert. The same alert leaves this person's other phones and iPads, and its inbox
+    row is read. Other people keep theirs."""
+    pid = _person(c)
+    group = body.group
+    if body.inbox_id:
+        row = h.db.one("SELECT group_key FROM inbox WHERE id=? AND person_id=?", [body.inbox_id, pid])
+        if row is None:
+            raise error(404, "not_found", "That notice is gone")
+        group = row.get("group_key") or group
+        if not group:
+            h.db.update("inbox", "id", body.inbox_id, {"acked_at": time.time()})
+            return {"ok": True, "cleared": 0}
+    if not group:
+        raise error(400, "bad_request", "Say which alert")
+    n = await h.notify.clear_group(group, [pid], reason="seen", except_device=c.subject.device_id)
+    return {"ok": True, "cleared": n}
 
 
 @router.get("/entities")

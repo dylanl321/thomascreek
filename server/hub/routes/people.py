@@ -105,6 +105,10 @@ def _inbox_row(h: Hub, c: Caller, item_id: str) -> dict[str, Any]:
 async def inbox_ack(item_id: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     row = _inbox_row(h, c, item_id)
     h.db.update("inbox", "id", row["id"], {"acked_at": time.time()})
+    if row.get("group_key") and row.get("cat") in ("cameras", "doors", "house"):
+        # Read on one phone: the same alert leaves this person's other phones' Lock Screens too.
+        await h.notify.clear_group(row["group_key"], [str(c.subject.person_id)], reason="seen",
+                                   except_device=c.subject.device_id)
     return {"ok": True}
 
 

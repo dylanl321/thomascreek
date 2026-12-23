@@ -163,11 +163,17 @@ _COUNTRY_NOTE = re.compile(r"\((US|GB|UK|CA|AU|NZ|IE|KR|JP|CN|TW|TH|PH|IN|TR|FR|
 
 
 def strip_tags(name: str) -> str:
-    """`name` without up to three provider tags in front. A name that would be left empty is kept."""
+    """`name` without up to three provider tags in front. A name that would be left empty is kept, and so is a word
+    in front of a bare year that is the title: "Tau - 2018", "Ana - 2020", "[REC] (2007)" (Dec 23 2026, live: they
+    showed as a bare year and folded with other films of that year). "Gr - 1883" is still a tag."""
     text = name
     for _ in range(3):
         found = _ANY_TAG.match(text)
         if not found or not text[found.end():].strip():
+            break
+        word = found.group(0).strip(" -\u2013|:")
+        if not re.search(r"[^\W\d_]", text[found.end():]) and (word.startswith("[") or (
+                len(word) > 2 and not word.isupper())):
             break
         text = text[found.end():]
     return text.strip()

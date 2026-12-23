@@ -52,6 +52,7 @@ RULE_TITLES = {
     # House brain jobs (hub/brain/house.py): their cards carry rule "brain_<job>".
     "brain_plain_cards": "House brain notes", "brain_left_on": "Left on, left open", "brain_briefing": "Morning briefing",
     "brain_catch_up": "While you were out", "needs_you": "Needs you (admins)",
+    "digest": "Your daily digest", "routine": "Suggested routines",
 }
 BRAIN_RULES = ("brain_plain_cards", "brain_left_on", "brain_briefing", "brain_catch_up")
 
@@ -1124,7 +1125,7 @@ def r_needs_you(sm: Smart, c: Ctx):
     found = watch.current() if watch is not None else []
     if not found:
         return None
-    from .needsyou import card_id
+    from .needsyou import NO_WHY, card_id, why_ref
 
     shown = 6
 
@@ -1141,15 +1142,34 @@ def r_needs_you(sm: Smart, c: Ctx):
         items = [{"title": i["name"], "value": i["short"], "url": i["ref"]} for i in found[:shown]]
     if items is not None and len(found) > shown:
         items.append({"title": f"And {len(found) - shown} more", "value": "Hub web page", "url": "thomascreek://hubweb"})
+    buttons: list[dict[str, Any] | None] = [sm.link("Open", first["ref"], primary=True) if len(found) == 1
+                                            else sm.link("Hub web page", "thomascreek://hubweb", primary=True)]
+    if first["kind"] not in NO_WHY and first["ref"] != why_ref(first["key"]):
+        buttons.append(sm.link("Why?" if len(found) == 1 else f"Why: {first['name'][:24]}?", why_ref(first["key"])))
     return card(card_id(found), 62 if bad else 45, "bad" if bad else "warn", "exclamationmark.triangle.fill",
                 "Needs you", title, detail=detail, items=items,
-                buttons=[sm.link("Open", first["ref"], primary=True) if len(found) == 1
-                         else sm.link("Hub web page", "thomascreek://hubweb", primary=True)],
+                buttons=buttons,
                 why="Things on the hub's admin page that need someone. Each new one is also pushed to admins once.",
                 ref=first["ref"])
 
 
+def r_digest(sm: Smart, c: Ctx):
+    """Tonight's digest (hub/digest.py): built per person from only what they may see."""
+    d = getattr(sm.hub, "digests", None)
+    got = d.card_for(c) if d is not None else None
+    if got:
+        got["buttons"] = [sm.ok("Thanks", done=None)]
+        got["ref"] = "thomascreek://digest"
+    return got
+
+
+def r_routine(sm: Smart, c: Ctx):
+    """An offer to automate a habit (hub/routines.py). Grown-ups only; it never switches itself on."""
+    r = getattr(sm.hub, "routines", None)
+    return r.cards_for(sm, c) if r is not None else None
+
+
 ADULT_RULES = [r_brain, r_needs_you, r_wx_alert, r_oven_on, r_away_unlocked, r_away_lights, r_garage_open, r_package, r_weather_am, r_today, r_rain,
                r_freeze, r_heat, r_kids_chores, r_dinner, r_habit, r_show, r_bedtime, r_trash, r_lockup, r_new_for_you,
-               r_media_ready, r_trip]
-KID_RULES = [r_my_weather, r_my_chores, r_my_dinner, r_my_bedtime, r_new_for_you, r_media_ready, r_trip]
+               r_media_ready, r_trip, r_digest, r_routine]
+KID_RULES = [r_digest, r_my_weather, r_my_chores, r_my_dinner, r_my_bedtime, r_new_for_you, r_media_ready, r_trip]

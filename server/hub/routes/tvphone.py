@@ -400,11 +400,15 @@ def _resume(h: Hub, person: str | None, body: dict[str, Any], mode: str, key: st
     if mode == "live":
         return
     start = _seconds(body.get("start_s"))
+    ids = {"movie_id": key} if mode == "movie" else {"episode_id": key}
+    saved = resume_at(h, who_key(person=person), **ids)
     if start is None:
-        ids = {"movie_id": key} if mode == "movie" else {"episode_id": key}
-        start = resume_at(h, who_key(person=person), **ids)["position_s"]
+        start = saved["position_s"]
     out["resume_s"] = start
-    out["duration_s"] = row.get("duration_s") if isinstance(row.get("duration_s"), (int, float)) else None
+    # The catalog's length, else the one a player measured last time: a phone that opens a film part way in can't
+    # read the whole length from its player (Dec 23 2026: VLC said 16 min for the rest of a 2 h film).
+    length = row.get("duration_s") if isinstance(row.get("duration_s"), (int, float)) else saved.get("duration_s")
+    out["duration_s"] = length if isinstance(length, (int, float)) and length > 0 else None
     if mode == "episode":
         out["series_id"] = row.get("series_id")
 

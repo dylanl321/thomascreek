@@ -172,6 +172,20 @@ New deep links: search?q=, remote/<entity>, climate, music, calendar, shopping, 
 vpnpool, downloads. Spotlight indexes rooms, devices, cameras and screens (identifier = deep link). Siri:
 "Search Thomas Creek". The "Ask Thomas Creek" row calls `Router.ask`, which opens the assistant with the words.
 
+## Ask on every screen (2026-12-22)
+
+The floating Ask button sends where the app is as `place`, `tab/kind:id` (`Router.screenKey`, from the
+`Destination` case and its first id: `house/room:kitchen`, `media/camera:front_door`, `home/`).
+
+- `GET /v1/assistant/suggest?place=` → `{ready, about, chips:[{kind: ask|do|open, text, url?, request?:{method, path,
+  summary, body}}]}` (`AskSuggestions`). Plain rules on the hub (`hub/askscreens.py`), no model call. With the AI
+  off or capped, `ready` is false and only `do` / `open` chips come; the button stays on screens that have one. A `do`
+  chip is sent like its button (`HubClient.perform(AskChipRequest)`, Face ID when the hub asks).
+- `POST /v1/assistant` takes `place` (optional); the hub names the thing on screen for the model, so "turn this off"
+  works. Replies carry `then:[String]` (optional): steps the assistant will do once that reply's confirm cards are
+  answered. When every card is answered and one was done, the app sends a quiet "Go on with the rest." with the
+  outcomes, and the assistant carries on.
+
 ## Media requests and tracking (2026-11-12)
 
 Jellyseerr is the source of truth, so requests made on its website or from a Plex watchlist show up too. Nobody needs approval (Dylan); children only see and ask for titles whose US rating is in `child_policy.ratings`, and only see their own requests.

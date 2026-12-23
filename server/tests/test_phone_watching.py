@@ -238,3 +238,21 @@ def test_ask_answers_from_kept_cards_while_new_ones_build(hub, people, monkeypat
     assert all(not k.startswith("_") for item in r.json()["items"] for k in item)
     gate.set()
     assert built.wait(5)
+
+
+def test_play_gives_the_length_a_player_measured_when_the_catalog_has_none(hub, people):
+    # A phone that opens a film part way in can't read the whole length from its player, so the hub hands back the
+    # length measured on an earlier play.
+    _library(hub)
+    _login(hub)
+    dylan = people["phones"]["Dylan"]
+    first = dylan.client.post("/v1/tv/phone/play", headers=dylan.h, json={"movie_id": ADULT_MOVIE})
+    assert first.status_code == 200, first.text
+    catalog = first.json().get("duration_s")
+    saved = dylan.client.post("/v1/tv/phone/progress", headers=dylan.h, json={
+        "movie_id": ADULT_MOVIE, "position_s": 6584, "duration_s": 7589})
+    assert saved.status_code == 200, saved.text
+    again = dylan.client.post("/v1/tv/phone/play", headers=dylan.h, json={"movie_id": ADULT_MOVIE})
+    assert again.status_code == 200, again.text
+    assert again.json()["resume_s"] == 6584
+    assert again.json()["duration_s"] == (catalog or 7589)

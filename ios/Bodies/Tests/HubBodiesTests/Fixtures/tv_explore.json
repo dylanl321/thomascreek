@@ -2,23 +2,57 @@
  "curated_by": "rules",
  "hero": {
   "availability": "play",
-  "backdrop_url": "/v1/art/backdrop/series:thomas-creek:50",
-  "badges": [
-   "New"
-  ],
+  "backdrop_url": "/v1/art/backdrop/vod:thomas-creek:100",
+  "badges": [],
   "genres": [],
-  "kind": "series",
+  "kind": "movie",
   "logo_url": null,
+  "movie_id": "vod:thomas-creek:100",
   "overview": null,
-  "poster_url": "/v1/art/poster/series:thomas-creek:50",
+  "poster_url": "/v1/art/poster/vod:thomas-creek:100",
   "rating": null,
-  "reason": "In your library",
-  "series_id": "series:thomas-creek:50",
+  "reason": "From your library",
   "tagline": null,
-  "title": "Cartoon Show",
+  "title": "Drama Movie",
   "title_card_url": null,
   "year": null
  },
+ "heroes": [
+  {
+   "availability": "play",
+   "backdrop_url": "/v1/art/backdrop/vod:thomas-creek:100",
+   "badges": [],
+   "genres": [],
+   "kind": "movie",
+   "logo_url": null,
+   "movie_id": "vod:thomas-creek:100",
+   "overview": null,
+   "poster_url": "/v1/art/poster/vod:thomas-creek:100",
+   "rating": null,
+   "reason": "From your library",
+   "tagline": null,
+   "title": "Drama Movie",
+   "title_card_url": null,
+   "year": null
+  },
+  {
+   "availability": "play",
+   "backdrop_url": "/v1/art/backdrop/vod:thomas-creek:101",
+   "badges": [],
+   "genres": [],
+   "kind": "movie",
+   "logo_url": null,
+   "movie_id": "vod:thomas-creek:101",
+   "overview": null,
+   "poster_url": "/v1/art/poster/vod:thomas-creek:101",
+   "rating": null,
+   "reason": "From your library",
+   "tagline": null,
+   "title": "Kids Movie",
+   "title_card_url": null,
+   "year": null
+  }
+ ],
  "layout": [
   "tiles",
   "continue",
@@ -35,9 +69,7 @@
     {
      "availability": "play",
      "backdrop_url": "/v1/art/backdrop/series:thomas-creek:50",
-     "badges": [
-      "New"
-     ],
+     "badges": [],
      "genres": [],
      "kind": "series",
      "logo_url": null,
@@ -54,9 +86,7 @@
     {
      "availability": "play",
      "backdrop_url": "/v1/art/backdrop/vod:thomas-creek:100",
-     "badges": [
-      "New"
-     ],
+     "badges": [],
      "genres": [],
      "kind": "movie",
      "logo_url": null,
@@ -73,9 +103,7 @@
     {
      "availability": "play",
      "backdrop_url": "/v1/art/backdrop/vod:thomas-creek:101",
-     "badges": [
-      "New"
-     ],
+     "badges": [],
      "genres": [],
      "kind": "movie",
      "logo_url": null,
@@ -90,6 +118,7 @@
      "year": null
     }
    ],
+   "more": true,
    "reason": "Newest in the house's library",
    "title": "Recently added"
   }

@@ -219,13 +219,19 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
         position = row.get("position_s")
         if not isinstance(position, (int, float)) or position < 30:
             continue
-        items.append(_item(
+        item = _item(
             h, kind="episode", title=episode.get("title") or row.get("title") or "Episode",
             subtitle=episode.get("series_name"), reason="continue",
             episode_id=episode["id"], series_id=episode.get("series_id") or key,
             progress=_progress(position, row.get("duration_s") or episode.get("duration_s")),
             rank=float(row.get("last") or 0), position_s=int(position), episode_line=_episode_line(episode),
-        ))
+        )
+        # A show stopped mid-episode in a shuffle: the card carries the order, so a press on any screen resumes this
+        # episode and goes on shuffling, and the card says so (Dylan, Dec 22 2026: it used to go on in order).
+        shuffle = _resume_shuffle(row, str(episode["id"]))
+        if shuffle is not None:
+            item["shuffle"] = shuffle
+        items.append(item)
     items.sort(key=lambda item: float(item.get("_rank") or 0), reverse=True)
     for item in items:
         item.pop("_rank", None)
@@ -467,6 +473,17 @@ async def warm_plex(h: Any, who: str | None, profile: str, now: float | None = N
                 doc["shows"].pop(old, None)
             doc["of"] = {e: s for e, s in doc["of"].items() if s in doc["shows"]}
         h.db.kv_set(KV_PLEX, doc)
+
+
+def _resume_shuffle(row: dict[str, Any], episode_id: str) -> dict[str, Any] | None:
+    """The stored shuffle when [episode_id] is the shuffle's own episode (the one stopped mid-way), else None."""
+    shuffle = row.get("shuffle")
+    if not isinstance(shuffle, dict):
+        return None
+    order = [str(item) for item in shuffle.get("order") or []]
+    if episode_id not in order or str(row.get("episode_id") or "") != episode_id:
+        return None
+    return shuffle
 
 
 def _shuffle_next(row: dict[str, Any], episodes: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:

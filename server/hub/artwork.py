@@ -44,6 +44,9 @@ INDEX_TTL_S = 7 * 86400
 SHOW_TTL_S = 7 * 86400  # a show's TVmaze page (summaries, stills)
 SHOW_MISS_S = 3600  # a show TVmaze didn't know, or a failed read: try again in an hour
 SAVE_EVERY_S = 5.0
+# The first prefetch waits until the start-up builds are done: run at 20 s it walked every guide programme on the loop
+# while they held the interpreter, and sign-in and ping waited up to 29 s right after a deploy (Dec 23 2026 stalls).
+PREFETCH_AFTER_S = 180.0
 MISS_TTL_S = 24 * 3600
 MAX_BYTES = 5 * 1024 * 1024
 USER_AGENT = "thomascreek-hub"
@@ -57,13 +60,15 @@ _TYPES = {
     "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif",
 }
 _EXT_TYPE = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+# A provider id in a title key may carry capitals ("vod:Strong:149954", Dec 23 2026: every title from that provider
+# had no picture address, so Ask and the folded rows showed blank cards).
 _KEY = re.compile(
     r"^(?:iptv-org:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
     r"|xc:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
     r"|tvg:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
-    r"|vod:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
-    r"|series:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
-    r"|ep:[a-z0-9][a-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
+    r"|vod:[A-Za-z0-9][A-Za-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
+    r"|series:[A-Za-z0-9][A-Za-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
+    r"|ep:[A-Za-z0-9][A-Za-z0-9-]{0,40}:[A-Za-z0-9][A-Za-z0-9._+-]{0,80}"
     r"|prog:[a-f0-9]{20})$"
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}")
@@ -189,7 +194,7 @@ class Artwork:
             self._task = asyncio.create_task(self._loop())
 
     async def _loop(self) -> None:
-        await asyncio.sleep(20)
+        await asyncio.sleep(PREFETCH_AFTER_S)
         while True:
             try:
                 await self.prefetch()
@@ -294,8 +299,6 @@ class Artwork:
             seen.add(key)
             if await self._try("logo", key):
                 logos += 1
-            if len(seen) % 200 == 0:
-                await asyncio.sleep(0)
         overlay = getattr(catalog, "_overlay", None)
         if overlay:
             for key in overlay():
@@ -310,7 +313,7 @@ class Artwork:
         for items in (doc.get("guide") or {}).values():
             for item in items or []:
                 walked += 1
-                if walked % 500 == 0:
+                if walked % 50 == 0:
                     await asyncio.sleep(0)  # a guide has 100,000+ programmes; let requests in between
                 start = float(item.get("start_ts") or 0)
                 end = float(item.get("end_ts") or 0)
@@ -329,9 +332,13 @@ class Artwork:
     async def _try(self, kind: str, key: str) -> bool:
         try:
             await self.file(kind, key, "m" if kind != "backdrop" else "l")
+            found = True
         except ArtError:
-            return False
-        return True
+            found = False
+        # A picture already kept answers without awaiting anything: without this a walk of thousands held the loop
+        # for seconds at a time (Dec 23 2026 stalls, all in `file` -> `is_file`).
+        await asyncio.sleep(0)
+        return found
 
     # -- indexes ---------------------------------------------------------------------------------------------------
     async def refresh_indexes(self, *, force: bool = False) -> None:
@@ -425,6 +432,7 @@ class Artwork:
         found = await self._tmdb(meta, title, year_of(meta.get("year")), meta.get("kind") or "tv")
         if not found:
             return local
+        self._keep_facts(key, found)
         fanart = await self._fanart(found)
         if kind == "logo":
             return (fanart or {}).get("logo") or local
@@ -576,6 +584,40 @@ class Artwork:
         picked = dict(picked)
         picked["_kind"] = "tv" if kind == "tv" else "movie"
         return picked
+
+    def _keep_facts(self, key: str, found: dict[str, Any]) -> None:
+        """The TMDB genres, popularity and score of the title a picture was found for, noted beside it: most
+        provider titles carry no genre, and Ask judges "funny" and orders stand-ins by these (Dec 23 2026 live ask:
+        "funny 90s films" came back alphabetical, digits first). A search row has `genre_ids`, a title page
+        `genres`."""
+        ids = found.get("genre_ids")
+        if not isinstance(ids, list):
+            ids = [g.get("id") for g in found.get("genres") or [] if isinstance(g, dict)]
+        facts: dict[str, Any] = {"tmdb_genres": [int(i) for i in ids if isinstance(i, int)][:6],
+                                 "tmdb_at": int(time.time())}
+        for field, name in (("popularity", "tmdb_pop"), ("vote_average", "tmdb_vote")):
+            value = found.get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                facts[name] = round(float(value), 1)
+        self.remember(key, **facts)
+
+    async def facts(self, key: str) -> dict[str, Any]:
+        """The title's TMDB facts (genres, popularity, score), looked up once and kept in its note. {} without a
+        TMDB key, a name to look for or a match; a miss is noted so it isn't looked up again for a while."""
+        meta = self.note(key)
+        if meta.get("tmdb_at") and (meta.get("tmdb_genres") is not None or time.time() - meta["tmdb_at"] < INDEX_TTL_S):
+            return meta
+        title = meta.get("title") or meta.get("name")
+        if not title and not meta.get("imdb") and not meta.get("tmdb"):
+            return {}  # the caller notes the name first (a catalog scan per title is too slow here)
+        if not self._secret(self.tmdb_secret):
+            return {}
+        found = await self._tmdb(meta, title, year_of(meta.get("year")), meta.get("kind") or "tv")
+        if not found:
+            self.remember(key, tmdb_at=int(time.time()))
+            return {}
+        self._keep_facts(key, found)
+        return self.note(key)
 
     async def _fanart(self, tmdb_row: dict[str, Any]) -> dict[str, str] | None:
         key = self._secret(self.fanart_secret)

@@ -52,7 +52,14 @@ LISTS = {
         {"tmdb_id": 9213, "kind": "movie", "title": "The Martian", "year": 2015, "rating": "PG-13",
          "genres": ["Science Fiction", "Drama"], "poster_path": "/m.jpg", "backdrop_path": "/mb.jpg"},
     ],
-    "popular": [],
+    # TMDB's trending this week, with its places (tvexplore.tmdb_lists): what makes them hero material.
+    "popular": [
+        {"tmdb_id": 9203, "kind": "movie", "title": "Sicario", "year": 2015, "trend_rank": 1, "rating": "R",
+         "genres": ["Crime", "Thriller"], "poster_path": "/s.jpg", "backdrop_path": "/sb.jpg"},
+        {"tmdb_id": 9213, "kind": "movie", "title": "The Martian", "year": 2015, "trend_rank": 2,
+         "rating": "PG-13", "genres": ["Science Fiction", "Drama"],
+         "poster_path": "/m.jpg", "backdrop_path": "/mb.jpg"},
+    ],
     "acclaimed": [],
 }
 EVENING = datetime(2026, 11, 17, 19, 30)
@@ -178,7 +185,8 @@ def test_the_model_words_rows_picks_the_hero_and_is_costed(hub, house):
     assert body["curated_by"] == "ai"
     assert rows["because"]["reason"] == "Tense crime stories, like Heat"
     assert rows["because"]["items"][0]["reason"] == "Tense crime stories, like Heat"
-    assert body["hero"]["title"] == "The Martian" and body["hero"]["reason"] == "A clever survival story for tonight"
+    assert body["hero"]["title"] == "The Martian"
+    assert body["hero"]["reason"] == "#2 trending this week · A clever survival story for tonight"
     assert _titles(rows["picks"]) == [sit["pick_from"][n]["title"] for n in picks]
     assert "The Grinch" not in _titles(rows["season"])
     run = hub.db.one("SELECT * FROM ai_runs WHERE job='explore'")

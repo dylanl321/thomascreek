@@ -554,7 +554,7 @@ def test_films_and_series_come_a_page_at_a_time_in_the_asked_order(hub, people):
     added = get(sort="added")["movies"]
     assert [r["name"] for r in added] == ["Beta", "Delta", "alpha", "Gamma"]
     assert added[0]["added"] == 1700000300 and "added" not in added[3]
-    assert dylan.client.get("/v1/tv/movies", headers=dylan.h, params={"sort": "rating"}).status_code == 400
+    assert dylan.client.get("/v1/tv/movies", headers=dylan.h, params={"sort": "stars"}).status_code == 400
     assert dylan.client.get("/v1/tv/series", headers=dylan.h, params={"sort": "added"}).json()["total"] == 0
 
 
@@ -583,3 +583,36 @@ def test_the_lineup_marks_the_channels_that_have_a_guide(hub, people):
     rows = {row["name"]: row for row in dylan.client.get("/v1/tv/lineup", headers=dylan.h).json()["channels"]}
     assert rows["CNN"]["guide"] is True
     assert "guide" not in rows["No EPG"]
+
+
+def test_the_kids_view_asked_by_a_grown_ups_screen_only_narrows(hub, people):
+    """An Apple TV with its Kids switch on and nobody picked asks with `profile=kids`; its films, series, title
+    search and house search then hold only kids' titles (Dec 23 2026: they read the grown-up lists)."""
+    from hub.policy import Subject
+    from hub.routes.deps import kids_view
+
+    _library(hub)
+    dylan = people["phones"]["Dylan"]
+    films = dylan.client.get("/v1/tv/movies", headers=dylan.h, params={"profile": "kids"}).json()
+    assert [row["name"] for row in films["movies"]] == ["Kids Movie"]
+    shows = dylan.client.get("/v1/tv/series", headers=dylan.h, params={"profile": "kids"}).json()
+    assert [row["name"] for row in shows["series"]] == ["Cartoon Show"]
+    grown = dylan.client.get("/v1/tv/movies", headers=dylan.h, params={"profile": "adult"}).json()
+    assert {row["name"] for row in grown["movies"]} == {"Drama Movie", "Kids Movie"}
+
+    def titles(**params):
+        got = dylan.client.get("/v1/titles/search", headers=dylan.h, params={"q": "movie", **params})
+        assert got.status_code == 200, got.text
+        return {item.get("title") for item in got.json()["titles"]}
+
+    assert "Drama Movie" in titles()
+    assert "Drama Movie" not in titles(profile="kids")
+    house = dylan.client.get("/v1/search", headers=dylan.h, params={"q": "drama movie", "profile": "kids"})
+    assert house.status_code == 200 and "Drama Movie" not in house.text
+
+    theo = people["phones"]["Theo"]
+    sub = theo.client.get("/v1/tv/movies", headers=theo.h, params={"profile": "adult"}).json()
+    assert [row["name"] for row in sub["movies"]] == ["Kids Movie"]  # naming "adult" never widens
+    adult = Subject(person_id="p1", role="adult", tv=True, tv_id="t1")
+    assert kids_view(adult, "kids").role == "child" and kids_view(adult, "kids").tv_id == "t1"
+    assert kids_view(adult, None) is adult and kids_view(adult, "adult") is adult

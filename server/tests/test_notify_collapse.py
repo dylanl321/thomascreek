@@ -14,6 +14,16 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from hub.adapters.cameras import mqtt_to_event, parse_frigate_mqtt
 from hub.push import APNs, PushResult, collapse_identifier
 
+T = time.time()  # event start times near now: an event heard long after it started is never pushed
+
+
+@pytest.fixture(autouse=True)
+def _now():
+    """T is taken again for each test: the whole suite runs for minutes, and an event that started before
+    STALE_S is never pushed, so a T from collection time would make these alerts look stale."""
+    global T
+    T = time.time()
+
 
 def test_collapse_identifier_fits_the_header():
     assert collapse_identifier(None) is None
@@ -114,7 +124,7 @@ def _event(eid="e1", **kw):
 
 async def test_poll_skips_the_backlog_then_alerts_within_a_second(hub, people):
     sent = _front_door(hub, people)
-    rows = [_event("old", start_time=1, has_snapshot=True)]
+    rows = [_event("old", start_time=T + 1, has_snapshot=True)]
 
     async def camera_info(max_age=300):
         return hub.frigate._info
@@ -133,7 +143,7 @@ async def test_poll_skips_the_backlog_then_alerts_within_a_second(hub, people):
 
     await hub._poll_frigate_once()
     assert sent == [] and hub._frigate_primed and "old" in hub._frigate_seen
-    rows.append(_event("new", start_time=2, has_snapshot=False))
+    rows.append(_event("new", start_time=T + 2, has_snapshot=False))
     await hub._poll_frigate_once()
     assert len(sent) == 2 and sent[0]["image"] is None and sent[0]["group_key"] == "cam:140_frontdoor"
     assert sent[0]["extra"]["event_id"] == "new"
@@ -146,12 +156,12 @@ async def test_poll_skips_the_backlog_then_alerts_within_a_second(hub, people):
         return await orig(*args, **kw)
 
     hub.notify.push_update = push_update  # type: ignore[method-assign]
-    rows[-1] = _event("new", start_time=2, has_snapshot=True, frame_time=2.5)
+    rows[-1] = _event("new", start_time=T + 2, has_snapshot=True, frame_time=2.5)
     await hub._poll_frigate_once()
     assert len(sent) == 2 and len(updates) == 2
     assert updates[0]["group_key"] == "cam:140_frontdoor"
     assert updates[0]["image"] == "/v1/cameras/events/new/snapshot.jpg?v=2.500"
-    assert updates[0]["silent"] is False
+    assert updates[0]["silent"] is True  # the picture replaces the alert quietly: no second buzz
     # A second poll of the same picture does not push again.
     await hub._poll_frigate_once()
     assert len(updates) == 2 and len(sent) == 2
@@ -163,7 +173,7 @@ async def test_mqtt_event_alerts_once_and_keeps_cooldown_and_quiet_hours(hub, pe
     raw = {
         "id": "m1", "camera": "140_frontdoor", "label": "person", "sub_label": None,
         "box": [0, 0, 640, 360], "has_snapshot": False, "has_clip": False, "false_positive": False,
-        "start_time": 10, "top_score": 0.9, "entered_zones": ["door"],
+        "start_time": T + 10, "top_score": 0.9, "entered_zones": ["door"],
     }
     kind, after = parse_frigate_mqtt(json.dumps({"type": "new", "before": {}, "after": raw}).encode())
     assert kind == "new"
@@ -182,7 +192,7 @@ async def test_mqtt_event_alerts_once_and_keeps_cooldown_and_quiet_hours(hub, pe
     await hub._on_frigate_mqtt(json.dumps({"type": "update", "after": raw}).encode())
     assert len(sent) == 2
     await hub._on_frigate_mqtt(json.dumps({
-        "type": "new", "after": {**raw, "id": "m2", "start_time": 11}}).encode())
+        "type": "new", "after": {**raw, "id": "m2", "start_time": T + 11}}).encode())
     assert len(sent) == 2
 
 
@@ -195,7 +205,7 @@ async def test_mqtt_snapshot_replaces_and_false_positive_waits(hub, people):
 
     hub.notify.push_update = push_update  # type: ignore[method-assign]
     fp = {"id": "fp1", "camera": "140_frontdoor", "label": "person", "has_snapshot": False,
-          "false_positive": True, "start_time": 1, "box": [0.2, 0.2, 0.1, 0.2]}
+          "false_positive": True, "start_time": T + 1, "box": [0.2, 0.2, 0.1, 0.2]}
     assert await hub.note_frigate_event(mqtt_to_event(fp, (1280, 720))) == "false"
     assert sent == []
     real = {**fp, "false_positive": False}
@@ -220,5 +230,5 @@ async def test_one_event_reaches_the_tvs_once(hub, people):
     hub.home_alerts.note_frigate = note_frigate  # type: ignore[method-assign]
     assert await hub.note_frigate_event(_event("tv1")) == "new"
     assert await hub.note_frigate_event(_event("tv1")) == "dup"
-    assert await hub.note_frigate_event(_event("already", start_time=1), backlog=True) == "backlog"
+    assert await hub.note_frigate_event(_event("already", start_time=T + 1), backlog=True) == "backlog"
     assert noted == ["tv1"]

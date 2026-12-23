@@ -4,6 +4,7 @@ struct FamilyView: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
     @State private var chores: [ChoreBoard]?
+    @State private var fromPhoto = false
     private struct Boards: Decodable { var boards: [ChoreBoard] }
 
     var body: some View {
@@ -16,6 +17,9 @@ struct FamilyView: View {
                     SectionTile(symbol: "star.fill", title: "Chores", detail: chores.map { b in "\(b.reduce(0) { $0 + $1.doneCount })/\(b.reduce(0) { $0 + $1.items.count }) done today" } ?? "Points and rewards") { router.go(.chores) }
                     if store.me?.can(.tripsView) == true {
                         SectionTile(symbol: "suitcase.rolling.fill", title: "Trips", detail: tripDetail) { router.go(.trips) }
+                    }
+                    if canReadPhotos {
+                        SectionTile(symbol: "doc.viewfinder", title: "From a photo", detail: "Flyer, list or note") { fromPhoto = true }
                     }
                     if store.home?.shows("inventory") ?? true {
                         SectionTile(symbol: "shippingbox.fill", title: "Inventory", detail: store.home?.feature("inventory")?.detail ?? "Where is it?",
@@ -65,12 +69,15 @@ struct FamilyView: View {
         .background(Backdrop())
         .navigationTitle("Family")
         .topBar()
+        .sheet(isPresented: $fromPhoto) { PhotoReadSheet(hint: .auto) }
         .task { chores = (await hubQuiet("chores/all", { try await HubClient.shared.get("/v1/chores/all", as: Boards.self) }))?.boards }
         .task { if store.me?.can(.tripsView) == true { await TripStore.shared.load() } }
     }
 
     private let grid = [GridItem(.adaptive(minimum: 150), spacing: 10)]
     private var isParent: Bool { store.role == .admin || store.role == .adult }
+    /// A child can photograph a list for the shopping list; grown-ups get the calendar and chores too.
+    private var canReadPhotos: Bool { store.me?.can(.familyEdit) == true || store.me?.can(.choresManage) == true || store.me?.can(.shoppingAdd) == true }
 
     private var ovenLine: String {
         let ovens = (store.home?.devices ?? []).filter { $0.kind == .oven }
@@ -131,6 +138,7 @@ struct ShoppingView: View {
     @State private var data: ShoppingLists?
     @State private var newItem = ""
     @State private var listID: String?
+    @State private var fromPhoto = false
 
     var body: some View {
         List {
@@ -161,7 +169,11 @@ struct ShoppingView: View {
         }
         .scrollContentBackground(.hidden).background(Backdrop())
         .navigationTitle("Shopping")
+        .sheet(isPresented: $fromPhoto) { PhotoReadSheet(hint: .shopping) { Task { await load() } } }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { fromPhoto = true } label: { Label("From a photo", systemImage: "doc.viewfinder") }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { router.go(.shopBuilder([])) } label: { Label("Build from meals", systemImage: "wand.and.stars") }
             }

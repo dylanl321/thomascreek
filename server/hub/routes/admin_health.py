@@ -227,6 +227,10 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
     if waiting:
         add("devices", "devices_pending", "warn",
             f"{waiting} device{'s' if waiting != 1 else ''} waiting for you to say whose", "/admin/people")
+    dw = getattr(h, "download_watch", None)
+    stuck = dw.attention() if dw is not None else None
+    if stuck:  # downloads that stopped behind an "OK" Radarr/Sonarr (hub/downloadwatch.py)
+        add(stuck["kind"], stuck["key"], stuck["level"], stuck["text"], stuck["link"])
     from .. import metrics
 
     out.extend(metrics.attention(h))  # an app crashed or froze today (told once per problem)

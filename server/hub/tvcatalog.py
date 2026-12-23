@@ -557,8 +557,10 @@ class TvCatalog:
             "series": [s for s in shows if s], "guide": guide,
             "categories": {
                 "live": sorted({c["category"] for c in channels if c.get("category")}),
-                "vod": sorted(set(vod_names.values())),
-                "series": sorted(set(series_names.values())),
+                # The provider's own order (get_vod_categories), as Android TV lists them: screens draw the
+                # first ones as rows, and an A to Z of "|AR| …" before "|EN| …" put the wrong ones first.
+                "vod": list(dict.fromkeys(vod_names.values())),
+                "series": list(dict.fromkeys(series_names.values())),
             },
         }
         self._keep_lost_lists(doc, {"channels": (live, "live"), "movies": (vod, "vod"), "series": (series, "series")})
@@ -1772,8 +1774,9 @@ class TvCatalog:
               sort: str = "name", skip: Collection[str] | None = None,
               skip_categories: Collection[str] | None = None,
               timing: dict[str, float] | None = None) -> dict[str, Any]:
-        """One page of the list. `sort`: `name` (A to Z), `year` (newest first) or `added` (last added first; the
-        provider's own order where it sends no date). `total` counts every match, for paging. `skip` is title ids
+        """One page of the list. `sort`: `name` (A to Z), `year` (newest first), `added` (last added first; the
+        provider's own order where it sends no date) or `rating` (the provider's rating, highest first; unrated
+        last). `total` counts every match, for paging. `skip` is title ids
         left out before paging (those a child's level leaves out); `skip_categories` (lower-cased) the same for
         whole categories (the provider's grown-up section in a search that didn't ask for it). `timing`
         (optional) gets the milliseconds of the read (`rows`) and of turning the page into public rows (`art`)."""
@@ -1827,6 +1830,8 @@ class TvCatalog:
             order = sorted(by_name, key=lambda i: -(_year_of(found[i][0].get("year")) or 0))
         elif sort == "added":
             order = sorted(range(len(found)), key=lambda i: (-(found[i][0].get("added") or 0), -i))
+        elif sort == "rating":
+            order = sorted(by_name, key=lambda i: -catalogdb.score(found[i][0].get("rating")))
         else:
             order = by_name
 
@@ -1842,12 +1847,28 @@ class TvCatalog:
             return _public_movie(item) if kind == "movies" else _public_series_row(item)
 
         label = "movies" if kind == "movies" else "series"
+        names = self._provider_order(kind, names)
         page = [public(row, kids) for row, kids in rows]
         # Art only for the rows sent back, noted in one write.
         notes: dict[str, dict[str, Any]] = {}
         shown = [self._with_title_art(row, show=kind != "movies", notes=notes) for row in page]
         self._flush_notes(notes)
         return {"categories": names, label: shown, "total": total, "offset": start}
+
+    def _provider_order(self, kind: str, names: list[str]) -> list[str]:
+        """Category names in the provider's order (the main list's get_vod_categories / get_series_categories, as
+        Android TV lists them), then the rest A to Z (other providers' categories). Screens draw the first ones as
+        rows on the Movies and Series pages."""
+        listed: list[Any] = []
+        if self.index_ready():
+            try:
+                listed = self.index.category_order(kind)
+            except sqlite3.Error:
+                listed = []
+        elif self.parsed():
+            listed = (self.load().get("categories") or {}).get("vod" if kind == "movies" else "series") or []
+        rank = {name: i for i, name in enumerate(listed) if isinstance(name, str)}
+        return sorted(names, key=lambda name: (rank.get(name, len(rank)), name.casefold()))
 
     def movie(self, movie_id: str) -> dict[str, Any] | None:
         if not movie_id.startswith("vod:"):

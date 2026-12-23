@@ -17,6 +17,8 @@ final class AssistantModel {
         var kind: Kind
         var text: String
         var steps: [AskReply.Step] = []
+        /// What the assistant will do once the confirm cards are answered.
+        var then: [String] = []
     }
     struct Card: Identifiable, Hashable {
         var confirm: AskReply.Confirm
@@ -33,6 +35,16 @@ final class AssistantModel {
     var partial = ""
     var ready = false
     var speakReplies = true
+    /// Where the app is (`tab/kind:id`), kept fresh by the floating button, so every question carries it.
+    var place: String?
+    /// The hub's chips for the screen `chipsPlace` (they work with the AI off too).
+    var chips: [AskChip] = []
+    var chipsPlace: String?
+    private var chipsAt: [String: (Date, AskSuggestions)] = [:]
+    /// The rest of a several-step ask, waiting on the cards of the last reply.
+    private var thenSteps: [String] = []
+    private var thenCards: Set<String> = []
+    private var lastScreen: String?
     private var conversation: String?
     private var outcomes: [(id: String, ok: Bool, message: String?)] = []
     private var usedVoice = false
@@ -46,27 +58,77 @@ final class AssistantModel {
 
     func checkReady() async { ready = await HubClient.shared.assistantReady() }
 
+    /// The chips for this screen, from the hub (kept a minute per screen).
+    func loadChips(place key: String) async {
+        place = key
+        if let hit = chipsAt[key], Date().timeIntervalSince(hit.0) < 60 { apply(hit.1, key); return }
+        try? await Task.sleep(for: .milliseconds(250))   // a quick run through screens only asks for the last one
+        guard !Task.isCancelled, let s = await HubClient.shared.askSuggestions(place: key) else { return }
+        chipsAt[key] = (Date(), s)
+        apply(s, key)
+    }
+
+    private func apply(_ s: AskSuggestions, _ key: String) {
+        chips = s.chips; chipsPlace = key
+        ready = s.ready
+    }
+
+    /// A chip tapped: a question goes to Ask, a "do" runs like its button, an "open" goes to the screen.
+    func run(_ chip: AskChip, screen: String?, router: Router) {
+        switch chip.kind {
+        case "do":
+            guard let r = chip.request else { return }
+            lines.append(Line(kind: .me, text: chip.text))
+            busy = true
+            Task {
+                do {
+                    try await HubClient.shared.perform(r)
+                    lines.append(Line(kind: .house, text: "Done.", steps: [.init(label: r.summary, status: "done")]))
+                    chipsAt[place ?? ""] = nil
+                    await HomeStore.shared.refreshAll()
+                    if let p = place { await loadChips(place: p) }
+                } catch HubClient.HubError.cancelled {
+                    lines.append(Line(kind: .house, text: "Okay, not done."))
+                } catch {
+                    lines.append(Line(kind: .error, text: (error as? LocalizedError)?.errorDescription ?? "It didn't work."))
+                }
+                busy = false
+            }
+        case "open":
+            guard let u = chip.url.flatMap(URL.init(string:)) else { return }
+            router.showAssistant = false
+            router.follow(u)
+        default:
+            send(chip.text, screen: screen)
+        }
+    }
+
     func greeting(for name: String?, kid: Bool) -> String {
         kid ? "Hi \(name ?? "there")! What do you want to do?" : "Hi \(name ?? "there"). What can I do?"
     }
 
     // MARK: asking
 
-    func send(_ text: String, screen: String?, voice: Bool = false) {
+    func send(_ text: String, screen: String?, place: String? = nil, voice: Bool = false, quiet: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !busy else { return }
-        draft = ""
+        if !quiet { draft = "" }
         usedVoice = voice
-        lines.append(Line(kind: .me, text: t))
+        lastScreen = screen
+        let where_ = place ?? self.place
+        if !quiet { lines.append(Line(kind: .me, text: t)) }
         busy = true
         let done = outcomes
         outcomes = []
         Task {
             do {
-                let r = try await HubClient.shared.ask(t, conversation: conversation, screen: screen, confirmed: done)
+                let r = try await HubClient.shared.ask(t, conversation: conversation, screen: screen, place: where_,
+                                                       confirmed: done)
                 conversation = r.conversationID
-                lines.append(Line(kind: .house, text: r.reply, steps: r.steps.filter { $0.status != "confirm" }))
+                lines.append(Line(kind: .house, text: r.reply, steps: r.steps.filter { $0.status != "confirm" }, then: r.then))
                 cards += r.confirms.map { Card(confirm: $0) }
+                thenSteps = r.confirms.isEmpty ? [] : r.then
+                thenCards = Set(r.confirms.map(\.id))
                 if r.changed { Task { await HomeStore.shared.refreshAll() } }
                 if voice && speakReplies { speak(AskText.plain(r.reply)) }
             } catch {
@@ -86,12 +148,14 @@ final class AssistantModel {
                 set(card.id, .done)
                 outcomes.append((card.id, true, nil))
                 Task { await HomeStore.shared.refreshAll() }
+                carryOn()
             } catch HubClient.HubError.cancelled {
                 set(card.id, .waiting)
             } catch {
                 let m = (error as? LocalizedError)?.errorDescription ?? "It didn't work."
                 set(card.id, .failed(m))
                 outcomes.append((card.id, false, m))
+                carryOn()
             }
         }
     }
@@ -99,6 +163,22 @@ final class AssistantModel {
     func cancel(_ card: Card) {
         set(card.id, .cancelled)
         outcomes.append((card.id, false, "cancelled by the person"))
+        carryOn()
+    }
+
+    /// Once every card of a several-step reply is answered, the assistant goes on with the rest of the plan
+    /// by itself (it is told what was confirmed). Nothing goes on if every card was cancelled or failed.
+    private func carryOn() {
+        guard !thenSteps.isEmpty,
+              !cards.contains(where: { thenCards.contains($0.id) && ($0.state == .waiting || $0.state == .running) })
+        else { return }
+        let anyDone = cards.contains { thenCards.contains($0.id) && $0.state == .done }
+        thenSteps = []; thenCards = []
+        guard anyDone else { return }
+        Task {
+            while busy { try? await Task.sleep(for: .milliseconds(200)) }
+            send("Go on with the rest.", screen: lastScreen, quiet: true)
+        }
     }
 
     private func set(_ id: String, _ s: Card.State) {
@@ -108,7 +188,7 @@ final class AssistantModel {
     func newConversation() {
         stopListening(send: false)
         synth.stopSpeaking(at: .immediate)
-        lines = []; cards = []; outcomes = []; conversation = nil
+        lines = []; cards = []; outcomes = []; conversation = nil; thenSteps = []; thenCards = []
     }
 
     // MARK: voice
@@ -236,7 +316,20 @@ struct AskButton: View {
     private var model: AssistantModel { .shared }
 
     var body: some View {
-        if model.ready && !router.showAssistant {
+        ZStack(alignment: .bottomTrailing) {
+            // Always there, so the chips follow the screen even while the button is hidden.
+            Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
+            if (model.ready || hasQuick) && !router.showAssistant { button }
+        }
+        .task(id: router.screenKey) { await model.loadChips(place: router.screenKey) }
+    }
+
+    /// With the AI off the button stays for screens where the hub offers something the app can do itself.
+    private var hasQuick: Bool {
+        model.chipsPlace == router.screenKey && model.chips.contains { $0.kind != "ask" }
+    }
+
+    private var button: some View {
             Image(systemName: model.listening ? "waveform" : "mic.fill")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(Theme.onAccent)
@@ -247,7 +340,7 @@ struct AskButton: View {
                 .onTapGesture { router.showAssistant = true }
                 .onLongPressGesture(minimumDuration: 0.35) {
                     router.showAssistant = true
-                    Task { await model.startListening(screen: router.screenName) }
+                    if model.ready { Task { await model.startListening(screen: router.screenName) } }
                 }
                 .accessibilityLabel("Ask Thomas Creek")
                 .accessibilityHint("Double-tap to open. Touch and hold to talk.")
@@ -257,7 +350,6 @@ struct AskButton: View {
                 // so the banner could not be put away.
                 .padding(.bottom, AppUpdate.shared.showBanner ? 132 : 64)
                 .transition(.scale.combined(with: .opacity))
-        }
     }
 
     private var tint: Color { store.role == .child ? (store.me?.style == .little ? Theme.little : Theme.kid) : Theme.accent }
@@ -325,18 +417,32 @@ struct AssistantSheet: View {
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
     }
 
+    /// Chips for the screen behind the panel, from the hub. Without an answer yet (or away from home), the
+    /// usual questions; with the AI off, only what the app can do itself.
     private var suggestions: some View {
-        let s: [String] = kid
+        let fresh = model.chipsPlace == router.screenKey
+        let fallback: [AskChip] = (kid
             ? ["Make my room lights purple", "What chores do I have left?", "Can I have more iPad time?"]
-            : ["Turn off the downstairs lights", "What's for dinner?", "Was anyone at the front door today?", "Add milk to the shopping list"]
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(s, id: \.self) { q in
-                    Button { model.send(q, screen: router.screenName) } label: {
-                        Text(q).font(.footnote).padding(.horizontal, 11).padding(.vertical, 7)
-                            .background(Theme.card, in: Capsule()).overlay(Capsule().stroke(Theme.line))
+            : ["Turn off the downstairs lights", "What's for dinner?", "Was anyone at the front door today?", "Add milk to the shopping list"])
+            .map { AskChip(kind: "ask", text: $0) }
+        let chips = fresh ? model.chips : (model.ready ? fallback : [])
+        return VStack(alignment: .leading, spacing: 6) {
+            if !model.ready {
+                Text("Ask is off on the hub right now." + (chips.isEmpty ? "" : " These still work:"))
+                    .font(.footnote).foregroundStyle(Theme.dim)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(chips) { c in
+                        Button { model.run(c, screen: router.screenName, router: router) } label: {
+                            Label(c.text, systemImage: c.kind == "do" ? "bolt.fill" : (c.kind == "open" ? "arrow.up.right" : "sparkles"))
+                                .labelStyle(ChipLabel(icon: c.kind != "ask"))
+                                .font(.footnote).padding(.horizontal, 11).padding(.vertical, 7)
+                                .background(Theme.card, in: Capsule()).overlay(Capsule().stroke(c.kind == "do" ? Theme.accent.opacity(0.5) : Theme.line))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.busy || (c.kind == "ask" && !model.ready))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -356,6 +462,14 @@ struct AssistantSheet: View {
                 .textSelection(.enabled)
                 // Things the answer names ("the [kitchen lights](thomascreek://device/light.kitchen)") open in the app.
                 .inAppLinks { router.showAssistant = false }
+            if !l.then.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(l.then, id: \.self) { t in
+                        Label("Then: " + t, systemImage: "circle.dotted").font(.caption).foregroundStyle(Theme.dim)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
         .frame(maxWidth: .infinity, alignment: l.kind == .me ? .trailing : .leading)
         .padding(l.kind == .me ? .leading : .trailing, 40)
@@ -426,6 +540,17 @@ struct AssistantSheet: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+}
+
+/// A chip's icon only for the kinds that act or open something; questions read as plain text.
+private struct ChipLabel: LabelStyle {
+    let icon: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            if icon { configuration.icon.imageScale(.small).foregroundStyle(Theme.accent) }
+            configuration.title
+        }
     }
 }
 

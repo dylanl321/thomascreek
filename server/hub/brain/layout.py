@@ -401,6 +401,7 @@ class Planner:
     async def _ask(self, pid: str, sit: dict[str, Any], key: str) -> dict[str, Any] | None:
         try:
             thought = await self.brain.router.think(system=system_for(sit["home"]), payload={"now": sit}, schema=SCHEMA,
+                                                    feature=JOB, record=False,
                                                     tier="cheap" if self.cfg.layout_tier == "cheap" else "smart",
                                                     escalate=False, max_tokens=600)
             words = thought.data

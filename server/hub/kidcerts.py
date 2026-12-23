@@ -285,7 +285,7 @@ def _pick(rows: list[Any], spec: dict[str, Any], kind: str) -> str | None:
 async def _get(client: httpx.AsyncClient, path: str, params: dict[str, Any]) -> dict[str, Any]:
     response = await client.get(TMDB + path, params=params)
     response.raise_for_status()
-    body = response.json()
+    body = await asyncio.to_thread(response.json)  # off the loop: under start-up load a decode held it 1 s
     return body if isinstance(body, dict) else {}
 
 

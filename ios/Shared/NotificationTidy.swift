@@ -18,4 +18,16 @@ enum NotificationTidy {
         }
         if !old.isEmpty { center.removeDeliveredNotifications(withIdentifiers: old) }
     }
+
+    /// The hub says these alerts are over (the door was answered, the garage closed, the person left, or you
+    /// opened it on another device): remove delivered ones whose `group` (hub/notify.py clear_group) matches.
+    static func remove(groups: [String]) async {
+        guard !groups.isEmpty else { return }
+        let wanted = Set(groups)
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications()
+            .filter { ($0.request.content.userInfo["group"] as? String).map(wanted.contains) ?? false }
+            .map(\.request.identifier)
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
 }

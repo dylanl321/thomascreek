@@ -46,6 +46,9 @@ class FrigateConfig(ServiceConfig):
     mqtt_username: str | None = None
     mqtt_password_secret: str = "frigate.mqtt_password"
     mqtt_topic: str = "frigate/events"
+    # Frigate's own websocket (/ws on `url`) relays the same events with no broker login. On by default when no
+    # broker is set; false falls back to the HTTP poll.
+    websocket: bool = True
     mqtt_tls: bool = False
     poll_s: float = 1.0
     # Watch that Frigate is really pulling pictures (hub/frigatewatch.py), and restart it when it freezes.
@@ -294,6 +297,11 @@ class BrainConfig(BaseModel):
     find_tier: str = "cheap"           # the per-answer pick: cheap (Haiku) or smart (Sonnet)
     find_news_hours: float = 12        # how old the web's "what people are watching this week" may get
     find_news_tier: str = "cheap"      # the web search that writes it
+    digest_enabled: bool = True        # each person's evening digest (hub/digest.py)
+    digest_time: str = "19:30"
+    rollup_enabled: bool = True        # quiet notices' pushes wait and go out together
+    rollup_times: list[str] = Field(default_factory=lambda: ["12:00", "17:30"])  # plus with the digest
+    routines_enabled: bool = True      # suggested routines learned from habits (hub/routines.py); never auto-on
     jobs: dict[str, BrainJobConfig] = Field(default_factory=dict)
 
 

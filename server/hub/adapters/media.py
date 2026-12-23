@@ -72,6 +72,13 @@ class Plex(Adapter):
             item = self._item(raw)
             item["thumb_path"] = raw.get("grandparentThumb") or raw.get("thumb")
             item["art_path"] = raw.get("art") or raw.get("grandparentArt")
+            # When Plex added it, and for an episode or a season the show it belongs to, so a "just added" line
+            # can say so truthfully (hub/tvhero.py).
+            item["added_at"] = int(raw["addedAt"]) if str(raw.get("addedAt") or "").isdigit() else None
+            if item["kind"] == "season":
+                item["show"] = raw.get("parentTitle")
+                item["show_id"] = str(raw["parentRatingKey"]) if raw.get("parentRatingKey") else None
+                item["thumb_path"] = raw.get("parentThumb") or raw.get("thumb")
             out.append(item)
         return out
 

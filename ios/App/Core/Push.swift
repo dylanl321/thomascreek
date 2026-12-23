@@ -21,9 +21,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// The hub's silent push: something was sent to this device (or taken off it).
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         if userInfo["clear"] != nil {
-            // The hub's "these alerts are over" push: take expired door and camera alerts off the Lock Screen.
+            // The hub's "these alerts are over" push: take expired door and camera alerts off the Lock Screen,
+            // and any whose group it names (answered, closed, left, or opened on another device).
+            let groups = userInfo["clear_groups"] as? [String] ?? []
+            await NotificationTidy.remove(groups: groups)
             await NotificationTidy.sweep()
-            await DoorbellLive.shared.tidy()
+            if groups.contains("doorbell") { await DoorbellLive.shared.endAll() } else { await DoorbellLive.shared.tidy() }
             return .newData
         }
         guard userInfo["cat"] as? String == "sends" else { return .noData }
@@ -70,6 +73,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let cat = info["cat"] as? String
         let inboxID = info["inbox_id"] as? String
         let title = response.notification.request.content.title
+        if let inboxID, info["group"] is String {
+            // Seen here: the hub takes the same alert off this person's other phones and iPads.
+            Task { await hubQuiet("alert seen") { try await HubClient.shared.send("/v1/alerts/seen", ["inbox_id": inboxID]) } }
+        }
         if TVPairPush.isPairing(title: title, userInfo: info) {
             switch response.actionIdentifier {
             case TVPairPush.approve:

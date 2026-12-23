@@ -197,7 +197,10 @@ class Notifier:
         extra: dict[str, Any] | None = None,
         named: bool = False,
         sort: bool = True,
+        trace: Any = None,
+        rollup: bool = True,
     ) -> list[str]:
+        """`trace` (hub/alertlife.Trace) notes when the inbox row was written and when Apple took each push."""
         assert level in LEVELS
         db = self.hub.db
         # Fixed categories (doorbell, doors, NAS ...) go straight out. Free text is sorted first,
@@ -219,9 +222,17 @@ class Notifier:
             ids.append(iid)
             self.hub.bus.publish({"type": "inbox", "data": self.item(db.one("SELECT * FROM inbox WHERE id=?", [iid]))},
                                  person_id=p["id"])
+            if trace is not None:
+                trace.mark("inbox")
+            digests = getattr(self.hub, "digests", None)
+            if rollup and digests is not None and digests.should_hold(
+                    p, cat=cat, level=level, interruption=interruption, group_key=group_key, silent=silent):
+                # A quiet notice: in the inbox now, its push waits for the next roll-up (hub/digest.py).
+                digests.hold(p["id"], inbox_id=iid, cat=cat, title=title, body=body, ref=ref)
+                continue
             await self._push_person(p["id"], title, body, cat=cat, level=level, inbox_id=iid, ref=ref,
                                     category=push_category, silent=silent, image=image,
-                                    interruption=interruption, extra=extra, group_key=group_key)
+                                    interruption=interruption, extra=extra, group_key=group_key, trace=trace)
         notice = self.tv_notice(level, cat, title, body, group_key, ref)
         if notice and ids:
             # One copy for every TV. No snapshot and no actions: a TV can show it, not approve it.
@@ -256,24 +267,37 @@ class Notifier:
         # and don't collapse unrelated alerts into one.
         collapse = collapse_identifier(kw.get("group_key"))
         thread = collapse or kw["cat"]
-        for d in self.hub.db.all(
-            "SELECT * FROM devices WHERE person_id=? AND status='active' AND apns_token IS NOT NULL", [person_id]
-        ):
-            # Categories are the person's now (self.prefs), the same on every phone they use.
-            ttl = DOORBELL_EXPIRES_S if kw.get("group_key") == "doorbell" else EXPIRES.get(kw["cat"])
-            extra = kw.get("extra")
-            if ttl:
-                extra = {**(extra or {}), "expires": int(time.time() + ttl)}
-            payload = alert_payload(title, body, cat=kw["cat"], inbox_id=kw.get("inbox_id"), ref=kw.get("ref"),
-                                    category=kw.get("category"), level=kw.get("level", "fyi"), thread=thread,
-                                    silent=kw.get("silent", False), image=kw.get("image"),
-                                    interruption=kw.get("interruption"), extra=extra)
-            res = await apns.send(d["apns_token"], payload, env=d.get("apns_env") or "production",
-                                  collapse_id=collapse)
+        devices = self.hub.db.all(
+            "SELECT * FROM devices WHERE person_id=? AND status='active' AND apns_token IS NOT NULL", [person_id])
+        if not devices:
+            return
+        # Categories are the person's now (self.prefs), the same on every phone they use.
+        ttl = DOORBELL_EXPIRES_S if kw.get("group_key") == "doorbell" else EXPIRES.get(kw["cat"])
+        extra = dict(kw.get("extra") or {})
+        if ttl:
+            extra["expires"] = int(time.time() + ttl)
+        if kw.get("group_key"):
+            # The app removes delivered alerts by this name when the hub says the thing is over (clear_group).
+            extra["group"] = kw["group_key"]
+        payload = alert_payload(title, body, cat=kw["cat"], inbox_id=kw.get("inbox_id"), ref=kw.get("ref"),
+                                category=kw.get("category"), level=kw.get("level", "fyi"), thread=thread,
+                                silent=kw.get("silent", False), image=kw.get("image"),
+                                interruption=kw.get("interruption"), extra=extra or None)
+        trace = kw.get("trace")
+
+        async def one(d: dict[str, Any]) -> None:
+            env = d.get("apns_env") or "production"
+            res = await apns.send(d["apns_token"], payload, env=env, collapse_id=collapse)
             if res.token_dead:
                 self.hub.db.update("devices", "id", d["id"], {"apns_token": None})
-            elif res.ok and ttl:
-                self._clear_later(d["id"], d["apns_token"], d.get("apns_env") or "production", extra["expires"])
+            elif res.ok:
+                if trace is not None:
+                    trace.pushed()
+                if ttl:
+                    self._clear_later(d["id"], d["apns_token"], env, extra["expires"])
+
+        # Every phone at once: one slow answer from Apple must not hold the next phone's doorbell.
+        await asyncio.gather(*(one(d) for d in devices))
 
     # -- taking expired alerts off the Lock Screen ---------------------------
     def _clear_later(self, device_id: str, token: str, env: str, expires: float) -> None:
@@ -299,6 +323,44 @@ class Notifier:
                     log.info("clear push failed: %s", type(exc).__name__)
             if self._clear_due:
                 await asyncio.sleep(max(1.0, min(v[0] for v in self._clear_due.values()) - time.time()))
+
+    async def clear_group(self, group: str, person_ids: Iterable[str] | None = None, *, reason: str = "over",
+                          except_device: str | None = None) -> int:
+        """The thing this alert group was about is over. Its inbox rows are marked read (History keeps the
+        alert), open apps drop the card at once (`alert_clear` event), and each phone gets a silent push that
+        removes the delivered alerts carrying this group from the Lock Screen and Notification Center.
+        `person_ids` None: everyone who got an alert in the group in the last day (read or not: a read inbox row
+        can still sit on a Lock Screen). Returns how many people it reached."""
+        db = self.hub.db
+        rows = db.all("SELECT DISTINCT person_id FROM inbox WHERE group_key=? AND ts > ?", [group, time.time() - 86400])
+        people = {r["person_id"] for r in rows if r.get("person_id")}
+        if person_ids is not None:
+            people = set(person_ids)
+        if not people:
+            return 0
+        marks = ",".join("?" * len(people))
+        db.execute(f"UPDATE inbox SET acked_at=? WHERE group_key=? AND acked_at IS NULL AND person_id IN ({marks})",
+                   [time.time(), group, *people])
+        data = {"group": group, "reason": reason}
+        for pid in people:
+            self.hub.bus.publish({"type": "alert_clear", "data": data}, person_id=pid)
+        apns = self.hub.apns
+        if not apns.enabled:
+            return len(people)
+        payload = {"aps": {"content-available": 1}, "clear": 1, "clear_groups": [group]}
+        devices = [d for pid in people for d in db.all(
+            "SELECT * FROM devices WHERE person_id=? AND status='active' AND apns_token IS NOT NULL", [pid])
+            if d["id"] != except_device]
+
+        async def one(d: dict[str, Any]) -> None:
+            try:
+                await apns.send(d["apns_token"], payload, env=d.get("apns_env") or "production",
+                                push_type="background", priority=5, expiration=int(time.time() + 3600))
+            except Exception as exc:  # noqa: BLE001
+                log.info("clear push failed: %s", type(exc).__name__)
+
+        await asyncio.gather(*(one(d) for d in devices))
+        return len(people)
 
     async def send_clear(self, token: str, env: str) -> bool:
         """A silent push: the app wakes briefly and removes delivered alerts whose `expires` has passed.

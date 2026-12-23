@@ -193,14 +193,19 @@ def _memo_key(answers: dict[str, str], skip_set: set[str], *, kids: bool, child:
 async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
                skip: list[str] | None = None, timing: dict[str, int] | None = None,
                allow: Callable[[dict[str, Any]], bool] | None = None, allow_key: str = "",
-               ahead: bool = True) -> dict[str, Any]:
-    """{reply, items, by: ai|rules, sources, news_at}. Never raises for a model problem; plain scoring stands in.
+               ahead: bool = True, plain: bool = False) -> dict[str, Any]:
+    """{reply, items, by: ai|rules, sources, news_at, pending}. Never raises for a model problem; plain scoring
+    stands in.
     `timing` (optional) gets the milliseconds of each part (pool, rank, model), for the route's Server-Timing.
     `allow` (optional) keeps only the cards a child's rating level allows, before ranking, so the model and the
     fill choose among titles the watcher may see; `allow_key` names that level for the memo.
 
     An answer already being worked out (a guess started by `prefetch`, or the same press twice) is waited for, not
-    asked again. With `ahead`, the next "Show me others" page is started in the background once this one is out."""
+    asked again. With `ahead`, the next "Show me others" page is started in the background once this one is out.
+
+    With `plain`, the plain picks come back at once and the full answer is started behind them; `pending` says the
+    same press without `plain` may bring the model's picks (a screen sends both and swaps when the second lands;
+    Dec 23 2026 walk: the result took 6 s while the news was read)."""
     timing = timing if timing is not None else {}
     skip_set = set(skip or [])
     memo_key = _memo_key(answers, skip_set, kids=kids, child=child, who=who, allow_key=allow_key)
@@ -209,6 +214,14 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
     if hit and time.time() - hit[0] < ANSWER_TTL_S:
         timing["memo"] = 0
         answer = hit[1]
+    elif plain and not child and _ready(h):
+        if memo_key not in _inflight:
+            _start(memo_key, _work(h, answers, kids=kids, child=child, who=who, skip_set=skip_set,
+                                   timing={}, allow=allow, allow_key=allow_key, memo_key=memo_key))
+        timing["plain"] = 1
+        quick = await _plain_now(h, answers, kids=kids, skip_set=skip_set, allow=allow, allow_key=allow_key,
+                                 build=True)
+        return {**quick, "pending": True}
     else:
         task = _inflight.get(memo_key)
         if task is None:
@@ -221,7 +234,8 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
         except asyncio.TimeoutError:
             # Still working (a cold start, a slow model): the plain picks now, the full answer later from memo.
             timing["late"] = 1
-            return await _plain_now(h, answers, kids=kids, skip_set=skip_set, allow=allow, allow_key=allow_key)
+            late = await _plain_now(h, answers, kids=kids, skip_set=skip_set, allow=allow, allow_key=allow_key)
+            return {**late, "pending": True}
         if timing.get("ahead"):
             timing["wait"] = round((time.monotonic() - t0) * 1000)
     if ahead and answer.get("more") and len(skip_set) + len(answer.get("items") or []) <= SKIP_MAX:
@@ -230,7 +244,7 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
         if nkey not in _inflight and nkey not in _answers:
             _start(nkey, _work(h, answers, kids=kids, child=child, who=who, skip_set=nxt, timing={},
                                allow=allow, allow_key=allow_key, memo_key=nkey))
-    return answer
+    return {**answer, "pending": False}
 
 
 def prefetch(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
@@ -408,10 +422,14 @@ def _rank_gate() -> asyncio.Semaphore:
 
 
 async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, skip_set: set[str],
-                     allow: Callable[[dict[str, Any]], bool] | None, allow_key: str) -> dict[str, Any]:
-    """The plain picks for a press whose full answer is late. Not kept, so the next press gets the full answer."""
+                     allow: Callable[[dict[str, Any]], bool] | None, allow_key: str,
+                     build: bool = False) -> dict[str, Any]:
+    """The plain picks for a press whose full answer is late (or asked `plain`). Not kept, so the next press gets
+    the full answer. With `build`, a library not read yet is waited for rather than answered "still loading"."""
     news = _news(h)
     hit = _pools.get(kids)
+    if not hit and build:
+        hit = (time.time(), await _pool_cached(h, kids))
     if not hit:
         return {"reply": "Still getting the library ready. Try again in a moment.", "items": [], "by": "rules",
                 "sources": _sources(h, news), "news_at": None, "more": False}
@@ -691,6 +709,7 @@ async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str,
     try:
         thought = await asyncio.wait_for(
             brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier=tier, escalate=False,
+                               feature="tv_find", record=False,
                                max_tokens=900), budget)
     except Exception as exc:  # noqa: BLE001  timeouts and anything else: plain picks stand in
         log.warning("find model run failed: %s", type(exc).__name__)
@@ -815,7 +834,9 @@ async def refresh_news(h: Any) -> bool:
     tier = str(getattr(h.config.brain, "find_news_tier", "cheap") or "cheap")
     try:
         thought = await asyncio.wait_for(
-            brain.router.research(system=NEWS_SYSTEM, prompt=f"Today is {today}. What are people watching this week?",
+            brain.router.research(feature="tv_find", record=False,
+                                  system=NEWS_SYSTEM,
+                                  prompt=f"Today is {today}. What are people watching this week?",
                                   tier=tier, max_uses=4), NEWS_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001
         log.warning("find news refresh failed: %s", type(exc).__name__)

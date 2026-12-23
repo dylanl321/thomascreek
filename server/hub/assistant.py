@@ -26,6 +26,7 @@ from typing import Any
 
 import httpx
 
+from .askscreens import Screens
 from .policy import Subject
 
 log = logging.getLogger("hub.assistant")
@@ -75,6 +76,12 @@ How to work:
 - If something is ambiguous and getting it wrong matters (which door, which kid), ask one short question. Otherwise pick the obvious reading and do it.
 - Chores, routines and family calendar events live on the family board: list, add, change or remove them with /v1/family/items. To change a trip, read GET /v1/trip-tools for TREK's planning tools and their inputs, then POST /v1/trip-tools/{name} with {"arguments": {...}} (removals use DELETE).
 - Use `look` to see a camera when the question is about what is there right now. Describe only what a picture you actually received shows. If `look` gives an error, or you didn't call it, say you couldn't see that camera: never guess or invent what a camera shows.
+- "This", "that" and "here" usually mean what is on the person's screen (given with who is asking). \
+Use the ids given there.
+- When they ask for several things, do them all in one go: run what can run now, in parallel. When one step \
+waits for a confirm card and later steps depend on it, call `after_confirm` with those later steps, say what will \
+happen once they confirm, and stop. You will be told what they confirmed, and then you carry on with the rest. \
+Never run a dependent step before its confirm.
 - You can't change the app's code, network firewall rules, storage, or anyone's permissions.
 - When a reply names a specific thing in the house, make the name a link so the person can tap through to it: [kitchen lights](thomascreek://device/<device id>), [Theo's room](thomascreek://room/<room id>), [Theo](thomascreek://person/<person id>), [the forecast](thomascreek://weather), [front door camera](thomascreek://camera/<camera id>), [Plex](thomascreek://nas/app/<app name>), [the trip](thomascreek://trip/<trip id>), [tacos](thomascreek://recipe/<slug>). Only use ids you got from a tool; if you don't have one, write the plain name. Link only the name itself, a few words, never a whole sentence. Mentioning a temperature or the weather counts: link it to thomascreek://weather."""
 
@@ -87,6 +94,7 @@ class Conversation:
     turns: int = 0
     used_at: float = field(default_factory=time.time)
     pending: dict[str, dict[str, Any]] = field(default_factory=dict)  # confirm id -> request
+    after: list[str] = field(default_factory=list)  # steps the model left for after the person's confirm
 
 
 @dataclass
@@ -96,6 +104,7 @@ class Turn:
     steps: list[dict[str, Any]] = field(default_factory=list)
     confirms: list[dict[str, Any]] = field(default_factory=list)
     changed: bool = False
+    then: list[str] = field(default_factory=list)
 
 
 def _fit(out: dict[str, Any], limit: int = RESULT_CHARS) -> str:
@@ -148,6 +157,7 @@ class Assistant:
         self._catalog: dict[str, str] = {}
         self._client: Any = None
         self._client_key: str | None = None
+        self.screens = Screens(hub)
         # Tests swap this for a fake model.
         self.create = self._create
 
@@ -261,6 +271,13 @@ class Assistant:
                 + "\nOnly GET lines apply. Fill {path} parts yourself.",
              "input_schema": {"type": "object", "additionalProperties": False, "required": ["path"],
                               "properties": {"path": {"type": "string"}, "query": {"type": "object"}}}},
+            {"name": "after_confirm", "description": (
+                "Steps you will do once the person answers the confirm card(s) from this turn, because they depend "
+                "on it (e.g. 'open the garage, then turn on the garage lights' after the garage needs Face ID). "
+                "The app shows them as the rest of the plan and asks you to carry on after the confirm."),
+             "input_schema": {"type": "object", "additionalProperties": False, "required": ["steps"],
+                              "properties": {"steps": {"type": "array", "maxItems": 10, "items": {
+                                  "type": "string", "description": "Short label, e.g. 'Turn on garage lights'."}}}}},
             {"name": "hub_change", "description": (
                 "Change something through the hub as this person (POST, PUT, PATCH or DELETE from the endpoint "
                 "list in hub_get). Deletes and Face ID steps come back as a confirm card instead of running."),
@@ -304,9 +321,17 @@ class Assistant:
 
     async def ask(self, *, app: Any, subject: Subject, device_id: str, auth: str, ip: str | None,
                   text: str, conversation_id: str | None = None, screen: str | None = None,
-                  confirmed: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                  confirmed: list[dict[str, Any]] | None = None, place: str | None = None) -> dict[str, Any]:
         if not self.cfg.enabled:
             raise AssistantError(503, "assistant_off", "The assistant is turned off")
+        from . import aiusage
+
+        why = aiusage.blocked(self.hub, "assistant")
+        if why == "capped":
+            raise AssistantError(503, "ai_capped", "AI has reached this month's spending limit. An admin can raise "
+                                 "it on the hub's AI page; it starts again on the 1st.")
+        if why == "off":
+            raise AssistantError(503, "assistant_off", "An admin switched Ask Thomas Creek off on the AI page")
         self._anthropic()
         self._rate(device_id)
         conv = self._conversation(conversation_id, device_id)
@@ -318,12 +343,22 @@ class Assistant:
             if req:
                 notes.append(f"[{req['summary']}: {'done' if r.get('ok') else 'not done'}"
                              + (f" ({str(r.get('message'))[:120]})" if r.get("message") else "") + "]")
+        if notes and conv.after:
+            notes.append("[Still to do from your plan, if it still makes sense after that answer: "
+                         + "; ".join(conv.after) + "]")
+        if notes:
+            conv.after = []
         user_text = (" ".join(notes) + "\n" if notes else "") + text.strip()[:2000]
         now_text = self.hub.policy.now().strftime("%A %Y-%m-%d %H:%M %Z")
         start = len(conv.messages)
         conv.messages.append({"role": "user", "content": user_text})
         # Who is asking and when goes in a mid-conversation system message, so the
         # tools and system prompt above it stay cached.
+        if place:
+            try:
+                screen = self.screens.describe(subject, place) or screen
+            except Exception as exc:  # noqa: BLE001 - the plain screen name still helps
+                log.info("screen describe failed: %s", type(exc).__name__)
         conv.messages.append({"role": "system", "content": self._who(subject, screen, now_text)})
         conv.turns += 1
 
@@ -392,8 +427,10 @@ class Assistant:
             brain.record_assistant(model=self.cfg.model, usage=usage, person_id=subject.person_id,
                                    latency_ms=int((time.monotonic() - started) * 1000), steps=len(turn.steps),
                                    activity_id=act_id)
+        if turn.then and turn.confirms:
+            conv.after = turn.then[:10]
         return {"conversation_id": conv.id, "reply": reply, "steps": turn.steps, "confirms": turn.confirms,
-                "changed": turn.changed}
+                "changed": turn.changed, "then": conv.after if turn.confirms else []}
 
     # -- tools -------------------------------------------------------------
     async def _tool(self, ctx: dict[str, Any], name: str, inp: dict[str, Any]) -> dict[str, Any]:
@@ -409,6 +446,12 @@ class Assistant:
                 return await self._call(ctx, "POST", "/v1/actions", None, body, str(inp.get("summary") or body["action"]))
             if name == "hub_get":
                 return await self._call(ctx, "GET", str(inp.get("path", "")), inp.get("query") or None, None, None)
+            if name == "after_confirm":
+                steps = [str(x)[:80] for x in (inp.get("steps") or []) if str(x).strip()][:10]
+                ctx["turn"].then = steps
+                if not ctx["turn"].confirms:
+                    return {"ok": True, "note": "Nothing is waiting for a confirm, so do these steps now instead."}
+                return {"ok": True, "note": "Saved. Tell the person what happens after they confirm, then stop."}
             if name == "hub_change":
                 return await self._call(ctx, str(inp.get("method", "POST")).upper(), str(inp.get("path", "")),
                                         None, inp.get("body"), str(inp.get("summary") or "Change"))

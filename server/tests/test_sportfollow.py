@@ -29,6 +29,30 @@ def _boards(now: datetime, state: str = "in") -> None:
     respx.get(url__startswith=tvsport.ESPN).mock(return_value=httpx.Response(200, json={"events": []}))
 
 
+def _leaves(body):
+    """Every scalar in a JSON body, as text."""
+    if isinstance(body, dict):
+        for value in body.values():
+            yield from _leaves(value)
+    elif isinstance(body, list):
+        for value in body:
+            yield from _leaves(value)
+    elif body is not None:
+        yield str(body)
+
+
+def _values_of(body, key):
+    """Every value stored under [key], at any depth."""
+    if isinstance(body, dict):
+        for k, value in body.items():
+            if k == key:
+                yield value
+            yield from _values_of(value, key)
+    elif isinstance(body, list):
+        for value in body:
+            yield from _values_of(value, key)
+
+
 def _follow(phone, *ids: str, **more):
     return phone.client.patch("/v1/me/settings", json={"changes": {"sport.teams": list(ids), **more}}, headers=phone.h)
 
@@ -85,7 +109,12 @@ def test_my_games_come_first_and_hidden_scores_never_leave_the_hub(hub, people):
     [game] = mine["games"]
     assert game["mine"] is True and game["scores_hidden"] is True
     assert game["home"]["score"] is None and game["away"]["score"] is None and game["detail"] == "On now"
-    assert "14" not in str(dylan.client.get("/v1/tv/sport", headers=dylan.h).json()["games"])
+    # No score anywhere in the TV body: no value is a score ("14", "10") and every score field is empty. Not a
+    # substring check: the body carries clock times, and "14" in a start time is not a score (Dec 23 2026: failed
+    # whenever the test ran at a minute or hour with 14 in it).
+    tv_games = dylan.client.get("/v1/tv/sport", headers=dylan.h).json()["games"]
+    assert not {"14", "10"} & set(_leaves(tv_games))
+    assert all(v is None for v in _values_of(tv_games, "score"))
     # Someone else on the same hub still sees the score, and nothing is marked theirs.
     other = avery.client.get("/v1/tv/sport", headers=avery.h).json()["games"][0]
     assert other["home"]["score"] == "14" and "mine" not in other
