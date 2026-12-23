@@ -86,7 +86,8 @@ def test_appliance_types():
 def test_a_dimmer_or_smoke_alarm_in_the_laundry_is_no_washer():
     states = {"sensor.lr_node_status": mp("sensor.lr_node_status", "Laundry Room Ceiling Node status", "alive"),
               "sensor.ls_state": mp("sensor.ls_state", "Laundry Smoke State", "asleep")}
-    room = {"id": "z1", "name": "Laundry Room Ceiling", "integration": "zwave_js", "entities": ["sensor.lr_node_status"]}
+    room = {"id": "z1", "name": "Laundry Room Ceiling", "integration": "zwave_js",
+            "entities": ["sensor.lr_node_status"]}
     smoke = {"id": "z2", "name": "Laundry Smoke", "integration": "zwave_js", "entities": ["sensor.ls_state"]}
     assert appliance_type(room, states) is None and appliance_type(smoke, states) is None
 
