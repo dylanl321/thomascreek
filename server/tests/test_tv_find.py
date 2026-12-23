@@ -473,3 +473,39 @@ def test_ties_are_not_alphabetical_but_stable():
     first = [c["title"] for c, _w, _s in tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())]
     again = [c["title"] for c, _w, _s in tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())]
     assert first == again and first != sorted(first)
+
+
+async def test_plain_picks_come_at_once_and_the_full_answer_follows(hub, monkeypatch):
+    """Dec 23 2026 walk: the result took 6 s while the model read the news. A screen asks `plain` first: the plain
+    picks at once with `pending`, the model's answer started behind them; the same press without `plain` then waits
+    for that one answer (no second model call). A child has nothing pending: plain picks are the whole answer."""
+    from hub import tvfind
+
+    _library(hub)
+    tvfind.forget_answers()
+    calls: list = []
+    gate = asyncio.Event()
+    brain = _counting_brain(calls)
+    real_think = brain.router.think
+
+    async def slow_think(**kw):
+        await gate.wait()
+        return await real_think(**kw)
+
+    brain.router.think = slow_think
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    answers = {"who": "me", "mood": "any", "time": "any", "kind": "any", "fresh": "any"}
+    t0 = time.monotonic()
+    quick = await tvfind.find(hub, answers, kids=False, child=False, who=None, plain=True)
+    assert time.monotonic() - t0 < 1.0
+    assert quick["by"] == "rules" and quick["pending"] is True and quick["items"]
+    gate.set()
+    full = await tvfind.find(hub, answers, kids=False, child=False, who=None, ahead=False)
+    assert full["by"] == "ai" and full["pending"] is False and len(calls) == 1
+    # Once the full answer is kept, `plain` returns it too.
+    again = await tvfind.find(hub, answers, kids=False, child=False, who=None, plain=True, ahead=False)
+    assert again["by"] == "ai" and again["pending"] is False and len(calls) == 1
+    kid = await tvfind.find(hub, {"mood": "any", "time": "any", "kind": "any"}, kids=True, child=True, who=None,
+                            plain=True)
+    assert kid["pending"] is False
+    tvfind.forget_answers()
