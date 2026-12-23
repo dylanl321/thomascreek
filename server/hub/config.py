@@ -46,6 +46,9 @@ class FrigateConfig(ServiceConfig):
     mqtt_username: str | None = None
     mqtt_password_secret: str = "frigate.mqtt_password"
     mqtt_topic: str = "frigate/events"
+    # Frigate's own websocket (/ws on `url`) relays the same events with no broker login. On by default when no
+    # broker is set; false falls back to the HTTP poll.
+    websocket: bool = True
     mqtt_tls: bool = False
     poll_s: float = 1.0
     # Watch that Frigate is really pulling pictures (hub/frigatewatch.py), and restart it when it freezes.

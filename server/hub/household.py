@@ -503,24 +503,35 @@ class Household:
         rows.append({"id": activity_id, "token": token, "env": env, "at": time.time()})
         self.hub.db.kv_set(key, rows[-10:])
 
-    async def end_doorbell_live(self) -> int:
-        """End every doorbell Live Activity the hub knows of, so the card leaves the Lock Screen now."""
+    async def end_doorbell_live(self, answered_by: str | None = None) -> int:
+        """End every doorbell Live Activity the hub knows of, so the card leaves the Lock Screen now.
+        `answered_by`: the door that was opened (the state says "answered")."""
         apns = self.hub.apns
         now = int(time.time())
-        payload = {"aps": {"timestamp": now, "event": "end", "dismissal-date": now,
-                           "content-state": {"status": "ringing", "atUnix": now, "answeredBy": None}}}
-        ended = 0
+        state = {"status": "answered" if answered_by else "ringing", "atUnix": now, "answeredBy": answered_by}
+        payload = {"aps": {"timestamp": now, "event": "end", "dismissal-date": now, "content-state": state}}
+        tokens_by_key = []
         for row in self.hub.db.all("SELECT key, value FROM hub_kv WHERE key LIKE 'la_door.%'"):
             tokens = self.hub.db.kv_get(row["key"]) or []
-            if not tokens:
-                continue
-            if apns.enabled:
-                for t in tokens:
-                    res = await apns.send(t["token"], payload, env=t.get("env") or "production", push_type="liveactivity",
-                                          topic_suffix=".push-type.liveactivity", priority=10)
-                    ended += 1 if res.ok else 0
-            self.hub.db.kv_set(row["key"], [])
-        return ended
+            if tokens:
+                tokens_by_key.append((row["key"], tokens))
+        results: list[Any] = []
+        if apns.enabled:
+            # Every phone at once (a new ring waits on this before it starts its own card).
+            results = await asyncio.gather(*(
+                apns.send(t["token"], payload, env=t.get("env") or "production", push_type="liveactivity",
+                          topic_suffix=".push-type.liveactivity", priority=10)
+                for _, tokens in tokens_by_key for t in tokens), return_exceptions=True)
+        for key, _ in tokens_by_key:
+            self.hub.db.kv_set(key, [])
+        return sum(1 for r in results if not isinstance(r, BaseException) and r.ok)
+
+    async def doorbell_answered(self, door: str) -> int:
+        """Someone opened the door after a ring: the Lock Screen card ends now instead of DOORBELL_LIVE_S later."""
+        old = getattr(self, "_door_end", None)
+        if old and not old.done():
+            old.cancel()
+        return await self.end_doorbell_live(answered_by=door)
 
     def _end_doorbell_later(self, delay: float) -> None:
         """One timer for the latest ring: a new ring pushes the end back."""
@@ -557,20 +568,26 @@ class Household:
             "alert": {"title": "Someone's at the front door", "body": camera_name},
             "stale-date": now + DOORBELL_LIVE_S, "dismissal-date": now + DOORBELL_LIVE_S,
         }}
-        sent = 0
+        targets = []
         for pid in person_ids:
             for d in self.hub.db.devices(pid):
                 if d["status"] != "active":
                     continue
                 tok = self.hub.db.kv_get(f"la_start.{d['id']}")
-                if not tok or not tok.get("token"):
-                    continue
-                res = await apns.send(tok["token"], payload, env=tok.get("env") or "production", push_type="liveactivity",
-                                      topic_suffix=".push-type.liveactivity", priority=10)
-                if res.ok:
-                    sent += 1
-                elif res.token_dead:
-                    self.set_live_token(d["id"], None, "production")
+                if tok and tok.get("token"):
+                    targets.append((d, tok))
+        results = await asyncio.gather(*(
+            apns.send(tok["token"], payload, env=tok.get("env") or "production", push_type="liveactivity",
+                      topic_suffix=".push-type.liveactivity", priority=10) for _, tok in targets),
+            return_exceptions=True)
+        sent = 0
+        for (d, _), res in zip(targets, results):
+            if isinstance(res, BaseException):
+                continue
+            if res.ok:
+                sent += 1
+            elif res.token_dead:
+                self.set_live_token(d["id"], None, "production")
         if sent:
             self._end_doorbell_later(DOORBELL_LIVE_S + 5)
         return sent
