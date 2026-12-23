@@ -59,6 +59,9 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "cameras_events": ("/v1/cameras/events", {"kind": "package"}),
     "cameras_days": ("/v1/cameras/days", {}),
     "cameras_recordings": ("/v1/cameras/140_frontdoor/recordings", {}),
+    # Profile › Digest and routines: one routine the house runs, one it offers, and tonight's digest.
+    "routines": ("/v1/routines", {}),
+    "digest": ("/v1/digest", {}),
 }
 
 
@@ -143,6 +146,20 @@ def _fake_cameras(hub) -> None:
 
     hub.frigate.events_summary = summary
     hub.frigate.recordings_summary = recordings
+def _routines_and_digest(hub, people) -> None:
+    on = {"on": False, "days": "daily", "minute": 22 * 60 + 30, "entity_ids": ["light.kitchen"],
+          "detail": "That happened on 20 of the last 28 days."}
+    hub.db.kv_set("routines.list", [{**on, "id": "rtn_1", "title": "Turn off Kitchen", "enabled": True,
+                                     "accepted_by": people["dylan"]["id"], "accepted_by_name": "Dylan",
+                                     "accepted_at": 1765000000.0, "last_run": "2026-11-16T22:30:00-05:00",
+                                     "last_result": "1 changed, 0 left alone"}])
+    hub.db.kv_set("routines.suggested", {"off:weekdays:1380:light.living_room": {
+        **on, "id": "rsg_1", "key": "off:weekdays:1380:light.living_room", "days": "weekdays", "minute": 1380,
+        "entity_ids": ["light.living_room"], "title": "Turn off Living room at 11 pm?", "days_seen": 14,
+        "eligible": 20, "t": 1765000000.0}})
+    hub.db.kv_set("digest.last." + people["dylan"]["id"], {
+        "day": "2026-11-17", "t": 1765000000.0, "title": "Quiet evening at home", "detail": "",
+        "items": [{"title": "Alerts", "value": "Wind advisory tonight"}], "worded_by": "ai", "facts": ["alerts"]})
 
 
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
@@ -168,6 +185,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
         assert ph.client.post("/v1/tv/phone/queue", headers=ph.h, json={"add": queued}).status_code == 200
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
+    _routines_and_digest(hub, people)
     out = {}
     for name, (path, query) in ROUTES.items():
         r = ph.client.get(path, params=query, headers=ph.h)

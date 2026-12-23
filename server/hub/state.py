@@ -212,6 +212,11 @@ class Hub:
         from .brain import Brain
 
         self.brain = Brain(self)
+        from .digest import Digests
+        from .routines import Routines
+
+        self.digests = Digests(self)    # each person's evening digest and the quiet-notice roll-up
+        self.routines = Routines(self)  # suggested routines from habits; a grown-up turns each one on
         from .tvpicks import Curator
 
         self.explore_curator = Curator(self)
@@ -432,6 +437,8 @@ class Hub:
         self.alerts.start()
         self.household.start()
         self.brain.start()
+        self.digests.start()
+        self.routines.start()
         from .recentlog import install
 
         install()
@@ -796,6 +803,8 @@ class Hub:
         await self.alerts.stop()
         await self.household.stop()
         await self.brain.stop()
+        await self.digests.stop()
+        await self.routines.stop()
         await self.keychecks.stop()
         if getattr(self, "iptv_addresses", None):
             await self.iptv_addresses.stop()

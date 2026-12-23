@@ -198,6 +198,7 @@ class Notifier:
         named: bool = False,
         sort: bool = True,
         trace: Any = None,
+        rollup: bool = True,
     ) -> list[str]:
         """`trace` (hub/alertlife.Trace) notes when the inbox row was written and when Apple took each push."""
         assert level in LEVELS
@@ -223,6 +224,12 @@ class Notifier:
                                  person_id=p["id"])
             if trace is not None:
                 trace.mark("inbox")
+            digests = getattr(self.hub, "digests", None)
+            if rollup and digests is not None and digests.should_hold(
+                    p, cat=cat, level=level, interruption=interruption, group_key=group_key, silent=silent):
+                # A quiet notice: in the inbox now, its push waits for the next roll-up (hub/digest.py).
+                digests.hold(p["id"], inbox_id=iid, cat=cat, title=title, body=body, ref=ref)
+                continue
             await self._push_person(p["id"], title, body, cat=cat, level=level, inbox_id=iid, ref=ref,
                                     category=push_category, silent=silent, image=image,
                                     interruption=interruption, extra=extra, group_key=group_key, trace=trace)
