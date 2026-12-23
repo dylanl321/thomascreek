@@ -4,13 +4,11 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.dirname(__file__))
 
-from fixtures import World, room_json, write_package  # noqa: E402
-from roomkit import geometry as g  # noqa: E402
-from roomkit.scan import load_package  # noqa: E402
-from roomkit.tidy import TidyOptions, tidy_room  # noqa: E402
+from tests.roomkit_fixtures import World, room_json, write_package  # noqa: E402
+from hub.roomkit import geometry as g  # noqa: E402
+from hub.roomkit.scan import load_package  # noqa: E402
+from hub.roomkit.tidy import TidyOptions, tidy_room  # noqa: E402
 
 
 def on_grid(v, step=0.05):

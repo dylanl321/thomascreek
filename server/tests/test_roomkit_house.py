@@ -3,14 +3,12 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.dirname(__file__))
 
-from fixtures import World, room_json, write_package  # noqa: E402
-from roomkit import geometry as g  # noqa: E402
-from roomkit.house import assemble  # noqa: E402
-from roomkit.scan import load_package  # noqa: E402
-from roomkit.tidy import tidy_room  # noqa: E402
+from tests.roomkit_fixtures import World, room_json, write_package  # noqa: E402
+from hub.roomkit import geometry as g  # noqa: E402
+from hub.roomkit.house import assemble  # noqa: E402
+from hub.roomkit.scan import load_package  # noqa: E402
+from hub.roomkit.tidy import tidy_room  # noqa: E402
 
 A = [(0, 0), (4, 0), (4, 4), (0, 4)]          # living room
 B = [(4.15, 0.5), (7.15, 0.5), (7.15, 3.5), (4.15, 3.5)]   # office east of it, one wall between

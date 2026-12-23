@@ -91,7 +91,7 @@ of the same id unless `--replace` is given, and keeps an existing `hub-mapping.j
 ## Tests
 
 ```sh
-cd scanner/tools && python3 -m unittest discover -s tests -v
+cd server && python3 -m pytest -q tests/test_roomkit_tidy.py tests/test_roomkit_house.py
 ```
 
 The tests build synthetic scans in RoomPlan's own JSON shape (rotated, offset and noisy) and check

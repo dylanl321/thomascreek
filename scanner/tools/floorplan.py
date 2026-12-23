@@ -21,10 +21,10 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "server"))
 
-from roomkit.house import assemble  # noqa: E402
-from roomkit.svg import house_svg  # noqa: E402
+from hub.roomkit.house import assemble  # noqa: E402
+from hub.roomkit.svg import house_svg  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_DIR = os.path.join(REPO, "models", "dollhouse", "scanned")
