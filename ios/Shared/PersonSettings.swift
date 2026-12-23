@@ -20,11 +20,22 @@ struct PersonSettings: Codable, Hashable {
     var version: Int = 0
     var settings: [String: JSONValue] = [:]
     var favorites: [String: [FavoriteRef]] = [:]
+    /// Filled by the hub from what this person uses most while they haven't starred anything on Home
+    /// (`favorites_auto`, nil from an older hub or once they star). Their own stars always win.
+    var favoritesAuto: [String: [AutoFavorite]]?
+
+    struct AutoFavorite: Codable, Hashable { var id: String; var uses: Int? }
+
+    enum CodingKeys: String, CodingKey {
+        case version, settings, favorites
+        case favoritesAuto = "favorites_auto"
+    }
 
     static let decoder = JSONDecoder()
 
     func favorites(_ kind: FavoriteKind) -> [FavoriteRef] { favorites[kind.rawValue] ?? [] }
     func isStarred(_ kind: FavoriteKind, _ id: String) -> Bool { favorites(kind).contains { $0.id == id } }
+    func autoFavorites(_ kind: FavoriteKind) -> [String] { (favoritesAuto?[kind.rawValue] ?? []).map(\.id) }
 
     func bool(_ key: String, _ fallback: Bool) -> Bool { settings[key]?.bool ?? fallback }
     func string(_ key: String) -> String? { settings[key]?.string }

@@ -24,6 +24,13 @@ if TYPE_CHECKING:
 
 FAVORITE_KINDS = ("room", "device", "camera", "mode", "media", "recipe", "youtube", "channel", "title")
 MAX_FAVORITES = 60
+# Filling Favorites for someone who hasn't starred anything: what they tapped most in the last four weeks.
+AUTO_DAYS = 28
+AUTO_MIN_USES = 3
+AUTO_ACTIONS = {"light.set": "device", "switch.set": "device", "fan.set": "device", "lock.set": "device",
+                "garage.set": "device", "climate.set": "device", "cover.set": "device", "mode.run": "mode"}
+AUTO_MAX = {"device": 6, "mode": 3}
+AUTO_TTL_S = 600.0
 HOME_SECTIONS = ("whos_home", "rightnow", "weather", "status", "favorites", "modes", "kids", "playing", "printer", "cameras", "holiday",
                  "trip", "today", "systems")
 
@@ -174,7 +181,43 @@ class PersonSettings:
         settings.update({k: v for k, v in rows.items() if _APP_KEY.match(k) or k.startswith("tv.")})
         favorites = {kind: self._visible(s, kind, rows.get(f"fav.{kind}", self._default_favorites(s, kind)))
                      for kind in FAVORITE_KINDS}
-        return {"version": self.version(pid), "settings": settings, "favorites": favorites}
+        out = {"version": self.version(pid), "settings": settings, "favorites": favorites}
+        # Nothing starred on Home yet: the hub fills Favorites from what they use most. Their own stars win:
+        # the first star (or a starred room) and this list is no longer sent.
+        if pid and not any(favorites[k] for k in ("room", "device", "camera", "mode")):
+            auto = self.auto_favorites(s)
+            if auto:
+                out["favorites_auto"] = auto
+        return out
+
+    def auto_favorites(self, s: Subject, now: float | None = None) -> dict[str, list[dict[str, Any]]]:
+        """{kind: [{id, uses}]}: the devices and modes this person ran most in the last AUTO_DAYS days, most used
+        first, only what they may still use. Cached per person for AUTO_TTL_S."""
+        now = time.time() if now is None else now
+        pid = s.person_id
+        if not pid:
+            return {}
+        cache = self.__dict__.setdefault("_auto_cache", {})
+        hit = cache.get(pid)
+        if hit and now - hit[0] < AUTO_TTL_S:
+            return hit[1]
+        rows = self.hub.db.all(
+            "SELECT action, target, COUNT(*) AS n FROM activity WHERE ts > ? AND person_id = ? AND outcome = 'ok' "
+            "AND target IS NOT NULL AND action IN (" + ",".join("?" * len(AUTO_ACTIONS)) + ") "
+            "GROUP BY action, target ORDER BY n DESC LIMIT 60",
+            [now - AUTO_DAYS * 86400, pid, *AUTO_ACTIONS])
+        uses: dict[tuple[str, str], int] = {}
+        for r in rows:
+            k = (AUTO_ACTIONS[r["action"]], r["target"])
+            uses[k] = uses.get(k, 0) + int(r["n"])  # one light turned on and off: one favourite
+        out: dict[str, list[dict[str, Any]]] = {}
+        for (kind, target), n in sorted(uses.items(), key=lambda kv: -kv[1]):
+            if n < AUTO_MIN_USES or len(out.get(kind, [])) >= AUTO_MAX[kind]:
+                continue
+            if self._allowed(s, kind, target):
+                out.setdefault(kind, []).append({"id": target, "uses": n})
+        cache[pid] = (now, out)
+        return out
 
     def favorite_ids(self, s: Subject, kind: str) -> list[str]:
         """Starred ids of one kind, in the person's order (rooms on Home, cameras first...)."""

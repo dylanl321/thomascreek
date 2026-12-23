@@ -84,7 +84,8 @@ struct SmartCard: Codable, Hashable, Identifiable {
     var style: String?
     var buttons: [Button]
 
-    struct Item: Codable, Hashable { var title: String; var value: String?; var url: String? }
+    /// `level` (optional): "bad", "warn" or "more", so each line's dot says how serious that line is.
+    struct Item: Codable, Hashable { var title: String; var value: String?; var url: String?; var level: String? }
 
     struct Button: Codable, Hashable {
         var title: String
@@ -245,6 +246,8 @@ struct HomeSnapshot: Codable, Hashable {
         var items: [StatusItem]?
         /// The hub's live link to Home Assistant is up (nil from an older hub).
         var haLive: Bool?
+        /// Every problem is already on the "Needs you" card on this screen: the strip has nothing of its own to say.
+        var covered: Bool?
     }
     struct StatusItem: Codable, Hashable, Identifiable {
         var id: String

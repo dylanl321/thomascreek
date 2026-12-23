@@ -733,7 +733,7 @@ class HomeModel:
         lap("plan")
         snap: dict[str, Any] = {
             "generated_at": iso(time.time()),
-            "status": self.status(s, devices),
+            "status": self.status(s, devices, smart),
             "people": self.people(s),
             "modes": modes,
             "floors": floors,
@@ -876,15 +876,24 @@ class HomeModel:
             out.append(row)
         return out
 
-    def status(self, s: Subject, devices: list[dict[str, Any]]) -> dict[str, Any]:
-        out = self._status(s, devices)
+    def status(self, s: Subject, devices: list[dict[str, Any]], smart: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """The status strip. Problems the "Needs you" card on the same screen already lists are left to that card,
+        so one broken thing shows in one place; `covered` tells the app the strip has nothing of its own to say."""
+        if smart is not None:
+            covered = any(c.get("rule") == "needs_you" for c in smart)
+        else:  # a live status event: ask the card rule alone
+            try:
+                covered = self.hub.smart.needs_you_showing(s)
+            except Exception:  # noqa: BLE001 - the strip says everything, as before
+                covered = False
+        out = self._status(s, devices, covered)
         ws = getattr(self.hub, "ha_ws", None)
         if ws is not None and ws.enabled:
             # The app's Live / Reconnecting hint: changes reach phones the moment they happen only with this up.
             out["ha_live"] = bool(ws.connected)
         return out
 
-    def _status(self, s: Subject, devices: list[dict[str, Any]]) -> dict[str, Any]:
+    def _status(self, s: Subject, devices: list[dict[str, Any]], covered: bool = False) -> dict[str, Any]:
         ha = self.hub.ha
         if ha.enabled and (self.ha_ok_at is None or ha.last_error):
             since = iso(self.ha_ok_at) if self.ha_ok_at else None
@@ -899,7 +908,7 @@ class HomeModel:
                 changed = self.states[d["id"]].get("last_changed")
                 mins = int((now - _ts(changed)) / 60) if changed else None
                 issues.append(f"{d['name']} open" + (f" {mins} min" if mins else ""))
-        if s.role == "admin":
+        if s.role == "admin" and not covered:
             for h in self.hub.health():
                 if h["enabled"] and h["error"]:
                     said = service_line(h)
@@ -912,6 +921,8 @@ class HomeModel:
                     issues.append(i["title"])
         if issues:
             return {"level": "attention", "line": "; ".join(issues[:3])}
+        if covered:
+            return {"level": "ok", "line": "Nothing else needs you", "covered": True}
         return {"level": "ok", "line": "Everything looks good"}
 
     def _weather_now(self, s) -> dict[str, Any] | None:
