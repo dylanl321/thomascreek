@@ -52,6 +52,19 @@ def _status(v: Any) -> str:
         if v not in STATUSES else v
 
 
+POSTER_PREFIXES = ("/v1/admin/pipeline/poster/", "/v1/pipeline/poster/")
+
+
+def page_poster(v: Any) -> str | None:
+    """A poster address the signed-in admin page can load: the device routes want a bearer, which an <img> or a
+    CSS background never sends, so pipeline posters go through the page's own cookie route."""
+    v = str(v or "")
+    for pre in POSTER_PREFIXES:
+        if v.startswith(pre):
+            return "/admin/media/poster/" + v[len(pre):]
+    return v if v.startswith("/admin/") else None
+
+
 def normalize(raw: dict[str, Any] | None, now: float | None = None) -> dict[str, Any]:
     """Any snapshot made safe to draw: all seven steps in order, known status words, cleaned sentences."""
     raw = raw or {}
@@ -100,7 +113,7 @@ def normalize(raw: dict[str, Any] | None, now: float | None = None) -> dict[str,
         titles.append({
             "key": str(t["key"]), "name": clean(t.get("name") or "Untitled", 100, hosts=False),
             "kind": t.get("kind") if t.get("kind") in ("movie", "show", "episode") else "movie",
-            "year": t.get("year"), "poster": t.get("poster") if str(t.get("poster") or "").startswith("/") else None,
+            "year": t.get("year"), "poster": page_poster(t.get("poster")),
             "step": t.get("step") if t.get("step") in STEP_IDS else "ask",
             "status": st, "note": clean(t.get("note") or "", 140),
             "detail": clean(t.get("detail") or "", 80, hosts=False), "eta_s": t.get("eta_s"),
@@ -162,6 +175,8 @@ async def title(h: "Hub", key: str) -> dict[str, Any] | None:
                 base = journey(snap, key) or {}
                 keep = ("name", "year", "kind", "poster", "note", "detail")
                 out = {**base, **{k: got[k] for k in keep if got.get(k)}}
+                if "poster" in out:
+                    out["poster"] = page_poster(out["poster"])
                 out["journey"] = [{"step": j.get("step") if j.get("step") in STEP_IDS else "ask",
                                    "name": dict((s[0], s[1]) for s in STEPS).get(str(j.get("step")), ""),
                                    "status": _status(j.get("status")) if _status(j.get("status")) in STATUSES

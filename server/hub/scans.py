@@ -9,6 +9,8 @@ On disk, beside hub.db:
   scans/<id>/upload.zip      the package as sent (a retry with the same X-Scan-Id from the same person replaces it)
   scans/<id>/result/         what the converter wrote (plan.svg, house.json, <room>/plan.json)
 
+  scans/house/               every ready scan joined into one house (house.json, plan.svg), rebuilt after each change
+
 In hub_kv `scans.index`: one record per scan, newest first. Besides the public Scan body it keeps who sent it, the
 person's door links from the app (`PUT /v1/scans/{id}/doors`), the links and names read from spoken notes, and the
 model's answers for notes (so a re-conversion never asks again).
@@ -38,6 +40,10 @@ from . import scanvoice
 log = logging.getLogger("hub.scans")
 
 KV_INDEX = "scans.index"
+# Bump when hub.roomkit's output for the same upload changes: ready scans made by an older converter are converted
+# again the next time the list is read (2: wall photos that look at the wall are kept, Dec 23 2026).
+CONVERTER = 2
+KV_HOUSE = "scans.house"
 MAX_UPLOAD = 600 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 MAX_MEMBERS = 5000
@@ -441,7 +447,7 @@ async def convert(h: Any, sid: str) -> dict[str, Any] | None:
             links = merge_links(rec.get("user_links"), links_file, reading.links)
             summary = await asyncio.to_thread(_run_convert, path, result_dir(h, sid), links, reading.names)
             fields: dict[str, Any] = {
-                "status": "ready", "message": None, "converted_at": time.time(),
+                "status": "ready", "message": None, "converted_at": time.time(), "converter": CONVERTER,
                 "rooms": _rooms(summary, reading.notes), "svg": str(summary.get("svg") or "plan.svg"),
                 "voice": {"links": reading.links, "names": reading.names, "notes": reading.notes,
                           "unread": [n["text"] for n in reading.unread][:20]}}
@@ -456,6 +462,8 @@ async def convert(h: Any, sid: str) -> dict[str, Any] | None:
         rec = _update(h, sid, **fields) or now
         h.db.log("scans.convert", "ok" if fields["status"] == "ready" else "error", person_id=rec.get("person_id"),
                  target=sid, params={"rooms": len(rec.get("rooms") or []), "status": fields["status"]})
+        if fields["status"] == "ready":
+            await rebuild_house(h)
         if fields["status"] == "ready" and not rec.get("told"):
             _update(h, sid, told=True)
             await _tell(h, rec)
@@ -492,6 +500,134 @@ def stuck(h: Any) -> list[str]:
             and time.time() - float(r.get("received_at") or 0) > 60]
 
 
+def stale(h: Any) -> list[str]:
+    """Ready scans an older converter made (converted again in the background, one at a time per scan)."""
+    running = converting_now(h)
+    return [str(r["id"]) for r in records(h) if r.get("status") == "ready"
+            and int(r.get("converter") or 1) < CONVERTER and r["id"] not in running]
+
+
+# -- the whole house --------------------------------------------------------------------------------------------------
+# Each scan converts on its own (one room, or a walk split into rooms). Scans made on different days are joined here
+# into one house: every ready scan's room plans go through hub.roomkit.house.assemble, which places rooms by their
+# doors' "leads to" names ("Library" on a door of the entry joins the entry to the Library scan), then by matching
+# doorways. A room scanned twice (same name) keeps the newest scan.
+def house_dir(h: Any) -> Path:
+    return root(h) / "house"
+
+
+def house(h: Any) -> dict[str, Any]:
+    raw = h.db.kv_get(KV_HOUSE)
+    return raw if isinstance(raw, dict) else {"rooms": [], "stories": [], "notes": [], "scans": 0, "built_at": None}
+
+
+def house_plan_path(h: Any) -> Path | None:
+    p = house_dir(h) / "plan.svg"
+    return p if house(h).get("rooms") and p.is_file() else None
+
+
+def _room_key(name: str) -> str:
+    return "".join(ch for ch in name.strip().lower() if ch.isalnum())
+
+
+def _gather_plans(h: Any, ready: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    plans: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rec in ready:  # newest first: a rescan of a room wins over the older scan of it
+        d = result_dir(h, str(rec["id"]))
+        if not d.is_dir():
+            continue
+        for pj in sorted(d.glob("*/plan.json")):
+            try:
+                plan = json.loads(pj.read_text())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(plan, dict) or not plan.get("name") or not plan.get("slug"):
+                continue
+            key = _room_key(str(plan["name"]))
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            plan["scan_id"] = str(rec["id"])
+            plan["slug"] = f"{rec['id']}-{plan['slug']}"
+            plans.append(plan)
+    return plans
+
+
+def _settle_stories(plans: list[dict[str, Any]], house_mod: Any) -> None:
+    """A one-room scan's floor is only guessed from its name ("Basement ..." is -1, else 0). A door that leads to
+    another scan's room puts both on one floor: the room with a known floor (or a name guess other than the plain
+    main-floor default) sets it for the other. Stairs are rooms of their own, so a stair link doesn't cross here."""
+    by_norm = {house_mod._norm(str(p["name"])): p for p in plans}
+    guess = {p["name"]: house_mod._story_of(p, {}) for p in plans}
+    known = {p["name"] for p in plans if "story" in p or guess[p["name"]] != 0}
+    for _ in range(len(plans)):
+        changed = False
+        for p in plans:
+            for o in p.get("openings", []):
+                if o.get("kind") not in ("door", "opening") or not o.get("leads_to") or o.get("outside"):
+                    continue
+                other = by_norm.get(house_mod._norm(str(o["leads_to"])))
+                if other is None or other is p or guess[p["name"]] == guess[other["name"]]:
+                    continue
+                if p["name"] in known and other["name"] not in known:
+                    src, dst = p, other
+                elif other["name"] in known and p["name"] not in known:
+                    src, dst = other, p
+                else:
+                    continue
+                guess[dst["name"]] = guess[src["name"]]
+                known.add(dst["name"])
+                changed = True
+        if not changed:
+            break
+    for p in plans:
+        p["story"] = guess[p["name"]]
+
+
+def _build_house(h: Any, ready: list[dict[str, Any]]) -> dict[str, Any]:
+    """Assemble and write scans/house (sync, in a worker thread). Returns the summary kept in the kv."""
+    import importlib
+
+    house_mod = importlib.import_module("hub.roomkit.house")
+    svg_mod = importlib.import_module("hub.roomkit.svg")
+    plans = _gather_plans(h, ready)
+    out = house_dir(h)
+    if not plans:
+        shutil.rmtree(out, ignore_errors=True)
+        return {"rooms": [], "stories": [], "notes": [], "scans": 0, "built_at": time.time()}
+    _settle_stories(plans, house_mod)
+    built = house_mod.assemble(plans)
+    by_name = {p["name"]: p for p in plans}
+    tmp = out.with_name(out.name + ".new")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    (tmp / "house.json").write_text(json.dumps(built, indent=2) + "\n")
+    (tmp / "plan.svg").write_text(svg_mod.house_svg_all(built, by_name))
+    shutil.rmtree(out, ignore_errors=True)
+    os.replace(tmp, out)
+    scan_of = {p["name"]: p["scan_id"] for p in plans}
+    rooms = [{"name": r.get("name"), "scan_id": scan_of.get(r.get("name")), "story": int(r.get("story") or 0),
+              "placed_by": r.get("method"), "joined_to": r.get("linked_to")} for r in built.get("rooms") or []]
+    stories = [{"level": int(s.get("level") or 0), "name": s.get("name")} for s in built.get("stories") or []]
+    return {"rooms": rooms, "stories": stories, "notes": [str(n) for n in built.get("notes") or []][:30],
+            "scans": len({p["scan_id"] for p in plans}), "built_at": time.time()}
+
+
+async def rebuild_house(h: Any) -> dict[str, Any]:
+    """Join every ready scan into one house. Never raises: a failure keeps the last house and is logged."""
+    lock = _locks(h).setdefault("__house__", asyncio.Lock())
+    async with lock:
+        ready = [r for r in records(h) if r.get("status") == "ready"]
+        try:
+            summary = await asyncio.to_thread(_build_house, h, ready)
+        except Exception as exc:  # noqa: BLE001  the per-scan plans still stand
+            log.warning("whole-house plan failed: %s", type(exc).__name__)
+            return house(h)
+        h.db.kv_set(KV_HOUSE, summary)
+        return summary
+
+
 # -- result zip -------------------------------------------------------------------------------------------------------
 def result_zip(h: Any, sid: str) -> bytes | None:
     """The result folder as one zip (sync)."""
@@ -524,4 +660,10 @@ def admin_html(h: Any) -> str:
                     f"{why}</span></div>{plan}</div>")
     if not rows:
         return ""
+    whole = house(h)
+    if whole.get("rooms"):
+        n = len(whole["rooms"])
+        rows.insert(0, f"<div class=row><div><b>Whole house</b> <span class=dim>{n} room{'s' if n != 1 else ''} "
+                       f"from {int(whole.get('scans') or 0)} scans</span></div>"
+                       "<a class='btn light small' href=/admin/scans/house/plan.svg>Plan</a></div>")
     return f"<h2>Room scans</h2><div class=card>{''.join(rows)}</div>"

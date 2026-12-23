@@ -308,3 +308,28 @@ def test_a_name_with_nothing_left_gets_its_kind(hub):
     home.entity_area["light.h608b_546a"] = "living_room"
     rows = {r["id"]: r for r in asyncio.run(hub.devnames.refresh(use_ai=False))}
     assert rows["light.h608b_546a"]["suggested"] == "Light 546a"
+
+
+def test_a_device_with_several_parts_is_named_once_and_the_schema_is_strict(hub):
+    from hub.devnames import SCHEMA, rules_why
+
+    now = time.time()
+    _house(hub, now)
+    home = hub.home
+    old = now - 5 * DAY
+    for i in range(3):
+        for eid, name in ((f"light.shelf_{i}", f"Shelf {i}"), (f"switch.shelf_{i}_dnd", f"Shelf {i} do not disturb")):
+            home.states[eid] = _dead(eid, name, old, restored=False)
+            home.entity_area[eid] = "living_room"
+            home.entity_meta[eid] = {"platform": "mqtt", "device_id": f"dev_shelf{i}"}
+    hub.devsweep.entries["e_mqtt"] = {"entry_id": "e_mqtt", "domain": "mqtt", "state": "loaded"}
+    hub.devsweep.sweep(now)
+    many = {c["key"]: c for c in hub.devsweep.causes()}["offline_many:mqtt"]
+    assert many["title"] == "3 MQTT devices aren't answering"
+    assert many["names"] == ["Shelf 0", "Shelf 1", "Shelf 2"]
+    item = SCHEMA["properties"]["names"]["items"]
+    assert SCHEMA["additionalProperties"] is False and item["additionalProperties"] is False
+    assert set(item["required"]) == set(item["properties"])
+    assert rules_why("NTZ100487Q Oven") == "Model number taken out"
+    assert rules_why("Office Voice Assistant Assistant") == "Repeated word taken out"
+    assert rules_why("KITCHEN LIGHTS") == "Capitals evened out"

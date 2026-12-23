@@ -31,6 +31,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from .downloadwatch import clean
@@ -54,7 +55,10 @@ FETCH_DEAD_S = 24 * 3600         # a download this slow (ETA past a week) or at 
 ETA_DEAD_S = 7 * 86400
 QUOTA_AT = 0.97
 BRING_BACKLOG = 10
+QUIET_SLOW_S = 6 * 3600          # downloads in flight but nothing finished for this long: say so; bad past QUIET_BAD_S
+QUIET_BAD_S = 12 * 3600
 PAGE = 500
+IMPORTED = {"page": 1, "pageSize": 1, "sortKey": "date", "sortDirection": "descending", "eventType": 3}
 
 STEPS: tuple[tuple[str, str], ...] = (
     ("ask", "Asked for"), ("find", "Finding a copy"), ("fetch", "Downloading"), ("bring", "Coming home"),
@@ -154,6 +158,8 @@ class Reads:
     enabled: dict[str, bool] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
     refused: dict[str, int] = field(default_factory=dict)  # service -> 401/403: it answered, the hub's key was refused
+    last_done: dict[str, Any] | None = None  # {at, name, source}: the newest finished download (seedbox) or import
+    tz: Any = None  # the house's time zone, for "since 6:50 PM yesterday"
 
 
 # -- one queue row -----------------------------------------------------------------------------------------------
@@ -544,8 +550,56 @@ def _add_title(it: dict[str, Any], t: dict[str, Any]) -> None:
         it["since"] = since
 
 
+def _when(at: float, now: float, tz: Any) -> str:
+    """'6:50 PM yesterday', 'today 9:10 AM', 'Mon 6:50 PM' in the house's time zone."""
+    then, today = datetime.fromtimestamp(at, tz), datetime.fromtimestamp(now, tz)
+    clock = then.strftime("%I:%M %p").lstrip("0")
+    days = (today.date() - then.date()).days
+    if days == 0:
+        return f"today {clock}"
+    if days == 1:
+        return f"{clock} yesterday"
+    return f"{then.strftime('%a')} {clock}" if days < 7 else then.strftime("%b %d").replace(" 0", " ")
+
+
+def last_done(torrents: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """The newest finished torrent on the seedbox: {at, name, source}."""
+    best = max((t for t in torrents or [] if float(t.get("completion_on") or 0) > 0),
+               key=lambda t: float(t["completion_on"]), default=None)
+    if best is None:
+        return None
+    return {"at": float(best["completion_on"]), "name": clean(best.get("name"), 80, hosts=False), "source": "seedbox"}
+
+
 def issues_for(r: Reads, titles: dict[str, dict[str, Any]], now: float) -> dict[str, dict[str, Any]]:
     issues: dict[str, dict[str, Any]] = {}
+    # Downloads in flight, but nothing has finished for hours: the plainest sign the line has stopped.
+    # Only downloads that should have finished by now count: ones on the seedbox longer than the quiet window, or
+    # already slow or stuck. A quiet day with nothing asked for, or a download grabbed minutes ago, says nothing.
+    flying = [t for t in titles.values() if t.get("step") == "fetch" and t.get("status") != "done" and
+              (t.get("status") in ("slow", "stuck") or now - float(t.get("since") or now) > QUIET_SLOW_S)]
+    ld = r.last_done
+    if ld and flying and now - float(ld["at"]) > QUIET_SLOW_S:
+        hours = int((now - float(ld["at"])) // 3600)
+        seedbox = ld.get("source") in ("seedbox", "hub")
+        what = "finished downloading" if seedbox else "been filed"
+        it = _issue(issues, "nothing-finishing", "fetch" if seedbox else "file",
+                    "bad" if now - float(ld["at"]) > QUIET_BAD_S else "warn",
+                    f"Nothing has {what} since {_when(float(ld['at']), now, r.tz)}",
+                    f"{len(flying)} download{'s are' if len(flying) != 1 else ' is'} on the way, but nothing has "
+                    f"{what} for {hours} hours. Look at the seedbox first: slow or dead copies, a full quota or a "
+                    "tracker limit stop everything behind them.",
+                    facts={"last_done_at": float(ld["at"]), "source": ld.get("source"), "in_flight": len(flying)})
+        if ld.get("watching"):
+            it["title"] = f"Nothing has finished downloading since {_when(float(ld['at']), now, r.tz)}"
+            it["evidence"].append("The hub hasn't seen a download finish since it started watching then; add the "
+                                  "seedbox login on the admin page for the exact time")
+        else:
+            it["evidence"].append(f"Last {'finished' if seedbox else 'filed'}: {ld['name']}" if ld.get("name") else
+                                  f"Last {'finished' if seedbox else 'filed'} {hours} hours ago")
+        for t in flying:
+            _add_title(it, t)
+        it["since"] = float(ld["at"])
     for svc, err in r.errors.items():
         step = DOWN_STEP.get(svc, "file")
         name = NAMES.get(svc, svc)
@@ -740,6 +794,11 @@ def compose(r: Reads, titles: dict[str, dict[str, Any]], issues: dict[str, dict[
         top = max(mine, key=lambda i: (STATUS_RANK[i["status"]], i["count"]), default=None)
         if top and top["status"] != "ok":
             headline = top["title"]
+        elif stuck or slow:
+            parts = [f"{len(stuck)} stuck"] if stuck else []
+            if slow:
+                parts.append(f"{len(slow)} slow")
+            headline = ", ".join(parts)
         elif moving or waiting:
             parts = []
             if moving:
@@ -762,6 +821,9 @@ def compose(r: Reads, titles: dict[str, dict[str, Any]], issues: dict[str, dict[
         rate = sum(int(t.get("rate") or 0) for t in live)
         if rate:
             step["rate"] = {"bytes_per_s": rate}
+        ld = r.last_done
+        if ld and sid == ("fetch" if ld.get("source") in ("seedbox", "hub") else "file"):
+            step["last_done"] = {"at": ld["at"], "name": ld.get("name"), "when": _when(float(ld["at"]), now, r.tz)}
         if sid == "fetch" and r.seedbox_space and r.seedbox_space.get("total_bytes"):
             sp = r.seedbox_space
             step["meter"] = {"used": round(float(sp["used_bytes"]) / 2**30),
@@ -779,7 +841,7 @@ def compose(r: Reads, titles: dict[str, dict[str, Any]], issues: dict[str, dict[
     real = [i for i in issue_list if i["status"] != "ok"]
     if real:
         top = real[0]
-        plain = top["count"] <= 1 or top["title"][0].isdigit()
+        plain = top["count"] <= 1 or top["title"][0].isdigit() or top["id"] == "nothing-finishing"
         headline = top["title"] if plain else f"{top['title']} ({top['count']})"
     elif live:
         headline = f"Everything is flowing: {len(live)} on the way"
@@ -961,12 +1023,14 @@ class MediaPipe:
                     "/api/v3/wanted/missing", params={"pageSize": PAGE, "monitored": "true", "sortKey": "added",
                                                       "sortDirection": "descending"}))
                 jobs["h_radarr"] = self._read(r, "radarr", radarr.get_json("/api/v3/health"))
+                jobs["imported_radarr"] = self._read(r, "radarr", radarr.get_json("/api/v3/history", params=IMPORTED))
                 jobs["disks"] = self._read(r, "radarr", radarr.get_json("/api/v3/diskspace"))
             if sonarr:
                 jobs["sonarr_wanted"] = self._read(r, "sonarr", sonarr.get_json(
                     "/api/v3/wanted/missing", params={"pageSize": 200, "monitored": "true", "includeSeries": "true",
                                                       "sortKey": "airDateUtc", "sortDirection": "descending"}))
                 jobs["h_sonarr"] = self._read(r, "sonarr", sonarr.get_json("/api/v3/health"))
+                jobs["imported_sonarr"] = self._read(r, "sonarr", sonarr.get_json("/api/v3/history", params=IMPORTED))
             if self._svc("jellyseerr"):
                 jobs["requests"] = self._read(r, "jellyseerr", self.hub.jellyseerr.all_requests(100))
             if seedsync:
@@ -976,10 +1040,17 @@ class MediaPipe:
         if plex and (slow or needs_plex):
             jobs["plex_recent"] = self._read(r, "plex", plex.recently_added(80))
         names = list(jobs)
+        imported: dict[str, Any] | None = None
         got = await asyncio.gather(*jobs.values())
         for name, value in zip(names, got, strict=True):
             if name.startswith("h_"):
                 r.health[name[2:]] = value if isinstance(value, list) else []
+            elif name.startswith("imported_"):
+                for rec in (value or {}).get("records") or [] if isinstance(value, dict) else []:
+                    at = _ts(rec.get("date"))
+                    if at and (imported is None or at > imported["at"]):
+                        imported = {"at": at, "name": clean(rec.get("sourceTitle"), 80, hosts=False),
+                                    "source": "import"}
             elif name.endswith("_queue") or name.endswith("_wanted"):
                 setattr(r, name, list((value or {}).get("records") or []) if isinstance(value, dict) else
                         (value if isinstance(value, list) else None))
@@ -993,8 +1064,26 @@ class MediaPipe:
                 r.health = prev.health
             if r.plex_recent is None:
                 r.plex_recent = prev.plex_recent
+        policy = getattr(self.hub, "policy", None)
+        r.tz = getattr(policy, "tz", None)
+        # The newest finished download: the seedbox knows; without it, the newest import (kept between slow passes).
+        r.last_done = last_done(r.seedbox_torrents) or self._last_fetch_exit(now) or imported or (
+            prev.last_done if prev.last_done and prev.last_done.get("source") == "import" else None)
         await self._fresh_files(r, now)
         return r
+
+    def _last_fetch_exit(self, now: float) -> dict[str, Any] | None:
+        """Without the seedbox login: the last time the hub saw a download leave the seedbox step. If it hasn't
+        seen one, the time it started watching (once that is long enough ago to mean something)."""
+        db = self._db()
+        row = db.one("SELECT at, name FROM pipeline_events WHERE from_step = 'fetch' AND step IN "
+                     "('bring', 'file', 'library', 'watch') ORDER BY at DESC LIMIT 1")
+        if row:
+            return {"at": float(row["at"]), "name": row["name"], "source": "hub"}
+        first = db.one("SELECT MIN(at) AS at FROM pipeline_snaps")
+        if first and first["at"] and now - float(first["at"]) > QUIET_SLOW_S:
+            return {"at": float(first["at"]), "name": None, "source": "hub", "watching": True}
+        return None
 
     async def _fresh_files(self, r: Reads, now: float) -> None:
         """A queue row's movie or episode is the copy Radarr/Sonarr kept when it grabbed the download, so its
@@ -1193,7 +1282,7 @@ class MediaPipe:
             top = bad[0]
             text, level = top["title"], "bad"
         elif slow:
-            top = next((i for i in warn if i["step"] != "find"), warn[0])
+            top = max((i for i in warn if i["step"] != "find"), key=lambda i: i["count"], default=warn[0])
             n = len(slow)
             text, level = f"{n} download{'s' if n != 1 else ''} running slow", "warn"
         else:

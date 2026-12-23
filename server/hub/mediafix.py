@@ -478,6 +478,15 @@ async def _find_sync_restart(c: Ctx) -> Preview:
 
 
 async def _do_sync_restart(c: Ctx, p: Preview) -> str:
+    """A clean redeploy of the NAS app, not SeedSync's own restart command: repeated in-process restarts ran
+    it out of file descriptors ("Errno 24", seen on the house's SeedSync). The command is only the fallback
+    when the hub can't reach the NAS."""
+    app = _nas_app(c.h, "seedsync")
+    truenas = getattr(c.h, "truenas", None)
+    if app and truenas is not None and getattr(truenas, "enabled", False):
+        c.step("Restarting SeedSync on the NAS", "running")
+        await truenas.restart_app(app)
+        return "SeedSync is restarting on the NAS."
     c.step("Restarting SeedSync", "running")
     await c.h.seedsync.restart()
     return "SeedSync is restarting."
@@ -490,7 +499,7 @@ async def _check_sync_restart(c: Ctx, p: Preview) -> tuple[bool | None, str]:
             "latest_remote_scan_failed")
 
     await asyncio.sleep(5)
-    ok = await wait_for(up, 90, 6)
+    ok = await wait_for(up, float(settings(c.h).restart_wait_s), 6)
     return ok, ("SeedSync is back and reading the seedbox." if ok
                 else "SeedSync restarted but still can't read the seedbox. Its seedbox login may have changed.")
 

@@ -71,18 +71,50 @@ final class HubSync: ObservableObject {
         }
     }
 
-    func send(_ scan: ScanSummary, library: RoomLibrary? = nil) {
-        if case .uploading = states[scan.id] { return }
+    /// Scans on this phone the hub has never had (older ones, from before Send to hub, included).
+    func unsent(_ scans: [ScanSummary]) -> [ScanSummary] {
+        // Read-only lookup: this runs while a view draws, so it must not touch @Published caches.
+        scans.filter { scan in
+            records[scan.id] == nil
+                && !FileManager.default.fileExists(atPath: scan.folder.appendingPathComponent(HubRecord.fileName).path)
+                && !Self.busy(states[scan.id])
+        }
+    }
+
+    /// Send every unsent scan, one upload at a time so the phone and the Wi-Fi aren't swamped.
+    func sendAll(_ scans: [ScanSummary], library: RoomLibrary) {
+        let list = unsent(scans)
+        guard !list.isEmpty else { return }
+        for s in list { states[s.id] = .uploading(0) }
+        Task {
+            for s in list {
+                states[s.id] = nil
+                await send(s, library: library)?.value
+            }
+        }
+    }
+
+    private static func busy(_ state: State?) -> Bool {
+        switch state {
+        case .uploading, .converting: true
+        default: false
+        }
+    }
+
+    /// Starts the upload; the returned task ends when the upload does (following the conversion runs on its own).
+    @discardableResult
+    func send(_ scan: ScanSummary, library: RoomLibrary? = nil) -> Task<Void, Never>? {
+        if case .uploading = states[scan.id] { return nil }
         guard let zip = scan.zipURL ?? library.flatMap({ try? $0.rebuildZip(scan) }) else {
             states[scan.id] = .failed("This scan has no zip to send. Open it again after the next save.")
-            return
+            return nil
         }
         states[scan.id] = .uploading(0)
         let app = UIApplication.shared
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = app.beginBackgroundTask(withName: "scan-upload") { app.endBackgroundTask(bg); bg = .invalid }
         let id = manifestID(scan) ?? scan.id
-        Task {
+        return Task {
             defer { if bg != .invalid { app.endBackgroundTask(bg) } }
             do {
                 let hub = try await HouseLink.upload(zip: zip, scanID: id, name: scan.name) { f in
@@ -90,7 +122,7 @@ final class HubSync: ObservableObject {
                 }
                 save(scan, HubRecord(hubID: hub.id, uploadedAt: Date(), zipModified: Self.modified(zip), scan: hub))
                 states[scan.id] = Self.state(of: hub)
-                await follow(scan)
+                Task { await self.follow(scan) }
             } catch {
                 states[scan.id] = .failed(error.localizedDescription)
             }
