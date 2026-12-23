@@ -14,6 +14,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from hub.adapters.cameras import mqtt_to_event, parse_frigate_mqtt
 from hub.push import APNs, PushResult, collapse_identifier
 
+pytestmark = pytest.mark.usefixtures("ordinary_day")
+
 T = time.time()  # event start times near now: an event heard long after it started is never pushed
 
 
