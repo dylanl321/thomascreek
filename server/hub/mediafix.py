@@ -332,14 +332,16 @@ def _nas_app(h: "Hub", svc: str) -> str | None:
 
 
 async def _answers(h: "Hub", svc: str) -> bool:
+    """Whether the app itself is up. Any answer counts, a refused login included: a restart can't fix a key, and
+    restarting an app the hub merely can't sign in to only interrupts it (Dec 23: Prowlarr and SeedSync were
+    restarted by themselves while the hub had no key for them)."""
     a = getattr(h, svc, None)
     if a is None or not a.enabled:
         return False
     try:
-        if svc == "seedsync":
-            st = await a.status()
-            return bool((st.get("server") or {}).get("up", True))
         await a.ping()
+        return True
+    except ServiceError:
         return True
     except AdapterError:
         return False

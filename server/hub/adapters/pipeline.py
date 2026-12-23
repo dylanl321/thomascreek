@@ -177,12 +177,17 @@ class SeedSync(Adapter):
     title = "SeedSync"
     ping_path = "/server/status"
 
+    USER_SECRET = "seedsync.username"
+
     def auth_headers(self) -> dict[str, str]:
+        """SeedSync has no login of its own; when it sits behind one (a basic-auth proxy), the user name and
+        password are saved on the hub's Connections page."""
         pw = self.secret(self.cfg.password_secret)
-        if pw and self.cfg.username:
+        user = self.cfg.username or (self.secret(self.USER_SECRET) if self.vault.has(self.USER_SECRET) else None)
+        if pw and user:
             import base64
 
-            return {"Authorization": "Basic " + base64.b64encode(f"{self.cfg.username}:{pw}".encode()).decode()}
+            return {"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
         return {}
 
     async def status(self) -> dict[str, Any]:
