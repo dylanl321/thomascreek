@@ -186,6 +186,7 @@ class CameraSense:
         self.hub = hub
         self._recent: deque[Sighting] = deque(maxlen=60)
         self._summary_day: str | None = None
+        self._seeing: set[str] = set()   # event ids whose picture Claude is reading now
 
     # -- who may hear about which camera ----------------------------------
     def cameras(self) -> list[str]:
@@ -288,6 +289,9 @@ class CameraSense:
 
     async def _see(self, e: dict[str, Any], cam_title: str) -> str | None:
         eid = str(e["id"])
+        if eid in self._seeing or eid in self.seen():  # one picture per event, ever
+            return None
+        self._seeing.add(eid)
         try:
             line = await asyncio.wait_for(self.see(e, cam_title), SEE_TIMEOUT_S + 3)
         except asyncio.TimeoutError:
@@ -295,6 +299,8 @@ class CameraSense:
         except Exception as exc:  # noqa: BLE001  the alert keeps Frigate's words
             log.info("camera picture line: %s", type(exc).__name__)
             return None
+        finally:
+            self._seeing.discard(eid)
         if line:
             try:
                 await self.hub.alerts.retell_frigate(eid, line)
