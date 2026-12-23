@@ -266,7 +266,9 @@ def names(doc: dict[str, Any], *, kids_only: bool, is_kids: Any) -> dict[str, An
 
     body = {"movies": rows("movies"), "series": rows("series"),
             "categories": {"live": labels("live"), "vod": labels("vod"), "series": labels("series")}}
-    body["version"] = hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+    # The category labels keep the provider's order (screens list categories in it), so the order counts too.
+    order = json.dumps([list(labels(kind)) for kind in ("live", "vod", "series")])
+    body["version"] = hashlib.sha1(json.dumps(body, sort_keys=True).encode() + order.encode()).hexdigest()[:16]
     body["fields"] = ["name", "year", "quality", "service", "episode"]
     return body
 

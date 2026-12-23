@@ -163,7 +163,11 @@ def build(path: Path, doc: dict[str, Any], stamp: str) -> None:
         conn.executemany("INSERT INTO ptext VALUES (?,?,?)", [(p[0], p[1], p[3]) for p in progs])
         conn.executemany("INSERT INTO pfts (rowid, text_cf) VALUES (?,?)",
                          [(p[0] << _ITEM_BITS | p[1], p[3]) for p in progs if p[1] < 1 << _ITEM_BITS])
-        conn.executemany("INSERT INTO meta VALUES (?,?)", [("stamp", stamp), ("version", str(VERSION))])
+        # The provider's category order (get_vod_categories / get_series_categories): pages list categories in it.
+        cats = doc.get("categories") or {}
+        order = [(f"order:{kind}", json.dumps([n for n in cats.get(label) or [] if isinstance(n, str)]))
+                 for kind, label in (("movies", "vod"), ("series", "series"))]
+        conn.executemany("INSERT INTO meta VALUES (?,?)", [("stamp", stamp), ("version", str(VERSION)), *order])
         conn.commit()
     finally:
         conn.close()
@@ -208,6 +212,24 @@ class Reader:
         except sqlite3.Error:
             return None
         return got.get("stamp") if got.get("version") == str(VERSION) else None
+
+    def category_order(self, kind: str) -> list[str]:
+        """The provider's category names for `movies` or `series` in its own order (empty for an index built
+        before Dec 23 2026, which kept none)."""
+        conn = self._conn()
+        if conn is None:
+            raise sqlite3.OperationalError("no catalog index")
+        stamp = self.stamp()
+        memo = self.__dict__.setdefault("_order_memo", {})
+        held = memo.get(kind)
+        if held is None or held[0] != stamp:
+            got = conn.execute("SELECT v FROM meta WHERE k=?", [f"order:{kind}"]).fetchone()
+            try:
+                names = [str(n) for n in json.loads(got[0])] if got else []
+            except (TypeError, ValueError):
+                names = []
+            held = memo[kind] = (stamp, names)
+        return list(held[1])
 
     def categories(self) -> set[str]:
         """Every film and series category name (lower-cased) in the index, once per index build."""
