@@ -96,7 +96,9 @@ def _library(hub) -> None:
 
 def test_the_feed_is_the_contract(hub, people):
     _library(hub)
-    publish(hub, LISTS, can_request=True)
+    # "Released yesterday" is counted in the house's time zone, not the test machine's.
+    yesterday = (hub.policy.now().date() - timedelta(days=1)).isoformat()
+    publish(hub, {**LISTS, "new": [{**LISTS["new"][0], "released": yesterday}]}, can_request=True)
     dylan = people["phones"]["Dylan"]
     theo = people["phones"]["Theo"]
     want = {**ADULT, "curated_by": "rules",
