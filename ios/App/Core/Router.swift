@@ -47,7 +47,15 @@ final class Router {
     var tab: AppTab = .home { didSet { AppMetrics.shared.screen("tab." + tab.rawValue) } }
     var paths: [AppTab: [Destination]] = [:] {
         // The screen that came up, by its kind only (`camera`, never which one).
-        didSet { if let top = paths[tab]?.last { AppMetrics.shared.screen(String(describing: top)) } }
+        didSet {
+            guard let top = paths[tab]?.last else { return }
+            AppMetrics.shared.screen(String(describing: top))
+            // A room opened (not one come back to with Back): the house learns which rooms this person uses.
+            // Cameras are learned on the hub when a stream opens.
+            if (paths[tab]?.count ?? 0) > (oldValue[tab]?.count ?? 0), case .room(let id) = top {
+                AppMetrics.shared.use("room:\(id)")
+            }
+        }
     }
     var showInbox = false
     /// "Move to" from the Now playing Live Activity: the TV to move from (thomascreek://tvs/<id>/move).

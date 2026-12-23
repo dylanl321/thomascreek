@@ -73,6 +73,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let cat = info["cat"] as? String
         let inboxID = info["inbox_id"] as? String
         let title = response.notification.request.content.title
+        if let cat, info["group"] == nil, response.actionIdentifier != UNNotificationDismissActionIdentifier {
+            // Opened: the house learns which notices this person reads (hub/uselog.py). A grouped alert is
+            // learned by the hub from /v1/alerts/seen below.
+            await MainActor.run { AppMetrics.shared.use("notify:\(cat)") }
+        }
         if let inboxID, info["group"] is String {
             // Seen here: the hub takes the same alert off this person's other phones and iPads.
             Task { await hubQuiet("alert seen") { try await HubClient.shared.send("/v1/alerts/seen", ["inbox_id": inboxID]) } }

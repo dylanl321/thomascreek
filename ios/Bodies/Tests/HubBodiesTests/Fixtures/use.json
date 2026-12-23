@@ -1,0 +1,38 @@
+{
+ "learned": [
+  {
+   "id": "light.kitchen",
+   "kind": "device",
+   "label": "Kitchen lights",
+   "last_used": 1798034855,
+   "use_key": "device:light.kitchen",
+   "weight": 1.0
+  }
+ ],
+ "offers": [
+  {
+   "ask": "You never open \u201cEvening digest\u201d. Stop showing this card?",
+   "id": "digest",
+   "kind": "card",
+   "label": "Evening digest",
+   "use_key": "card:digest",
+   "why": "Shown on 6 days in two weeks, never opened"
+  }
+ ],
+ "paused": false,
+ "quieted": [
+  {
+   "at": 1798034855,
+   "use_key": "card:wx_banner"
+  }
+ ],
+ "sinking": [
+  {
+   "id": "digest",
+   "kind": "card",
+   "label": "Evening digest",
+   "use_key": "card:digest",
+   "why": "Shown on 6 days in two weeks, never opened"
+  }
+ ]
+}

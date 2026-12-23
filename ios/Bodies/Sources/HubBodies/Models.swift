@@ -1371,3 +1371,48 @@ struct AISummary: Codable, Hashable {
         var unregistered: Bool?
     }
 }
+
+// MARK: - What the house learned from use
+
+/// `GET /v1/me/use` (or `/v1/people/{id}/use` for a parent looking at a child), and the answer to every change
+/// under it (hub/uselog.py): what this person uses most, what keeps showing and is never opened (it sinks), and
+/// the hub's "You never open X. Quiet it?" offers. The hub learns and decides; the phone shows it and answers.
+struct UseProfile: Codable, Hashable {
+    var paused: Bool
+    var learned: [Learned]
+    var sinking: [Sinking]
+    var quieted: [Quieted]
+    var offers: [Offer]
+
+    struct Learned: Codable, Hashable, Identifiable {
+        var useKey: String
+        var kind: String
+        var label: String
+        var weight: Double
+        var lastUsed: Double?
+        var id: String { useKey }
+    }
+
+    struct Sinking: Codable, Hashable, Identifiable {
+        var useKey: String
+        var kind: String
+        var label: String
+        var why: String
+        var id: String { useKey }
+    }
+
+    struct Quieted: Codable, Hashable, Identifiable {
+        var useKey: String
+        var at: Double?
+        var id: String { useKey }
+    }
+
+    struct Offer: Codable, Hashable, Identifiable {
+        var useKey: String
+        var kind: String
+        var label: String
+        var why: String
+        var ask: String
+        var id: String { useKey }
+    }
+}

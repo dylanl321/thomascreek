@@ -111,6 +111,10 @@ class Hub:
 
         # The apps' usage, errors, crashes and timings, in a file of its own beside hub.db (hub/metrics.py).
         self.metrics = Metrics(self, (data / "metrics.db") if db._path != ":memory:" else Path(":memory:"))
+        from .uselog import UseLog
+
+        # What each person taps and opens, so screens learn from use (hub/uselog.py).
+        self.uselog = UseLog(self)
         self.sends = Sends(self)
         self.notify = Notifier(self)
         from .tvapp import TvApp
@@ -447,6 +451,10 @@ class Hub:
         install()
         logging.getLogger().addHandler(self.metrics.log_handler())
         self.metrics.start()
+        self.uselog.start()
+        from . import uselog
+
+        uselog.register(self)
         self.keychecks.start()
         from .iptvaddr import AddressWatch
 
@@ -823,6 +831,7 @@ class Hub:
         await self.needs_you.stop()
         await self.download_watch.stop()
         await self.metrics.stop()
+        await self.uselog.stop()
         for a in self.adapters:
             await a.close()
         await self.apns.close()

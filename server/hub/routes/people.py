@@ -122,6 +122,8 @@ async def inbox_act(item_id: str, body: InboxAct, request: Request, c: Caller = 
                     h: Hub = Depends(hub)) -> dict[str, Any]:
     """Buttons on a notice. The notice's ref says what it is about."""
     row = _inbox_row(h, c, item_id)
+    if c.viewer is None and getattr(h, "uselog", None) is not None and row.get("cat"):
+        h.uselog.record(f"person:{c.subject.person_id}"[:80], f"notify:{row['cat']}", "press", screen="inbox")
     ids = [a["id"] for a in row.get("actions") or []]
     if body.action not in ids:
         raise error(400, "bad_action", "That button isn't on this notice")
