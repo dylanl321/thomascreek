@@ -33,6 +33,10 @@ def layout(hub, monkeypatch):
     hub.vault.set("anthropic.api_key", "sk-ant-test")
     monkeypatch.setattr(hub.policy, "now", lambda: datetime(2026, 11, 14, 18, 30, tzinfo=hub.policy.tz))
     p: Planner = hub.brain.layout
+    # The real house mode follows the clock; these tests check the plan without one (one test sets its own).
+    if getattr(hub, "housemode", None) is not None:
+        orig = hub.housemode.current
+        monkeypatch.setattr(hub.housemode, "current", lambda *a, **k: {**orig(*a, **k), "id": None, "effects": {}})
     every = {n: {"enabled": True, "ok": True, "title": t} for n, t in (
         ("home_assistant", "Home Assistant"), ("frigate", "Cameras"), ("firewalla", "Network"), ("trek", "Trips"),
         ("family_board", "Family board"), ("mealie", "Meals"), ("show_player", "Holiday lights"))}
@@ -309,12 +313,15 @@ async def test_the_home_screen_built_off_the_loop_still_starts_its_model_call(hu
 def test_the_house_mode_lifts_and_tucks_sections(hub, layout, people, monkeypatch):
     """housemode.py effects reach the Home plan: `first` leads, `hide` is tucked away; the person's own hidden
     sections still win and a safety card still pins Right now."""
-    class Mode:
-        def current(self):
-            return {"id": "wind_down", "effects": {"first": ["today", "rightnow"], "hide": ["cameras", "weather"]}}
-
+    fx = {"id": "wind_down", "effects": {"first": ["today", "rightnow"], "hide": ["cameras", "weather"]}}
     hub.vault.set("anthropic.api_key", "")
-    monkeypatch.setattr(hub, "housemode", Mode(), raising=False)
+    if getattr(hub, "housemode", None) is not None:
+        monkeypatch.setattr(hub.housemode, "current", lambda *a, **k: fx)
+    else:
+        class Mode:
+            def current(self, *a, **k):
+                return fx
+        monkeypatch.setattr(hub, "housemode", Mode(), raising=False)
     s = subject(hub, people["dylan"])
     plan, _ = layout.plan_for(s, [card("habit", 40)])
     assert ids(plan)[:2] == ["today", "rightnow"] and plan["mode"] == "wind_down"

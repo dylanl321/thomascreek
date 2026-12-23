@@ -464,6 +464,16 @@ class Smart:
         got = self._handled.get(s.person_id or "") or []
         return {"count": len(got), "items": got[:20]} if got else None
 
+    def needs_you_showing(self, s: "Subject") -> bool:
+        """Whether this person's Home has the "Needs you" card right now (cheap: no other rule runs)."""
+        if s.role != "admin" or not self.hub.config.smart.enabled:
+            return False
+        hidden = self.hidden(s.person_id)
+        if "needs_you" in set(self.hub.config.smart.off_rules) | set(hidden["muted"]):
+            return False
+        got = r_needs_you(self, Ctx(self, s, self.hub.policy.now()))
+        return bool(got) and hidden["until"].get(got["id"], 0) <= time.time()
+
     def _ui_style(self, s: "Subject") -> str | None:
         p = self.hub.db.person(s.person_id)
         return p.get("ui_style") if p else None

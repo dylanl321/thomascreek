@@ -10,15 +10,22 @@ from hub import editor as ed
 from hub.editor import HOME_MAX, TV_MAX, from_card, from_notice, from_row, hold, item
 
 
-class _NoMode:
-    def current(self):
-        return {"id": None, "effects": {}}
+def set_mode(hub, monkeypatch, mode_id, effects):
+    """The house mode a test wants. The real one follows the clock, so every test pins one."""
+    real = getattr(hub, "housemode", None)
+    if real is None:
+        class Mode:
+            def current(self, *a, **k):
+                return {}
+        real = Mode()
+        monkeypatch.setattr(hub, "housemode", real, raising=False)
+    orig = real.current
+    monkeypatch.setattr(real, "current", lambda *a, **k: {**(orig(*a, **k) or {}), "id": mode_id, "effects": effects})
 
 
 @pytest.fixture(autouse=True)
 def _plain_house(hub, monkeypatch):
-    """No house mode unless a test sets one: the real mode follows the clock."""
-    monkeypatch.setattr(hub, "housemode", _NoMode(), raising=False)
+    set_mode(hub, monkeypatch, None, {})
 
 
 def _ctx(hub, screen, **kw):
@@ -121,12 +128,8 @@ def test_tv_explore_lists_only_what_home_shows(hub, people):
     assert len(out["rows"]) == 16  # every row stays for the Movies and Series pages and Show all
 
 
-def test_house_mode_effects(hub):
-    class Mode:
-        def current(self):
-            return {"id": "wind_down", "effects": {"push": "quiet", "tv": {"calm": True, "rows_first": ["r3"]}}}
-
-    hub.housemode = Mode()
+def test_house_mode_effects(hub, monkeypatch):
+    set_mode(hub, monkeypatch, "wind_down", {"push": "quiet", "tv": {"calm": True, "rows_first": ["r3"]}})
     ids = ["tiles", "continue", "top10", "r1", "r2", "r3"]
     rows = {rid: {"id": rid, "items": [{"tmdb_id": f"{rid}{k}"} for k in range(4)]} for rid in ids[2:]}
     items = [from_row(rid, pos, len(ids), rows.get(rid)) for pos, rid in enumerate(ids)]

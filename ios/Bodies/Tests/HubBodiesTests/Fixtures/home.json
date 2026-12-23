@@ -204,6 +204,7 @@
   }
  ],
  "generated_at": "2026-12-23T15:08:58.064555+00:00",
+ "generated_at": "2026-12-23T15:04:06.056348+00:00",
  "house_mode": {
   "by": null,
   "can_set": true,
@@ -268,18 +269,21 @@
   {
    "avatar": null,
    "id": "per_0ddfe07ef0c34853887d",
+   "id": "per_f70229a8cf3141c0a322",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
    "id": "per_9ac2df00b2214ff78801",
+   "id": "per_9c7f3d983e46460680d0",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
    "id": "per_5badf67fe79c430b9613",
+   "id": "per_a3f5f594d62e4e449a2e",
    "name": "Child",
    "role": "child"
   }
