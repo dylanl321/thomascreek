@@ -269,6 +269,47 @@ class DoorLinkTests(unittest.TestCase):
         out = [o for o in den["openings"] if o.get("outside")]
         self.assertEqual(out[0]["leads_to"], "Outside")
 
+    def _photo(self, w, at, t):
+        x, y, z = w.world3(at, 1.4)
+        return {"file": f"photos/{int(t)}.jpg", "roomIndex": 0, "timestamp": t, "imageWidth": 10, "imageHeight": 10,
+                "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1], "fx": 1, "fy": 1, "cx": 5, "cy": 5}
+
+    def test_a_door_marker_in_the_doorway_names_the_side_the_walker_had_not_been(self):
+        # Standing right in the doorway the marker is on neither side, so the photo trail decides:
+        # the walker came from the west room, so the east room is the guest room.
+        w = World(angle_deg=0)
+        cap = capture_json(w, TWO, TWO_WALLS, doors=[(4, 0.5, 0.9, "door")])
+        photos = [self._photo(w, (1.0, 2.0), 10.0), self._photo(w, (2.5, 1.5), 20.0), self._photo(w, (6.5, 2.0), 40.0)]
+        folder = write_package(os.path.join(self.tmp, "m"), [("Walk", "", cap)], package_id="m", photos=photos,
+                               extra={"scanMode": "walkthrough"},
+                               files={"doorlinks.json": {"links": [
+                                   {"roomIndex": 0, "doorId": None, "leadsTo": "guest room", "outside": False,
+                                    "position": w.world3((4.0, 2.0), 1.4), "source": "marked", "timestamp": 30.0}]}})
+        pkg = load_package(folder)
+        self.assertEqual(pkg.door_links[0]["timestamp"], 30.0)
+        pieces = separate_package(pkg, door_links=pkg.door_links)
+        names = [p.room.name for p in pieces]
+        self.assertEqual(len(pieces), 2, names)
+        guest = next(p for p in pieces if p.room.name == "Guest room")
+        self.assertEqual(guest.named_by, "door link")
+        # it is the piece the late photo (east, after the marker) stands in, not where the trail came from
+        late = (photos[2]["transform"][12], photos[2]["transform"][14])
+        self.assertTrue(g.point_in_polygon(late, guest.room.outline), names)
+
+    def test_a_door_picked_in_the_doors_list_names_the_room_beside_a_named_one(self):
+        # No position and no time (picked after the scan): the west room has a marker name, so the
+        # link names the east room.
+        w = World(angle_deg=0)
+        cap = capture_json(w, TWO, TWO_WALLS, doors=[(4, 0.5, 0.9, "door")])
+        areas = [{"name": "Office", "position": w.world3((1.5, 2.0), 1.4), "roomIndex": 0, "exclude": False,
+                  "timestamp": 1.0}]
+        pkg = load_package(write_package(os.path.join(self.tmp, "d"), [("Walk", "", cap)], package_id="d",
+                                         areas=areas, extra={"scanMode": "walkthrough"}))
+        door = pkg.rooms[0].doors[0]
+        links = [{"room_index": 0, "door_id": door.id, "leads_to": "Nursery", "source": "user"}]
+        names = sorted(p.room.name for p in separate_package(pkg, door_links=links))
+        self.assertEqual(names, ["Nursery", "Office"])
+
 
 class PipelineTests(unittest.TestCase):
     def setUp(self):
