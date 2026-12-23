@@ -171,12 +171,12 @@ def test_a_new_page_adds_its_own_menu_entry(hub, people, home_client, monkeypatc
     monkeypatch.setattr(admin_web, "AREAS", list(admin_web.AREAS))
     monkeypatch.setattr(admin_web, "PAGE_PATHS", set(admin_web.PAGE_PATHS))
     monkeypatch.setattr(admin_web, "ICONS", dict(admin_web.ICONS))
-    admin_web.add_page("/admin/wall", "Wall tablets", group="Watching", after="/admin/devices",
+    admin_web.add_page("/admin/test-tablets", "Wall tablets", group="Watching", after="/admin/devices",
                        icon='<rect x="4" y="3" width="16" height="18" rx="2"/>', words="screens kiosk")
-    admin_web.add_page("/admin/wall", "Again", group="Watching")  # once only
+    admin_web.add_page("/admin/test-tablets", "Again", group="Watching")  # once only
     admin_web.add_page("/admin/x", "X", group="No such group")  # ignored
     _sign_in(home_client, people)
     links = _menu_links(home_client.get("/admin/people").text)
-    assert links.index("/admin/wall") == links.index("/admin/devices") + 1
-    assert links.count("/admin/wall") == 1 and "/admin/x" not in links
-    assert admin_web._here("/admin/wall") == "/admin/wall"
+    assert links.index("/admin/test-tablets") == links.index("/admin/devices") + 1
+    assert links.count("/admin/test-tablets") == 1 and "/admin/x" not in links
+    assert admin_web._here("/admin/test-tablets") == "/admin/test-tablets"
