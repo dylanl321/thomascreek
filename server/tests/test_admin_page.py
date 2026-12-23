@@ -318,7 +318,7 @@ def test_test_button_waits_for_a_check_already_running_and_tests_again(hub):
 def test_save_all_saves_every_changed_key_at_once_and_tests_each_once(hub, people, home_client, monkeypatch):
     _plex_on(hub)
     csrf = _sign_in(people, home_client)
-    page = home_client.get("/admin/watching").text
+    page = home_client.get("/admin/connections").text
     # Text key rows have no Save button of their own; they belong to the one Save all form.
     assert "form=saveall name='v:plex.token'" in page and "id=saveall" in page and "Save all" in page
     runs = []
@@ -441,8 +441,9 @@ def test_pia_refusal_says_what_to_fix():
 
 def test_metadata_sources_section_and_key_checks(hub, people, home_client):
     csrf = _sign_in(people, home_client)
-    page = home_client.get("/admin/watching").text
-    assert "Metadata sources (artwork, ratings, subtitles)" in page
+    page = home_client.get("/admin/connections").text
+    assert "Artwork, ratings and subtitles" in page
+    assert "Edit on Connections" in home_client.get("/admin/watching").text
     for name in ("tmdb.api_key", "fanart.api_key", "omdb.api_key", "opensubtitles.api_key", "subdl.api_key"):
         assert f"name='v:{name}'" in page
     home_client.post("/admin/secrets/bulk", data={"csrf": csrf, "v:tmdb.api_key": "a" * 32, "v:omdb.api_key": "om1",
