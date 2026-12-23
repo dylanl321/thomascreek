@@ -28,7 +28,8 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
                 "note", "photo")),
     ("Kitchen", ("dinner", "meals", "shopping", "ovens", "appliances", "bins")),
     ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "lights_on",
-                   "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy", "printer")),
+                   "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy", "printer",
+                   "console")),
     ("Fun and more", ("media", "now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),

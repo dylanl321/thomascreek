@@ -272,6 +272,21 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
     return out
 
 
+def _activities(raw: Any) -> list[dict[str, Any]]:
+    """Which screen shows while something goes on in the room (hub/wallactivity.py), the most important first."""
+    names = {"playing": "player", "console": "console"}
+    if not isinstance(raw, list) or len(raw) > 6:
+        raise WallError(400, "bad_screen", "activities is a list of at most 6")
+    out = []
+    for a in raw:
+        kind = names.get(str(a.get("when"))) if isinstance(a, dict) else None
+        if kind is None or not isinstance(a.get(kind), str) or not ID_RE.match(str(a.get("screen") or "")):
+            raise WallError(400, "bad_screen", "An activity is {when: playing, player, screen} or "
+                                               "{when: console, console, screen}")
+        out.append({"when": a["when"], kind: a[kind][:80], "screen": a["screen"]})
+    return out
+
+
 def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     if not ID_RE.match(sid):
         raise WallError(400, "bad_screen", "A screen id is lower-case letters, digits, - or _")
@@ -324,6 +339,9 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
                 not all(isinstance(v, str) and ID_RE.match(v) for v in links):
             raise WallError(400, "bad_screen", "links is up to four screen ids")
         screen["links"] = list(links)
+    activities = raw.get("activities")
+    if activities is not None:
+        screen["activities"] = _activities(activities)
     idle = raw.get("idle")
     if idle is not None:
         if not isinstance(idle, dict):
@@ -482,7 +500,25 @@ class WallScreens:
             if want not in screens:
                 raise WallError(404, "not_found", "No such wall screen")
             return screens[want]  # a preview shows the screen asked for, never a moment's swap
-        return self._moment(screens, self._home_screen(s, device_id, screens))
+        home = self._home_screen(s, device_id, screens)
+        return self._active(s, screens, home, self._moment(screens, home))
+
+    @staticmethod
+    def _activities_of(screen: dict[str, Any]) -> list[dict[str, Any]]:
+        """A saved screen that says nothing about them keeps its starter's."""
+        rows = screen.get("activities")
+        return list((STARTERS.get(screen["id"], {}).get("activities") if rows is None else rows) or [])
+
+    def _active(self, s: Subject, screens: dict[str, dict[str, Any]], home: dict[str, Any],
+                moment: dict[str, Any]) -> dict[str, Any]:
+        """What goes on in the room comes before the house's moment: a film at bedtime keeps its film view."""
+        rows = [a for a in self._activities_of(home) if a["screen"] in screens]
+        act = self.hub.wall_activity.now(s, home, rows) if rows else None
+        if act is None:
+            return moment
+        extra = {**moment["_extra"], "picked": {"screen": act["screen"], "why": act["why"], "by": "activity"}}
+        return {**screens[act["screen"]], "room": home.get("room"), "moment": act["when"], "home_screen": home["id"],
+                "_extra": extra}
 
     @staticmethod
     def _links(screen: dict[str, Any]) -> list[str]:
@@ -513,9 +549,10 @@ class WallScreens:
         hm = getattr(self.hub, "housemode", None)
         wall_for = getattr(hm, "wall_for", None)
         if callable(wall_for):
+            views = {a["screen"] for sc in screens.values() for a in self._activities_of(sc)}
             listing = [{"id": sid, "name": sc.get("name"), "room": sc.get("room"),
                         "tiles": sorted({t["tile"] for t in sc.get("layout", [])})} for sid, sc in screens.items()
-                       if sid != TEST_SCREEN]
+                       if sid != TEST_SCREEN and sid not in views]
             try:
                 ans = wall_for(home.get("room"), listing, own=home["id"])
             except Exception:  # noqa: BLE001  house mode failing never blanks a wall
@@ -595,8 +632,12 @@ class WallScreens:
         screen.pop("updated_at", None)
         # What this screen opens (a pill on the top strip); a screen opened that way links nowhere, it goes back.
         names = self.screens()
-        links = [] if want else self._links(self._home_screen(s, device_id, names))
-        screen["links"] = [{"id": i, "name": names[i].get("name") or i} for i in links
+        home = self._home_screen(s, device_id, names)
+        links = [] if want else self._links(home)
+        if (extra.get("picked") or {}).get("by") == "activity":
+            links.insert(0, home["id"])     # the room's own screen stays one tap away
+        screen["links"] = [{"id": i, "name": "Main screen" if i == home["id"] else names[i].get("name") or i}
+                           for i in links
                            if i in names and i != screen["id"]]
         grid = screen.get("grid") or {"cols": COLS, "rows": ROWS}
         body: dict[str, Any] = {"screen": screen, "theme": theme, "grid": grid,
