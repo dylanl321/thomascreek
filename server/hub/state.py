@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import secrets
 import ssl
@@ -17,7 +18,7 @@ from .actions import ActionRunner
 from .artwork import Artwork
 from .dvr import Dvr
 from .assistant import Assistant
-from .alerts import Alerts
+from .alerts import STALE_S, Alerts
 from .camerasense import CameraSense
 from .adapters.cameras import Frigate, mqtt_to_event, parse_frigate_mqtt
 from .settings import PersonSettings
@@ -73,6 +74,7 @@ class Hub:
         self.frigate = Frigate(config.frigate, vault)
         self._frigate_seen: dict[str, dict[str, Any]] = {}
         self._frigate_primed = False
+        self.frigate_ws_on = False  # Frigate's websocket feed is connected (_frigate_ws)
         from .frigatewatch import FrigateWatch
 
         self.frigate_watch = FrigateWatch(self)
@@ -539,7 +541,7 @@ class Hub:
 
         With no broker, or the broker down, the poll itself has to be about a second.
         """
-        if self.frigate.mqtt_connected:
+        if self.frigate.mqtt_connected or self.frigate_ws_on:
             return 30.0
         return max(0.5, float(self.config.frigate.poll_s or 1))
 
@@ -551,6 +553,7 @@ class Hub:
         already happened, so a restart doesn't re-alert the recent events.
         """
         mqtt = asyncio.create_task(self._frigate_mqtt())
+        ws = asyncio.create_task(self._frigate_ws())
         try:
             while True:
                 try:
@@ -562,6 +565,60 @@ class Hub:
                 await asyncio.sleep(self.frigate_poll_delay())
         finally:
             mqtt.cancel()
+            ws.cancel()
+
+    def _frigate_ws_url(self) -> str | None:
+        """Frigate's own websocket (`/ws` on the address the hub already uses). It relays the same `events`
+        messages as its MQTT topic, with no broker login. Measured Dec 22 2026: alerts landed 4.8 s (p50) and
+        9 s (p90) after the detection on the 1 s HTTP poll, because Frigate lists a new event a few seconds late."""
+        base = (self.frigate.cfg.url or "").strip().rstrip("/")
+        if not base.startswith(("http://", "https://")) or not getattr(self.config.frigate, "websocket", True):
+            return None
+        return "ws" + base[4:] + "/ws"
+
+    async def _frigate_ws(self) -> None:
+        url = self._frigate_ws_url()
+        if not url or (self.config.frigate.mqtt_host or "").strip():
+            return  # the broker already pushes; one live feed is enough
+        import websockets
+
+        backoff = 1.0
+        while True:
+            try:
+                headers = self.frigate.auth_headers() if url.startswith("wss") else {}
+                kw: dict[str, Any] = {"open_timeout": 10, "ping_interval": 30, "max_size": 2**22}
+                if headers:
+                    kw["additional_headers"] = headers
+                if url.startswith("wss"):
+                    kw["ssl"] = ssl._create_unverified_context()  # Frigate's own self-signed port, LAN only
+                async with websockets.connect(url, **kw) as sock:
+                    self.frigate_ws_on = True
+                    backoff = 1.0
+                    log.info("Frigate events connected (websocket)")
+                    async for raw in sock:
+                        await self._on_frigate_ws(raw)
+            except asyncio.CancelledError:
+                self.frigate_ws_on = False
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self.frigate_ws_on = False
+                log.info("Frigate websocket: %s", type(exc).__name__)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 30.0)
+
+    async def _on_frigate_ws(self, raw: bytes | str) -> None:
+        """One websocket message. Only `events` matters; the rest (audio levels, motion) is skipped cheaply."""
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
+        if '"events"' not in raw[:40]:
+            return
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(msg, dict) or msg.get("topic") != "events":
+            return
+        await self._on_frigate_mqtt(msg.get("payload") or "")
 
     async def _poll_frigate_once(self) -> None:
         await self.frigate.camera_info()
@@ -615,13 +672,16 @@ class Hub:
         parsed = parse_frigate_mqtt(payload)
         if not parsed:
             return
-        _kind, after = parsed
+        kind, after = parsed
         info = self.frigate._info.get(after.get("camera") or "") or {}
         size = None
         if info.get("width") and info.get("height"):
             size = (float(info["width"]), float(info["height"]))
+        event = mqtt_to_event(after, size)
+        if kind == "end" and not event.get("end_time"):
+            event["end_time"] = time.time()
         try:
-            await self.note_frigate_event(mqtt_to_event(after, size))
+            await self.note_frigate_event(event)
         except Exception as exc:  # noqa: BLE001
             log.warning("Frigate event %s: %s", after.get("id"), exc)
 
@@ -655,19 +715,35 @@ class Hub:
             if e.get("false_positive"):
                 return "false"
             try:
+                # The TVs first: publishing is instant, the phone pushes below wait on Apple. A repeat id
+                # never gets here, so the phone and the TVs can't both double-alert.
+                start = e.get("start_time")
+                if not (isinstance(start, (int, float)) and time.time() - float(start) > STALE_S):
+                    self.home_alerts.note_frigate(e)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("door alert failed: %s", exc)
+            try:
                 n = await self.alerts.on_frigate(e)
             except Exception as exc:  # noqa: BLE001
                 log.warning("camera alert failed: %s", exc)
                 n = 0
-            try:
-                # The TVs hear a person at the door from this same pass. A repeat id
-                # never gets here, so the phone and the TVs can't both double-alert.
-                self.home_alerts.note_frigate(e)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("door alert failed: %s", exc)
             if n:
                 self._frigate_seen[eid]["alerted"] = True
+            if e.get("end_time"):
+                self._frigate_seen[eid]["ended"] = True
+                if n:
+                    try:
+                        await self.alerts.frigate_ended(e)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("camera alert end failed: %s", exc)
             return "new"
+        if e.get("end_time") and not seen.get("ended"):
+            seen["ended"] = True
+            if seen.get("alerted"):
+                try:
+                    await self.alerts.frigate_ended(e)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("camera alert end failed: %s", exc)
         if snap and not seen.get("has_snapshot"):
             seen["has_snapshot"] = True
             self._publish_frigate_event(e)

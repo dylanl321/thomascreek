@@ -18,7 +18,7 @@ from .deps import Caller, caller, error, hub, require_confirm
 
 # What a TV subscription is allowed to receive. Anything else (cameras, printers,
 # other people's now-playing) is dropped. Doorbell and house alerts arrive as inbox.
-_TV_EVENTS = frozenset({"device", "status", "inbox", "tv_command", "tv_remote", "tv_tune", "tv_manage", "snapshot", "home_alert", "bedtime", "explore", "dvr_update", "config_changed", "tv_watching"})
+_TV_EVENTS = frozenset({"device", "status", "inbox", "tv_command", "tv_remote", "tv_tune", "tv_manage", "snapshot", "home_alert", "home_alert_end", "bedtime", "explore", "dvr_update", "config_changed", "tv_watching"})
 _TV_ALERTS = frozenset({"house", "kitchen", "weather", "doors"})
 
 router = APIRouter(prefix="/v1", tags=["home"])
@@ -51,7 +51,7 @@ def shape_event(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | None
         return _shape_for_tv(h, s, ev)
     if ev.get("type") in ("tv_command", "tv_remote", "tv_tune", "tv_manage", "config_changed", "tv_watching"):
         return None
-    if ev.get("type") == "home_alert":
+    if ev.get("type") in ("home_alert", "home_alert_end"):
         # Door camera alerts are grown-up media; a child's phone gets one only when kids are switched on.
         if s.role in ("pending", "guest"):
             return None
@@ -116,6 +116,9 @@ def _shape_for_tv(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | No
         if (h.tv_app.tvs().get(s.tv_id or "") or {}).get("foreground") is False:
             return None
         return ev
+    if kind == "home_alert_end":
+        # Closing a pop-up carries no picture; any TV that could have shown it may close it.
+        return ev if h.home_alerts.shows_on(s.is_child_like) else None
     if kind == "bedtime":
         data = ev.get("data") or {}
         if data.get("state") not in ("warning", "locked", "unlocked"):

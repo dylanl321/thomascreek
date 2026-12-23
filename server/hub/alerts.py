@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 if TYPE_CHECKING:
     from .state import Hub
 
+from .alertlife import AlertTimings
 from .db import new_id
 
 log = logging.getLogger("hub.alerts")
@@ -73,6 +74,16 @@ DEFAULT_PREFS: dict[str, Any] = {
     "quiet": {"on": False, "from": "22:00", "to": "06:30", "ring_urgent": True},
 }
 DEFAULT_CAMERA_WORDS = ("frontdoor", "front_door", "sidedoor", "side_door")
+# A Frigate event first heard this long after it started (a hub restart, a detection that only later stopped
+# being a false positive, a parked car's update) goes to History, never to a phone: "a person at the door"
+# an hour late is worse than none. The live feed hears a real one within a few seconds.
+STALE_S = 180
+# A camera alert leaves the Lock Screen and the inbox this long after Frigate says the person (car, animal) left,
+# unless something newer arrived on that camera. Packages stay: a package is still there when the carrier leaves.
+LEFT_S = 120
+# A ring counts as answered when a door by it opens or unlocks within this long.
+ANSWER_S = 600
+ANSWER_WORDS = re.compile(r"front|entry|breezeway|porch|foyer|main door", re.I)
 GAPS = (60, 300, 900, 3600)
 
 
@@ -94,6 +105,11 @@ class Alerts:
         self._pruned = 0.0
         # event id -> the push already sent, so a snapshot that arrives a moment later can replace it
         self._frigate_open: dict[str, dict[str, Any]] = {}
+        self.timings = AlertTimings()                      # hub/alertlife.py, GET /v1/alerts/timings
+        self._cam_last: dict[str, dict[str, Any]] = {}     # camera alert group -> {event, people, at}
+        self._rang: dict[str, Any] | None = None           # the last doorbell ring, until answered or ANSWER_S
+        self._hazard_open: dict[str, dict[str, Any]] = {}  # hazard entity -> who was told, to say when it's clear
+        self._tasks: set[asyncio.Task] = set()
 
     # -- settings ----------------------------------------------------------
     def sources(self) -> dict[str, Any]:
@@ -356,18 +372,42 @@ class Alerts:
     async def _deliver(self, people: list[tuple[dict[str, Any], dict[str, Any]]], *, title: str, body: str | None,
                        cat: str, urgent: bool = False, level: str = "fyi", ref: str | None = None,
                        image: str | None = None, push_category: str | None = None, group: str | None = None,
-                       extra: dict[str, Any] | None = None, named: bool = False, sort: bool = True) -> int:
-        n = 0
-        for person, prefs in people:
+                       extra: dict[str, Any] | None = None, named: bool = False, sort: bool = True,
+                       trace: Any = None) -> int:
+        """Everyone at once. One after another, the last of five phones heard the doorbell after every other
+        phone's round trip to Apple; now they all go in the same moment."""
+
+        async def one(person: dict[str, Any], prefs: dict[str, Any]) -> None:
             silent = self._quiet_now(prefs["quiet"]) and not (urgent and prefs["quiet"].get("ring_urgent", True))
             await self.hub.notify.send(
                 title=title, body=body, cat=cat, level=("act_now" if urgent and not silent else level),
                 person_ids=[person["id"]], ref=ref, group_key=group, push_category=push_category,
-                silent=silent, image=image, interruption=None if urgent else "active", extra=extra, named=named, sort=sort,
+                silent=silent, image=image, interruption=None if urgent else "active", extra=extra, named=named,
+                sort=sort, trace=trace,
             )
-            n += 1
+
+        results = await asyncio.gather(*(one(p, pr) for p, pr in people), return_exceptions=True)
+        for (p, _), r in zip(people, results, strict=True):
+            if isinstance(r, BaseException):
+                log.warning("alert to %s failed: %s", p.get("id"), r)
+        n = len(people)
         self.sent += n
         return n
+
+    def _later(self, delay: float, job: Any) -> None:
+        async def run() -> None:
+            await asyncio.sleep(delay)
+            try:
+                await job()
+            except Exception as exc:  # noqa: BLE001
+                log.info("alert follow-up failed: %s", exc)
+
+        try:
+            t = asyncio.get_running_loop().create_task(run())
+        except RuntimeError:
+            return
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
 
     # -- Frigate -----------------------------------------------------------
     async def on_frigate(self, e: dict[str, Any], now: float | None = None) -> int:
@@ -386,6 +426,10 @@ class Alerts:
         cam_title = camera_name(self.hub, cam)
         image = push_image(e)
         ref = f"thomascreek://camera/{cam}"
+        start = e.get("start_time")
+        stale = isinstance(start, (int, float)) and time.time() - float(start) > STALE_S  # the real clock, not `now`
+        trace = None if stale else self.timings.start("package" if label in PACKAGE_LABELS else "camera", start,
+                                                        camera=cam, key=str(e.get("id") or ""), heard_at=now)
         sense = self.hub.camera_sense
         came = sense.note(e, now)
         viewers = self._camera_people(cam)
@@ -394,16 +438,19 @@ class Alerts:
             self.record("package", f"Package at the {cam_title.lower()}", body, viewers,
                         ref=ref, image=image, key=f"pkg:{cam}", gap=1800, now=now,
                         payload={"event_id": e["id"], "label": label, "camera": cam})
-            who = [(p, pr) for p in viewers if (pr := self.prefs(p["id"]))["on"] and pr["package"]
-                   and self._cooled(p["id"], cam, "package", 1800, now)]
+            who = [] if stale else [(p, pr) for p in viewers if (pr := self.prefs(p["id"]))["on"] and pr["package"]
+                                    and self._cooled(p["id"], cam, "package", 1800, now)]
             title = f"Package at the {cam_title.lower()}"
             extra = {"event_id": e["id"], "label": label}
+            # Its own group: a person walking off on this camera clears their alert, never the package's.
             n = await self._deliver(who, title=title, body=body,
-                                    cat="cameras", ref=ref, image=image, group=f"cam:{cam}",
-                                    push_category="CAMERA_PACKAGE", extra=extra)
+                                    cat="cameras", ref=ref, image=image, group=f"pkg:{cam}",
+                                    push_category="CAMERA_PACKAGE", extra=extra, trace=trace)
             self._opened(e.get("id"), who, image=image, title=title, body=body, ref=ref,
-                         group=f"cam:{cam}", category="CAMERA_PACKAGE", extra=extra, came_from=came,
+                         group=f"pkg:{cam}", category="CAMERA_PACKAGE", extra=extra, came_from=came,
                          cam_title=cam_title)
+            if who:
+                self.timings.done(trace)
             if n:
                 sense.see_soon(e, cam_title)
             return n
@@ -431,17 +478,47 @@ class Alerts:
                     continue
             if self._cooled(p["id"], cam, group, float(pr["gap_s"]), now):
                 who.append((p, pr))
-        if not who:
+        if not who or stale:
             return 0
         title = f"{what} at the {cam_title.lower()}"
         extra = {"event_id": e["id"], "label": label}
         n = await self._deliver(who, title=title, body=body, cat="cameras", ref=ref, image=image,
-                                group=f"cam:{cam}", push_category=f"CAMERA_{group.upper()}", extra=extra)
+                                group=f"cam:{cam}", push_category=f"CAMERA_{group.upper()}", extra=extra, trace=trace)
         self._opened(e.get("id"), who, image=image, title=title, body=body, ref=ref, group=f"cam:{cam}",
                      category=f"CAMERA_{group.upper()}", extra=extra, came_from=came, cam_title=cam_title,
                      nobody_home=empty)
+        self._cam_last[f"cam:{cam}"] = {"event": str(e.get("id") or ""), "people": [p["id"] for p, _ in who],
+                                        "at": now, "ended": None}
+        self.timings.done(trace)
         sense.see_soon(e, cam_title)
         return n
+
+    async def frigate_ended(self, e: dict[str, Any], now: float | None = None) -> bool:
+        """Frigate says the person (car, animal) left. If theirs is still the latest alert on that camera, it
+        leaves the Lock Screen, the inbox and the TV LEFT_S later, unless someone new turns up first."""
+        now = now or time.time()
+        cam, label = e.get("camera") or "", e.get("label") or ""
+        if label in PACKAGE_LABELS or not cam:
+            return False
+        group = f"cam:{cam}"
+        last = self._cam_last.get(group)
+        eid = str(e.get("id") or "")
+        if not last or last["event"] != eid or last.get("ended"):
+            return False
+        last["ended"] = now
+
+        async def clear() -> None:
+            cur = self._cam_last.get(group)
+            if cur is not last:  # someone newer arrived: their alert stays
+                return
+            self._cam_last.pop(group, None)
+            info = self._frigate_open.get(cur["event"])
+            if info is not None:
+                info["cleared"] = True  # a late picture or Claude's words must not bring it back
+            await self.hub.notify.clear_group(group, cur["people"], reason="left")
+
+        self._later(LEFT_S, clear)
+        return True
 
     def _camera_people(self, cam: str) -> list[dict[str, Any]]:
         """Grown-ups who may see this camera: a `cameras` deny or a camera.view deny for it keeps them out."""
@@ -469,9 +546,12 @@ class Alerts:
         """The same detection grew a snapshot. Replace the push; don't start another alert."""
         info = self._frigate_open.get(str(e.get("id") or ""))
         image = push_image(e)
-        if not info or not image or info.get("image"):
+        if not info or not image or info.get("image") or info.get("cleared"):
             return 0
         info["image"] = image
+        tr = self.timings.get(str(e.get("id") or ""))
+        if tr is not None:
+            tr.mark("picture")
         try:
             sense = self.hub.camera_sense
             line = None if info.get("seen") else sense.describe(e, info.get("cam_title") or "",
@@ -481,12 +561,12 @@ class Alerts:
                 info["body"] = line
         except Exception as exc:  # noqa: BLE001  keep the first words
             log.info("camera line on refresh: %s", exc)
-        for pid, silent in info["people"]:
-            await self.hub.notify.push_update(
-                pid, info["title"], info["body"], cat="cameras", level=info["level"], ref=info["ref"],
-                group_key=info["group"], category=info["category"], silent=silent, image=image,
-                interruption=info["interruption"], extra=info["extra"],
-            )
+        # The picture replaces the alert quietly: the phone already buzzed for this person a moment ago.
+        await asyncio.gather(*(self.hub.notify.push_update(
+            pid, info["title"], info["body"], cat="cameras", level=info["level"], ref=info["ref"],
+            group_key=info["group"], category=info["category"], silent=True, image=image,
+            interruption="passive", extra=info["extra"],
+        ) for pid, _silent in info["people"]), return_exceptions=True)
         return len(info["people"])
 
     async def retell_frigate(self, event_id: str, line: str) -> int:
@@ -498,12 +578,13 @@ class Alerts:
         if not info:
             return 0
         info["body"], info["seen"] = line, True
-        for pid, _silent in info["people"]:
-            await self.hub.notify.push_update(
-                pid, info["title"], line, cat="cameras", level=info["level"], ref=info["ref"],
-                group_key=info["group"], category=info["category"], silent=True, image=info.get("image"),
-                interruption="passive", extra=info["extra"],
-            )
+        if info.get("cleared"):  # the person already left and the alert was taken away: don't bring it back
+            return 0
+        await asyncio.gather(*(self.hub.notify.push_update(
+            pid, info["title"], line, cat="cameras", level=info["level"], ref=info["ref"],
+            group_key=info["group"], category=info["category"], silent=True, image=info.get("image"),
+            interruption="passive", extra=info["extra"],
+        ) for pid, _silent in info["people"]), return_exceptions=True)
         return len(info["people"])
 
     # -- Home Assistant ------------------------------------------------------
@@ -522,34 +603,58 @@ class Alerts:
         sent = 0
         # Doorbell
         if eid in self.doorbells() and (eid.startswith("event.") or n in OPEN_STATES):
+            trace = self.timings.start("doorbell", _ha_time(new), heard_at=now)
             cam = src["doorbell_camera"] or next(iter(self.default_cameras()), None)
+            # The TVs first: publishing is instant, and the pushes below wait on Apple.
+            try:
+                if self.hub.home_alerts.note_doorbell(eid, cam, now):
+                    trace.mark("tv")
+            except Exception as exc:  # noqa: BLE001
+                log.info("door alert failed: %s", exc)
             image = f"/v1/cameras/{cam}/snapshot.jpg" if cam else None
             self.record("doorbell", "Someone's at the front door", "Doorbell pressed", self._people(),
                         ref=f"thomascreek://camera/{cam}" if cam else None, image=image, key=f"bell:{eid}", gap=20, now=now)
             who = [(p, pr) for p in self._people() if (pr := self.prefs(p["id"]))["on"] and pr["doorbell"]
                    and self._cooled(p["id"], eid, "doorbell", 20, now)]
-            sent += await self._deliver(who, title="Someone's at the front door", body="Doorbell pressed",
-                                        cat="cameras", urgent=True, ref=f"thomascreek://camera/{cam}" if cam else None,
-                                        image=image, push_category="DOORBELL", group="doorbell")
-            try:
-                await self.hub.household.doorbell_live([p["id"] for p, _ in who], cam,
-                                                       self._name(self.hub.home.states.get(f"camera.{cam}"), cam or "Door") if cam else "Front door")
-            except Exception as exc:  # noqa: BLE001
-                log.info("doorbell live activity failed: %s", exc)
-            try:
-                self.hub.home_alerts.note_doorbell(eid, cam, now)
-            except Exception as exc:  # noqa: BLE001
-                log.info("door alert failed: %s", exc)
+            self._rang = {"at": now, "eid": eid, "people": [p["id"] for p, _ in who]}
+            cam_name = self._name(self.hub.home.states.get(f"camera.{cam}"), cam or "Door") if cam else "Front door"
+            pushed, live = await asyncio.gather(
+                self._deliver(who, title="Someone's at the front door", body="Doorbell pressed",
+                              cat="cameras", urgent=True, ref=f"thomascreek://camera/{cam}" if cam else None,
+                              image=image, push_category="DOORBELL", group="doorbell", trace=trace),
+                self.hub.household.doorbell_live([p["id"] for p, _ in who], cam, cam_name),
+                return_exceptions=True)
+            if isinstance(live, BaseException):
+                log.info("doorbell live activity failed: %s", live)
+            if isinstance(pushed, BaseException):
+                log.warning("doorbell push failed: %s", pushed)
+            else:
+                sent += pushed
+            self.timings.done(trace)
+        # Someone opened the door after a ring: the ring is answered, on every phone, Home card and TV.
+        elif self._rang and n in OPEN_STATES and now - self._rang["at"] < ANSWER_S and eid in self.answer_doors():
+            await self.doorbell_answered(name, now)
         # Leak, smoke, gas, CO
         if eid in self.hazards() and n == "on":
+            trace = self.timings.start("hazard", _ha_time(new), heard_at=now)
             dc = (new.get("attributes") or {}).get("device_class")
             what = {"moisture": "Water leak", "smoke": "Smoke", "gas": "Gas", "carbon_monoxide": "Carbon monoxide"}[dc]
             self.record("house", f"{what}: {name}", "Detected just now", self._people(("admin", "adult", "child")),
                         key=f"hz:{eid}", gap=300, now=now)
             who = [(p, pr) for p in self._people(("admin", "adult", "child")) if (pr := self.prefs(p["id"]))["on"]
                    and pr["hazards"] and self._cooled(p["id"], eid, "hazard", 300, now)]
+            # One group per sensor: a second leak elsewhere must not replace the first one's alert.
             sent += await self._deliver(who, title=f"{what}: {name}", body="Detected just now", cat="house",
-                                        urgent=True, group="hazard")
+                                        urgent=True, group=f"hazard:{eid}", trace=trace)
+            if who:
+                self._hazard_open[eid] = {"what": what, "people": [p["id"] for p, _ in who], "at": now}
+            self.timings.done(trace)
+        elif eid in self._hazard_open and n == "off" and o == "on":
+            await self.hazard_clear(eid, name, now)
+        # A garage door that closed takes its "left open" alert away.
+        if eid in self._garage_sent and n == "closed":
+            self._garage_sent.pop(eid, None)
+            await self.hub.notify.clear_group(f"garage:{eid}", reason="closed")
         # Outside doors while nobody is home
         if eid in src["outside_doors"] and n in OPEN_STATES and self.nobody_home():
             self.record("doors", f"{name} opened", "Nobody is home", self._people(), ref="thomascreek://doors",
@@ -581,6 +686,62 @@ class Alerts:
             return "detecting" if s == "on" else "clear"
         return f"{s} {unit}" if unit else s.replace("_", " ")
 
+    def answer_doors(self) -> set[str]:
+        """Doors whose opening answers the doorbell: Dylan's pick (`alerts.sources` doorbell_doors), else the
+        outside doors plus any door sensor or lock named like the front door (front, entry, breezeway, porch)."""
+        raw = self.hub.db.kv_get("alerts.sources") or {}
+        chosen = raw.get("doorbell_doors")
+        if isinstance(chosen, list) and chosen:
+            return {str(x) for x in chosen}
+        out = set(self.sources()["outside_doors"])
+        bells = set(self.doorbells())
+        for eid, st in self._states().items():
+            if eid in bells:
+                continue
+            dom = eid.split(".", 1)[0]
+            dc = (st.get("attributes") or {}).get("device_class")
+            if (dom == "lock" or (dom == "binary_sensor" and dc in ("door", "opening"))) \
+                    and ANSWER_WORDS.search(f"{eid} {self._name(st, eid)}"):
+                out.add(eid)
+        return out
+
+    async def doorbell_answered(self, door: str, now: float | None = None) -> int:
+        """Someone opened or unlocked the door after a ring. The ring leaves every phone, the Live Activity
+        says so and ends, the Home card and the TV pop-up close. History keeps the ring."""
+        rang, self._rang = self._rang, None
+        if not rang:
+            return 0
+        n = await self.hub.notify.clear_group("doorbell", reason="answered")
+        try:
+            await self.hub.household.doorbell_answered(door)
+        except Exception as exc:  # noqa: BLE001
+            log.info("ending the doorbell Live Activity failed: %s", exc)
+        try:
+            self.hub.home_alerts.end("doorbell", reason="answered")
+        except Exception as exc:  # noqa: BLE001
+            log.info("ending the TV door alert failed: %s", exc)
+        return n
+
+    async def hazard_clear(self, eid: str, name: str, now: float | None = None) -> int:
+        """A leak (smoke, gas, CO) sensor went back to clear. The alert is NOT taken away: someone still has to
+        look. It is replaced, quietly, by one that says it's clear now and when it was found."""
+        info = self._hazard_open.pop(eid, None)
+        if not info:
+            return 0
+        try:
+            tz = ZoneInfo(self.hub.config.hub.timezone)
+        except Exception:  # noqa: BLE001
+            tz = None
+        found = datetime.fromtimestamp(info["at"], tz).strftime("%-I:%M %p")
+        word = "Dry again" if info["what"] == "Water leak" else "Clear again"
+        await asyncio.gather(*(self.hub.notify.push_update(
+            pid, f"{info['what']}: {name}", f"{word} · found at {found}. Worth a look.", cat="house", level="fyi",
+            group_key=f"hazard:{eid}", silent=True, interruption="passive",
+        ) for pid in info["people"]), return_exceptions=True)
+        self.record("house", f"{info['what']}: {name}", f"{word} (found at {found})",
+                    self._people(("admin", "adult", "child")), now=now)
+        return len(info["people"])
+
     async def check_garages(self, now: float | None = None) -> int:
         """A garage door open longer than the limit gets one alert per opening."""
         now = now or time.time()
@@ -589,7 +750,8 @@ class Alerts:
         for eid in self.garages():
             st = self._states().get(eid) or {}
             if st.get("state") != "open":
-                self._garage_sent.pop(eid, None)
+                if self._garage_sent.pop(eid, None) is not None and st.get("state") == "closed":
+                    await self.hub.notify.clear_group(f"garage:{eid}", reason="closed")
                 continue
             changed = st.get("last_changed") or ""
             try:
@@ -605,7 +767,7 @@ class Alerts:
             who = [(p, pr) for p in self._people() if (pr := self.prefs(p["id"]))["on"] and pr["garage"]]
             sent += await self._deliver(who, title=f"{self._name(st, eid)} is open", body=f"Open for {mins} minutes",
                                         cat="doors", level="decision", ref="thomascreek://garage",
-                                        push_category="SECURE", group="garage")
+                                        push_category="SECURE", group=f"garage:{eid}")
         return sent
 
     # -- Home Assistant automations ---------------------------------------
@@ -906,6 +1068,17 @@ class Alerts:
             self.ws_connected = False
             await asyncio.sleep(delay)
             delay = min(delay * 2, 120)
+
+
+def _ha_time(st: dict[str, Any] | None) -> float | None:
+    """When Home Assistant saw this state change (its last_changed), for the alert timings."""
+    raw = (st or {}).get("last_changed") or (st or {}).get("last_updated")
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def push_image(e: dict[str, Any]) -> str | None:

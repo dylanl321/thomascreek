@@ -171,6 +171,21 @@ class HomeAlerts:
         self.hub.bus.publish({"type": "home_alert", "data": data})
         return data
 
+    def end(self, kind: str, camera: str | None = None, *, reason: str = "over", now: float | None = None) -> list[str]:
+        """The door alert is over (the door was answered, the person walked off): TVs and open phone apps close
+        it now rather than at its ttl. Old TV builds ignore the event and let the ttl run as before."""
+        now = time.time() if now is None else now
+        ended = []
+        for row in self._recent():
+            if row.get("kind") != kind or (camera and row.get("camera") != camera):
+                continue
+            if now - float(row.get("at") or 0) > float(row.get("ttl_s") or TTL.get(kind, 90)):
+                continue
+            ended.append(str(row["id"]))
+            data = {"id": row["id"], "kind": kind, "camera": row.get("camera"), "reason": reason}
+            self.hub.bus.publish({"type": "home_alert_end", "data": data})
+        return ended
+
     def get(self, alert_id: str) -> dict[str, Any] | None:
         if not _ID.match(alert_id or ""):
             return None
