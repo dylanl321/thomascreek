@@ -16,10 +16,16 @@ def test_doorbell_and_camera_lights_are_not_room_lights(hub, people, home_client
         hub.home.entity_area[eid] = "kitchen"
     hub.home.entity_device["light.porch_cam_status"] = "dev_porch"
     hub.home.ha_devices["dev_porch"] = {"id": "dev_porch", "entities": ["camera.porch", "light.porch_cam_status"]}
+    st["light.creek_ptz_floodlight"] = {"entity_id": "light.creek_ptz_floodlight", "state": "off",
+                                        "attributes": {"friendly_name": "Creek PTZ Floodlight"}}
+    hub.home.entity_area["light.creek_ptz_floodlight"] = "kitchen"
+    hub.home.entity_device["light.creek_ptz_floodlight"] = "dev_creek"
+    hub.home.ha_devices["dev_creek"] = {"id": "dev_creek", "entities": ["camera.creek", "light.creek_ptz_floodlight"]}
     ph = people["phones"]["Dylan"]
     body = home_client.get("/v1/home", headers=ph.h).json()
     ids = {d["id"] for d in body["devices"]}
     assert "light.living_doorbell_basic" not in ids and "light.porch_cam_status" not in ids
+    assert "light.creek_ptz_floodlight" in ids  # a camera's floodlight is a real light
     kitchen = _room(body, "kitchen")
     assert "light.living_doorbell_basic" not in kitchen["device_ids"]
     # The chip's count and the room's list come from the same devices.
