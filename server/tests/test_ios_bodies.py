@@ -58,7 +58,7 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     # The Cameras screen: search in plain words and last night's note (a fake Frigate, hub/camerasense.py).
     "cameras_search": ("/v1/cameras/search", {"q": "when did the package arrive"}),
     "cameras_overnight": ("/v1/cameras/overnight", {}),
-    # The media pipeline map and one title's journey (hub/mediapipe.py), from the Dec 23 queue (tests/test_mediapipe.py).
+    # The media pipeline map and one title's journey (hub/mediapipe.py), from the Dec 23 queue.
     "pipeline_map": ("/v1/pipeline/map", {}),
     "pipeline_title": ("/v1/pipeline/title/radarr:1695", {}),
     "cameras_events": ("/v1/cameras/events", {"kind": "package"}),
