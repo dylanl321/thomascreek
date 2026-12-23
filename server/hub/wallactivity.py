@@ -1,0 +1,189 @@
+"""Views that follow what is going on in a room (Dec 2026): a wall tablet shows its film view while something plays and
+its PlayStation view while the console is on, and its own screen again when that is over.
+
+Dylan, Dec 23 2026: "Have views based on things going on. Like a view for when a movie or show is playing. A view when
+the ps5 is on. For basement." A screen lists them in `activities`, the most important first:
+
+    [{"when": "playing", "player": "Basement Apple TV", "screen": "basement_movie"},
+     {"when": "console", "console": "PS5", "screen": "basement_game"}]
+
+What plays is the Watch tile's own answer (hub/wallmedia.py). A PlayStation says by itself whether it is on: it answers
+a search on the home network (UDP 9302, the one its own phone app uses), with no sign-in and nothing sent to Sony.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import socket
+import time
+from typing import Any
+
+from .policy import Subject
+
+log = logging.getLogger("hub.wallactivity")
+
+HOLD_S = 120.0          # between two episodes the film view stays
+PAUSED_S = 30 * 60.0    # paused longer than this, nobody is watching
+LOOK_S = 15.0           # how often a console is asked, while a tablet wants to know
+LISTEN_S = 1.5
+MISSED_S = 60.0         # a console that stopped answering is off after this long
+KV_SINCE = "wall.console_since"
+
+SEARCHES = ((9302, "00030010"), (987, "00020020"))      # PlayStation 5, PlayStation 4
+LOCAL_PORTS = range(9303, 9320)                         # a console answers only to these
+WORDS = {"PS5": "PlayStation 5", "PS4": "PlayStation 4"}
+
+
+def answer(data: bytes) -> dict[str, Any] | None:
+    """A console's answer: `HTTP/1.1 200 Ok` is on, `620 Server Standby` is resting."""
+    lines = data[:2048].decode("utf-8", "replace").splitlines()
+    head = lines[0].split() if lines else []
+    if len(head) < 2 or not head[0].startswith("HTTP/") or head[1] not in ("200", "620"):
+        return None
+    said = {k.strip().lower(): v.strip()[:80] for k, _, v in (ln.partition(":") for ln in lines[1:])}
+    if said.get("host-type") not in WORDS or not said.get("host-id"):
+        return None
+    return {"id": said["host-id"], "type": said["host-type"], "name": said.get("host-name") or said["host-type"],
+            "on": head[1] == "200", "game": said.get("running-app-name") or None}
+
+
+class _Listener(asyncio.DatagramProtocol):
+    def __init__(self) -> None:
+        self.got: dict[str, dict[str, Any]] = {}
+
+    def datagram_received(self, data: bytes, addr: tuple[Any, ...]) -> None:
+        if said := answer(data):
+            self.got[said["id"]] = said
+
+
+async def search() -> list[dict[str, Any]]:
+    """Every PlayStation on the home network that answers."""
+    loop = asyncio.get_running_loop()
+    for port in LOCAL_PORTS:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setblocking(False)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            sock.bind(("", port))
+            break
+        except OSError:
+            sock.close()
+    else:
+        return []
+    transport, heard = await loop.create_datagram_endpoint(_Listener, sock=sock)
+    try:
+        for there, version in SEARCHES:
+            ask = f"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{version}\n".encode()
+            transport.sendto(ask, ("255.255.255.255", there))
+        await asyncio.sleep(LISTEN_S)
+    finally:
+        transport.close()
+    return list(heard.got.values())
+
+
+class WallActivity:
+    search = staticmethod(search)       # tests answer for the consoles
+
+    def __init__(self, hub: Any):
+        self.hub = hub
+        self.consoles: dict[str, dict[str, Any]] = {}
+        self._looked = 0.0
+        self._task: asyncio.Task[None] | None = None
+        self._was_on: dict[tuple[str, int], float] = {}     # (screen, place in its list): last time it was going on
+        self._paused: dict[str, float] = {}
+        self._shown: dict[str, str | None] = {}
+
+    # ------------------------------------------------------------ consoles
+
+    def _look(self) -> None:
+        now = time.monotonic()
+        if now - self._looked < LOOK_S or (self._task and not self._task.done()):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._looked = now
+        self._task = loop.create_task(self.refresh())
+
+    async def refresh(self) -> None:
+        try:
+            found = await self.search()
+        except OSError as exc:
+            log.info("looking for consoles: %s", type(exc).__name__)
+            return
+        now, before = time.time(), {k for k, c in self.consoles.items() if self._on(c)}
+        since = self.hub.db.kv_get(KV_SINCE) or {}
+        for c in found:
+            self.consoles[c["id"]] = {**c, "at": now}
+        on = {k for k, c in self.consoles.items() if self._on(c)}
+        keep = {k: since.get(k) or now for k in on}
+        if keep != since:
+            self.hub.db.kv_set(KV_SINCE, keep)      # a hub restart doesn't start an evening of playing over
+        if on != before:
+            self.hub.wall_signals.nudge()
+
+    @staticmethod
+    def _on(c: dict[str, Any]) -> bool:
+        return bool(c["on"]) and time.time() - c["at"] < MISSED_S
+
+    def console(self, want: Any) -> dict[str, Any] | None:
+        """The console a screen means (its kind or its own name) that is on, with `since`."""
+        self._look()
+        called = str(want or "").strip().casefold()
+        for c in self.consoles.values():
+            if self._on(c) and (not called or called in (c["type"].casefold(), c["name"].casefold())):
+                since = (self.hub.db.kv_get(KV_SINCE) or {}).get(c["id"]) or c["at"]
+                return {**c, "since": since, "words": WORDS[c["type"]]}
+        return None
+
+    # ------------------------------------------------------------ what plays
+
+    def _plays(self, s: Subject, player: str) -> tuple[bool, str | None]:
+        media = self.hub.wall_media
+        sc = media.screen(s, {"player": player})
+        if sc.why_not:      # our app isn't on that box: Home Assistant still says what it does
+            st = self.hub.home.states.get(sc.entity or "") or {}
+            state, title = st.get("state"), (st.get("attributes") or {}).get("media_title")
+        else:
+            now = media.now(s, sc)
+            state, title = now.get("state"), now.get("title")
+        if state != "paused":
+            self._paused.pop(player, None)
+        elif time.time() - self._paused.setdefault(player, time.time()) > PAUSED_S:
+            return False, None
+        return state in ("playing", "paused", "working"), title
+
+    # ------------------------------------------------------------ which view
+
+    def now(self, s: Subject, home: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """{when, screen, why} for what goes on in this screen's room, or None for its own screen."""
+        at, found = time.time(), None
+        for i, a in enumerate(rows):
+            try:
+                if a["when"] == "console":
+                    c = self.console(a.get("console"))
+                    on, why = c is not None, f"The {c['words']} is on" if c else None
+                else:
+                    on, title = self._plays(s, str(a.get("player") or ""))
+                    why = f"Playing {title}" if title else "Something is playing"
+            except Exception as exc:  # noqa: BLE001  a view that can't be judged never blanks a wall
+                log.warning("wall activity %s: %s", a["when"], type(exc).__name__)
+                continue
+            key = (home["id"], i)
+            if on:
+                self._was_on[key] = at
+                found = {"when": a["when"], "screen": a["screen"], "why": why}
+                break
+            # Held only for the one that was up, and only while nothing else goes on.
+            if a["when"] == "playing" and at - self._was_on.get(key, 0) < HOLD_S and \
+                    self._shown.get(home["id"]) == a["screen"]:
+                later = self.now(s, {"id": f"{home['id']}+"}, rows[i + 1:])
+                found = later or {"when": a["when"], "screen": a["screen"], "why": "Something was just playing"}
+                break
+        shown = found["screen"] if found else None
+        if not home["id"].endswith("+") and self._shown.get(home["id"]) != shown:
+            self._shown[home["id"]] = shown
+            self.hub.bus.publish({"type": "wall_screen", "data": {"reason": "activity"}})
+        return found

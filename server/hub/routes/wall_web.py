@@ -157,12 +157,13 @@ def showing(h: Hub, device: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def home_screens(screens: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Screens a room shows of its own: not one a house moment swaps in."""
+    """Screens a room shows of its own: not one a house moment or an activity swaps in."""
     from ..housemode import WALL_PREFS
 
     moments = {sid for rooms in WALL_PREFS.values() for ids in rooms.values() for sid in ids}
     for sc in screens.values():
         moments |= set((sc.get("moments") or {}).values())
+        moments |= {a["screen"] for a in sc.get("activities") or []}
     return [sc for sid, sc in screens.items() if sid not in moments and not ws.is_kids(sc)]
 
 
@@ -362,7 +363,8 @@ def _why(picked: dict[str, Any] | None, home: str | None, shown: str, mode_name:
     e = html.escape
     if not picked or picked.get("screen") in (None, home) and shown == home:
         return "Its own screen" + (f" (house mode: {e(mode_name)})" if mode_name else "")
-    by = {"ai": "the hub's AI picked it", "rules": "house mode rule", "moments": "the screen's own moment"}.get(
+    by = {"ai": "the hub's AI picked it", "rules": "house mode rule", "moments": "the screen's own moment",
+          "activity": "what goes on in the room"}.get(
         str(picked.get("by")), "house mode")
     why = picked.get("why")
     return f"{e(str(why)) + ' · ' if why else ''}{by}"

@@ -58,6 +58,7 @@ room or assigned to the tablet replaces the day one. A change sends `wall_screen
 Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
 push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
 `target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's light (leak, smoke, gas).
 
 ## Screen (what a design saves)
 
@@ -74,6 +75,7 @@ push to the grown-ups, once per five minutes and tablet). `chores` takes `person
 | `background` | optional, what lies behind the tiles (see Backgrounds); without one the theme's own |
 | `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. |
 | `links` | optional, up to four screen ids this screen opens (a pill on the top strip; Back or the idle time returns). A tablet may open those with `?id=`, no others. Left out on a saved starter, the starter's links stay. |
+| `activities` | optional, up to six, the most important first: `{when: "playing", player, screen}` or `{when: "console", console, screen}`. That screen shows while it goes on in the room, before any house moment (`hub/wallactivity.py`). Left out on a saved starter, the starter's stay. |
 | `night` | optional `{from "HH:MM", to "HH:MM", brightness 0.01-1}`: screen brightness and the theme's night colors in that window |
 
 A bad screen is refused with one plain line saying which tile and why.
@@ -98,7 +100,7 @@ On a screen, a page or the screensaver (a page or screensaver without one shows 
 `player`, `volume`, `scope`, `dim`. Unknown params are ignored by the app.
 
 `summary, rooms_bar, clock, weather, room, scenes, people, doors, cameras, now_playing, today, dinner, chores, alerts,
-tree, energy, ask, steam, countdown`
+tree, energy, ask, steam, countdown, media`
 
 - `summary`: the hub's one-line house sentence (the phone's Now line).
 - `rooms_bar`: room chips with a short state; a tap opens that room's panel.
@@ -132,7 +134,8 @@ plain words to show when there is nothing else (one that fails never takes the o
 | `cameras` | `style, lead, cameras[{id, name, online, snapshot_url, frame_url, every_s, active, seen}]` | see Cameras |
 | `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
 | `energy` | `watts` (whole house, or null), `rows[{name, watts}]` | |
-| `ask` | `ready, chips[text]` | the phone's `POST /v1/assistant` |
+| `media` | `title, media{now, items[]}` | see Watch |
+| `ask` | `ready, chips[text], voice` | the phone's `POST /v1/assistant`; with `voice` a microphone button (below) |
 
 ### Cards
 
@@ -152,6 +155,26 @@ my_day, wear, my_lights, sleep, call_grownup`
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
 - A trip kept from the children never shows on a wall. `activity` is words only, and only what the children are told too.
 - An app older than 0.3.0 gets its screens without cards and pages.
+
+**Watch.** Films and shows, played on the room's TV (Dylan, Dec 23 2026: "press a show and have it play on the projector. Via
+Apple TV"). `params.player` is that TV's media player in Home Assistant (or the TV's own name), `params.name` what the room
+calls it ("Projector"); without `player` it is the only TV in the tablet's room. Only sent to app 0.4.0 and newer. What is
+offered is that TV's own Home for whoever it plays for (its Continue watching, its rows, a child's level when the TV is a
+kids' one or a child is picked on it), and never the provider's grown-up section. Which TV comes from the tile, never the call.
+`params.style: "now"` shows only what is on and its buttons (sent back as `style`), for a page that is up while something plays.
+
+- An item is `{id, title, line?, poster_url?, progress?, play?}`: `id` opens its page; `play` (an episode in Continue
+  watching) starts at once.
+- `now` is `{name, tv, ready, state, line, title?, poster_url?, position_s?, duration_s?, position_age_s?, buttons[{key,
+  title}]}`. `state` is `off, idle, playing, paused, working` (a start under way: `line` says where it is; ask again every
+  1 to 2 s) or `failed` (`line` says what to do). Draw only the buttons sent.
+- `GET /v1/wall/media`: `{title, now, rows[{id, title, items}]}`. `GET /v1/wall/media/now`: `now`.
+- `GET /v1/wall/media/title?ref=<id>`: `{id, kind: movie|series, title, line?, plot?, poster_url?, note?, play?{id, label},
+  seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}]}`.
+- `GET /v1/wall/media/search?q=`: `{q, items[]}`, two letters or more.
+- `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
+  hub turns the TV on, opens Thomas Creek TV and hands it the title. A start that fails is taken back, so nothing plays later.
+- `POST /v1/wall/media/press` `{key}`: a key from `now.buttons`.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
 picture last. `params.style` is `grid` (default), `one_big` (the `lead` large, the rest beside it) or `single` (only the
@@ -174,6 +197,49 @@ afterwards. Anyone may
 stop it. A start from a wall tablet only asks: every grown-up's phone gets Approve and Not now, the ask lasts five
 minutes, a "Not now" holds for five more, and the wall itself can't answer it. The room's own switches can't turn it on
 from a wall either: a small child can stand there (Dec 23 2026).
+
+**Speaking to Ask.** `voice` is true while the hub's speech service answers; only then does the tablet show a microphone.
+It records only after a tap, until the speaker stops, "Done", or 20 seconds, and sends the sound to
+`POST /v1/assistant/listen` (raw 16 kHz, 16-bit little-endian, one channel; `{"text"}` back, `""` for no words). Then it
+shows those words and asks them with `POST /v1/assistant` `{text, spoken: true}`. The sound is turned into words on the
+NAS (`speech` in `server/compose.yaml`, `hub/speech.py`), never leaves the house and is not kept or logged. A tablet has
+no person: the assistant is told its room and that anyone may be speaking. What it may do is what the tablet may do, and
+an unlock or the garage asked for in words comes back as a button to tap. The steam shower still waits for a grown-up's
+phone.
+## Right now: a camera over the page, and the light
+
+`GET /v1/wall/now` (`hub/wallsignals.py`) answers from what the hub already knows, so it is quick. Read it on a new screen,
+about every 15 s, and on the `wall_now` event.
+
+```json
+{
+  "alert": {"id": "..", "kind": "doorbell|movement", "title": "Someone at Driveway", "big": false, "left_s": 38,
+            "camera": {"id": "..", "name": "Driveway", "online": true, "snapshot_url": "..", "frame_url": "..", "every_s": 1}},
+  "light": {"color": "#8FB4FF", "level": 0.35, "pulse": false, "why": "Someone at Driveway"}
+}
+```
+
+- `alert` is null when there is nothing. `big` (the doorbell) takes the screen until the door is answered, `left_s` have passed, or a tap
+  on Close. Anything else is movement (people, animals, packages; never traffic): a small card in a corner that goes
+  after `left_s`, takes no touches but its own, and never wakes a tablet that is dark. No `camera`: this caller may not see it.
+- It follows the door alerts' switch, quiet hours and kids switch. Movement is never shown in quiet hours; the doorbell is.
+- `light` is the whole answer for the tablet's edge light, the house mode's colour included; null is off. Most urgent first:
+  red pulse for a leak, smoke, gas or carbon monoxide; white flash then blue for the doorbell; amber then red for the last
+  minutes before school; soft blue for movement; orange from locking-up time for an open garage or unlocked door; teal
+  while the steam shower is on; the house mode; violet for a finished washer, dryer or dishwasher; green for a finished
+  3D print. In quiet hours only an alarm, the doorbell and a dim orange. `why` is the line shown beside the colour.
+
+## Views for what goes on
+
+The basement turns to `basement_movie` while something plays on its Apple TV and to `basement_game` while the PlayStation is
+on, and back when that is over. The tablet gets the other screen from the same `GET /v1/wall/screen`, with `moment`
+(`playing` or `console`), `home_screen`, `picked.by: "activity"` and a `Main screen` link; a `wall_screen` event says when.
+
+- What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
+  Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
+- A PlayStation is asked on the home network every 15 s while a tablet wants to know (UDP 9302 and 987, no sign-in): on or
+  resting, and the game when it says so. No answer for a minute is off.
+- During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.
 
 ## The app's own update
 

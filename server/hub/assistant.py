@@ -309,12 +309,24 @@ class Assistant:
         c.used_at = now
         return c
 
-    def _who(self, s: Subject, screen: str | None, now_text: str) -> str:
-        parts = [f"Person asking: {s.name or 'unknown'} (role {s.role}"
-                 + (", a child" if s.role == "child" else "") + ")."]
+    def _who(self, s: Subject, screen: str | None, now_text: str, spoken: bool = False) -> str:
+        if s.role == "tablet":  # a tablet belongs to the house and a room, not to a person
+            parts = ["Asked at a shared wall tablet. Anyone in the room may be speaking, a child too, so don't guess "
+                     "who it is or use a name."]
+            if s.areas:
+                parts.append(f"It hangs in room id {s.areas[0]}: 'here', or a light or TV with no room named, "
+                             "means that room.")
+            if s.wall:
+                parts.append("There is no Face ID here: a card on the tablet asks for a tap instead.")
+        else:
+            parts = [f"Person asking: {s.name or 'unknown'} (role {s.role}"
+                     + (", a child" if s.role == "child" else "") + ")."]
         parts.append("They are at home." if s.at_home else "They are away from home.")
-        if s.areas:
+        if s.areas and s.role != "tablet":
             parts.append(f"Their own room(s): {', '.join(s.areas)}.")
+        if spoken:
+            parts.append("This was spoken and turned into text by the house, so a name may be misheard: take the room, "
+                         "device or title that sounds closest. If nothing fits, say what you heard and ask.")
         if screen:
             parts.append(f"Screen open in the app: {screen[:200]}.")
         parts.append(f"Now: {now_text}.")
@@ -322,7 +334,8 @@ class Assistant:
 
     async def ask(self, *, app: Any, subject: Subject, device_id: str, auth: str, ip: str | None,
                   text: str, conversation_id: str | None = None, screen: str | None = None,
-                  confirmed: list[dict[str, Any]] | None = None, place: str | None = None) -> dict[str, Any]:
+                  confirmed: list[dict[str, Any]] | None = None, place: str | None = None,
+                  spoken: bool = False) -> dict[str, Any]:
         if not self.cfg.enabled:
             raise AssistantError(503, "assistant_off", "The assistant is turned off")
         from . import aiusage
@@ -360,7 +373,7 @@ class Assistant:
                 screen = self.screens.describe(subject, place) or screen
             except Exception as exc:  # noqa: BLE001 - the plain screen name still helps
                 log.info("screen describe failed: %s", type(exc).__name__)
-        conv.messages.append({"role": "system", "content": self._who(subject, screen, now_text)})
+        conv.messages.append({"role": "system", "content": self._who(subject, screen, now_text, spoken)})
         conv.turns += 1
 
         system = [{"type": "text", "text": SYSTEM + "\nThe house is called " + self.cfg.house_name + "."}]

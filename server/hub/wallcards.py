@@ -61,6 +61,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "my_lights": ("My lights", "The room's lights: on, a night light, or off", 4, 3),
     "sleep": ("Time to get up?", "A moon until the child's wake-up time, then a sun", 4, 3),
     "call_grownup": ("Call a grown-up", "A child's tablet asks the grown-ups' phones for help", 4, 2),
+    "console": ("Game console", "What is on it and since when, with the volume", 5, 3),
     "note": ("Note", "Your own words", 3, 2),
     "photo": ("Photo frame", "Your photos, one after another", 4, 3),
 }
@@ -499,6 +500,21 @@ class WallCards:
         if t["status"] == "now":
             return {"card": {"icon": "🧳", "big": f"Day {t['day_number']}", "sub": t["title"], "tone": "accent"}}
         return {"card": {"icon": "🧳", "big": _in_days(t["days_until"]), "sub": t["title"]}}
+
+    def console(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        """The PlayStation: on since when, and the room's receiver a step louder or quieter (`params.volume`)."""
+        p = tile.get("params") or {}
+        c = self.hub.wall_activity.console(p.get("console"))
+        if c is None:
+            return {"line": "Switched off"}
+        minutes = max(0, int((time.time() - c["since"]) / 60))
+        big = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+        entity = self.hub.wall_tiles._entity(str(p["volume"]), "media_player") if p.get("volume") else None
+        steps = (("Quieter", "volume_down"), ("Louder", "volume_up")) if entity else ()
+        buttons = [self._button(s, title, "media.command", entity, {"command": cmd}) for title, cmd in steps]
+        return {"title": c["game"] or c["words"], "card": {
+            "icon": "🎮", "big": big, "sub": f"On since {self._clock(iso(c['since']))}", "tone": "accent",
+            "buttons": [b for b in buttons if b]}}
 
     def days_until(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         p = tile.get("params") or {}

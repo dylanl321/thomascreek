@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,7 @@ TILES: dict[str, str] = {
     "doors": "Doors and locks",
     "cameras": "Cameras",
     "now_playing": "Now playing",
+    "media": "Watch",            # films and shows, played on the room's TV (hub/wallmedia.py)
     "today": "Today",
     "dinner": "Dinner",
     "chores": "Chores",
@@ -74,6 +76,7 @@ CHILD_HIDDEN = ("doors", "cameras", "energy", "steam", "open_things", "activity"
                 "ovens")
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
+MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
 MAX_PAGES = 8                   # besides the first
 
 # What may lie behind the tiles, for a screen, one of its pages or its screensaver. Without one, the theme's own.
@@ -274,6 +277,21 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
     return out
 
 
+def _activities(raw: Any) -> list[dict[str, Any]]:
+    """Which screen shows while something goes on in the room (hub/wallactivity.py), the most important first."""
+    names = {"playing": "player", "console": "console"}
+    if not isinstance(raw, list) or len(raw) > 6:
+        raise WallError(400, "bad_screen", "activities is a list of at most 6")
+    out = []
+    for a in raw:
+        kind = names.get(str(a.get("when"))) if isinstance(a, dict) else None
+        if kind is None or not isinstance(a.get(kind), str) or not ID_RE.match(str(a.get("screen") or "")):
+            raise WallError(400, "bad_screen", "An activity is {when: playing, player, screen} or "
+                                               "{when: console, console, screen}")
+        out.append({"when": a["when"], kind: a[kind][:80], "screen": a["screen"]})
+    return out
+
+
 def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     if not ID_RE.match(sid):
         raise WallError(400, "bad_screen", "A screen id is lower-case letters, digits, - or _")
@@ -328,6 +346,9 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
                 not all(isinstance(v, str) and ID_RE.match(v) for v in links):
             raise WallError(400, "bad_screen", "links is up to four screen ids")
         screen["links"] = list(links)
+    activities = raw.get("activities")
+    if activities is not None:
+        screen["activities"] = _activities(activities)
     idle = raw.get("idle")
     if idle is not None:
         if not isinstance(idle, dict):
@@ -490,7 +511,26 @@ class WallScreens:
             return screens[want]  # a preview shows the screen asked for, never a moment's swap
         home = self._home_screen(s, device_id, screens)
         # In a child's room the child's own bedtime and school morning swap the screen, not the house's moments.
-        return self.hub.wall_kids.screen(s, screens, home) if self.hub.wall_kids.on(s) else self._moment(screens, home)
+        if self.hub.wall_kids.on(s):
+            return self.hub.wall_kids.screen(s, screens, home)
+        return self._active(s, screens, home, self._moment(screens, home))
+
+    @staticmethod
+    def _activities_of(screen: dict[str, Any]) -> list[dict[str, Any]]:
+        """A saved screen that says nothing about them keeps its starter's."""
+        rows = screen.get("activities")
+        return list((STARTERS.get(screen["id"], {}).get("activities") if rows is None else rows) or [])
+
+    def _active(self, s: Subject, screens: dict[str, dict[str, Any]], home: dict[str, Any],
+                moment: dict[str, Any]) -> dict[str, Any]:
+        """What goes on in the room comes before the house's moment: a film at bedtime keeps its film view."""
+        rows = [a for a in self._activities_of(home) if a["screen"] in screens]
+        act = self.hub.wall_activity.now(s, home, rows) if rows else None
+        if act is None:
+            return moment
+        extra = {**moment["_extra"], "picked": {"screen": act["screen"], "why": act["why"], "by": "activity"}}
+        return {**screens[act["screen"]], "room": home.get("room"), "moment": act["when"], "home_screen": home["id"],
+                "_extra": extra}
 
     @staticmethod
     def _links(screen: dict[str, Any]) -> list[str]:
@@ -523,9 +563,10 @@ class WallScreens:
         hm = getattr(self.hub, "housemode", None)
         wall_for = getattr(hm, "wall_for", None)
         if callable(wall_for):
+            views = {a["screen"] for sc in screens.values() for a in self._activities_of(sc)}
             listing = [{"id": sid, "name": sc.get("name"), "room": sc.get("room"),
                         "tiles": sorted({t["tile"] for t in sc.get("layout", [])})} for sid, sc in screens.items()
-                       if sid != TEST_SCREEN and not is_kids(sc)]
+                       if sid != TEST_SCREEN and sid not in views and not is_kids(sc)]
             try:
                 ans = wall_for(home.get("room"), listing, own=home["id"])
             except Exception:  # noqa: BLE001  house mode failing never blanks a wall
@@ -586,15 +627,17 @@ class WallScreens:
         themes = self.themes()
         theme = self.hub.wall_kids.theme(s, themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]])
         screen.pop("kids", None)
-        cards = self._draws_cards(device_id)
-        screen["layout"] = self._for(s, screen["layout"], cards)
+        cards = self._draws(device_id, CARDS_FROM)
+        hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM}.items()
+                  if not self._draws(device_id, since)}
+        screen["layout"] = self._for(s, screen["layout"], hidden)
         self._pictures(screen)
         if screen.get("idle"):
-            screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"], cards)
+            screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"], hidden)
             self._pictures(screen["idle"])
             for k in ("style", "shows", "face"):  # the page's own notes, not the tablet's
                 screen["idle"].pop(k, None)
-        pages = [{**p, "layout": self._for(s, p["layout"], cards)} for p in screen.pop("pages", None) or []]
+        pages = [{**p, "layout": self._for(s, p["layout"], hidden)} for p in screen.pop("pages", None) or []]
         for p in pages:
             self._pictures(p)
         if cards and any(p["layout"] for p in pages):
@@ -604,8 +647,12 @@ class WallScreens:
         screen.pop("updated_at", None)
         # What this screen opens (a pill on the top strip); a screen opened that way links nowhere, it goes back.
         names = self.screens()
-        links = [] if want else self._links(self._home_screen(s, device_id, names))
-        screen["links"] = [{"id": i, "name": names[i].get("name") or i} for i in links
+        home = self._home_screen(s, device_id, names)
+        links = [] if want else self._links(home)
+        if (extra.get("picked") or {}).get("by") == "activity":
+            links.insert(0, home["id"])     # the room's own screen stays one tap away
+        screen["links"] = [{"id": i, "name": "Main screen" if i == home["id"] else names[i].get("name") or i}
+                           for i in links
                            if i in names and i != screen["id"]]
         grid = screen.get("grid") or {"cols": COLS, "rows": ROWS}
         body: dict[str, Any] = {"screen": screen, "theme": theme, "grid": grid,
@@ -626,12 +673,12 @@ class WallScreens:
         if re.fullmatch(r"\d[\w.\-]{0,39}", v):
             self.hub.db.update("devices", "id", device["id"], {"app_version": v})
 
-    def _draws_cards(self, device_id: str | None) -> bool:
+    def _draws(self, device_id: str | None, since: tuple[int, int, int]) -> bool:
         d = self.hub.db.device(device_id) if device_id else None
         if d is None or d.get("platform") != WALL_PLATFORM:
             return True
         got = [int(n) for n in re.findall(r"\d+", str(d.get("app_version") or ""))[:3]]
-        return not got or tuple(got) >= CARDS_FROM
+        return not got or tuple(got) >= since
 
     @staticmethod
     def _data_keys(layouts: list[list[dict[str, Any]]]) -> None:
@@ -653,11 +700,11 @@ class WallScreens:
             got = wallphotos.paths(self.hub, bg.pop("photos", None))
             bg["images"] = got[:1] if bg["kind"] == "photo" else got
 
-    def _for(self, s: Subject, layout: list[dict[str, Any]], cards: bool = True) -> list[dict[str, Any]]:
+    def _for(self, s: Subject, layout: list[dict[str, Any]], hidden: Collection[str] = ()) -> list[dict[str, Any]]:
         out = []
         for t in layout:
             kind = t["tile"]
-            if kind in CARDS and not cards:
+            if kind in hidden:
                 continue
             if s.is_child_like and kind in CHILD_HIDDEN:
                 continue  # its cells stay empty: the tablet draws the theme's background there
