@@ -339,13 +339,50 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
     }
 
 
-def rows(h: Any, now: float | None = None) -> list[dict[str, Any]]:
-    """Every approved TV, worst state first, then by name."""
+SIM_WORDS = ("simulator", "emulator")
+DUPLICATE_GAP_S = 86400
+
+
+def is_test(tv: dict[str, Any], report: dict[str, Any]) -> bool:
+    """A test TV: one a Claude agent login let in, an emulator, a Mac running the Apple TV app, or a simulator.
+    They stay on the hub for agents' checks but are not part of the house (Dec 23 2026: 6 of 13 TVs were tests)."""
+    from .tvapp_enrol import emulator
+
+    if str(tv.get("approved_by") or "").startswith("agent:"):
+        return True
+    model = tv.get("model") or report.get("model")
+    words = f"{model or ''} {tv.get('name') or ''}".lower()
+    return emulator(model) or is_mac(tv, report) or any(w in words for w in SIM_WORDS)
+
+
+def rows(h: Any, now: float | None = None, include_test: bool = False) -> list[dict[str, Any]]:
+    """Every approved house TV, worst state first, then by name. Test TVs and stale copies of a TV (the same name,
+    quiet a day longer than the live one, left by a reinstall) are left out unless [include_test]; then they carry
+    `test` or `copy_of`."""
     now = time.time() if now is None else now
     reports = fleet_rows(h)
     names = _people_names(h)
-    out = [row(h, i, tv, reports.get(i) or {}, now, names) for i, tv in (h.tv_app.tvs() or {}).items()
-           if tv.get("status") == "approved"]
+    out = []
+    for i, tv in (h.tv_app.tvs() or {}).items():
+        if tv.get("status") != "approved":
+            continue
+        report = reports.get(i) or {}
+        r = row(h, i, tv, report, now, names)
+        r["test"] = is_test(tv, report)
+        r["agent"] = str(tv.get("approved_by") or "").startswith("agent:")
+        r["copy_of"] = None
+        out.append(r)
+    newest: dict[str, dict[str, Any]] = {}
+    for r in out:
+        key = str(r["name"]).strip().lower()
+        if not r["test"] and (key not in newest or r["last"] > newest[key]["last"]):
+            newest[key] = r
+    for r in out:
+        live = newest.get(str(r["name"]).strip().lower())
+        if live is not None and live is not r and not r["test"] and live["last"] - r["last"] > DUPLICATE_GAP_S:
+            r["copy_of"] = live["id"]
+    if not include_test:
+        out = [r for r in out if not r["test"] and not r["copy_of"]]
     out.sort(key=lambda r: (RANK.get(r["state"], 9), str(r["name"]).lower()))
     return out
 
@@ -361,7 +398,11 @@ def one(h: Any, install_id: str, now: float | None = None) -> dict[str, Any] | N
 def attention(h: Any, now: float | None = None) -> list[dict[str, str]]:
     """TVs that need someone, for the Overview's "Needs you" list."""
     out = []
-    for r in rows(h, now):
+    # An agent's own test TV still shows (hub/needsyou.py keeps it to the card, never a push); simulators, emulators
+    # and older copies of a TV don't.
+    for r in rows(h, now, include_test=True):
+        if r["copy_of"] or (r["test"] and not r["agent"]):
+            continue
         if r["state"] in ("bad", "warn"):
             tab = "home" if r["label"] == "Home screen differs" else "status"
             out.append({"level": r["state"], "title": f"{r['name']}: {r['label'].lower()}", "why": r["why"] or "",
