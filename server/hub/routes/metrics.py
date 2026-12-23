@@ -148,7 +148,7 @@ def page_html(h: Hub, claims: dict[str, Any], days: int, sig: str | None, msg: s
     digest_text = d.get("ai") or d.get("plain") or h.metrics.plain_digest(s)
     digest_lines = "".join(f"<p style='margin:4px 0'>{e(line)}</p>"
                            for line in digest_text.splitlines() if line.strip())
-    who = "Claude" if d.get("ai") else "the hub (no AI answer yet)"
+    who = "Claude" if d.get("ai") else "the hub's plain rules"
     refresh = (f"<form method=post action=/admin/metrics/digest style='display:inline'><input type=hidden name=csrf "
                f"value={csrf}><button class='light small'>Write it again</button></form>") if claims.get("dev") else ""
     tiles = [
@@ -216,19 +216,21 @@ def page_html(h: Hub, claims: dict[str, Any], days: int, sig: str | None, msg: s
                f"<th>Errors</th><th>Crashes</th><th>Failed plays</th><th>Last</th></tr></thead><tbody>{dev_rows}"
                f"</tbody></table></div>") if dev_rows else ""
     detail = _detail_html(h, sig) if sig else ""
+    written = (f"Written by {e(who)} {e(_ago(d.get('at')))}." if d.get("at")
+               else "Not written yet: the hub writes it once there is something to say.")
     windows = " ".join(f"<a class='btn light small{' on' if n == days else ''}' "
-                       f"href=/admin/metrics?days={n}>{n} days</a>"
-                       for n in (1, 7, 30))
+                       f"href=/admin/metrics?days={n}>{label}</a>"
+                       for n, label in ((1, "Today"), (7, "7 days"), (30, "30 days")))
     return f"""{_nav('/admin/metrics', h)}
 <div class=head><div><h1>App metrics</h1><div class=dim>Usage, errors, crashes and timings from every Thomas Creek app
 and the hub. Kept on the hub: events 30 days, crashes 90 days, daily totals a year.</div></div>
 <div>{windows}</div></div>
 {note}{detail}
-<h2>Summary</h2><div class='card pad'>{digest_lines}<div class=dim style='margin-top:8px;font-size:12px'>Written by
-{e(who)} {e(_ago(d.get('at')))}. {refresh}</div></div>
+<h2>Summary</h2><div class='card pad'>{digest_lines}<div class=dim style='margin-top:8px;font-size:12px'>{written}
+{refresh}</div></div>
 <div class=metrics style='margin-top:12px'>{tile_html}</div>
 <h2>Trend</h2><div class=metrics>{charts}</div>
-<h2>Problems · last {days} days</h2>{problems}
+<h2>Problems · {'today' if days == 1 else f'last {days} days'}</h2>{problems}
 <h2>Apps</h2>{apps}
 <h2>Slowest steps</h2>{slow}
 <h2>Most used</h2>{screens}
