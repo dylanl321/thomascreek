@@ -590,3 +590,45 @@ def test_scans_from_different_days_join_into_one_house(hub, people, tmp_path, ho
         assert admin.client.delete(f"/v1/scans/{sid}", headers=admin.h).status_code == 200
     assert avery.client.get("/v1/scans/house", headers=avery.h).json()["house"]["rooms"] == []
     assert avery.client.get("/v1/scans/house/plan.svg", headers=avery.h).status_code == 404
+
+
+def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home_client):
+    """A room with no door to join it by (the basement bath) goes below another, lined up with its left edge, on its
+    floor; an agent with scans.layout can do it too, scans.read alone can't; None puts it back."""
+    avery = people["phones"]["Avery"]
+    _one_room_scan(tmp_path, avery, "Basement Office", A, [DOOR], World(angle_deg=12, offset=(0.4, 2)),
+                   "20261115-090000-office")
+    _one_room_scan(tmp_path, avery, "Basement Bath", [(0, 0), (2, 0), (2, 1.5), (0, 1.5)], [],
+                   World(angle_deg=-70, offset=(-3, 1)), "20261115-091500-bath")
+    rooms = {r["name"]: r for r in avery.client.get("/v1/scans/house", headers=avery.h).json()["house"]["rooms"]}
+    assert rooms["Basement Bath"]["placed_by"] == "unplaced"
+
+    r = avery.client.put("/v1/scans/house/layout", headers=avery.h,
+                         json={"rooms": {"basement bath": {"beside": "Basement office", "side": "below"}}})
+    assert r.status_code == 200, r.text
+    rooms = {x["name"]: x for x in r.json()["house"]["rooms"]}
+    bath = rooms["Basement Bath"]
+    assert bath["placed_by"] == "placed by hand" and bath["story"] == rooms["Basement Office"]["story"]
+    built = json.loads((scans.house_dir(hub) / "house.json").read_text())
+    out = {x["name"]: x["outline"] for x in built["rooms"]}
+    ox = [p[0] for p in out["Basement Office"]]
+    oz = [p[1] for p in out["Basement Office"]]
+    bx = [p[0] for p in out["Basement Bath"]]
+    bz = [p[1] for p in out["Basement Bath"]]
+    assert abs(min(bx) - min(ox)) < 0.05 and abs(min(bz) - (max(oz) + 0.15)) < 0.05, out
+
+    bad = avery.client.put("/v1/scans/house/layout", headers=avery.h,
+                           json={"rooms": {"Basement Bath": {"beside": "Office", "side": "under"}}})
+    assert bad.status_code == 400 and "above, below" in bad.text
+
+    _, reader = agentlogins.create(hub.db, "reader", scopes=("scans.read",))
+    assert home_client.put("/v1/agent/scans/house/layout", headers={"authorization": f"Bearer {reader}"},
+                           json={"rooms": {"Basement Bath": None}}).status_code == 401
+    _, placer = agentlogins.create(hub.db, "placer", scopes=("scans.layout",))
+    r = home_client.put("/v1/agent/scans/house/layout", headers={"authorization": f"Bearer {placer}"},
+                        json={"rooms": {"Basement Bath": None}})
+    assert r.status_code == 200 and r.json()["layout"]["rooms"] == {}
+    rooms = {x["name"]: x for x in r.json()["house"]["rooms"]}
+    assert rooms["Basement Bath"]["placed_by"] == "unplaced"
+    kid = people["phones"]["Theo"]
+    assert kid.client.put("/v1/scans/house/layout", headers=kid.h, json={"rooms": {}}).status_code == 403

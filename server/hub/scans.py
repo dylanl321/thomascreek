@@ -44,6 +44,7 @@ KV_INDEX = "scans.index"
 # again the next time the list is read (2: wall photos that look at the wall are kept, Dec 23 2026).
 CONVERTER = 2
 KV_HOUSE = "scans.house"
+KV_LAYOUT = "scans.layout"
 MAX_UPLOAD = 600 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 MAX_MEMBERS = 5000
@@ -585,7 +586,50 @@ def _settle_stories(plans: list[dict[str, Any]], house_mod: Any) -> None:
         p["story"] = guess[p["name"]]
 
 
-def _build_house(h: Any, ready: list[dict[str, Any]]) -> dict[str, Any]:
+def layout(h: Any) -> dict[str, Any]:
+    """Rooms placed by hand on the whole-house plan: {"rooms": {name: {"beside", "side", "align"}}}."""
+    raw = h.db.kv_get(KV_LAYOUT)
+    return raw if isinstance(raw, dict) and isinstance(raw.get("rooms"), dict) else {"rooms": {}}
+
+
+def set_layout(h: Any, rooms: dict[str, dict[str, Any] | None]) -> dict[str, Any]:
+    """Merge hand placements in; a room given None goes back to being placed by its doors."""
+    house_mod = __import__("hub.roomkit.house", fromlist=["SIDES"])
+    now = layout(h)["rooms"]
+    for name, spot in list(rooms.items())[:50]:
+        name = " ".join(str(name).split())[:80]
+        if not name:
+            continue
+        for old in [k for k in now if _room_key(k) == _room_key(name)]:
+            now.pop(old)
+        if spot is None:
+            continue
+        beside = " ".join(str(spot.get("beside") or "").split())[:80]
+        side = str(spot.get("side") or "below").lower()
+        align = str(spot.get("align") or "start").lower()
+        if not beside or _room_key(beside) == _room_key(name):
+            raise ScanError(400, "bad_layout", f"Say which room {name} sits beside.")
+        if side not in house_mod.SIDES:
+            raise ScanError(400, "bad_layout", "The side is above, below, left or right, as seen on the plan.")
+        if align not in ("start", "end", "center"):
+            raise ScanError(400, "bad_layout", "Line it up with the start, the end or the center of that room.")
+        now[name] = {"beside": beside, "side": side, "align": align}
+    rec = {"rooms": now, "updated_at": time.time()}
+    h.db.kv_set(KV_LAYOUT, rec)
+    return rec
+
+
+def _house_config(plans: list[dict[str, Any]], spots: dict[str, Any]) -> dict[str, Any]:
+    by_key = {_room_key(str(p["name"])): str(p["name"]) for p in plans}
+    rooms: dict[str, Any] = {}
+    for name, spot in spots.items():
+        me, other = by_key.get(_room_key(name)), by_key.get(_room_key(str(spot.get("beside") or "")))
+        if me and other and me != other:
+            rooms[me] = {"beside": {"room": other, "side": spot.get("side"), "align": spot.get("align")}}
+    return {"rooms": rooms}
+
+
+def _build_house(h: Any, ready: list[dict[str, Any]], spots: dict[str, Any] | None = None) -> dict[str, Any]:
     """Assemble and write scans/house (sync, in a worker thread). Returns the summary kept in the kv."""
     import importlib
 
@@ -597,7 +641,14 @@ def _build_house(h: Any, ready: list[dict[str, Any]]) -> dict[str, Any]:
         shutil.rmtree(out, ignore_errors=True)
         return {"rooms": [], "stories": [], "notes": [], "scans": 0, "built_at": time.time()}
     _settle_stories(plans, house_mod)
-    built = house_mod.assemble(plans)
+    config = _house_config(plans, spots or {})
+    # a room placed by hand goes on the floor of the room it sits beside
+    story = {p["name"]: p["story"] for p in plans}
+    for p in plans:
+        bs = config["rooms"].get(p["name"], {}).get("beside")
+        if bs:
+            p["story"] = story[bs["room"]]
+    built = house_mod.assemble(plans, config)
     by_name = {p["name"]: p for p in plans}
     tmp = out.with_name(out.name + ".new")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -620,7 +671,7 @@ async def rebuild_house(h: Any) -> dict[str, Any]:
     async with lock:
         ready = [r for r in records(h) if r.get("status") == "ready"]
         try:
-            summary = await asyncio.to_thread(_build_house, h, ready)
+            summary = await asyncio.to_thread(_build_house, h, ready, layout(h)["rooms"])
         except Exception as exc:  # noqa: BLE001  the per-scan plans still stand
             log.warning("whole-house plan failed: %s", type(exc).__name__)
             return house(h)

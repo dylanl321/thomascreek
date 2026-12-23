@@ -185,6 +185,31 @@ def _settle(plan: Dict, pl: Placement, others: List[List[Pt]], grid: float) -> P
     return Placement(pl.q, g.snap(pl.x, 0.01), g.snap(pl.z, 0.01), pl.y)
 
 
+SIDES = ("above", "below", "left", "right")
+
+
+def _beside(plan: Dict, other: List[Pt], side: str, align: str) -> Placement:
+    """Where `plan` (unturned) goes against the outline `other`, as seen on the floor plan: above is -z, below +z,
+    left -x, right +x. align: start (left or top edges line up), end (right or bottom) or center."""
+    ox0, oz0, ox1, oz1 = g.bbox(other)
+    px0, pz0, px1, pz1 = g.bbox(_outline(plan))
+
+    def line_up(o0: float, o1: float, p0: float, p1: float) -> float:
+        if align == "end":
+            return o1 - p1
+        if align == "center":
+            return (o0 + o1) / 2 - (p0 + p1) / 2
+        return o0 - p0
+
+    if side == "above":
+        return Placement(0, line_up(ox0, ox1, px0, px1), oz0 - WALL - pz1)
+    if side == "left":
+        return Placement(0, ox0 - WALL - px1, line_up(oz0, oz1, pz0, pz1))
+    if side == "right":
+        return Placement(0, ox1 + WALL - px0, line_up(oz0, oz1, pz0, pz1))
+    return Placement(0, line_up(ox0, ox1, px0, px1), oz1 + WALL - pz0)
+
+
 def _norm(name: str) -> str:
     s = name.strip().lower()
     for lead in ("the ", "a ", "an ", "our ", "my "):
@@ -361,9 +386,30 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                 progress = True
             if not pending:
                 break
+            # 1b. "beside" from the config: put a room against a placed one, as the person drew it
+            for p in list(pending):
+                bs = config.get("rooms", {}).get(p["name"], {}).get("beside")
+                if not isinstance(bs, dict) or bs.get("room") not in placed:
+                    continue
+                o, opl = placed[bs["room"]]
+                cand = _beside(p, _placed_outline(o, opl), str(bs.get("side") or "below"),
+                               str(bs.get("align") or "start"))
+                others = [_placed_outline(x, xp) for x, xp in placed.values()]
+                placed[p["name"]] = (p, _settle(p, cand, others, grid))
+                method[p["name"]] = "placed by hand"
+                linked[p["name"]] = f"{bs['room']} ({bs.get('side') or 'below'})"
+                pending.remove(p)
+                progress = True
+            if not pending:
+                break
             # 2. explicit links from the config, then 3. the best doorway fit
             best = None
+            by_hand = {p["name"] for p in pending
+                       if isinstance(config.get("rooms", {}).get(p["name"], {}).get("beside"), dict)
+                       and any(q["name"] == config["rooms"][p["name"]]["beside"].get("room") for q in ps)}
             for p in pending:
+                if p["name"] in by_hand:
+                    continue  # waits for the room it was put beside
                 forced: Optional[Forced] = None
                 forced_by = ""
                 for lk, kind in links:
