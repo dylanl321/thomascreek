@@ -81,3 +81,10 @@ def test_trend_is_none_until_there_are_enough_plays():
     rows = [{"at": now - 2 * 86400, "kind": "movie", "ok": True, "first_ms": 900, "height": 1080, "stalls": 0}] * 3
     out = playlistsview.trend(rows, now=now, days=5)
     assert out[0] is None and out[1] is None and out[-1] is not None
+
+
+def test_xxx_with_a_long_dash_is_adult_and_the_film_xxx_is_not():
+    from hub import adultcontent
+
+    assert adultcontent.title("XXX – Studio Night") and adultcontent.title("XXX — Studio Night")
+    assert not adultcontent.title("xXx: Return of Xander Cage") and not adultcontent.title("xXx (2002)")
