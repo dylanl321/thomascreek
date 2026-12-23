@@ -218,6 +218,18 @@
    "title": "Overnight camera note"
   },
   {
+   "about": "Suggests plain names for smart home devices named after a model number; a grown-up approves them.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "device_names",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Plain device names"
+  },
+  {
    "about": "Appliances that finished, lights on all day, doors and windows left open.",
    "area": "brain",
    "area_title": "House brain",
@@ -276,6 +288,18 @@
    "on": true,
    "runs": 0,
    "title": "Rewatch list"
+  },
+  {
+   "about": "Reads spoken notes from a room scan that the plain patterns didn't understand.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "room_scan_voice",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Room scan notes"
   },
   {
    "about": "Decides whether two provider copies are the same film or show.",

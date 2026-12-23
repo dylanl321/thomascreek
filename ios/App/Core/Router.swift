@@ -185,8 +185,7 @@ final class Router {
         case .workshop, .printLibrary: return me?.can(.appliances) == true || kid
         case .storage, .nasApps, .nasApp, .nasLogs, .nasUpdates, .nasSettings: return store.role == .admin
         case .systems, .activity: return me?.can(.systems) == true || me?.can(.activity) == true
-        case .people, .feedback, .vpnPool, .hubWeb, .houseBrain, .brainRun, .upkeep: return store.role == .admin
-        case .people, .feedback, .vpnPool, .hubWeb, .houseBrain, .brainRun, .deviceNames: return store.role == .admin
+        case .people, .feedback, .vpnPool, .hubWeb, .houseBrain, .brainRun, .upkeep, .deviceNames: return store.role == .admin
         case .trips, .trip, .tripDay: return me?.can(.tripsView) == true
         case .recipe, .recipes, .meals, .dinners, .recipeSections: return true
         case .tvGuide, .tvSeries, .tvMovie: return me?.can(.mediaAll) == true || me?.can(.mediaOwnTV) == true

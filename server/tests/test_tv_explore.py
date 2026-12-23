@@ -95,7 +95,15 @@ def _library(hub) -> None:
 
 
 def _feed(phone) -> dict:
-    """The explore body without the house mode line (hub/housemode.py), which test_house_mode.py checks."""
+    """The explore body without the house mode line (test_house_mode.py) and layout_complete (the editor's tests)."""
+    body = phone.client.get("/v1/tv/explore", headers=phone.h).json()
+    body.pop("house_mode", None)
+    body.pop("layout_complete", None)
+    return body
+
+
+def _raw(phone) -> dict:
+    """The explore body with layout_complete still in it (house_mode out, as in _feed)."""
     body = phone.client.get("/v1/tv/explore", headers=phone.h).json()
     body.pop("house_mode", None)
     return body
@@ -199,7 +207,7 @@ def test_no_tmdb_key_uses_the_library(hub, people):
     hub.db.kv_set("tv.explore", {})
     hub.tv_catalog.ingest()
     assert _feed(dylan) == {"hero": None, "rows": [], "curated_by": "rules", "layout": EMPTY}
-    assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [],
+    assert _raw(dylan) == {"hero": None, "rows": [],
                                                                           "curated_by": "rules", "layout": EMPTY,
                                                                           "layout_complete": True}
 
@@ -291,7 +299,7 @@ def test_plex_index_rows_never_fill_the_library_row(hub, people):
     publish(hub, None, can_request=False)
     dylan = people["phones"]["Dylan"]
     assert _feed(dylan) == {"hero": None, "rows": [], "curated_by": "rules", "layout": EMPTY}
-    assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [], "curated_by": "rules",
+    assert _raw(dylan) == {"hero": None, "rows": [], "curated_by": "rules",
                                                                           "layout": EMPTY, "layout_complete": True}
 
 

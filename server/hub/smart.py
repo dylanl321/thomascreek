@@ -437,6 +437,7 @@ class Smart:
             return False
         got = r_needs_you(self, Ctx(self, s, self.hub.policy.now()))
         return bool(got) and hidden["until"].get(got["id"], 0) <= time.time()
+
     def edit(self, s: "Subject", cards: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
         """The cards after the house's one editor (editor.py): one card per subject, past moments gone, one red at a
         time, the rest waiting. Safety cards always stay. Without the editor (or if it fails) the cards as they are."""

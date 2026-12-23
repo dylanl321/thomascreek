@@ -4,7 +4,7 @@
    "id": "light.kitchen",
    "kind": "device",
    "label": "Kitchen lights",
-   "last_used": 1798036687,
+   "last_used": 1798038061,
    "use_key": "device:light.kitchen",
    "weight": 1.0
   }
@@ -22,7 +22,7 @@
  "paused": false,
  "quieted": [
   {
-   "at": 1798036687,
+   "at": 1798038061,
    "use_key": "card:wx_banner"
   }
  ],

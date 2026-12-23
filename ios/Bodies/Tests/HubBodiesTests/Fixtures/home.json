@@ -203,7 +203,7 @@
    ]
   }
  ],
- "generated_at": "2026-12-23T14:38:07.145594+00:00",
+ "generated_at": "2026-12-23T15:01:01.125416+00:00",
  "house_mode": {
   "by": null,
   "can_set": true,
@@ -249,37 +249,37 @@
     "symbol": "person.3"
    }
   ],
-  "id": "bedtime",
-  "name": "Bedtime",
+  "id": "home_day",
+  "name": "Home day",
   "next": {
-   "at": "2026-11-18T07:00-05:00",
-   "clock": "7:00 AM",
-   "id": "morning_rush",
-   "name": "Morning rush"
+   "at": "2026-12-23T18:00-05:00",
+   "clock": "6:00 PM",
+   "id": "dinner",
+   "name": "Dinner"
   },
   "source": "auto",
-  "symbol": "moon.zzz",
+  "symbol": "house",
   "until": null,
-  "why": "Lights out at 9:30 PM, up at 7:00 AM"
+  "why": "Winter break"
  },
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_b3079ddd694c407ea050",
+   "id": "per_d73764c8374848eca770",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_35d244669d2445699263",
+   "id": "per_8be5878c7232479e93d5",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_6979eb77305c4d3a94b2",
+   "id": "per_2cc60f1604564880921a",
    "name": "Child",
    "role": "child"
   }
@@ -288,6 +288,7 @@
   "cards_shown": 3,
   "generated_at": null,
   "home": "adult",
+  "mode": "home_day",
   "sections": [
    {
     "id": "rightnow",
@@ -492,7 +493,7 @@
    "ref": "thomascreek://systems",
    "rule": "needs_you",
    "symbol": "exclamationmark.triangle.fill",
-   "tint": "bad",
+   "tint": "warn",
    "title": "2 things need you, 1 broken",
    "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
   },

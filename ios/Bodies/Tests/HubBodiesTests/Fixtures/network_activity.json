@@ -43,7 +43,7 @@
    "id": "AA:00:00:00:00:03",
    "name": "Child's iPad",
    "owner": "Child",
-   "owner_id": "per_6979eb77305c4d3a94b2",
+   "owner_id": "per_2cc60f1604564880921a",
    "sites": [
     {
      "domain": "roblox.com",
@@ -68,13 +68,13 @@
  "known_kid_devices": 1,
  "partial": false,
  "period": "24h",
- "read_at": 1798036687.7176175,
+ "read_at": 1798038061.83817,
  "scope": {
   "id": "kids",
   "kind": "kids",
   "title": "The kids"
  },
- "since": 1797950287.7176175,
+ "since": 1797951661.83817,
  "sites": [
   {
    "domain": "roblox.com",
@@ -100,14 +100,14 @@
   "total": 1115684864,
   "up": 0
  },
- "until": 1798036687.7176175,
+ "until": 1798038061.83817,
  "views": [
   {
    "id": "kids",
    "title": "All kids"
   },
   {
-   "id": "per_6979eb77305c4d3a94b2",
+   "id": "per_2cc60f1604564880921a",
    "title": "Child"
   }
  ]

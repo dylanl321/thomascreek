@@ -28,7 +28,7 @@ from ..tvapp import TvAppError
 from .. import kidbedtime
 from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks
 from .. import tvhome, tvsport
-from .. import together, tvsport
+from .. import together
 from .. import tvwho
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
@@ -265,7 +265,6 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
     body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
     body = {**body, "house_mode": h.housemode.public()}  # which mode the house is in and why (housemode.py)
     body = tvhome.edit(h, body, who, subject, kids=kids)  # the house's one editor: 8 to 10 rows (editor.py)
-    return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
     if not kids:
         return _polished(body)
     # Before a child's bedtime only what ends in time stays (kidbedtime), after the level's narrowing.

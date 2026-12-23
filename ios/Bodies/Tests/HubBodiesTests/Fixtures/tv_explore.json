@@ -55,24 +55,23 @@
  ],
  "house_mode": {
   "by": null,
-  "id": "bedtime",
-  "name": "Bedtime",
+  "id": "home_day",
+  "name": "Home day",
   "next": {
-   "at": "2026-11-18T07:00-05:00",
-   "clock": "7:00 AM",
-   "id": "morning_rush",
-   "name": "Morning rush"
+   "at": "2026-12-23T18:00-05:00",
+   "clock": "6:00 PM",
+   "id": "dinner",
+   "name": "Dinner"
   },
   "source": "auto",
-  "symbol": "moon.zzz",
+  "symbol": "house",
   "until": null,
-  "why": "Lights out at 9:30 PM, up at 7:00 AM"
+  "why": "Winter break"
  },
  "layout": [
   "tiles",
   "continue",
-  "ask:42e54222",
-  "ask:96e63663",
+  "ask:77d21432",
   "chnow",
   "favch",
   "library",
@@ -143,8 +142,7 @@
   {
    "asked": "cartoon shows",
    "curated_by": "rules",
-   "id": "ask:42e54222",
-   "id": "ask:96e63663",
+   "id": "ask:77d21432",
    "items": [
     {
      "availability": "play",
