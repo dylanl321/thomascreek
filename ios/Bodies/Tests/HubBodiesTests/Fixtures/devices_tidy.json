@@ -1,0 +1,21 @@
+{
+ "done": [
+  {
+   "at": 1765000000.0,
+   "id": "switch.vv142830_ice_boost",
+   "new": "Ice boost",
+   "old": "VV142830 Fridge Ice Boost"
+  }
+ ],
+ "rows": [
+  {
+   "current": "NTZ100487Q Lower Oven",
+   "id": "water_heater.ntz100487q_lower_oven",
+   "kind": "oven",
+   "room": "Kitchen",
+   "source": "ai",
+   "suggested": "Lower oven",
+   "why": "Model number taken out"
+  }
+ ]
+}

@@ -120,6 +120,11 @@ class Hub:
         self.vpn = Vpn(config.vpn, vault, db)
         self.pia = Pia(config.vpn.pia, vault)
         self.home = HomeModel(self)
+        from .devnames import DeviceNames
+        from .devsweep import DeviceSweep
+
+        self.devsweep = DeviceSweep(self)  # devices dead 3+ days hidden, one fix per cause (hub/devsweep.py)
+        self.devnames = DeviceNames(self)  # plain names a grown-up approves (hub/devnames.py)
         self.app_update = AppUpdates(config.app_update, vault,
                                      Path(db._path).parent / "app_update.json" if db._path != ":memory:" else None)
         self.app_update.on_change = self._app_update_changed
@@ -464,6 +469,7 @@ class Hub:
             log.error("VPN did not come up: %s", exc)
         self.ha_ws.start()
         self.home.start()
+        self.devsweep.start()
         self.timers.start()
         self.youtube.start()
         self.ambient.scenes.start()
@@ -842,6 +848,7 @@ class Hub:
         await self.keep_young.stop()
         await self.ha_ws.stop()
         await self.home.stop()
+        await self.devsweep.stop()
         await self.timers.stop()
         await self.youtube.stop()
         await self.ambient.scenes.stop()

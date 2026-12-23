@@ -270,6 +270,9 @@ class HomeModel:
         self.ha_devices: dict[str, dict[str, Any]] = {}
         self.entity_device: dict[str, str] = {}
         self.platforms: dict[str, str] = {}
+        # Entity registry facts the dead-device sweep needs (hub/devsweep.py): entity -> {platform, device_id,
+        # config_entry_id, name}. Empty when the registry comes from templates.
+        self.entity_meta: dict[str, dict[str, Any]] = {}
         # Garage openers' own locks (lock entity -> its garage cover); see GARAGE_LOCK_KEY.
         self.garage_locks: dict[str, str] = {}
         self.remote_locks: dict[str, str] = {}  # garage cover -> its opener's lock
@@ -374,6 +377,11 @@ class HomeModel:
             except Exception as exc:  # noqa: BLE001
                 log.info("registry read over the websocket failed (%s); using templates", exc)
             else:
+                if r.get("entity"):
+                    self.entity_meta = {e["entity_id"]: {"platform": e.get("platform"), "device_id": e.get("device_id"),
+                                                         "config_entry_id": e.get("config_entry_id"),
+                                                         "name": e.get("name")}
+                                        for e in r["entity"] if e.get("entity_id")}
                 if r.get("area") or r.get("entity"):
                     self._install_areas(areas_from(r), floors_from(r), media_links_from(r, self.states),
                                         devices_from(r, MEDIA_INTEGRATIONS, set(self.states)))
@@ -591,8 +599,11 @@ class HomeModel:
         return set(s.areas) | set(s.shared_areas)
 
     def listed(self, eid: str, s: Subject | None = None) -> bool:
-        """False for devices the admin hid and for media players that aren't the chosen copy of a TV."""
+        """False for devices the admin hid, devices that stopped answering days ago (hub/devsweep.py; they come back
+        by themselves once they answer), and media players that aren't the chosen copy of a TV."""
         if eid in self.layout.hidden:
+            return False
+        if self.hub.devsweep.hidden(eid):
             return False
         if eid.startswith("media_player.") and self.screens is not None and eid not in self.screens:
             st = self.states.get(eid) or {}
@@ -607,7 +618,8 @@ class HomeModel:
         kind = kind_for(st)
         if kind is None or kind == "garage_lock":  # shown on its garage door as `remote_lock`
             return None
-        if not self.listed(eid, s) and not (include_hidden and eid in self.layout.hidden):
+        sweep = self.hub.devsweep
+        if not self.listed(eid, s) and not (include_hidden and (eid in self.layout.hidden or sweep.hidden(eid))):
             return None
         area = self.entity_area.get(eid)
         vis = self.visible_areas(s)
@@ -643,6 +655,8 @@ class HomeModel:
         }
         if include_hidden:
             out["hidden"] = eid in self.layout.hidden
+            if sweep.hidden(eid):
+                out["dead_since"] = iso(sweep.since.get(eid))  # hidden by itself until it answers again
         return out
 
     def remote_lock(self, cover: str, s: Subject) -> dict[str, Any] | None:
@@ -823,6 +837,8 @@ class HomeModel:
             key = f"device:{d['id']}" if self.ha_devices else d["id"]
             if key in hidden and not include_hidden:
                 continue
+            if not include_hidden and self.hub.devsweep.all_hidden(d.get("entities") or []):
+                continue  # every part of it stopped answering days ago (hub/devsweep.py)
             area = next((self.entity_area[e] for e in d.get("entities") or [] if e in self.entity_area), None)
             card = appliance_card(d, kind, self.states, area)
             card["id"] = key

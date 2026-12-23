@@ -31,6 +31,7 @@ enum Destination: Hashable {
     case netActivity                      // grown-ups: the home network in plain words (hub/netsense.py)
     case houseBrain, brainRun(String)     // admin: the background AI's spend, jobs and run log
     case upkeep                           // admin: House upkeep (chores off Home, what the hub fixed by itself)
+    case deviceNames                      // admin: approve plain names for devices (hub/devnames.py)
     case nasApps(String?), nasApp(String), nasLogs(String, String?), nasUpdates, nasSettings
     case today, leaving, intercom, guestPasses, bedtimes, kidRatings, feedback
     case myTeams                        // follow my teams: picker, their games, hide scores
@@ -185,6 +186,7 @@ final class Router {
         case .storage, .nasApps, .nasApp, .nasLogs, .nasUpdates, .nasSettings: return store.role == .admin
         case .systems, .activity: return me?.can(.systems) == true || me?.can(.activity) == true
         case .people, .feedback, .vpnPool, .hubWeb, .houseBrain, .brainRun, .upkeep: return store.role == .admin
+        case .people, .feedback, .vpnPool, .hubWeb, .houseBrain, .brainRun, .deviceNames: return store.role == .admin
         case .trips, .trip, .tripDay: return me?.can(.tripsView) == true
         case .recipe, .recipes, .meals, .dinners, .recipeSections: return true
         case .tvGuide, .tvSeries, .tvMovie: return me?.can(.mediaAll) == true || me?.can(.mediaOwnTV) == true
@@ -332,6 +334,7 @@ final class Router {
             show(.systems, .hubWeb)
         case "vpnpool": show(.systems, .vpnPool)
         case "network": if role == .admin { show(.systems, .netActivity) } else if role == .adult { show(.family, .netActivity) }
+        case "devicenames": show(.systems, .deviceNames)
         case "brain": show(.systems, .houseBrain)
         case "downloads": showOffline = true
         case "today": show(.home, .today)
