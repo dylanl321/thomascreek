@@ -1167,24 +1167,38 @@ class MediaPipe:
         return {"snapshots": snaps, "events": events}
 
     def attention(self) -> dict[str, str] | None:
-        """The one "Needs you" line, counting titles honestly (replaces downloadwatch's row count)."""
+        """The one "Needs you" line, counting titles honestly (replaces downloadwatch's row count). Only stuck
+        titles or a stuck service make it `bad` (Home and the push); downloads that are merely slow are a `warn`
+        (House upkeep), and titles still waiting for a copy aren't downloads at all."""
         body = self.latest
         if not body:
             return None
         real = [i for i in body["issues"] if i["status"] in ("stuck", "slow") and i["id"] != "queue-stale"]
         if not real:
             return None
-        stuck = body["counts"]["stuck"]
-        slow = body["counts"]["slow"]
-        top = real[0]
-        level = "bad" if top["status"] == "stuck" else "warn"
-        if stuck or slow:
-            n = stuck + slow
-            what = f"{n} download{'s' if n != 1 else ''} need{'s' if n == 1 else ''} help"
-            words = top["title"] if top["title"][0].isdigit() else top["title"][0].lower() + top["title"][1:]
-            text = f"{what}: {words}"
+        going = [t for t in self.titles.values() if t.get("step") not in ("ask", "find", "watch")]
+        stuck = [t for t in going if t.get("status") == "stuck"]
+        slow = [t for t in going if t.get("status") == "slow"]
+        bad = [i for i in real if i["status"] == "stuck"]
+        warn = [i for i in real if i["status"] == "slow"]
+
+        def lower(title: str) -> str:
+            return title if title[0].isdigit() else title[0].lower() + title[1:]
+
+        if stuck:
+            top = bad[0] if bad else real[0]
+            n = len(stuck)
+            text, level = f"{n} download{'s' if n != 1 else ''} stuck: {lower(top['title'])}", "bad"
+        elif bad:
+            top = bad[0]
+            text, level = top["title"], "bad"
+        elif slow:
+            top = next((i for i in warn if i["step"] != "find"), warn[0])
+            n = len(slow)
+            text, level = f"{n} download{'s' if n != 1 else ''} running slow", "warn"
         else:
-            text = top["title"]
+            top = warn[0]
+            text, level = top["title"], "warn"
         return {"kind": "downloads", "key": f"downloads:pipeline-{top['id']}", "level": level, "text": text,
                 "link": "/admin/pipeline"}
 
