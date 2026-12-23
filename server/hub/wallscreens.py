@@ -317,10 +317,11 @@ class WallScreens:
 
     def pick(self, s: Subject, device_id: str | None, want: str | None = None) -> dict[str, Any]:
         """The screen for this caller: an admin may ask for any by id (previewing); a tablet gets the one assigned to
-        it, else the one for its room, else the default."""
+        it, else the one for its room, else the default. A tablet may ask for its own home screen by id ("Stay on
+        home" while a moment would swap it), never another."""
         screens = self.screens()
         if want:
-            if s.role != "admin" and want != self.assignments().get(device_id or ""):
+            if s.role != "admin" and want != self._home_screen(s, device_id, screens).get("id"):
                 raise WallError(403, "forbidden", "Only an admin can preview another screen")
             if want not in screens:
                 raise WallError(404, "not_found", "No such wall screen")

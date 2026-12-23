@@ -104,6 +104,10 @@ def test_only_an_admin_saves_and_a_save_reaches_the_tablets(people, tablet, hub)
 
 def test_a_tablet_cannot_preview_other_screens_but_an_admin_can(people, tablet):
     assert tablet.client.get("/v1/wall/screen?id=basement", headers=tablet.h).status_code == 403
+    shown = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]
+    own = shown.get("home_screen") or shown["id"]
+    r = tablet.client.get(f"/v1/wall/screen?id={own}", headers=tablet.h)  # "Stay on home"
+    assert r.status_code == 200 and r.json()["screen"]["id"] == own
     dylan = people["phones"]["Dylan"]
     r = dylan.client.get("/v1/wall/screen?id=basement", headers=dylan.h)
     assert r.status_code == 200 and r.json()["screen"]["id"] == "basement"
