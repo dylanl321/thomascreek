@@ -127,6 +127,22 @@ async def devices_command(install_id: str, request: Request, h: Hub = Depends(hu
     return _go(f"/admin/devices/{install_id}", "Asked the TV.", "remote")
 
 
+@pages.post("/admin/devices/{install_id}/remove")
+async def devices_remove(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    """Take a test TV or an older copy of a TV off the hub. A house TV in use is never removed from here."""
+    _claims, form = await _form_session(request, h)
+    r = next((x for x in tvstate.rows(h, include_test=True) if x["id"] == install_id), None)
+    if r is None:
+        return _go("/admin/devices", "That TV isn't on the hub any more.")
+    if not (r["test"] or r["copy_of"]):
+        return _go("/admin/devices", f"{r['name']} is a house TV, so it stays. Only test TVs and older copies go "
+                                     "from here.")
+    h.tv_app.set_tv(install_id, status="revoked")
+    h.db.log("tv.remove", "ok", device_id=f"tv:{install_id}", target=install_id,
+             params={"why": "test" if r["test"] else "copy", "by": _claims.get("name")}, source="admin")
+    return _go("/admin/devices", f"Removed {r['name']}.")
+
+
 @pages.post("/admin/devices/{install_id}/name")
 async def devices_name(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
     """A person's name for the TV: every list shows it, and the hub never replaces it (hub/tvboxnames.py)."""
@@ -562,10 +578,36 @@ def _search_words(r: dict[str, Any]) -> str:
                                      "apple" if r["apple"] else "android") if x)
 
 
+def _extra_html(extra: list[dict[str, Any]], rows: list[dict[str, Any]], csrf: str) -> str:
+    """Test TVs and stale copies, folded away and out of every count."""
+    if not extra:
+        return ""
+    e = html.escape
+    names = {r["id"]: r["name"] for r in rows}
+    items = []
+    for r in sorted(extra, key=lambda x: (not x["test"], str(x["name"]).lower())):
+        why = ("Older copy of the live " + e(names.get(r["copy_of"], r["name"])) + ", from before a reinstall"
+               if r["copy_of"] else "Test TV (an agent let it in, or an emulator or simulator)")
+        remove = (f"<form method=post action='/admin/devices/{e(r['id'])}/remove' class=inline>"
+                  f"<input type=hidden name=csrf value={csrf}><button class='light small'>Remove</button></form>")
+        items.append(f"<div class=item><div class=grow><div class=t>{_tv_cell(r)}</div><div class=s>{why}</div></div>"
+                     f"<div class=s>heard {e(r['last_text'])}</div>{remove}</div>")
+    tests = sum(1 for r in extra if r["test"])
+    copies = len(extra) - tests
+    words = " and ".join(x for x in (f"{tests} test TV{'s' if tests != 1 else ''}" if tests else "",
+                                      f"{copies} older cop{'ies' if copies != 1 else 'y'}" if copies else "") if x)
+    return (f"<details class=tv-extra style='margin-top:12px'><summary>{e(words)}, not counted above</summary>"
+            "<div class='card list pad'>" + "".join(items) + "</div>"
+            "<p class=dim>The hub forgets test TVs after a week without use. Remove takes one off now; a real TV "
+            "that comes back simply asks to join again.</p></details>")
+
+
 def _devices_html(h: Hub, claims: dict[str, Any], msg: str | None) -> str:
     csrf = _csrf(claims)
     e = html.escape
-    rows = tvstate.rows(h)
+    every = tvstate.rows(h, include_test=True)
+    rows = [r for r in every if not r["test"] and not r["copy_of"]]
+    extra = [r for r in every if r["test"] or r["copy_of"]]
     if rows:
         counts = {g: sum(1 for r in rows if _group(r) == g) for g, _ in GROUPS}
         groups = [("", "All", len(rows))] + [(g, label, counts[g]) for g, label in GROUPS if counts[g]]
@@ -580,7 +622,7 @@ def _devices_html(h: Hub, claims: dict[str, Any], msg: str | None) -> str:
     now_html = ("<div class=tv-now>" + "".join(_now_card(r) for r in playing) + "</div>") if playing else (
         empty("Nothing is playing on any TV right now.", compact=True))
     live = (f"<div id=live>{_summary(rows) if rows else ''}{section('On the TVs now')}{now_html}"
-            f"{section('Every TV', 'Click a heading to sort.', id='tvlist')}{table_html}</div>")
+            f"{section('Every TV', 'Click a heading to sort.', id='tvlist')}{table_html}{_extra_html(extra, rows, csrf)}</div>")
     blocked = "\n".join(kill_list(h)["packages"])
     chosen = policy(h)
     top = head("TVs", "Every TV in the house, what's on it, and whether it needs anything. A TV counts as off only "

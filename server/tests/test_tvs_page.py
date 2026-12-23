@@ -129,3 +129,33 @@ def test_the_week_names_channels_instead_of_their_keys(hub, people, home_client)
     _sign_in(home_client, people)
     page = home_client.get(f"/admin/devices/{TV_ID}?tab=week").text
     assert "ESPN" in page and "xc:thomas-creek:10" not in page
+
+
+def test_test_tvs_and_stale_copies_fold_away_and_out_of_every_count(hub, people, home_client):
+    _join(hub, home_client)
+    _join(hub, home_client, "tv_sim_0123456789ab", "Walk test Apple TV sim", "office")
+    _patch(hub, "tv_sim_0123456789ab", model="Apple TV Simulator", platform="appletv")
+    _join(hub, home_client, "tv_agent_0123456789a", "Claude check", "office")
+    _patch(hub, "tv_agent_0123456789a", approved_by="agent:qa")
+    _join(hub, home_client, "tv_old_01234567890ab", "Living room", "living_room")
+    week_ago = time.time() - 7 * 86400
+    _patch(hub, "tv_old_01234567890ab", state_at=week_ago, last_seen_at=week_ago)
+
+    house = tvstate.rows(hub)
+    assert [r["id"] for r in house] == [TV_ID]
+    every = {r["id"]: r for r in tvstate.rows(hub, include_test=True)}
+    assert every["tv_sim_0123456789ab"]["test"] and every["tv_agent_0123456789a"]["test"]
+    assert every["tv_old_01234567890ab"]["copy_of"] == TV_ID and not every[TV_ID]["copy_of"]
+    titles = [a["title"] for a in tvstate.attention(hub)]
+    assert not any("Walk test" in t for t in titles)  # a simulator never asks for attention
+
+    csrf = _sign_in(home_client, people)
+    page = home_client.get("/admin/devices").text
+    assert "2 test TVs and 1 older copy, not counted above" in page and "Older copy of the live Living room" in page
+    tiles = page[page.index("<div class=stats>"):page.index("On the TVs now")]
+    assert ">1<" in tiles and ">4<" not in tiles
+
+    kept = home_client.post(f"/admin/devices/{TV_ID}/remove", data={"csrf": csrf}, follow_redirects=False)
+    assert "stays" in kept.headers["location"] and hub.tv_app.tvs()[TV_ID]["status"] == "approved"
+    gone = home_client.post("/admin/devices/tv_old_01234567890ab/remove", data={"csrf": csrf}, follow_redirects=False)
+    assert gone.status_code == 303 and hub.tv_app.tvs()["tv_old_01234567890ab"]["status"] == "revoked"
