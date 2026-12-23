@@ -18,6 +18,7 @@ enum PackageError: LocalizedError {
 ///   photos/*.jpg         auto-captured frames; photos.json has transform + intrinsics per photo
 ///   colors.json          sampled hex color per wall/floor/door/window/opening/object id
 ///   worldmap.arworldmap  ARWorldMap for relocalizing future scans
+///   doorlinks.json       which room each marked door leads to (only when a Door marker was set)
 ///   thumbnail.png        dollhouse preview render
 enum PackageWriter {
     @MainActor
@@ -58,7 +59,8 @@ enum PackageWriter {
             do { try room.export(to: folder.appendingPathComponent(usdzName), exportOptions: .parametric) } catch { usdz = nil }
             entries.append(RoomEntry(index: i, name: i < names.count ? names[i] : "Room \(i + 1)",
                                      description: i < output.descriptions.count ? output.descriptions[i] : "",
-                                     capturedRoomFile: jsonName, usdzFile: usdz))
+                                     capturedRoomFile: jsonName, usdzFile: usdz,
+                                     level: i < output.levels.count ? output.levels[i] : nil))
         }
 
         // Multi-room structure (optional).
@@ -108,6 +110,14 @@ enum PackageWriter {
             worldMapFile = PackageFormat.worldMapFile
         }
 
+        // Door links (Door markers). The Doors list and the hub edit this file later.
+        var doorLinksFile: String?
+        if !output.doorLinks.isEmpty {
+            try encoder.encode(DoorLinksFile(links: output.doorLinks))
+                .write(to: folder.appendingPathComponent(PackageFormat.doorLinksFile))
+            doorLinksFile = PackageFormat.doorLinksFile
+        }
+
         // Thumbnail.
         var thumbnailFile: String?
         if let png = DollhouseScene.thumbnail(rooms: output.rooms, colors: colors.byIdentifier)?.pngData() {
@@ -139,6 +149,9 @@ enum PackageWriter {
             thumbnailFile: thumbnailFile,
             reviewFile: nil,
             areas: output.areas.isEmpty ? nil : output.areas,
+            scanMode: output.mode.rawValue,
+            stairs: output.stairs.isEmpty ? nil : output.stairs,
+            doorLinksFile: doorLinksFile,
             files: files.sorted())
         try encoder.encode(manifest).write(to: folder.appendingPathComponent(PackageFormat.manifestFile))
 

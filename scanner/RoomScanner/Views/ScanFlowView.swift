@@ -7,6 +7,7 @@ struct ScanFlowView: View {
     let onDone: (ScanSummary?) -> Void
 
     @State private var text = ""
+    @State private var walkthrough = false
     @State private var controller: ScanController?
     @State private var saving = false
     @State private var errorText: String?
@@ -40,9 +41,10 @@ struct ScanFlowView: View {
     private var describeScreen: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Which room is this?")
+                Text(walkthrough ? "Where are you starting?" : "Which room is this?")
                     .font(.largeTitle.bold())
-                Text("One line is enough: the room and how it connects.")
+                Text(walkthrough ? "Optional. Walk through the rooms one after another; they're split up for you."
+                                 : "One line is enough: the room and how it connects.")
                     .foregroundStyle(.secondary)
                 TextField("Guest bath, through the door on the left wall of the bedroom", text: $text, axis: .vertical)
                     .font(.title3)
@@ -55,6 +57,13 @@ struct ScanFlowView: View {
                 Label("Tap the mic on the keyboard to say it instead of typing.", systemImage: "mic")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                Toggle(isOn: $walkthrough) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Several rooms in one walk").font(.headline)
+                        Text("Tap New room as you step into each room, no questions. Stairs start a new room on their own.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Button(action: start) {
                     Label("Start scanning", systemImage: "viewfinder")
@@ -78,7 +87,7 @@ struct ScanFlowView: View {
     private func start() {
         focused = false
         let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let controller = ScanController(description: description)
+        let controller = ScanController(description: description, mode: walkthrough ? .walkthrough : .rooms)
         controller.onComplete = { output in
             saving = true
             Task { @MainActor in
@@ -102,8 +111,8 @@ private struct ScanningScreen: View {
 
     @State private var askingNext = false
     @State private var nextText = ""
-    @State private var askingArea = false
-    @State private var areaText = ""
+    @State private var marking = false
+    @State private var showingRooms = false
 
     var body: some View {
         ZStack {
@@ -116,8 +125,18 @@ private struct ScanningScreen: View {
                         .buttonStyle(.bordered)
                         .tint(.white)
                     Spacer()
-                    if controller.areaCount > 0 {
-                        Label("\(controller.areaCount)", systemImage: "mappin.and.ellipse")
+                    Button {
+                        showingRooms = true
+                    } label: {
+                        Label(roomChip, systemImage: controller.level == 0 ? "square.split.bottomrightquarter" : "figure.stairs")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .foregroundStyle(.primary)
+                    if controller.areaCount + controller.markCount > 0 {
+                        Label("\(controller.areaCount + controller.markCount)", systemImage: "mappin.and.ellipse")
                             .font(.subheadline.monospacedDigit())
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
@@ -144,6 +163,24 @@ private struct ScanningScreen: View {
                         .padding()
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                 }
+                if controller.phase == .waitingForNextRoom {
+                    VStack(spacing: 12) {
+                        Text("\(controller.finishedRooms.last ?? "Room") is done.").font(.headline)
+                        Text("Walk to \(controller.currentRoomName ?? "the next room") (or up or down the stairs), then tap Start.")
+                            .multilineTextAlignment(.center)
+                        Button {
+                            controller.startNextRoom()
+                        } label: {
+                            Label("Start", systemImage: "viewfinder")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal)
+                }
                 if case .failed(let message) = controller.phase {
                     Text(message)
                         .padding()
@@ -151,10 +188,9 @@ private struct ScanningScreen: View {
                     Button("Close", action: onCancel).buttonStyle(.borderedProminent)
                 }
                 Button {
-                    areaText = ""
-                    askingArea = true
+                    marking = true
                 } label: {
-                    Label("Mark area", systemImage: "mappin.and.ellipse")
+                    Label("Mark room, door or stairs", systemImage: "mappin.and.ellipse")
                         .frame(maxWidth: .infinity).padding(.vertical, 8)
                 }
                 .buttonStyle(.bordered)
@@ -163,14 +199,19 @@ private struct ScanningScreen: View {
                 .padding(.horizontal)
                 HStack(spacing: 14) {
                     Button {
-                        nextText = ""
-                        askingNext = true
+                        if controller.mode == .walkthrough {
+                            controller.newRoomQuietly()
+                        } else {
+                            nextText = ""
+                            askingNext = true
+                        }
                     } label: {
-                        Label("Next room", systemImage: "arrow.right.square")
+                        Label(controller.mode == .walkthrough ? "New room" : "Next room", systemImage: "arrow.right.square")
                             .frame(maxWidth: .infinity).padding(.vertical, 10)
                     }
                     .buttonStyle(.bordered)
                     .tint(.white)
+                    .disabled(controller.phase != .scanning)
                     Button {
                         controller.finish()
                     } label: {
@@ -179,28 +220,34 @@ private struct ScanningScreen: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 10)
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(controller.phase != .scanning && controller.phase != .waitingForNextRoom)
                 }
-                .disabled(controller.phase != .scanning)
                 .padding()
             }
         }
         .onAppear { controller.start() }
         .alert("Which room is next?", isPresented: $askingNext) {
             TextField("Kitchen, through the opening behind the couch", text: $nextText)
-            Button("Scan it") { controller.nextRoom(description: nextText) }
+            Button("Finish this room") { controller.nextRoom(description: nextText) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Walk through, then keep scanning. The rooms are lined up automatically.")
+            Text("This room is finished first. Then walk to the next one and tap Start. The rooms are lined up automatically.")
         }
-        .alert("What's here?", isPresented: $askingArea) {
-            TextField("Dining nook", text: $areaText)
-            Button("Part of this room") { controller.markArea(name: areaText, exclude: false) }
-            Button("Not this room") { controller.markArea(name: areaText, exclude: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Stand in the spot first. Big open space? Mark each part (kitchen, dining). "
-                 + "Scan reaching through a doorway into a hall or the next room? Stand there and tap Not this room.")
+        .sheet(isPresented: $marking) {
+            MarkSheet(controller: controller)
         }
+        .sheet(isPresented: $showingRooms) {
+            FinishedRoomsSheet(controller: controller)
+        }
+    }
+}
+
+private extension ScanningScreen {
+    /// "Room 3 · Kitchen", or "Room 3" before it has a name.
+    var roomChip: String {
+        let number = "Room \(controller.finishedRooms.count + 1)"
+        guard let name = controller.currentRoomName else { return number }
+        return "\(number) · \(name)"
     }
 }
 

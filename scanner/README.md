@@ -16,10 +16,30 @@ stylized dollhouse models used by the Thomas Creek app. It's a separate app (bun
 4. **Send.** The share button sends the zip (AirDrop to the Mac, Save to Files, iCloud Drive).
    Every scan is also in Files › On My iPhone › Room Scanner (`Rooms/` unzipped, `Exports/` zips).
 
-**Next room** (optional) finishes the current room and keeps scanning in the same session, so
-rooms line up automatically and are merged with StructureBuilder.
+**Next room** (optional) finishes the current room and keeps the same AR session, so rooms line up
+automatically and are merged with StructureBuilder. The app then waits: walk to the next room (or up
+or down the stairs) and tap **Start**, so the walk there isn't scanned into either room. The chip at
+the top ("Room 3 · Kitchen") opens the list of rooms finished so far.
 
-**Mark area** (optional) names the spot you're standing in. In a big open space, stand in each part
+**Several rooms in one walk** (switch on the first screen) is the walkthrough mode: **New room**
+starts the next room at once with no questions, as you step into it. Unnamed rooms take the name of
+the first spot marked in them ("Room 2" otherwise), and the hub splits each pass further by its
+walls and doors.
+
+**Stairs.** The app watches the phone's height. Going up or down a floor (more than 1.7 m, held for
+1.5 s) starts a new room on its own, because RoomPlan builds one floor per pass, and records both
+ends of the stairs (`manifest.stairs`, `source: "auto"`). Each room records its floor in
+`rooms[].level` (0 where the scan started, 1 one up, -1 one down). **Mark › Bottom/Top of the
+stairs** marks the ends by hand.
+
+**Doors.** Standing in a doorway, **Mark › Door to …** says where it goes ("Kitchen", "Basement
+stairs", outside); the marker is tied to the nearest door RoomPlan built (within 1.5 m). After the
+scan, **Doors** on the scan's page shows each room's plan with numbered doors and openings; pick
+another room of the scan, Outside, or any name. Picking a room of the same scan joins the two
+rooms through that door; any other name labels a place not scanned yet. Edits rewrite
+`doorlinks.json` and re-zip the package.
+
+**Mark › This room is…** (optional) names the spot you're standing in. In a big open space, stand in each part
 and mark it ("Kitchen", "Dining nook"): the Mac tools split the space there. When the scan reaches
 through a doorway into a hall or the next room, stand there and tap **Not this room**: the tools cut
 that part off. If RoomPlan can't build one room of a multi-room session, that room is skipped with a
@@ -38,6 +58,7 @@ short notice, and its description, photos and markers go with it.
 | `colors.json` | sampled sRGB hex per wall, floor, door, window, opening and object, keyed by RoomPlan identifier. A photo only counts when it sees the room side of a surface and no furniture or wall is in the way |
 | `worldmap.arworldmap` | `ARWorldMap` (NSKeyedArchiver) for relocalizing later scans |
 | `thumbnail.png` | dollhouse preview render |
+| `doorlinks.json` | which room each door or opening leads to: `{"links": [{"roomIndex", "doorId", "leadsTo", "leadsToRoomIndex", "outside", "position", "source": "user/marked/voice", "timestamp"}]}`. Manifest: `doorLinksFile`. Also `manifest.stairs` (`position`, `roomIndex`, `end`: bottom/top, `timestamp`, `source`: marked/auto), `manifest.scanMode` (`rooms`/`walkthrough`) and `rooms[].level`. Full contract: `scanner/docs/upload-contract.md` |
 
 World space is RoomPlan/ARKit: meters, right-handed, +Y up, origin where the session started.
 
