@@ -286,3 +286,28 @@ def test_a_sources_summary_line_sits_over_its_group_and_is_not_a_chore(hub, peop
     assert [j["key"] for j in body["jobs"]] == ["itoutlook:disk:sda"]
     assert body["notes"] == [{"group": "IT outlook", "text": "Storage is fine until May; one disk is wearing."}]
     assert body["summary"].startswith("1 job to do")
+
+
+def test_a_missing_or_refused_login_is_a_chore_not_a_red_card(hub):
+    hub.config.seedsync.enabled = True
+    hub.config.seedsync.url = "http://seedsync.test"
+    hub.config.seedsync.password_secret = "seedsync.password"
+    hub.vault.delete("seedsync.password") if hub.vault.has("seedsync.password") else None
+    down = {"kind": "downloads", "key": "downloads:pipeline-seedsync-down", "level": "bad",
+            "title": "SeedSync isn't answering", "why": "", "link": "/admin/pipeline", "ref": "x", "short": "Broken",
+            "name": "SeedSync"}
+    out = selffix.login_chores(hub, [down])
+    assert len(out) == 1 and out[0]["level"] == "warn" and out[0]["title"] == "SeedSync needs its login saved"
+    assert out[0]["link"] == "/admin/connections#keys" and selffix.is_upkeep(out[0])
+    # one chore per service, even when admin_health already listed the missing key
+    listed = {"kind": "key_missing", "key": "key_missing:seedsync", "level": "warn", "title": "SeedSync is on but "
+              "its key isn't saved", "why": "", "link": "/admin/connections#keys", "ref": "x", "short": "", "name": ""}
+    assert [i["key"] for i in selffix.login_chores(hub, [listed, down])] == ["key_missing:seedsync"]
+    refused = {"kind": "service", "key": "service:plex", "level": "bad", "title": "Plex is down",
+               "why": "Plex answered 401 Unauthorized", "link": "#services", "ref": "x", "short": "", "name": ""}
+    if hub.config.plex.token_secret:
+        hub.vault.set(hub.config.plex.token_secret, "x" * 20)
+    got = selffix.login_chores(hub, [refused])[0]
+    assert got["title"] == "Plex refused the hub's login" and got["level"] == "warn"
+    really_down = {**refused, "why": "ConnectError: All connection attempts failed"}
+    assert selffix.login_chores(hub, [really_down]) == [really_down]
