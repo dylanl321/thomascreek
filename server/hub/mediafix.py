@@ -254,7 +254,39 @@ def arrs(h: "Hub") -> list[Any]:
 async def queue_rows(a: Any) -> list[dict[str, Any]]:
     extra = {"includeMovie": "true"} if a.name == "radarr" else {"includeEpisode": "true", "includeSeries": "true"}
     q = await a.get_json("/api/v3/queue", params={"pageSize": 1000, **extra})
-    return list((q or {}).get("records") or []) if isinstance(q, dict) else []
+    rows = list((q or {}).get("records") or []) if isinstance(q, dict) else []
+    await _fresh_has_file(a, rows)
+    return rows
+
+
+async def _fresh_has_file(a: Any, rows: list[dict[str, Any]]) -> None:
+    """The queue carries the film or episode as it was when grabbed, so its hasFile stays false after the import
+    (Dec 23: 43 leftover rows looked like real downloads). Ask the library for each finished row's title now."""
+    done = [r for r in rows if str(r.get("trackedDownloadState") or "").lower() != "downloading"]
+    if not done:
+        return
+    if a.name == "radarr":
+        want = {int(r["movieId"]) for r in done if r.get("movieId")}
+        have: set[int] = set()
+        if len(want) > 40:
+            have = {int(m["id"]) for m in await a.get_json("/api/v3/movie") or [] if m.get("hasFile")}
+        else:
+            for i in want:
+                m = await a.get_json(f"/api/v3/movie/{i}") or {}
+                if m.get("hasFile"):
+                    have.add(i)
+        for r in done:
+            if r.get("movieId") and int(r["movieId"]) in have:
+                r.setdefault("movie", {})["hasFile"] = True
+        return
+    ids = sorted({int(r["episodeId"]) for r in done if r.get("episodeId")})
+    have = set()
+    for k in range(0, len(ids), 100):
+        eps = await a.get_json("/api/v3/episode", params={"episodeIds": ids[k:k + 100]}) or []
+        have |= {int(e["id"]) for e in eps if isinstance(e, dict) and e.get("hasFile")}
+    for r in done:
+        if r.get("episodeId") and int(r["episodeId"]) in have:
+            r.setdefault("episode", {})["hasFile"] = True
 
 
 def row_has_file(a: Any, r: dict[str, Any]) -> bool:
