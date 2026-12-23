@@ -574,7 +574,10 @@ def last_done(torrents: list[dict[str, Any]] | None) -> dict[str, Any] | None:
 def issues_for(r: Reads, titles: dict[str, dict[str, Any]], now: float) -> dict[str, dict[str, Any]]:
     issues: dict[str, dict[str, Any]] = {}
     # Downloads in flight, but nothing has finished for hours: the plainest sign the line has stopped.
-    flying = [t for t in titles.values() if t.get("step") == "fetch" and t.get("status") != "done"]
+    # Only downloads that should have finished by now count: ones on the seedbox longer than the quiet window, or
+    # already slow or stuck. A quiet day with nothing asked for, or a download grabbed minutes ago, says nothing.
+    flying = [t for t in titles.values() if t.get("step") == "fetch" and t.get("status") != "done" and
+              (t.get("status") in ("slow", "stuck") or now - float(t.get("since") or now) > QUIET_SLOW_S)]
     ld = r.last_done
     if ld and flying and now - float(ld["at"]) > QUIET_SLOW_S:
         hours = int((now - float(ld["at"])) // 3600)
