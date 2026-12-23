@@ -337,7 +337,7 @@ class Household:
             w = {k: weather.get(k) for k in ("temp", "condition", "symbol", "high", "low", "rain_chance", "rain_at",
                                             "sunset", "sunrise", "tonight_low")}
             w = {k: v for k, v in w.items() if v is not None}
-            w["line"] = self._weather_line(weather)
+            w["line"] = self._weather_line(weather, now)
         events = []
         if h.policy.has(s, "family.view"):
             first = _first(me["name"]).lower() if me else ""
@@ -369,15 +369,17 @@ class Household:
         return out
 
     @staticmethod
-    def _weather_line(w: dict[str, Any]) -> str:
+    def _weather_line(w: dict[str, Any], now: datetime | None = None) -> str:
         bits = []
         if w.get("temp") is not None:
             bits.append(f"{round(w['temp'])}° and {str(w.get('condition') or '').lower()}".strip())
         if w.get("high") is not None and w.get("low") is not None:
             bits.append(f"high {round(w['high'])}°, low {round(w['low'])}°")
-        if w.get("rain_at"):
-            hh = int(str(w["rain_at"])[11:13] or 0)
+        hh = int(str(w["rain_at"])[11:13] or 0) if w.get("rain_at") else None
+        if hh is not None and (now is None or str(w["rain_at"])[:13] > now.strftime("%Y-%m-%dT%H")):
             bits.append(f"rain likely around {clock(hh * 60)}")
+        elif hh is not None:
+            pass  # raining this hour: the condition already says so, and "around 8 am" at 8:48 reads stale
         elif (w.get("rain_chance") or 0) >= 50:
             bits.append(f"{w['rain_chance']}% chance of rain")
         return ", ".join(bits).capitalize() if bits else ""

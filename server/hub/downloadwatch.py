@@ -163,4 +163,5 @@ class DownloadWatch:
             why = next((p["message"] for p in s["health"] if "downloadclient" in p["source"].lower()), "")
         slug = re.sub(r"[^a-z]+", "-", group_key(top["reason"])).strip("-")[:40] if top else "client"
         return {"kind": "downloads", "key": f"downloads:{slug}", "level": level, "text": f"{what}: {why}",
-                "link": "/admin/why?key=" + f"downloads:{slug}"}
+                "link": "/admin/why?key=" + f"downloads:{slug}", "name": "Downloads",
+                "short": f"{s['stuck']} stuck" if s["stuck"] else "Client unreachable"}

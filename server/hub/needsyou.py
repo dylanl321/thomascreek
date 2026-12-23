@@ -93,7 +93,8 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
                     "link": link, "action": "Approve" if link == "/admin/people" else "Open",
                     "ref": APP_REFS.get(i["kind"]) or (why_ref(i["key"]) if i["kind"] == "downloads"
                                                        else "thomascreek://systems"),
-                    "short": "Broken" if i["level"] == "bad" else "Check soon", "name": title})
+                    "short": i.get("short") or ("Broken" if i["level"] == "bad" else "Check soon"),
+                    "name": i.get("name") or title})
     try:  # house-app features hidden from the family until a key is added (hub/features.py)
         for f in h.features.setup_list():
             title = f"{f['title']} is hidden in the app"

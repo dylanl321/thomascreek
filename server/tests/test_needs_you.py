@@ -118,8 +118,9 @@ def test_home_card_is_for_admins_only_and_lists_each_problem(hub, people, home_c
         assert card["buttons"][0]["url"] == f"thomascreek://tvs/{TV_ID}"
     else:
         assert card["title"].startswith(f"{len(found)} things need you")
-        assert {"title": "Kids' room", "value": "Home screen differs", "url": f"thomascreek://tvs/{TV_ID}"} \
-            in card["items"]
+        line = {"title": "Kids' room", "value": "Home screen differs", "url": f"thomascreek://tvs/{TV_ID}",
+                "level": "bad"}
+        assert line in card["items"]
     for who in ("Avery", "Theo"):
         s = subj(hub, None, people["phones"][who])
         assert all(c["rule"] != "needs_you" for c in hub.smart.cards(s))
@@ -180,5 +181,11 @@ def test_a_long_list_says_how_many_more_and_the_status_line_agrees(hub, people, 
     card = next(c for c in hub.smart.cards(dylan) if c["rule"] == "needs_you")
     assert card["title"] == "9 things need you, 9 broken"
     assert len(card["items"]) == 7 and card["items"][-1]["title"] == "And 3 more"
+    # The card lists it, so the status strip on the same screen doesn't say it again.
     status = hub.home.snapshot(dylan)["status"]
+    assert status.get("covered") is True and "Camera feeds" not in status["line"]
+    assert hub.home.status(dylan, [])["covered"] is True  # the live status event agrees
+    # Put the card away and the strip says it again, so it's never lost.
+    hub.smart.dismiss(dylan, card["id"], "needs_you", handled=False)
+    status = hub.home.status(dylan, [])
     assert status["level"] == "attention" and "Camera feeds is down" in status["line"]

@@ -195,38 +195,46 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
     """The same list with a `kind` and a stable `key` for each item, so the "Needs you" push tells each one once."""
     out: list[dict[str, str]] = []
 
-    def add(kind: str, key: str, level: str, text: str, link: str) -> None:
-        out.append({"kind": kind, "key": key, "level": level, "text": text, "link": link})
+    def add(kind: str, key: str, level: str, text: str, link: str, name: str = "", short: str = "") -> None:
+        # `name` and `short` are the iPhone card's two columns ("Camera feeds" · "Down"); the web page reads `text`.
+        row = {"kind": kind, "key": key, "level": level, "text": text, "link": link}
+        out.append({**row, **({"name": name} if name else {}), **({"short": short} if short else {})})
 
     for r in h.keychecks.summary():
         if r["ready"] and r["state"] in ("bad", "warn"):
             add("key_check", f"key:{r.get('id') or r['title']}:{r['state']}", r["state"],
-                f"{r['title']}: {r['detail']}", "#keys")
+                f"{r['title']}: {r['detail']}", "#keys", r["title"],
+                "Key not working" if r["state"] == "bad" else "Key needs a look")
     for a in h.adapters:
         names = [n for n in (getattr(a.cfg, "token_secret", None), getattr(a.cfg, "password_secret", None)) if n]
         if a.name in ("frigate", "family_board"):
             continue  # both work without a key
         if a.enabled and names and not any(h.vault.has(n) for n in names):
-            add("key_missing", f"key_missing:{a.name}", "warn", f"{a.title} is on but its key isn't saved", "#keys")
+            add("key_missing", f"key_missing:{a.name}", "warn",
+                f"{a.title} needs its key: it's switched on but no key is saved", "#keys", a.title, "Key missing")
     if (h.config.assistant.enabled or h.config.brain.enabled) and not h.vault.has(h.config.brain.key_secret):
-        add("ai_key", "ai_key", "warn", "No Claude API key: the assistant and house brain are off", "#keys")
+        add("ai_key", "ai_key", "warn", "No Claude API key: the assistant and house brain are off", "#keys",
+            "Claude API key", "Missing")
     if not h.apns.enabled:
-        add("push_off", "push_off", "warn", "Push notifications are off: add the Apple push key", "#keys")
+        add("push_off", "push_off", "warn", "Push notifications are off: add the Apple push key", "#keys",
+            "Push notifications", "Off")
     for s in service_rows(h):
         if s.get("error") and not any(s["title"] in i["text"] for i in out):
-            add("service", f"service:{s.get('id') or s['title']}", "bad", f"{s['title']} is down: {s['error']}",
-                "#services")
+            add("service", f"service:{s.get('id') or s['title']}", "bad", f"{s['title']} isn't answering: {s['error']}",
+                "#services", s["title"], "Not answering")
     try:
         gone = h.tv_catalog.unreachable() if h.tv_catalog is not None else []
     except Exception:  # noqa: BLE001 - the page still opens
         gone = []
     for pid, why in gone:
         add("iptv_provider", f"iptv_provider:{pid}", "warn",
-            f"IPTV provider {pid}: its lists can't be read ({why or 'no answer'}). Check its address", "/admin/watching")
+            f"IPTV provider {pid}: its lists can't be read ({why or 'no answer'}). Check its address",
+            "/admin/watching", f"IPTV provider {pid}", "Lists unreadable")
     waiting = h.db.one("SELECT COUNT(*) AS n FROM devices WHERE status='pending'")["n"]  # type: ignore[index]
     if waiting:
         add("devices", "devices_pending", "warn",
-            f"{waiting} device{'s' if waiting != 1 else ''} waiting for you to say whose", "/admin/people")
+            f"{waiting} device{'s' if waiting != 1 else ''} waiting for you to say whose", "/admin/people",
+            f"{waiting} new device{'s' if waiting != 1 else ''}", "Say whose")
     dw = getattr(h, "download_watch", None)
     mp = getattr(h, "mediapipe", None)
     # The pipeline counts titles and leaves out rows for titles already on disk (hub/mediapipe.py); the row count
@@ -238,6 +246,9 @@ def attention_items(h: Hub) -> list[dict[str, str]]:
 
     for m in mediafix.attention(h):  # an automatic pipeline fix that stopped itself after repeated misses
         add(m["kind"], m["key"], m["level"], m["text"], m["link"])
+        add(stuck["kind"], stuck["key"], stuck["level"], stuck["text"], stuck["link"], stuck.get("name", ""),
+            stuck.get("short", ""))
+    from .. import metrics
 
     out.extend(metrics.attention(h))  # an app crashed or froze today (told once per problem)
     return out

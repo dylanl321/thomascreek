@@ -203,31 +203,31 @@
    ]
   }
  ],
- "generated_at": "2026-12-06T20:21:57.790735+00:00",
+ "generated_at": "2026-12-23T13:58:13.075940+00:00",
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_1ae9a80d680d4f17b00c",
+   "id": "per_2429622e924546f382a0",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_e3fa8d32f4a8489bb744",
+   "id": "per_72ffb65835634c038aa5",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_255b8c6922514a8386f6",
+   "id": "per_0871779330bd41f9ba6c",
    "name": "Child",
    "role": "child"
   }
  ],
  "plan": {
-  "cards_shown": 2,
+  "cards_shown": 3,
   "generated_at": null,
   "home": "adult",
   "sections": [
@@ -402,40 +402,58 @@
      "primary": true,
      "title": "Hub web page",
      "url": "thomascreek://hubweb"
+    },
+    {
+     "kind": "open",
+     "primary": false,
+     "title": "What's wrong?",
+     "url": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Dservice%253Aha_live"
     }
    ],
    "eyebrow": "Needs you",
    "id": "needs_you:3275ebe02e",
    "items": [
     {
-     "title": "Home Assistant live updates is down",
+     "level": "bad",
+     "title": "Home Assistant live updates",
      "url": "thomascreek://systems",
-     "value": "Broken"
+     "value": "Down"
     },
     {
+     "level": "warn",
      "title": "Living room",
      "url": "thomascreek://tvs/tv_office_0123456789",
      "value": "Limited control"
     },
     {
-     "title": "Home Assistant is on but its key isn't saved",
+     "level": "warn",
+     "title": "Home Assistant",
      "url": "thomascreek://hubweb?next=/admin/connections%23keys",
-     "value": "Check soon"
+     "value": "Key missing"
     },
     {
-     "title": "No Claude API key",
+     "level": "warn",
+     "title": "Claude API key",
      "url": "thomascreek://hubweb?next=/admin/connections%23keys",
-     "value": "Check soon"
+     "value": "Missing"
     },
     {
-     "title": "Push notifications are off",
+     "level": "warn",
+     "title": "Push notifications",
      "url": "thomascreek://hubweb?next=/admin/connections%23keys",
-     "value": "Check soon"
+     "value": "Off"
     },
     {
+     "level": "warn",
      "title": "Inventory",
      "url": "thomascreek://hubweb?next=/admin/connections%23keys",
      "value": "Needs setting up"
+    },
+    {
+     "level": "more",
+     "title": "And 2 more",
+     "url": "thomascreek://hubweb",
+     "value": ""
     }
    ],
    "priority": 62,
@@ -445,12 +463,68 @@
    "tint": "bad",
    "title": "8 things need you, 1 broken",
    "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
+  },
+  {
+   "buttons": [
+    {
+     "done": null,
+     "kind": "done",
+     "primary": true,
+     "title": "Thanks"
+    }
+   ],
+   "eyebrow": "Your day",
+   "id": "digest:2026-11-17",
+   "items": [
+    {
+     "title": "Alerts",
+     "value": "Wind advisory tonight"
+    }
+   ],
+   "priority": 58,
+   "ref": "thomascreek://digest",
+   "rule": "digest",
+   "symbol": "text.book.closed.fill",
+   "tint": "accent",
+   "title": "Quiet evening at home",
+   "why": "Your daily digest, from what you can see in the app"
+  },
+  {
+   "buttons": [
+    {
+     "done": "Routine on. Change it in Profile \u203a Routines.",
+     "kind": "call",
+     "method": "POST",
+     "path": "/v1/routines/suggestions/rsg_1/accept",
+     "primary": true,
+     "title": "Make it automatic"
+    },
+    {
+     "done": "Won't suggest that again",
+     "kind": "call",
+     "method": "POST",
+     "path": "/v1/routines/suggestions/rsg_1/dismiss",
+     "primary": false,
+     "title": "No thanks"
+    }
+   ],
+   "detail": "That happened on 20 of the last 28 days.",
+   "eyebrow": "Make it automatic?",
+   "id": "routine:rsg_1",
+   "priority": 42,
+   "ref": "thomascreek://routines",
+   "rule": "routine",
+   "symbol": "wand.and.stars",
+   "tint": "accent",
+   "title": "Turn off Living room at 11 pm?",
+   "why": "Learned from what the family does by hand"
   }
  ],
  "status": {
+  "covered": true,
   "ha_live": false,
   "level": "ok",
-  "line": "Everything looks good"
+  "line": "Nothing else needs you"
  },
  "systems": {
   "apps": {

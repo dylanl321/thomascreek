@@ -90,7 +90,7 @@ struct SmartCardView: View {
                             if let u = it.url.flatMap(URL.init(string:)) { router.follow(u) }
                         } label: {
                             HStack(spacing: 8) {
-                                Circle().fill(color).frame(width: 6, height: 6)
+                                Circle().fill(dot(it.level, card: color)).frame(width: 6, height: 6)
                                 Text(it.title).font(.subheadline).foregroundStyle(Theme.fg)
                                 Spacer()
                                 if let v = it.value, !v.isEmpty { Text(v).font(.footnote).foregroundStyle(Theme.dim) }
@@ -133,6 +133,16 @@ struct SmartCardView: View {
 }
 
 extension SmartCardView {
+    /// A line's own level when the hub sends one ("Needs you": red for broken, amber for check soon), else the card's.
+    func dot(_ level: String?, card color: Color) -> Color {
+        switch level {
+        case "bad": Theme.crit
+        case "warn": Theme.warn
+        case "more": Theme.dim.opacity(0.6)
+        default: color
+        }
+    }
+
     @ViewBuilder var buttonViews: some View {
         ForEach(card.buttons, id: \.self) { b in
             if b.primary == true {

@@ -56,9 +56,16 @@ struct FavoritesSection: View {
     @Environment(Router.self) private var router
 
     var body: some View {
-        let items = entries
+        let own = entries
+        // Nothing starred yet: what the hub saw them use most, until their first star.
+        let picked = own.isEmpty ? autoEntries : []
+        let items = own.isEmpty ? picked : own
         SectionHeader(title: "Favorites", live: true) {
-            MoreButton(items.isEmpty ? "Add" : "Edit") { router.showEditHome = true }
+            MoreButton(own.isEmpty ? "Add" : "Edit") { router.showEditHome = true }
+        }
+        if !picked.isEmpty {
+            Text("What you use most. Star things to choose your own.")
+                .font(.caption).foregroundStyle(Theme.dim).padding(.top, -4)
         }
         if items.isEmpty {
             Button { router.show(.house) } label: {
@@ -104,6 +111,15 @@ struct FavoritesSection: View {
             out += s.favorites(.camera).compactMap { f in h?.cameras?.first { $0.id == f.id }.map(Entry.camera) }
         }
         out += s.favorites(.mode).compactMap { f in h?.modes?.first { $0.id == f.id }.map(Entry.mode) }
+        return out
+    }
+
+    /// The hub's picks from this person's own taps (`favorites_auto`), drawn like stars; only what this Home still has.
+    private var autoEntries: [Entry] {
+        let s = SettingsStore.shared
+        let h = store.home
+        var out: [Entry] = s.autoFavorites(.device).compactMap { id in h?.devices?.first { $0.id == id }.map(Entry.device) }
+        out += s.autoFavorites(.mode).compactMap { id in h?.modes?.first { $0.id == id }.map(Entry.mode) }
         return out
     }
 
