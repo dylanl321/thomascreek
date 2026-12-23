@@ -39,7 +39,7 @@ STEAM_MAX_TEMP = 115
 BUS_WARN, BUS_ALERT = 10, 3
 UPSTAIRS_BEFORE_MIN = 15
 MAX_CAMERAS = 6
-TREE_WAIT_S = 4.0
+OUTSIDE_WAIT_S = 4.0
 # A meter for the whole house, by name; anything else that reports watts is one appliance.
 WHOLE_HOUSE = ("whole house", "whole home", "house power", "home power", "mains", "main panel", "total power", "grid")
 
@@ -368,8 +368,14 @@ class WallTiles:
 
     # ------------------------------------------------------------ cameras, energy, tree, ask
 
-    def cameras(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+    async def cameras(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         from .routes.cameras import camera_list
+
+        if self.hub.frigate.enabled and not self.hub.frigate._info:  # nobody has asked for the cameras since a restart
+            try:
+                await asyncio.wait_for(self.hub.frigate.camera_info(), OUTSIDE_WAIT_S)
+            except Exception as exc:  # noqa: BLE001
+                log.info("wall cameras: %s", type(exc).__name__)
 
         allowed = self.hub.camera_sense.allowed_cameras(s)
         if not allowed:
@@ -410,7 +416,7 @@ class WallTiles:
         if not t.enabled:
             return {"available": False, "line": "The Christmas tree isn't set up on the hub"}
         try:
-            v = await asyncio.wait_for(t.view(can_save=False), TREE_WAIT_S)
+            v = await asyncio.wait_for(t.view(can_save=False), OUTSIDE_WAIT_S)
         except Exception as exc:  # noqa: BLE001  unplugged after the holidays, most of the year
             log.info("wall tree: %s", type(exc).__name__)
             return {"available": False, "line": "The tree isn't plugged in"}
