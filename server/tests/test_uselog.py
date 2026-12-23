@@ -213,3 +213,27 @@ def test_grown_ups_see_only_their_own_and_parents_see_the_kids(hub, people, home
     assert get(f"/v1/people/{ids['dylan']}/use", headers=theo.h).status_code == 403
     r = home_client.post(f"/v1/people/{ids['theo']}/use/forget", json={}, headers=dylan.h)
     assert r.status_code == 200 and r.json()["learned"] == []
+
+
+def test_auto_favorites_lead_with_the_use_log_and_drop_faded_taps(hub, people, home_client):
+    hub.config.favorites = []
+    pid = people["dylan"]["id"]
+    owner = f"person:{pid}"
+    for _ in range(4):   # lots of activity long ago would still count in the 28-day SQL, so seed only recent rows
+        hub.db.log("light.set", "ok", person_id=pid, target="light.kitchen", params={"on": True})
+    now = time.time()
+    for i in range(3):
+        hub.uselog.record(owner, "device:light.living_room", "press", now=now - i * 60)
+        hub.uselog.record(owner, "scene:movie_night", "press", now=now - i * 60)
+    body = home_client.get("/v1/me/settings", headers=people["phones"]["Dylan"].h).json()
+    devices = [d["id"] for d in body["favorites_auto"]["device"]]
+    assert devices[0] == "light.living_room" and "light.kitchen" in devices
+
+
+def test_not_now_on_a_home_card_counts_as_waved_away(hub, people, home_client):
+    dylan = people["phones"]["Dylan"]
+    for _ in range(3):
+        home_client.post("/v1/smart/dismiss", json={"id": "wx:1", "rule": "weather_now", "handled": False},
+                         headers=dylan.h)
+    owner = f"person:{people['dylan']['id']}"
+    assert "weather_now" in hub.uselog.ignored(owner, "card")
