@@ -1322,7 +1322,7 @@ or text files named after a key (for example trek.api_key.txt). Each goes to the
 {_test_keys_html(h, csrf, new_key)}
 {sections}"""
     elif area == "security":
-        push = "on" if h.apns.enabled else "off (add the Apple push key and its key ID below)"
+        push = "on" if h.apns.enabled else "off: add the Apple push key on Connections"
         pool = h.vpn.pool_status() if h.config.vpn.provider == "pool" else []
         vpn = (f"{len(pool)} Firewalla clients, {sum(1 for p in pool if p['device_id'])} in use"
                if h.config.vpn.provider == "pool" else h.config.vpn.provider)
@@ -1337,7 +1337,11 @@ or text files named after a key (for example trek.api_key.txt). Each goes to the
 <div class=dim>{e(h.pia.status())} · {e(', '.join(h.config.vpn.pia.roles))}</div></div>
 <div class=row><div>People and devices</div>
 <div class=dim>{len(h.db.people())} people · {e(dev)} · <a href=/admin/people>Manage</a></div></div>
-<div class=row><div>TLS pin</div><div class=dim><code>{e(pin or '')}</code></div></div>
+<div class=row><div>TLS pin<div class=dim>What phones check to know they reached this hub</div></div>
+<div class=dim style="display:flex;gap:8px;align-items:center">
+<code id=tlspin style="word-break:break-all">{e(pin or '')}</code>
+<button type=button class=ghost2 onclick="navigator.clipboard.writeText(document.getElementById('tlspin').textContent)
+.then(()=>this.textContent='Copied')">Copy</button></div></div>
 <div class=row><div>This sign-in</div><form method=post action=/admin/logout>
 <input type=hidden name=csrf value={csrf}><button class=ghost>Sign out</button></form></div></div>
 {_agent_logins_html(h, csrf)}
