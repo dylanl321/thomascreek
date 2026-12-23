@@ -125,7 +125,7 @@
   var merge = sv("feMerge", {}, glow);
   sv("feMergeNode", {"in": "b"}, merge); sv("feMergeNode", {"in": "SourceGraphic"}, merge);
   var gTrack = sv("g", {}, svg), gSeg = sv("g", {}, svg), gFlow = sv("g", {}, svg), gSpark = sv("g", {}, svg),
-      gNode = sv("g", {}, svg), gDot = sv("g", {}, svg);
+      gNode = sv("g", {}, svg), gDot = sv("g", {}, svg), gBadge = sv("g", {}, svg);
   stage.appendChild(svg);
   var tip = el("div", "tip");
   stage.appendChild(tip);
@@ -194,7 +194,8 @@
     sv("circle", {r: 30, "class": "disc"}, g);
     sv("circle", {r: 30, "class": "ring"}, g);
     sv("path", {d: GLYPHS[s.id] || "", "class": "glyph", transform: "scale(1.15)"}, g);
-    var badge = sv("g", {"class": "badge", transform: "translate(22 -26)"}, g);
+    // Counts sit above the title dots so a busy step still shows how many it holds.
+    var badge = sv("g", {"class": "badge", transform: "translate(" + (p.x + 22) + " " + (p.y - 26) + ")"}, gBadge);
     var br = sv("rect", {x: -4, y: -10, rx: 9, height: 18, width: 20}, badge);
     var bt = sv("text", {x: 6, y: 3, "text-anchor": "middle"}, badge);
     var name = sv("text", {y: 58, "class": "lbl"}, g);
@@ -232,6 +233,7 @@
       nd.line.textContent = l[0]; nd.line2.textContent = l[1];
       var c = s.counts || {}, n = c.stuck || (c.waiting || 0) + (c.moving || 0) || titlesAt(s.id).length;
       nd.badge.style.display = n ? "" : "none";
+      nd.badge.setAttribute("class", "badge " + s.status);
       var txt = n > 999 ? Math.round(n / 100) / 10 + "k" : String(n);
       nd.bt.textContent = txt;
       nd.br.setAttribute("width", 12 + txt.length * 7);
@@ -261,14 +263,23 @@
     return {x: a[0] + (b[0] - a[0]) * r, y: a[1] + (b[1] - a[1]) * r};
   }
   function paintDots() {
-    var list = (state.map.titles || []).slice(0, 80), seen = {}, groups = {};
-    list.forEach(function (t) {
+    // At most PARK_MAX parked and MOVE_MAX moving dots per step, stuck ones first; the step's badge carries the
+    // full count and the board below lists every title, so a busy step stays readable.
+    var RANK_T = {stuck: 0, slow: 1, waiting: 2, moving: 3, done: 4}, PARK_MAX = 10, MOVE_MAX = 6;
+    var all = (state.map.titles || []).slice().sort(function (a, b) {
+      return (RANK_T[a.status] || 0) - (RANK_T[b.status] || 0);
+    });
+    var list = [], seen = {}, groups = {};
+    all.forEach(function (t) {
       var idx = stepIndex(t.step);
       var parked = t.status === "stuck" || t.status === "slow" || t.status === "waiting" || (t.status === "done" && idx === 6);
       var gk = idx + (parked ? "p" : "m");
+      if ((groups[gk] || 0) >= (parked ? PARK_MAX : MOVE_MAX)) return;
       groups[gk] = (groups[gk] || 0) + 1;
-      t._slot = groups[gk] - 1; t._idx = idx; t._parked = parked;
+      t._slot = groups[gk] - 1; t._idx = idx; t._parked = parked; t._gk = gk;
+      list.push(t);
     });
+    list.forEach(function (t) { t._of = groups[t._gk]; });
     list.forEach(function (t) {
       seen[t.key] = true;
       var d = dots[t.key];
@@ -311,7 +322,8 @@
     var t = d.t, i = t._idx, n = samples.length;
     if (t._parked) {
       // A ring of parked titles above the step, the newest on top; stuck ones tremble a little.
-      var slot = t._slot, ring = slot < 7 ? 0 : 1, k = ring ? slot - 7 : slot, per = ring ? 9 : 7;
+      var slot = t._slot, ring = slot < 6 ? 0 : 1, k = ring ? slot - 6 : slot;
+      var per = ring ? Math.max(1, (t._of || 10) - 6) : Math.min(6, t._of || 6);
       var ang = -Math.PI / 2 + (k - (per - 1) / 2) * 0.42, r = 50 + ring * 24;
       var j = t.status === "stuck" && !REDUCED ? Math.sin(now / 90 + d.phase) * 0.8 : 0;
       return {u: i, ox: Math.cos(ang) * r + j, oy: Math.sin(ang) * r * 0.82 - 4};

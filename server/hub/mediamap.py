@@ -177,16 +177,37 @@ async def title(h: "Hub", key: str) -> dict[str, Any] | None:
                 out = {**base, **{k: got[k] for k in keep if got.get(k)}}
                 if "poster" in out:
                     out["poster"] = page_poster(out["poster"])
-                out["journey"] = [{"step": j.get("step") if j.get("step") in STEP_IDS else "ask",
-                                   "name": dict((s[0], s[1]) for s in STEPS).get(str(j.get("step")), ""),
-                                   "status": _status(j.get("status")) if _status(j.get("status")) in STATUSES
-                                   else "ok", "at": j.get("at"), "note": clean(j.get("note") or "", 160)}
-                                  for j in got["journey"] if isinstance(j, dict)]
+                out["journey"] = _overlay(base.get("journey") or [], got["journey"])
                 out["fixes"] = got.get("fixes") or base.get("fixes") or []
                 return out
         except Exception as exc:  # noqa: BLE001
             log.info("media map: title failed: %s", type(exc).__name__)
     return journey(snap, key)
+
+
+def _overlay(base: list[dict[str, Any]], events: list[Any]) -> list[dict[str, Any]]:
+    """All seven steps from the map, with the time and words the detector recorded for each step.
+
+    The detector keeps only the steps it saw happen, so on its own a stuck title can show one step with a tick.
+    The map's statuses win; an event only adds when it happened and what was said."""
+    names = {s[0]: s[1] for s in STEPS}
+    seen: dict[str, dict[str, Any]] = {}
+    for j in events:
+        if isinstance(j, dict) and j.get("step") in STEP_IDS:
+            seen[str(j["step"])] = j
+    if not base:
+        base = [{"step": sid, "name": names[sid], "status": "off", "note": "Not yet"} for sid in STEP_IDS]
+    out = []
+    for b in base:
+        row = dict(b)
+        j = seen.get(str(b.get("step")))
+        if j is not None:
+            row["at"] = j.get("at")
+            note = clean(j.get("note") or "", 160)
+            if note and row.get("status") != "off":
+                row["note"] = note
+        out.append(row)
+    return out
 
 
 def _svc(h: "Hub") -> dict[str, dict[str, Any]]:

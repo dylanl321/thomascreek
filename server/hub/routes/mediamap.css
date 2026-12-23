@@ -49,9 +49,9 @@
 #pm .node.stuck .halo{animation:pmhalo 1.8s var(--ease) infinite}
 #pm .node .glyph{fill:none;stroke:var(--ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.92}
 #pm .node.unknown .glyph,#pm .node.off .glyph{opacity:.45}
-#pm .node .badge rect{fill:#0a1214;stroke:rgba(255,255,255,.18)}#pm .node .badge text{fill:var(--ink);font:600 11px ui-monospace,Menlo,monospace}
-#pm .node.stuck .badge rect{fill:var(--x);stroke:none}#pm .node.stuck .badge text{fill:#2a0905}
-#pm .node.slow .badge rect{fill:var(--s);stroke:none}#pm .node.slow .badge text{fill:#2b1a02}
+#pm .badge rect{fill:#0a1214;stroke:rgba(255,255,255,.18)}#pm .badge text{fill:var(--ink);font:600 11px ui-monospace,Menlo,monospace}
+#pm .badge.stuck rect{fill:var(--x);stroke:none}#pm .badge.stuck text{fill:#2a0905}
+#pm .badge.slow rect{fill:var(--s);stroke:none}#pm .badge.slow text{fill:#2b1a02}
 #pm .lbl{fill:var(--ink);font:600 13.5px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;text-anchor:middle}
 #pm .lbl2{fill:var(--ink2);font:12px -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;text-anchor:middle}
 #pm .word{font:600 10.5px ui-monospace,Menlo,monospace;letter-spacing:.06em;text-anchor:middle;text-transform:uppercase}
