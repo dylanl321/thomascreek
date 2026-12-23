@@ -310,7 +310,7 @@ def test_nothing_finished_for_hours_is_said_plainly():
     titles, _ = build(reads, {}, NOW)
     issues = issues_for(reads, titles, NOW)
     it = issues["nothing-finishing"]
-    assert it["severity"] == "bad" and it["step"] == "fetch" and it["count"] == 2
+    assert it["severity"] == "bad" and it["step"] == "fetch" and it["count"] == 1  # the fresh one waits
     assert it["title"].startswith("Nothing has finished downloading since ") and "yesterday" in it["title"]
     assert it["evidence"][0] == "Last finished: Old.Film.2026.1080p"
     body = mediapipe.compose(reads, titles, issues, NOW, {}, [])
@@ -338,3 +338,12 @@ def test_without_the_seedbox_login_the_hub_still_notices_nothing_leaving_the_see
     mp.apply(Reads(radarr_queue=[done], enabled={"radarr": True}), NOW + 2 * HOUR)
     ld = mp._last_fetch_exit(NOW + 7 * HOUR)
     assert ld is not None and ld["at"] == NOW + 2 * HOUR and ld["name"] == "Cliff Booth"
+
+
+def test_a_quiet_day_or_a_fresh_download_never_raises_nothing_finishing():
+    old = {"at": NOW - 20 * HOUR, "name": "Old.Film", "source": "seedbox"}
+    quiet = Reads(radarr_queue=[], enabled={"radarr": True, "seedbox": True}, last_done=old)
+    assert "nothing-finishing" not in issues_for(quiet, build(quiet, {}, NOW)[0], NOW)
+    fresh = Reads(radarr_queue=[healthy(919, "Evil Dead")], enabled={"radarr": True, "seedbox": True}, last_done=old)
+    issues = issues_for(fresh, build(fresh, {}, NOW)[0], NOW)
+    assert "nothing-finishing" not in issues
