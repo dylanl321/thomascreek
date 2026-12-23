@@ -7,6 +7,7 @@ A pair is folded together only above a high score. Anything less stays apart.
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ class Parsed:
     quality: str | None
     year: int | None
 
-    @property
+    @functools.cached_property
     def loose(self) -> str:
         """`key` with the spelling differences between providers set aside (`loose_key`)."""
         return loose_key(self.key)
@@ -146,6 +147,28 @@ def loose_key(key: str) -> str:
     return "".join(words) or key.replace(" ", "")
 
 
+# Any short tag a provider writes in front of a film or series: "AL - ", "Gr - ", "KU-S - ", "SO-IN - ", "4K-AR - ",
+# "MRVL - ", "Dsc+ - ", "[ALL] ", "(18+) ", "FR: ". tvnames only knows a list of tags, so on the real library (Dec 22
+# 2026: 219k titles) "AL - The Death of Stalin", "GR - ..." and "The Death of Stalin" stayed six titles, and Kung Fu
+# Panda 3 was spread over 13 spellings. A tag of one part has a letter ("10 - 1979" keeps its number); one of several
+# parts is upper case ("KU-S"), so "X-Men - Apocalypse" keeps its name.
+_TAG_PART = r"(?=[A-Za-z0-9]{0,3}[A-Za-z])(?:[A-Za-z0-9]{1,3}|[A-Z]{4})\+?"
+_ANY_TAG = re.compile(
+    rf"^\s*(?:\[[^\]]{{1,10}}\]|\(18\+\)|\|[^|]{{1,10}}\||[A-Z]{{2}}:(?=\s)"
+    rf"|(?:{_TAG_PART}|[A-Z0-9]{{1,4}}\+?(?:-[A-Z0-9]{{1,4}}\+?)+)(?:\s*[-\u2013|](?=\s)|\s+[-\u2013|]))\s*(?=\S)")
+
+
+def strip_tags(name: str) -> str:
+    """`name` without up to three provider tags in front. A name that would be left empty is kept."""
+    text = name
+    for _ in range(3):
+        found = _ANY_TAG.match(text)
+        if not found or not text[found.end():].strip():
+            break
+        text = text[found.end():]
+    return text.strip()
+
+
 def title_key(name: str) -> str:
     """A cleaned title as it is compared: no accents, no punctuation, one case. "Carême" and "Careme" are one."""
     text = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch))
@@ -179,6 +202,7 @@ def _parse_title(name: str, year: object, language: str | None) -> Parsed:
             dated = f"{year4:04d}-{month:02d}-{day:02d}"
             text = (text[:found_date.start()].rstrip(" ([") + " " + text[found_date.end():].lstrip(" )]")).strip()
     quality = next((label for pattern, label in _QUALITY if pattern.search(original)), None)
+    text = strip_tags(text)
     display, shown_year = tvnames.name_year(text)
     display = _SPACE.sub(" ", display).strip() or original
     # A bare number on the end ("Blade Runner 2049", "First Day Out 2023") stays on the card, where it may be the

@@ -32,7 +32,8 @@ KV_ASKED = "tv.catalog.ai.asked"
 # Bump when the matching rules change, so the next refresh compares every row again.
 # 5: dated titles keep their date; crowded groups split (Nov 19 2026)
 # 6: films and series are matched under the name their card shows (Nov 21 2026)
-# 7: loose spellings, TMDB ids across spellings, lone years, near spellings to the model (Dec 22 2026)
+# 7: loose spellings, any short provider tag, TMDB ids across spellings, lone years, near spellings to the model
+# (Dec 22 2026)
 FINGERPRINT_VERSION = 7
 SAME_PROVIDER_MAX = 8
 
@@ -919,7 +920,8 @@ def _near(picked: list[dict[str, Any]], fresh_keys: set[str]) -> list[tuple[int,
     """Film and series rows of different buckets whose loose spellings are close ("Harry Potter and the Sorcerers
     Stone" and "... Sorcerer's Stone", a typo, a dropped word) and whose years agree: the model is asked about these,
     since a close spelling alone also fits a sequel ("Cars", "Cats"). Compared within a block of the same kind,
-    first three letters and year, and only where one side is fresh, so a refresh that changed little costs little."""
+    first three letters and year, one spelling against another (not every copy against every copy), and only where
+    one side is fresh, so a refresh that changed little costs little."""
     blocks: dict[tuple[str, str, int | None], list[int]] = {}
     for i, row in enumerate(picked):
         block = _near_block(row)
@@ -929,25 +931,29 @@ def _near(picked: list[dict[str, Any]], fresh_keys: set[str]) -> list[tuple[int,
     for (kind, prefix, year), members in blocks.items():
         if year is not None:
             members = members + blocks.get((kind, prefix, None), [])  # a copy without a year may be any of them
-        if len(members) < 2 or len(members) > NEAR_BLOCK_MAX:
+        spellings: dict[str, list[int]] = {}
+        for i in members:
+            spellings.setdefault(picked[i]["parsed"].loose, []).append(i)
+        if len(spellings) < 2 or len(spellings) > NEAR_BLOCK_MAX:
             continue
-        for a, i in enumerate(members):
-            left = picked[i]
-            for j in members[a + 1:]:
-                right = picked[j]
-                if left["key"] not in fresh_keys and right["key"] not in fresh_keys:
+        reps = []
+        for loose, rows in spellings.items():
+            fresh = next((i for i in rows if picked[i]["key"] in fresh_keys), None)
+            yeared = next((i for i in rows if picked[i]["parsed"].year), None)
+            reps.append((loose, fresh, rows[0] if fresh is None else fresh, yeared is not None))
+        for a, (x, x_fresh, i, x_year) in enumerate(reps):
+            for y, y_fresh, j, y_year in reps[a + 1:]:
+                if x_fresh is None and y_fresh is None:
                     continue
-                if _bucket(left) == _bucket(right) or (year is not None and right["parsed"].year is None
-                                                       and left["parsed"].year is None):
-                    continue
-                x, y = left["parsed"].loose, right["parsed"].loose
+                if year is not None and not x_year and not y_year:
+                    continue  # two spellings without a year: their own block compares them
                 if abs(len(x) - len(y)) > max(2, len(x) // 8):
                     continue
                 matcher = SequenceMatcher(None, x, y)
                 if matcher.quick_ratio() < NEAR_RATIO:
                     continue
                 ratio = matcher.ratio()
-                if ratio >= NEAR_RATIO and not _ids_clash(left, right) and not _numbers_change(x, y):
+                if ratio >= NEAR_RATIO and not _ids_clash(picked[i], picked[j]) and not _numbers_change(x, y):
                     out.append((i, j, round(min(0.85, ratio - 0.1), 2)))
     return out
 

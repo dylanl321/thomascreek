@@ -122,3 +122,23 @@ def test_play_finds_a_title_by_any_spelling(hub):
     observe(hub.db, [_film("thomas-creek", "1", "Spider-Man: No Way Home (2021)")])
     found = playable(hub.db, kind="movie", title="Spiderman No Way Home", year=2021)
     assert found and found["ref"] == "vod:thomas-creek:1"
+
+
+def test_any_short_provider_tag_in_front_is_set_aside():
+    from hub.iptvnorm import strip_tags
+
+    assert strip_tags("AL - The Death of Stalin") == "The Death of Stalin"
+    assert strip_tags("4K-AR - AR-SUBS - Aliens (1986)") == "Aliens (1986)"
+    assert strip_tags("KU-S - 100% Wolf") == "100% Wolf"
+    assert strip_tags("Gr - 1883") == "1883"
+    assert strip_tags("[ALL] 10 Days of a Good Man") == "10 Days of a Good Man"
+    assert strip_tags("FR: Sanditon") == "Sanditon"
+    assert strip_tags("X-Men - Apocalypse") == "X-Men - Apocalypse"
+    assert strip_tags("10 - 1979") == "10 - 1979"
+    assert strip_tags("Mission: Impossible - Fallout") == "Mission: Impossible - Fallout"
+
+
+def test_copies_under_different_country_tags_are_one_title(hub):
+    observe(hub.db, [_film("thomas-creek", "1", "The Death of Stalin (2017)")] + [
+        _film("Strong", str(n), f"{tag} - The Death of Stalin") for n, tag in enumerate(["AL", "GR", "IR", "SC"], 2)])
+    assert _titles(hub.db) == [("The Death of Stalin", 2017, 5)]
