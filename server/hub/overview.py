@@ -273,8 +273,11 @@ def _people(h: "Hub") -> dict[str, Any]:
 
 
 def _ai(h: "Hub") -> dict[str, Any]:
+    from . import aiusage
+
     b = h.brain.summary()
-    return {"status": b["status"], "spent": float(b["total_usd"] or 0), "cap": b.get("cap_usd"),
+    # The same sum the AI page and the monthly limit use (every feature), not the house brain's own share.
+    return {"status": b["status"], "spent": aiusage.month_spend(h), "cap": b.get("cap_usd"),
             "month": b.get("month")}
 
 

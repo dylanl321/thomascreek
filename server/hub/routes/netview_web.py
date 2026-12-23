@@ -218,7 +218,10 @@ def overview_body(h: Hub, snap: dict[str, Any]) -> str:
         ("/admin/network/kids", "Kids' devices", f"{kid_on} of {kid_devs} online",
          ", ".join(k["name"].split()[0] for k in snap["kids"]) or "No children yet", ""),
         ("/admin/network/security", "Security alarms", str(sec_day) + " today",
-         f"{month} in the last 30 days", "color:var(--bad)" if sec_day else ""),
+         # The Firewalla sends only its newest alarms; when they stop short of 30 days, say how far back they go.
+         (f"{month} since {when(h, snap['alarms_since'])}" if snap.get("alarms_since")
+          else f"{month} in the last 30 days"),
+         "color:var(--bad)" if sec_day else ""),
         ("/admin/network/security#rules", "Rules", str(rules["active"]) if rules else "–",
          f"{rules['paused']} paused · {rules['kids']} for the kids" if rules else "Couldn't read the rules", ""),
     ]
@@ -260,6 +263,12 @@ child's device.</div></div>
 {rules_html}</div>
 <div class=nv-card><h2>Internet line</h2><div class=list>{line}</div></div>
 </div>"""
+
+
+def _kinds_title(h: Hub, snap: dict[str, Any]) -> str:
+    if snap.get("alarms_since"):
+        return f"Alarms by kind, since {when(h, snap['alarms_since'])}"
+    return "Alarms by kind, last 30 days"
 
 
 def _since(h: Hub, snap: dict[str, Any]) -> str:
@@ -364,7 +373,7 @@ var s=document.getElementById('aq');if(s)s.oninput=function(){q=s.value.toLowerC
     return f"""{_head("Security and rules", lede, snap, fresh_href="?fresh=1")}
 {subnav("/admin/network/security")}
 <div class=nv-grid>
-<div class=nv-card><h2>Alarms by kind, last 30 days</h2>{kinds}
+<div class=nv-card><h2>{e(_kinds_title(h, snap))}</h2>{kinds}
 <div class=dim style='margin-top:8px'>{e(_since(h, snap))}</div></div>
 <div class=nv-card id=ports><h2>Open to the internet</h2><div class=list>{ports}</div></div>
 </div>

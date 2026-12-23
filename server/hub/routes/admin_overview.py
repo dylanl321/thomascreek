@@ -174,6 +174,15 @@ def _service_card(s: dict[str, Any] | None) -> str:
     return _card("/admin/connections", "Connections", f"<div class=segs>{segs}</div>", line, chips)
 
 
+# Whole words that fit under a step on the small card, instead of names cut at nine letters ("Downloadi").
+SHORT_STEP = {"ask": "Asked", "find": "Finding", "fetch": "Download", "bring": "Home", "file": "Filing",
+              "library": "Plex", "watch": "Ready"}
+
+
+def _short(s: dict[str, Any]) -> str:
+    return SHORT_STEP.get(str(s.get("id")), str(s.get("name") or "")[:9])
+
+
 def _pipe_card(p: dict[str, Any] | None) -> str:
     if p is None:
         return _card("/admin/media", "Media pipeline", "", "The pipeline map hasn't been read yet.", [])
@@ -184,7 +193,7 @@ def _pipe_card(p: dict[str, Any] | None) -> str:
         x = 12 + i * (276 / max(1, w - 1)) if w > 1 else 150
         cls = STEP_CLASS.get(s["status"], "off")
         nodes.append(f"<g class='{cls}'><title>{e(s['name'] or '')}: {e(s['headline'])}</title>"
-                     f"<circle cx='{x:.1f}' cy=14 r=7 /><text x='{x:.1f}' y=38>{e((s['name'] or '')[:9])}</text></g>")
+                     f"<circle cx='{x:.1f}' cy=14 r=7 /><text x='{x:.1f}' y=38>{e(_short(s))}</text></g>")
     svg = (f"<svg class=pipe viewBox='0 0 300 44' preserveAspectRatio='xMidYMid meet' role=img "
            f"aria-label='Media pipeline steps'><line x1=12 y1=14 x2=288 y2=14 />{''.join(nodes)}</svg>")
     c = p["counts"]

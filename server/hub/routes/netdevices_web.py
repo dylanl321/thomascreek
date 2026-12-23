@@ -28,6 +28,16 @@ SELECT_ALL = ("<script>function tcAll(b,n){document.querySelectorAll('input[name
               "function(x){x.checked=b.checked})}</script>")
 
 
+def _ai_why(err: str) -> str:
+    """The AI's failure in words, not an exception class name."""
+    if err == "off":
+        return "device naming is switched off on the AI page"
+    if err == "capped":
+        return "the month's AI limit is reached"
+    if err.endswith("Error") or err in ("no answer",):
+        return "the AI call didn't work; the hub tries again on the next read"
+    return err
+
 def _go(msg: str, anchor: str = "") -> RedirectResponse:
     return RedirectResponse(f"{PATH}?m={quote(msg)}{anchor}", status_code=303)
 
@@ -153,7 +163,7 @@ def _body(h: Hub, claims: dict[str, Any], msg: str | None) -> str:
     ai_line = ""
     if ai:
         ai_line = (f" The AI last looked {ago(ai.get('at'))}: {ai.get('answered', 0)} of {ai.get('asked', 0)} answered"
-                   + (f" ({e(str(ai['error']))})" if ai.get("error") else "") + ".")
+                   + (f" ({e(_ai_why(str(ai['error'])))})" if ai.get("error") else "") + ".")
 
     tiles = [("Devices", str(len(shown)), f"{sum(1 for d in shown if d['online'])} online now", ""),
              ("With an owner", f"{owned}", f"{len(shown) - owned} the house's or nobody's", "nobody"),
