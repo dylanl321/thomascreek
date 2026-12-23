@@ -633,9 +633,20 @@ def _page(title: str, body: str) -> str:
             f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>")
     if shell:
         cut = text.index("</aside>") + len("</aside>")
-        return (f"{head}<div class=app>{text[:cut]}<main id=main>{text[cut:]}</main></div>"
+        return (f"{head}<div class=app>{text[:cut]}<main id=main>{text[cut:]}</main></div>{_panel()}"
                 f"<script>{NAV_JS}</script></body></html>")
     return f"{head}<main>{body}</main></body></html>"
+
+
+def _panel() -> str:
+    """The shared side card that opens for anything marked data-ref="tv:<id>" and the like (routes/links_web.py),
+    on every menu page once that module is there."""
+    try:
+        from .links_web import PANEL  # type: ignore[attr-defined]
+
+        return str(PANEL)
+    except Exception:  # noqa: BLE001 - not there yet, or it failed: the page works without it
+        return ""
 
 
 def _headers() -> dict[str, str]:
@@ -1598,7 +1609,7 @@ async def admin_security(request: Request, h: Hub = Depends(hub)) -> Response:
 ALIASES = {"/admin/overview": "/admin", "/admin/home": "/admin", "/admin/tvs": "/admin/devices",
            "/admin/sources": "/admin/watching", "/admin/keys": "/admin/connections",
            "/admin/services": "/admin/connections", "/admin/hub": "/admin/security",
-           "/admin/settings": "/admin/security", "/admin/kids-online": "/admin/network",
+           "/admin/settings": "/admin/security", "/admin/kids-online": "/admin/network/kids",
            "/admin/pipeline-map": "/admin/media", "/admin/iptv": "/admin/playlists"}
 
 
