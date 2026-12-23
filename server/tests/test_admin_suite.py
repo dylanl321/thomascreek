@@ -164,7 +164,7 @@ def test_every_area_opens_and_forms_return_to_it(hub, people, home_client):
     for path, text in expect.items():
         page = home_client.get(path)
         assert page.status_code == 200 and text in page.text, path
-        assert f"<a href={path} class=on>" in page.text
+        assert f"<a href={path} class=on" in page.text
     assert "class=savebar" in home_client.get("/admin/connections").text
     back = home_client.post("/admin/services/check", data={"csrf": csrf}, follow_redirects=False,
                             headers={"referer": "https://hub.local:8443/admin/connections"})
@@ -172,8 +172,8 @@ def test_every_area_opens_and_forms_return_to_it(hub, people, home_client):
     plain = home_client.post("/admin/services/check", data={"csrf": csrf}, follow_redirects=False,
                              headers={"referer": "https://elsewhere.example/somewhere"})
     assert plain.headers["location"].startswith("/admin?m=")
-    # Downloads sits under Watching in the menu.
-    assert "<a href=/admin/watching class=on>" in home_client.get("/admin/downloads").text
+    # Downloads has its own menu entry now (it was under Watching).
+    assert "<a href=/admin/downloads class=on" in home_client.get("/admin/downloads").text
 
 
 def test_area_pages_need_a_session_and_the_home_network(hub, home_client, away_client):

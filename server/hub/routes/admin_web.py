@@ -42,7 +42,7 @@ from ..crypto import CryptoError
 from ..mcp_oauth import OAuthError
 from ..onepassword import NAME_RE
 from ..state import Hub
-from . import admin_health, iptvread_html
+from . import admin_health, admin_ui, iptvread_html
 from .deps import Caller, caller, caller_ip, error, hub, need, require_confirm
 from ..faults import note
 
@@ -379,39 +379,140 @@ border-radius:12px 12px 0 0;background:var(--card);border:1px solid var(--line);
 # shape as well as a colour (round = fine, diamond = look soon, square = broken, grey = off).
 SUITE_CSS = (Path(__file__).parent / "admin_suite.css").read_text()
 
-ICONS = {
-    "/admin/network": ('<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 15.5a5 5 0 0 1 7 0"/>'
-                       '<circle cx="12" cy="19" r="1"/><path d="M2 9a14.5 14.5 0 0 1 20 0"/>'),
-    "/admin": '<path d="M4 13h6V4H4zm10 7h6v-9h-6zM4 20h6v-4H4zm10-11h6V4h-6z"/>',
-    "/admin/devices": '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/>',
-    "/admin/people": ('<circle cx="9" cy="8" r="3.5"/>'
-                      '<path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>'),
-    "/admin/watching": '<path d="M6 4l13 8-13 8z"/>',
-    "/admin/connections": '<path d="M9 7H6a5 5 0 0 0 0 10h3m6-10h3a5 5 0 0 1 0 10h-3M8 12h8"/>',
-    "/admin/ai": ('<path d="M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2m8-8 2-2"/>'
-                  '<circle cx="12" cy="12" r="3"/>'),
-    "/admin/updates": '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/>',
-    "/admin/security": '<path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/>',
-    "/admin/metrics": '<path d="M4 20V10m6 10V4m6 16v-7m4 7H3"/>',
-    "/admin/media": ('<path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/><circle cx="3" cy="15" r="1.5"/>'
-                     '<circle cx="21" cy="9" r="1.5"/>'),
+# One menu entry per page, in plain groups. Each page has exactly one home: a sub-page (a TV, the network's device
+# list, "Why is this broken?") lights its parent and shows under it while you are there. Keep paths stable: old links
+# and bookmarks open the same page, and forms return to the page they came from (_form_session).
+_I = {
+    "grid": '<path d="M4 13h6V4H4zm10 7h6v-9h-6zM4 20h6v-4H4zm10-11h6V4h-6z"/>',
+    "tv": '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/>',
+    "list": ('<path d="M8 6h12M8 12h12M8 18h8"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/>'
+             '<circle cx="4" cy="18" r="1"/>'),
+    "play": '<path d="M6 4l13 8-13 8z"/>',
+    "wave": ('<path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/><circle cx="3" cy="15" r="1.5"/>'
+             '<circle cx="21" cy="9" r="1.5"/>'),
+    "flame": '<path d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4 3-7 1 2 2 3 3 3-1-2-1-4 0-7z"/>',
+    "down": '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/>',
+    "cloud": '<path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 9.5 4.25 4.25 0 0 0 7 18z"/>',
+    "people": ('<circle cx="9" cy="8" r="3.5"/>'
+               '<path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>'),
+    "wifi": ('<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 15.5a5 5 0 0 1 7 0"/>'
+             '<circle cx="12" cy="19" r="1"/><path d="M2 9a14.5 14.5 0 0 1 20 0"/>'),
+    "link": '<path d="M9 7H6a5 5 0 0 0 0 10h3m6-10h3a5 5 0 0 1 0 10h-3M8 12h8"/>',
+    "spark": ('<path d="M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2m8-8 2-2"/>'
+              '<circle cx="12" cy="12" r="3"/>'),
+    "phone": '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    "chart": '<path d="M4 20V10m6 10V4m6 16v-7m4 7H3"/>',
+    "shield": '<path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/>',
 }
-AREAS = (("/admin", "Overview"), ("/admin/devices", "TVs"), ("/admin/people", "People"),
-         ("/admin/watching", "Watching"), ("/admin/media", "Media pipeline"),
-         ("/admin/connections", "Connections"), ("/admin/ai", "AI"), ("/admin/updates", "App updates"),
-         ("/admin/watching", "Watching"),
-         ("/admin/connections", "Connections"), ("/admin/network", "Network"), ("/admin/ai", "AI"),
-         ("/admin/updates", "App updates"),
-         ("/admin/metrics", "App metrics"),
-         ("/admin/security", "Hub and security"))
-AREA_PATHS = {path for path, _ in AREAS}
+# (group heading or "", [(path, label, icon, [(child path, child label)], words a search also matches)])
+MENU: tuple[tuple[str, tuple[tuple[str, str, str, tuple[tuple[str, str], ...], str], ...]], ...] = (
+    ("", (("/admin", "Overview", "grid", (), "home needs you status"),)),
+    ("Watching", (
+        ("/admin/devices", "TVs", "tv", (("/admin/devices/provision", "Set up a box"),),
+         "android apple shield launcher rollout fleet screens"),
+        ("/admin/playlists", "Playlists", "list", (),
+         "iptv providers logins channels categories"),
+        ("/admin/watching", "Sources", "play", (), "catalog plex threadfin metadata tmdb watching iptv"),
+        ("/admin/media", "Media pipeline", "wave", (), "radarr sonarr seedbox downloads stuck"),
+        ("/admin/ambiance", "Ambiance", "flame", (), "fireplace scenes youtube idle"),
+        ("/admin/downloads", "Downloads", "down", (), "youtube kids saved films queue"),
+        ("/admin/cloud", "Cloud media", "cloud", (), "worker transcode slow connections"),
+    )),
+    ("House", (
+        ("/admin/people", "People", "people", (), "family phones ipads devices roles approve"),
+        ("/admin/network", "Network", "wifi", (("/admin/network/devices", "Devices"),),
+         "firewalla kids online wifi devices internet"),
+    )),
+    ("Hub", (
+        ("/admin/connections", "Connections", "link", (), "keys services passwords home assistant frigate"),
+        ("/admin/ai", "AI", "spark", (("/admin/why", "Why is this broken?"),), "claude mcp spend limits"),
+        ("/admin/updates", "App updates", "phone", (), "testflight tv app versions"),
+        ("/admin/metrics", "App metrics", "chart", (), "usage errors crashes timings"),
+        ("/admin/security", "Hub and security", "shield", (), "tls vpn agent logins warnings sign out"),
+    )),
+)
+AREAS = [(path, label) for _, items in MENU for path, label, *_ in items]
+CHILDREN = {child: path for _, items in MENU for path, _l, _i, kids, _w in items for child, _c in kids}
+PAGE_PATHS = {path for path, _ in AREAS} | set(CHILDREN)
+# Sub-pages and badges that other page modules add for themselves, so a new page never needs an edit here.
+_ADDED_KIDS: dict[str, list[tuple[str, str]]] = {}
+_BADGES: dict[str, Any] = {}
+
+
+def add_subpage(parent: str, path: str, label: str) -> None:
+    """Show `path` under the menu entry `parent` while you are in that area, light `parent` on it, and let forms
+    posted from it return to it. Call once at import time from the module that serves the page."""
+    if parent not in {p for p, _ in AREAS} or path in PAGE_PATHS:
+        return
+    _ADDED_KIDS.setdefault(parent, []).append((path, label))
+    CHILDREN[path] = parent
+    PAGE_PATHS.add(path)
+
+
+_ADDED_PAGES: dict[str, list[tuple[str, tuple[str, str, str, tuple[tuple[str, str], ...], str]]]] = {}
+
+
+def add_page(path: str, label: str, *, group: str, after: str = "", icon: str = "", words: str = "") -> None:
+    """A top-level menu entry for a new page, added by the module that serves it (so the menu never links to a page
+    that isn't there). `group` is one of the menu's headings, `after` an entry's path to sit under (else last),
+    `icon` a key of _I or raw SVG path markup for a 24x24 box. Call once at import time."""
+    if path in PAGE_PATHS or group not in {g for g, _ in MENU}:
+        return
+    if icon not in _I:
+        _I[path] = icon or _I["grid"]
+        icon = path
+    _ADDED_PAGES.setdefault(group, []).append((after, (path, label, icon, (), words)))
+    AREAS.append((path, label))
+    PAGE_PATHS.add(path)
+    ICONS[path] = _I[icon]
+
+
+def _items(group: str, items: tuple[tuple[str, str, str, tuple[tuple[str, str], ...], str], ...]) -> list[Any]:
+    """A group's entries with the pages other modules added, each placed after the entry it named."""
+    out = list(items)
+    for after, entry in _ADDED_PAGES.get(group, []):
+        at = next((i + 1 for i, it in enumerate(out) if it[0] == after), len(out))
+        out.insert(at, entry)
+    return out
+
+
+def add_badge(path: str, count: Any) -> None:
+    """A menu badge for the entry `path`: `count(h)` returns (n, "warn"|"bad") or None, from cached data only (it
+    runs at most every 20 s, inside a try, and must not call a slow outside service)."""
+    _BADGES[path] = count
+
+
+def _kids(path: str, kids: tuple[tuple[str, str], ...]) -> list[tuple[str, str]]:
+    return [*kids, *_ADDED_KIDS.get(path, [])]
+AREA_PATHS = PAGE_PATHS  # older name, kept for callers outside this file
+ICONS = {path: _I[icon] for _, items in MENU for path, _l, icon, _k, _w in items}
 CSS = CSS + SUITE_CSS
-# Pages that sit under an area in the menu.
-UNDER = {"/admin/network/devices": "/admin/network", "/admin/ambiance": "/admin/watching", "/admin/downloads": "/admin/watching", "/admin/playlists": "/admin/watching", "/admin/cloud": "/admin/watching"}
+UNDER = CHILDREN  # older name
+
+
+_COUNTS_TTL_S = 20.0
+_counts_cache: dict[int, tuple[float, dict[str, tuple[int, str]]]] = {}
 
 
 def _counts(h: Hub) -> dict[str, tuple[int, str]]:
-    """Badges for the menu: how many things in each area need someone. Never raises."""
+    """Badges for the menu, kept 20 s so moving between pages never waits on them again. Never raises."""
+    now = time.monotonic()
+    hit = _counts_cache.get(id(h))
+    if hit and now - hit[0] < _COUNTS_TTL_S:
+        return hit[1]
+    out = _count_now(h)
+    _counts_cache.clear()  # one hub per process; tests make many
+    _counts_cache[id(h)] = (now, out)
+    return out
+
+
+def forget_counts() -> None:
+    """After a form changed something a badge counts (approve a phone, save a key), show it on the next page."""
+    _counts_cache.clear()
+
+
+def _count_now(h: Hub) -> dict[str, tuple[int, str]]:
+    """How many things in each area need someone."""
     out: dict[str, tuple[int, str]] = {}
     try:
         from .. import tvstate
@@ -444,41 +545,96 @@ def _counts(h: Hub) -> dict[str, tuple[int, str]]:
             out["/admin/media"] = (len(issues), "bad" if any(i.get("status") == "stuck" for i in issues) else "warn")
     except Exception:  # noqa: BLE001
         pass
+    for path, mod in (("/admin/playlists", "hub.playlistsview"), ("/admin/network", "hub.netview")):
+        if path not in _BADGES:  # a page's own data module may offer badge(h) without registering it
+            try:
+                import importlib
+
+                fn = getattr(importlib.import_module(mod), "badge", None)
+                if fn:
+                    _BADGES[path] = fn
+            except Exception:  # noqa: BLE001 - not there yet
+                pass
+    for path, fn in _BADGES.items():
+        try:
+            got = fn(h)
+            if got and int(got[0]) > 0:
+                out[path] = (int(got[0]), "bad" if got[1] == "bad" else "warn")
+        except Exception:  # noqa: BLE001 - a badge never breaks a page
+            pass
     return out
 
 
+def _here(path: str) -> str:
+    """The menu entry a page belongs to: itself, its parent, or the longest entry its path starts with."""
+    path = CHILDREN.get(path, path)
+    if path in PAGE_PATHS:
+        return path
+    longest = sorted((p for p, _ in AREAS if p != "/admin"), key=len, reverse=True)
+    return next((p for p in longest if path.startswith(p + "/")), "/admin")
+
+
 def _nav(here: str, h: Hub | None = None) -> str:
-    """The left menu. `here` is the page's path; pages under an area light that area."""
-    here = UNDER.get(here, here)
-    if here not in AREA_PATHS:
-        longest = sorted((p for p, _ in AREAS if p != "/admin"), key=len, reverse=True)
-        here = next((p for p in longest if here.startswith(p)), here)
+    """The left menu: plain groups, one entry per page, a badge where something needs someone, and Find (/ or ⌘K).
+    `here` is the page's own path; a sub-page lights its parent and shows under it."""
+    e = html.escape
+    page = here
+    here = _here(here)
     counts = _counts(h) if h is not None else {}
-    links = []
-    for href, label in AREAS:
-        n, level = counts.get(href, (0, ""))
-        badge = f"<span class='n {level}'>{n}</span>" if n else ""
-        icon = (f"<svg viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round "
-                f"stroke-linejoin=round aria-hidden=true>{ICONS[href]}</svg>")
-        links.append(f"<a href={href}{' class=on' if href == here else ''}>{icon}{html.escape(label)}{badge}</a>")
+    parts = []
+    for group, items in MENU:
+        links = []
+        for href, label, icon, kids, words in _items(group, items):
+            n, level = counts.get(href, (0, ""))
+            badge = f"<span class='n {level}'>{n}</span>" if n else ""
+            svg = (f"<svg viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round "
+                   f"stroke-linejoin=round aria-hidden=true>{_I[icon]}</svg>")
+            on = href == here
+            cur = " aria-current=page" if on and page == href else ""
+            links.append(f"<a href={href}{' class=on' if on else ''}{cur} data-find='{e(label + ' ' + words)}'>"
+                         f"{svg}<span>{e(label)}</span>{badge}</a>")
+            kids = tuple(_kids(href, kids))
+            if on and kids:
+                links.append("<div class=sub>" + "".join(
+                    f"<a href={k}{' class=on aria-current=page' if k == page else ''} data-find='{e(label + ' ' + t)}'>"
+                    f"{e(t)}</a>" for k, t in kids) + "</div>")
+        head = f"<div class=grp>{e(group)}</div>" if group else ""
+        parts.append(f"<div class=group>{head}{''.join(links)}</div>")
     build = (os.environ.get("HUB_BUILD") or "")[:7]
-    foot = f"<div class=railfoot>v{html.escape(__version__)}{' · ' + html.escape(build) if build else ''}"
+    foot = f"<div class=railfoot>v{e(__version__)}{' · ' + e(build) if build else ''}"
     if h is not None:
         foot += " · " + ("practice mode" if h.config.hub.dry_run else "live")
     foot += "</div>"
-    return ("<aside class=rail><a class=brand href=/admin><i>&#8962;</i>"
+    find = ("<label class=find><svg viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width=2 aria-hidden=true>"
+            "<circle cx=11 cy=11 r=6.5 /><path d='m16 16 4.5 4.5'/></svg>"
+            "<input id=navfind type=search placeholder='Find a page' autocomplete=off aria-label='Find a page'>"
+            "<kbd>/</kbd></label>")
+    return ("<a class=skip href=#main>Skip to the page</a>"
+            "<aside class=rail><a class=brand href=/admin><i>&#8962;</i>"
             "<span><b>Thomas Creek</b><small>Hub admin</small></span></a>"
-            f"<nav class=areas>{''.join(links)}</nav>{foot}</aside>")
+            f"{find}<nav class=areas aria-label='Hub admin'>{''.join(parts)}"
+            "<p class=nofind hidden>No page by that name.</p></nav>"
+            f"{foot}</aside>")
+
+
+# Find a page: "/" or Ctrl/⌘-K focuses the box, typing filters the menu, Enter opens the first match, Esc clears.
+NAV_JS = (Path(__file__).parent / "admin_nav.js").read_text()
 
 
 def _page(title: str, body: str) -> str:
+    """A whole page. A body that starts with _nav() gets the menu shell, "· Thomas Creek Hub" on its tab title, and
+    the shared kit's styles (routes/admin_ui.py)."""
+    text = body.lstrip()
+    shell = text.startswith("<a class=skip")
+    if shell and "Thomas Creek" not in title:
+        title = f"{title} · Thomas Creek Hub"
     head = ("<!doctype html><html lang=en><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>")
-    text = body.lstrip()
-    if text.startswith("<aside class=rail>"):
+    if shell:
         cut = text.index("</aside>") + len("</aside>")
-        return f"{head}<div class=app>{text[:cut]}<main>{text[cut:]}</main></div></body></html>"
+        return (f"{head}<div class=app>{text[:cut]}<main id=main>{text[cut:]}</main></div>"
+                f"<script>{NAV_JS}</script></body></html>")
     return f"{head}<main>{body}</main></body></html>"
 
 
@@ -1254,7 +1410,7 @@ def _scans_html(h: Hub) -> str:
 AREA_TEXT = {
     "connections": ("Connections", "Every service the hub talks to, whether it answers, and the keys it uses. "
                     "Values are never shown again; saving replaces the old one right away and tests it."),
-    "watching": ("Watching", "Where channels, films and artwork come from. "
+    "watching": ("Sources", "Where channels, films and artwork come from. "
                  "The hub reads every provider and spreads the TVs over the logins."),
     "ai": ("AI", "The house brain judges fit, writes the reasons on rows and sorts alerts. "
            "Every AI step has a plain fallback, so the home still fills without it."),
@@ -1341,11 +1497,9 @@ well it plays. All on the Playlists page now.</div></div>
 <span id=savecount class=dim>Paste new values above, then save them together.</span>
 <button type=button class=ghost id=discard hidden>Discard</button><button id=savebtn>Save all</button></form>
 <script>{SAVE_JS}</script>"""
-    flash_html = f"<div class=flash>{e(flash)}</div>" if flash else ""
     return _page(f"{title} · Thomas Creek Hub", f"""
 {_nav('/admin/' + area, h)}
-<h1>{e(title)}</h1><p class=lede>{e(lede)}</p>
-{flash_html}
+{admin_ui.head(title, lede, flash=flash)}
 {body}
 {savebar}
 """)
@@ -1448,17 +1602,38 @@ async def admin_security(request: Request, h: Hub = Depends(hub)) -> Response:
     return await _area(request, h, "security")
 
 
+# Names people type or older notes used, each sent to the one page that has it now (the query string is kept).
+ALIASES = {"/admin/overview": "/admin", "/admin/home": "/admin", "/admin/tvs": "/admin/devices",
+           "/admin/sources": "/admin/watching", "/admin/keys": "/admin/connections",
+           "/admin/services": "/admin/connections", "/admin/hub": "/admin/security",
+           "/admin/settings": "/admin/security", "/admin/kids-online": "/admin/network",
+           "/admin/pipeline-map": "/admin/media", "/admin/iptv": "/admin/playlists"}
+
+
+def _alias(path: str, to: str) -> None:
+    async def go(request: Request) -> RedirectResponse:
+        q = request.url.query
+        return RedirectResponse(to + (f"?{q}" if q else ""), status_code=308)
+
+    pages.add_api_route(path, go, methods=["GET"], include_in_schema=False)
+
+
+for _old, _new in ALIASES.items():
+    _alias(_old, _new)
+
+
 async def _form_session(request: Request, h: Hub) -> tuple[dict[str, Any], Any]:
     _home_only(request, h)
     claims = _session(request, h)
     if not claims:
         raise error(401, "unauthorized", "Sign in again")
     form = await request.form()
+    forget_counts()  # the change may move a menu badge
     # A form goes back to the area page it came from (same task, so _back sees it).
     from urllib.parse import urlparse
 
     ref = urlparse(request.headers.get("referer") or "").path
-    _RETURN.set(ref if ref in AREA_PATHS or ref == "/admin/playlists" else "/admin")
+    _RETURN.set(ref if ref in PAGE_PATHS else "/admin")
     if not secrets.compare_digest(str(form.get("csrf", "")), _csrf(claims)):
         raise error(403, "forbidden", "Reload the page and try again")
     return claims, form
