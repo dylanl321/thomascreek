@@ -178,7 +178,7 @@ def test_no_tmdb_key_uses_the_library(hub, people):
     }
     assert body == {"hero": card, "curated_by": "rules",
                     "rows": [{"id": "library", "title": "Recently added", "reason": BASE_REASONS["library"],
-                              "items": [card]}]}
+                              "items": [card], "more": True}]}
     hub.db.kv_set("tv.explore", {})
     hub.tv_catalog.ingest()
     assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [],

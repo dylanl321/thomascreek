@@ -298,13 +298,14 @@ def build_feed(library: list[dict[str, Any]], lists: dict[str, list[dict[str, An
 
 
 def _rewatch_cards(library: list[dict[str, Any]], names: list[str] | None, *,
-                   kids: bool = False) -> list[dict[str, Any]]:
+                   kids: bool = False, limit: int | None = None) -> list[dict[str, Any]]:
     """Comfort shows the house can play, as cards whose press starts a shuffle of the whole show.
 
-    A child's row takes only the kids' list (`rewatch.KIDS_CLASSICS`)."""
-    from .rewatch import CLASSICS, row
+    A child's row takes only the kids' list (`rewatch.KIDS_CLASSICS`). `limit` is the row's 30 unless "Show all"
+    (rowmore) asks for the whole list, in the same daily order."""
+    from .rewatch import CLASSICS, ROW_LIMIT, row
     cards = []
-    for item in row(library, list(names) if names else list(CLASSICS), kids=kids):
+    for item in row(library, list(names) if names else list(CLASSICS), kids=kids, limit=limit or ROW_LIMIT):
         card = _view(item, reason="rewatch", badges=[])
         card["play"] = "shuffle"
         cards.append(card)
@@ -777,10 +778,10 @@ def _recordings(h: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _recent(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _recent(library: list[dict[str, Any]], limit: int = ROW_LIMIT) -> list[dict[str, Any]]:
     library = [row for row in library if not row.get("match_only")]
     return sorted(library, key=lambda row: (*_lead_rank(row), -(row.get("year") or 0),
-                                            str(row.get("title") or "").casefold()))[:ROW_LIMIT]
+                                            str(row.get("title") or "").casefold()))[:limit]
 
 
 HOUSE_LANGUAGES = {"en"}

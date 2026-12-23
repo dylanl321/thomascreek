@@ -78,13 +78,10 @@ def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The library rows for one profile, from that profile's already-filtered library (a kids' library only holds
     what a child may see). New and top rated rows have `opens` ("movies" or "series"): the page their "Show all"
     opens. A genre row has none, so its "Show all" lists its own titles."""
-    from .tvexplore import _foreign, _has_art, _view
+    from .tvexplore import _view
     from .tvpicks import genres_of
 
-    usable = [row for row in library
-              if not row.get("match_only") and (row.get("availability") or "play") == "play" and row.get("title")
-              and not row.get("recording_id") and not _foreign(row) and _has_art(row)
-              and not event(str(row.get("title")), row.get("category")) and not adultcontent.row(row)]
+    usable = _usable(library)
     by_kind: dict[str, list[dict[str, Any]]] = {"movie": [], "series": []}
     for row in usable:
         by_kind["series" if row.get("kind") == "series" else "movie"].append(row)
@@ -114,11 +111,6 @@ def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
             out["opens"] = opens
         return out
 
-    def newest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        # Newest by the provider's "added" time; without one, by year. A picture-less card never leads.
-        return sorted(rows, key=lambda row: (not row.get("backdrop_url"), -(row.get("added") or 0),
-                                             -(row.get("year") or 0)))
-
     out: list[dict[str, Any]] = []
     for kind, opens, suffix in (("movie", "movies", "movies"), ("series", "series", "series")):
         rows = by_kind[kind]
@@ -145,6 +137,50 @@ def build_shelves(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
             built = shelf(f"genre_{opens}:{_slug(genre)}", title, f"{label} {noun} in the house", newest(rows), None)
             if built:
                 out.append(built)
+    return out
+
+
+def _usable(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Titles a library row may show: playable, in the house's language, with a picture, not a sports event,
+    a recording or an adult title."""
+    from .tvexplore import _foreign, _has_art
+
+    return [row for row in library
+            if not row.get("match_only") and (row.get("availability") or "play") == "play" and row.get("title")
+            and not row.get("recording_id") and not _foreign(row) and _has_art(row)
+            and not event(str(row.get("title")), row.get("category")) and not adultcontent.row(row)]
+
+
+def newest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Newest by the provider's "added" time; without one, by year. A picture-less card never leads."""
+    return sorted(rows, key=lambda row: (not row.get("backdrop_url"), -(row.get("added") or 0),
+                                         -(row.get("year") or 0)))
+
+
+def genre_titles(library: list[dict[str, Any]], row_id: str, limit: int) -> list[dict[str, Any]]:
+    """Every title of a genre row (`genre_movies:comedy`), newest first, one card each: what its "Show all" lists
+    beyond the row's 20. Empty for an id that isn't a genre row."""
+    from .tvexplore import _view
+    from .tvpicks import genres_of
+
+    head, _, slug = row_id.partition(":")
+    kind = {"genre_movies": "movie", "genre_series": "series"}.get(head)
+    if kind is None or not slug:
+        return []
+    rows = [row for row in _usable(library)
+            if ("series" if row.get("kind") == "series" else "movie") == kind
+            and any(_slug(genre) == slug for genre in genres_of(row.get("genres")))]
+    seen: set[str] = set()
+    out = []
+    for row in newest(rows):
+        key = str(row.get("tmdb_id") or row.get("movie_id") or row.get("series_id") or row.get("plex_id")
+                  or row.get("title")).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(_view(row, reason="library", badges=[]))
+        if len(out) >= limit:
+            break
     return out
 
 
