@@ -71,8 +71,7 @@
  "layout": [
   "tiles",
   "continue",
-  "ask:ddb47088",
-  "ask:30676755",
+  "ask:23c07ef0",
   "chnow",
   "favch",
   "library",
@@ -143,8 +142,7 @@
   {
    "asked": "cartoon shows",
    "curated_by": "rules",
-   "id": "ask:ddb47088",
-   "id": "ask:30676755",
+   "id": "ask:23c07ef0",
    "items": [
     {
      "availability": "play",

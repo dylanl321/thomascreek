@@ -18,7 +18,7 @@
  "issues": [],
  "journey": [
   {
-   "at": 1798038538.0235195,
+   "at": 1798039080.0252833,
    "note": "Finished on the seedbox; filing it",
    "status": "moving",
    "step": "file"
@@ -31,7 +31,7 @@
  "poster": "/v1/pipeline/poster/radarr:1695",
  "progress": 1.0,
  "release": "New.York.Minute.2004.DVDRip-CHAKRA",
- "since": 1798038538.0235195,
+ "since": 1798039080.0252833,
  "size_bytes": 6000000000,
  "status": "moving",
  "step": "file",

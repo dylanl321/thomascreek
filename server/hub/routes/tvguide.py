@@ -270,9 +270,6 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
     # Before a child's bedtime only what ends in time stays (kidbedtime), after the level's narrowing.
     bedtime = kidbedtime.for_screen(h, c.subject, person)
     return _polished(kidbedtime.fit(_narrow(h, c, body, person, kids=True), bedtime))
-    body = tvhome.edit(h, body, who, subject, kids=kids)  # the house's one editor: 8 to 10 rows (editor.py)
-    body = {**body, "house_mode": h.housemode.public()}  # which mode the house is in and why (housemode.py)
-    return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
 
 
 @router.get("/row")
