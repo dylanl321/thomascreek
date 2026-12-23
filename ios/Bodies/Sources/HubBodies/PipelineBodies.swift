@@ -147,15 +147,18 @@ struct PipelineFix: Decodable, Hashable, Identifiable {
     var label: String?
     var risk: String?
     var confirm: String?
+    /// The hub runs this one by itself when it sees the problem.
+    var auto: Bool?
     var asksFirst: Bool { risk == "asks" || risk == "danger" }
 
-    enum CodingKeys: String, CodingKey { case id, label, risk, confirm }
+    enum CodingKeys: String, CodingKey { case id, label, risk, confirm, auto }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         label = try? c.decodeIfPresent(String.self, forKey: .label)
         risk = try? c.decodeIfPresent(String.self, forKey: .risk)
         confirm = try? c.decodeIfPresent(String.self, forKey: .confirm)
+        auto = try? c.decodeIfPresent(Bool.self, forKey: .auto)
     }
     init(id: String, label: String?, risk: String? = "safe", confirm: String? = nil) {
         self.id = id; self.label = label; self.risk = risk; self.confirm = confirm
@@ -267,17 +270,65 @@ struct PipelineJourney: Decodable, Hashable {
     }
 }
 
-/// What a fix did, or with `dry_run` what it would do.
+/// What a fix did, or with `dry_run` what it would do (POST /v1/admin/pipeline/fix, GET .../fix/runs/{run}).
+/// `state`: preview, needs_confirm (send the same body again with `confirm` = `token`), running (poll the run),
+/// done or failed. A danger fix's token is tied to the exact list in `preview` for 10 minutes.
 struct PipelineFixReply: Decodable, Hashable {
     var ok: Bool?
+    var state: String?
     var message: String?
-    var job: String?
-    enum CodingKeys: String, CodingKey { case ok, message, job }
+    var run: String?
+    var token: String?
+    var confirm: String?
+    var verified: Bool?
+    var preview: Preview?
+    var steps: [Step]
+
+    struct Preview: Decodable, Hashable {
+        var summary: String?
+        var items: [Item]
+        var count: Int?
+        var bytes: Double?
+        var nothing: Bool?
+        struct Item: Decodable, Hashable {
+            var name: String?; var detail: String?
+        }
+        enum CodingKeys: String, CodingKey { case summary, items, count, bytes, nothing }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            summary = try? c.decodeIfPresent(String.self, forKey: .summary)
+            items = Loose.rows(c, .items)
+            count = Loose.number(c, .count).map { Int($0) }
+            bytes = Loose.number(c, .bytes)
+            nothing = try? c.decodeIfPresent(Bool.self, forKey: .nothing)
+        }
+    }
+    struct Step: Decodable, Hashable {
+        var text: String?; var state: String?; var at: Double?
+        enum CodingKeys: String, CodingKey { case text, state, at }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            text = try? c.decodeIfPresent(String.self, forKey: .text)
+            state = try? c.decodeIfPresent(String.self, forKey: .state)
+            at = Loose.number(c, .at)
+        }
+    }
+
+    var finished: Bool { state == "done" || state == "failed" || (state == nil && ok != nil) }
+
+    enum CodingKeys: String, CodingKey { case ok, state, message, run, token, confirm, verified, preview, steps, job }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
+        state = try? c.decodeIfPresent(String.self, forKey: .state)
         message = try? c.decodeIfPresent(String.self, forKey: .message)
-        job = (try? c.decodeIfPresent(String.self, forKey: .job)) ?? Loose.number(c, .job).map { String(Int($0)) }
+        run = (try? c.decodeIfPresent(String.self, forKey: .run)) ?? Loose.number(c, .run).map { String(Int($0)) }
+            ?? (try? c.decodeIfPresent(String.self, forKey: .job)) ?? Loose.number(c, .job).map { String(Int($0)) }
+        token = try? c.decodeIfPresent(String.self, forKey: .token)
+        confirm = try? c.decodeIfPresent(String.self, forKey: .confirm)
+        verified = try? c.decodeIfPresent(Bool.self, forKey: .verified)
+        preview = try? c.decodeIfPresent(Preview.self, forKey: .preview)
+        steps = Loose.rows(c, .steps)
     }
 }
 

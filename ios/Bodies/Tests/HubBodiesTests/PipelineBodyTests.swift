@@ -74,7 +74,18 @@ final class PipelineBodyTests: XCTestCase {
         """.utf8))
         XCTAssertEqual(j.journey.map(\.step), ["ask"])
         XCTAssertEqual(j.fixes.first?.asksFirst, false)
-        let r = try decoder.decode(PipelineFixReply.self, from: Data(#"{"ok": true, "message": "Done", "job": 7}"#.utf8))
-        XCTAssertEqual(r.job, "7")
+        let r = try decoder.decode(PipelineFixReply.self, from: Data(#"{"ok": true, "message": "Done", "run": 7}"#.utf8))
+        XCTAssertEqual(r.run, "7")
+        XCTAssertTrue(r.finished)
+        let p = try decoder.decode(PipelineFixReply.self, from: Data("""
+        {"ok": true, "state": "needs_confirm", "token": "t1", "confirm": "Removes 2 torrents.",
+         "preview": {"summary": "2 torrents, 12 GB", "count": 2, "bytes": 12000000000,
+                     "items": [{"name": "Wicker", "detail": "6 GB"}, {"name": "The Odyssey"}]},
+         "steps": [{"text": "Asked the seedbox", "state": "done", "at": 1798034222.7}]}
+        """.utf8))
+        XCTAssertEqual(p.preview?.items.count, 2)
+        XCTAssertEqual(p.token, "t1")
+        XCTAssertFalse(p.finished)
+        XCTAssertEqual(p.steps.first?.state, "done")
     }
 }

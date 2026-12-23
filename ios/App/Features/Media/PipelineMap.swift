@@ -172,22 +172,45 @@ final class PipelineModel {
         }
     }
 
-    /// What a fix would do, before the press (the hub's dry run). Nil when it can't say.
-    func preview(_ fix: PipelineFix, issue: String?, title: String?) async -> String? {
-        let r = try? await HubClient.shared.post(path("fix"), body(fix, issue, title, dry: true), as: PipelineFixReply.self)
-        return r?.message
+    /// Fixes live on the hub's home-only admin routes (they change the seedbox, SeedSync and the arrs), so they run
+    /// from home Wi-Fi; away from home the hub web page's "Why?" does the same.
+    private let fixPath = "/v1/admin/pipeline/fix"
+
+    /// What a fix would do, before the press (the hub's dry run): a summary, the list it would touch, and for a
+    /// danger fix the token that ties a yes to exactly that list. Nil when the hub can't say.
+    func preview(_ fix: PipelineFix, issue: String?, title: String?) async -> PipelineFixReply? {
+        try? await HubClient.shared.post(fixPath, body(fix, issue, title, dry: true), as: PipelineFixReply.self)
     }
 
+    /// Runs a fix to the end: sends it (with a danger fix's token), follows a running fix step by step through
+    /// `progress`, then says how it went and reads the map again.
     @discardableResult
-    func run(_ fix: PipelineFix, issue: String?, title: String?) async -> Bool {
+    func run(_ fix: PipelineFix, issue: String?, title: String?, token: String? = nil,
+             progress: @escaping (PipelineFixReply) -> Void = { _ in }) async -> Bool {
         do {
-            let r: PipelineFixReply = try await HubClient.shared.post(
-                path("fix"), body(fix, issue, title, dry: false),
-                confirm: fix.asksFirst ? (fix.label ?? "Fix the media pipeline") : nil)
-            let ok = r.ok ?? true
-            show(r.message ?? (ok ? "Done" : "That didn't work"), ok: ok)
+            var b = body(fix, issue, title, dry: false)
+            if let token { b["confirm"] = token }
+            var r: PipelineFixReply = try await HubClient.shared.post(
+                fixPath, b, confirm: fix.asksFirst ? (fix.label ?? "Fix the media pipeline") : nil)
+            progress(r)
+            var polls = 0
+            while r.state == "running", let id = r.run, polls < 160 {      // about four minutes
+                try await Task.sleep(for: .seconds(1.5))
+                polls += 1
+                r = try await HubClient.shared.get("/v1/admin/pipeline/fix/runs/" + id)
+                progress(r)
+            }
+            if r.state == "needs_confirm" {
+                show(r.confirm ?? "That fix needs a yes first.", ok: false)
+                return false
+            }
+            let ok = r.state == "done" || r.state == "running" || (r.state == nil && (r.ok ?? true))
+            show(r.message ?? (r.state == "running" ? "Still working on it" : ok ? "Done" : "That didn't work"), ok: ok)
             await load()
             return ok
+        } catch HubClient.HubError.unreachable {
+            show("Fixes run on home Wi-Fi for now. Away from home, use Why? on the hub web page.", ok: false)
+            return false
         } catch {
             show(error.localizedDescription, ok: false)
             return false
@@ -536,7 +559,10 @@ private struct IssueCard: View {
                     if issue.fixes.count > 1 {
                         Menu {
                             ForEach(issue.fixes.dropFirst()) { f in
-                                Button(f.label ?? f.id) { Task { await model.run(f, issue: issue.id, title: nil) } }
+                                // One that asks first opens the problem, where its button shows what it would do.
+                                Button(f.label ?? f.id) {
+                                    if f.asksFirst { open() } else { Task { await model.run(f, issue: issue.id, title: nil) } }
+                                }
                             }
                         } label: {
                             Image(systemName: "ellipsis").font(.headline).frame(width: 50, height: 50)
@@ -555,7 +581,8 @@ private struct IssueCard: View {
     }
 }
 
-/// Runs one fix. "asks" and "danger" fixes first show what the hub says they'd do, and wait for a yes.
+/// Runs one fix. A safe fix runs on the tap and shows its steps as they happen. "asks" and "danger" fixes first
+/// open a sheet with what the hub says they'd do (and the exact list for a danger fix), and wait for a yes.
 struct PipeFixButton: View {
     let fix: PipelineFix
     let issue: String?
@@ -564,49 +591,60 @@ struct PipeFixButton: View {
     var prominent = false
     @State private var busy = false
     @State private var done = false
-    @State private var asking = false
-    @State private var preview: String?
+    @State private var step: String?
+    @State private var asking: PipelineFixReply?
+
+    private var tint: Color { fix.risk == "danger" ? Theme.crit : Theme.accent }
 
     var body: some View {
         Button {
-            if fix.asksFirst {
-                Task {
+            Task {
+                if fix.asksFirst {
                     busy = true
-                    preview = await model.preview(fix, issue: issue, title: title)
+                    let p = await model.preview(fix, issue: issue, title: title)
                     busy = false
-                    asking = true
-                }
-            } else { Task { await go() } }
+                    asking = p ?? PipelineFixReply.empty
+                } else { await go(token: nil) }
+            }
         } label: {
             HStack(spacing: 8) {
-                if busy { ProgressView().tint(prominent ? Theme.onAccent : Theme.accent) }
+                if busy { ProgressView().tint(prominent ? Theme.onAccent : tint) }
                 else if done { Image(systemName: "checkmark.circle.fill").transition(.scale.combined(with: .opacity)) }
                 else { Image(systemName: fix.risk == "danger" ? "exclamationmark.triangle.fill" : "wand.and.stars") }
-                Text(done ? "Done" : (fix.label ?? "Fix it")).lineLimit(2).multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(done ? "Done" : (fix.label ?? "Fix it")).lineLimit(2).multilineTextAlignment(.leading)
+                    if busy, let step { Text(step).font(.caption2).opacity(0.8).lineLimit(1) }
+                }
+                if fix.auto == true && !busy && !done {
+                    Image(systemName: "bolt.badge.automatic.fill").font(.caption).opacity(0.7)
+                        .accessibilityLabel("Runs by itself")
+                }
             }
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 50)
             .padding(.horizontal, 12)
-            .foregroundStyle(prominent ? Theme.onAccent : (fix.risk == "danger" ? Theme.crit : Theme.accent))
-            .background(prominent ? AnyShapeStyle(fix.risk == "danger" ? Theme.crit : Theme.accent) : AnyShapeStyle(Theme.card2),
+            .foregroundStyle(prominent ? Theme.onAccent : tint)
+            .background(prominent ? AnyShapeStyle(tint) : AnyShapeStyle(Theme.card2),
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(busy)
         .sensoryFeedback(.success, trigger: done)
-        .alert(fix.label ?? "Fix it", isPresented: $asking) {
-            Button(fix.risk == "danger" ? "Do it anyway" : "Go ahead", role: fix.risk == "danger" ? .destructive : nil) {
-                Task { await go() }
+        .sheet(item: $asking) { p in
+            FixPreviewSheet(fix: fix, reply: p) { token in
+                asking = nil
+                Task { await go(token: token) }
             }
-            Button("Not now", role: .cancel) {}
-        } message: {
-            Text([fix.confirm, preview].compactMap { $0 }.uniqued().joined(separator: "\n\n"))
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
-    private func go() async {
-        busy = true
-        let ok = await model.run(fix, issue: issue, title: title)
+    private func go(token: String?) async {
+        busy = true; step = nil
+        let ok = await model.run(fix, issue: issue, title: title, token: token) { r in
+            if let last = r.steps.last?.text { withAnimation { step = last } }
+        }
         busy = false
         if ok {
             withAnimation(.spring(duration: 0.35)) { done = true }
@@ -616,8 +654,75 @@ struct PipeFixButton: View {
     }
 }
 
-private extension Array where Element == String {
-    func uniqued() -> [String] { var seen = Set<String>(); return filter { seen.insert($0).inserted } }
+extension PipelineFixReply: Identifiable {
+    var id: String { (token ?? "") + (preview?.summary ?? "") + (message ?? "") }
+    static var empty: PipelineFixReply { try! HubClient.decoder.decode(PipelineFixReply.self, from: Data("{}".utf8)) }
+}
+
+/// What a fix will do, before it does it: the hub's summary, the titles or torrents it touches, and a clear yes.
+private struct FixPreviewSheet: View {
+    let fix: PipelineFix
+    let reply: PipelineFixReply
+    let go: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var danger: Bool { fix.risk == "danger" }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        PipeOrb(symbol: danger ? "exclamationmark.triangle.fill" : "wand.and.stars",
+                                color: danger ? Theme.crit : Theme.accent, size: 46)
+                        Text(fix.label ?? "Fix it").font(.title3.weight(.bold))
+                    }
+                    if reply.preview?.nothing == true {
+                        Label("Nothing to do right now. It's already fine.", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Theme.accent)
+                    } else {
+                        if let sum = reply.preview?.summary ?? reply.message { Text(sum).font(.body) }
+                        HStack(spacing: 8) {
+                            if let n = reply.preview?.count, n > 0 { Pill(text: "\(n) items", color: danger ? Theme.crit : Theme.accent) }
+                            if let b = PipeLook.bytes(reply.preview?.bytes) { Pill(text: b, color: Theme.dim) }
+                        }
+                        if let items = reply.preview?.items, !items.isEmpty {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(items.prefix(60).enumerated()), id: \.offset) { _, it in
+                                    HStack {
+                                        Text(it.name ?? "").font(.subheadline).lineLimit(1)
+                                        Spacer()
+                                        if let d = it.detail { Text(d).font(.caption).foregroundStyle(Theme.dim).lineLimit(1) }
+                                    }
+                                    .padding(.vertical, 7)
+                                    Divider().overlay(Theme.line)
+                                }
+                                if items.count > 60 {
+                                    Text("and \(items.count - 60) more").font(.caption).foregroundStyle(Theme.dim).padding(.top, 6)
+                                }
+                            }
+                            .card(padding: 12)
+                        }
+                        if let c = reply.confirm ?? fix.confirm {
+                            Text(c).font(.subheadline.weight(.medium)).foregroundStyle(danger ? Theme.crit : Theme.fg)
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .safeAreaInset(edge: .bottom) {
+                if reply.preview?.nothing != true {
+                    PrimaryButton(title: danger ? "Do it" : "Go ahead",
+                                  symbol: danger ? "exclamationmark.triangle.fill" : "checkmark",
+                                  color: danger ? Theme.crit : Theme.accent) { go(reply.token) }
+                        .padding(.horizontal, 20).padding(.bottom, 8)
+                        .background(.bar)
+                }
+            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Not now") { dismiss() } } }
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
 }
 
 // MARK: - The river
