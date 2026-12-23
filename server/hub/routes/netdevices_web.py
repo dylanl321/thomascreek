@@ -283,7 +283,8 @@ async def sweep(request: Request, h: Hub = Depends(hub)) -> Response:
         out = await h.netdevices.sweep(ai=True)
     except Exception as exc:  # noqa: BLE001
         return _go(f"The Firewalla didn't answer ({type(exc).__name__}). Try again in a minute.")
-    return _go(f"Read {out['devices']} devices in {time.monotonic() - started:.0f} s: {out['applied']} named by the hub, "
+    took = time.monotonic() - started
+    return _go(f"Read {out['devices']} devices in {took:.0f} s: {out['applied']} named by the hub, "
                f"{out['suggested']} suggestions.")
 
 

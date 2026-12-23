@@ -544,17 +544,17 @@ class NetDevices:
                          if r.get("mac")}
             learned = self._learned()
             seen = (self.hub.db.kv_get(KV_SEEN) or {}).get("macs") or {}
-            known: dict[str, set[str]] = {}
+            phones: dict[str, set[str]] = {}
             state = self.state()
             for mac, (pid, _) in learned.items():
-                known.setdefault(pid, set()).add(mac)
+                phones.setdefault(pid, set()).add(mac)
             for mac, s in state.items():
                 if s.get("owner") and (s.get("type") or s.get("kind")) == "phone":
-                    known.setdefault(s["owner"], set()).add(mac)
+                    phones.setdefault(s["owner"], set()).add(mac)
             owned_now = set(owners(self.hub))
             cands = [str(r["mac"]) for r in rows if is_mac(r.get("mac")) and str(r["mac"]) not in owned_now
                      and kind_of(r) in PERSONAL]
-            paired = together(seen, known, cands)
+            paired = together(seen, phones, cands)
             sure, sugg = plan(rows, people, state=state, learned=learned, kid_links=kid_links,
                               tvs_by_ip=self._tvs_by_ip(), ha=await self._ha(),
                               dismissed=self.hub.db.kv_get(KV_DISMISS) or {}, paired=paired, now=now)

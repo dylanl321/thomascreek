@@ -68,7 +68,8 @@ def test_learned_phone_and_internet_links():
     sure, sugg = plan(rows, learned={"AA:00:00:00:00:01": ("l", "Lauren's iPhone"),
                                      "AA:00:00:00:00:02": ("t", "Theo's iPad")},
                       kid_links={"AA:00:00:00:00:03": "t"})
-    assert sure["AA:00:00:00:00:01"] == {"owner": "l", "name": "Lauren's iPhone", "why": sure["AA:00:00:00:00:01"]["why"]}
+    phone = sure["AA:00:00:00:00:01"]
+    assert phone == {"owner": "l", "name": "Lauren's iPhone", "why": phone["why"]}
     assert sugg["AA:00:00:00:00:02"]["owner"] == "t"          # a child: asked, never applied
     assert sure["AA:00:00:00:00:03"]["owner"] == "t"          # already has Theo's internet pause
 
