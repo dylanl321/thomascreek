@@ -9,7 +9,8 @@ DELETE /v1/scans/{id}                  admin only
 GET    /v1/scans/house                 every ready scan joined into one house:
                                        {house: {rooms, stories, notes, scans}, plan_url}
 GET    /v1/scans/house/plan.svg        the whole-house floor plan, 404 until a scan is ready
-PUT    /v1/scans/house/layout          {rooms: {name: {beside, side, align} | null}} places rooms by hand -> {house}
+PUT    /v1/scans/house/layout          {rooms: {name: {beside, side, align, turn} | null}} places rooms by
+                                       hand -> {house}
 
 The house app's device bearer; admins and adults only (a child, a guest, a pending device or a TV gets 403).
 
@@ -162,9 +163,10 @@ async def whole_house_svg(c: Caller = Depends(caller), h: Hub = Depends(hub)) ->
 
 
 class RoomSpot(BaseModel):
-    beside: str = Field(min_length=1, max_length=80)
+    beside: str = Field(default="", max_length=80)
     side: str = Field(default="below", max_length=10)
     align: str = Field(default="start", max_length=10)
+    turn: int | None = None  # degrees clockwise as seen on the plan; without beside it only turns the room
 
 
 class LayoutBody(BaseModel):

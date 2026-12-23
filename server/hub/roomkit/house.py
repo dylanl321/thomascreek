@@ -188,11 +188,17 @@ def _settle(plan: Dict, pl: Placement, others: List[List[Pt]], grid: float) -> P
 SIDES = ("above", "below", "left", "right")
 
 
-def _beside(plan: Dict, other: List[Pt], side: str, align: str) -> Placement:
-    """Where `plan` (unturned) goes against the outline `other`, as seen on the floor plan: above is -z, below +z,
-    left -x, right +x. align: start (left or top edges line up), end (right or bottom) or center."""
+def _turn_of(config: Dict, name: str) -> Optional[int]:
+    """Quarter turns (clockwise as seen on the plan) a person gave this room, or None when they said nothing."""
+    q = config.get("rooms", {}).get(name, {}).get("turn")
+    return int(q) % 4 if q is not None else None
+
+
+def _beside(plan: Dict, other: List[Pt], side: str, align: str, q: int = 0) -> Placement:
+    """Where `plan` (after `q` quarter turns) goes against the outline `other`, as seen on the floor plan: above is
+    -z, below +z, left -x, right +x. align: start (left or top edges line up), end (right or bottom) or center."""
     ox0, oz0, ox1, oz1 = g.bbox(other)
-    px0, pz0, px1, pz1 = g.bbox(_outline(plan))
+    px0, pz0, px1, pz1 = g.bbox(_placed_outline(plan, Placement(q)))
 
     def line_up(o0: float, o1: float, p0: float, p1: float) -> float:
         if align == "end":
@@ -202,12 +208,12 @@ def _beside(plan: Dict, other: List[Pt], side: str, align: str) -> Placement:
         return o0 - p0
 
     if side == "above":
-        return Placement(0, line_up(ox0, ox1, px0, px1), oz0 - WALL - pz1)
+        return Placement(q, line_up(ox0, ox1, px0, px1), oz0 - WALL - pz1)
     if side == "left":
-        return Placement(0, ox0 - WALL - px1, line_up(oz0, oz1, pz0, pz1))
+        return Placement(q, ox0 - WALL - px1, line_up(oz0, oz1, pz0, pz1))
     if side == "right":
-        return Placement(0, ox1 + WALL - px0, line_up(oz0, oz1, pz0, pz1))
-    return Placement(0, line_up(ox0, ox1, px0, px1), oz1 + WALL - pz0)
+        return Placement(q, ox1 + WALL - px0, line_up(oz0, oz1, pz0, pz1))
+    return Placement(q, line_up(ox0, ox1, px0, px1), oz1 + WALL - pz0)
 
 
 def _norm(name: str) -> str:
@@ -353,8 +359,10 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
         linked: Dict[str, Optional[str]] = {}
         root_cfg = config.get("root")
         root_name = root_cfg.get(str(story)) if isinstance(root_cfg, dict) else root_cfg
-        root = next((p for p in ps if p["name"] == root_name), None) or max(ps, key=lambda p: g.area(_outline(p)))
-        placed[root["name"]] = (root, Placement())
+        # a room put beside another one can't be the room the floor starts from, however big it is
+        free = [p for p in ps if not isinstance(config.get("rooms", {}).get(p["name"], {}).get("beside"), dict)] or ps
+        root = next((p for p in ps if p["name"] == root_name), None) or max(free, key=lambda p: g.area(_outline(p)))
+        placed[root["name"]] = (root, Placement(_turn_of(config, root["name"]) or 0))
         method[root["name"]] = "root"
         # fixed placements from the config
         for p in ps:
@@ -393,7 +401,7 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                     continue
                 o, opl = placed[bs["room"]]
                 cand = _beside(p, _placed_outline(o, opl), str(bs.get("side") or "below"),
-                               str(bs.get("align") or "start"))
+                               str(bs.get("align") or "start"), _turn_of(config, p["name"]) or 0)
                 others = [_placed_outline(x, xp) for x, xp in placed.values()]
                 placed[p["name"]] = (p, _settle(p, cand, others, grid))
                 method[p["name"]] = "placed by hand"
@@ -418,7 +426,10 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                     elif lk[0] == p["name"] and lk[2] in placed:
                         forced, forced_by = (lk[2], lk[3], p["name"], lk[1]), kind
                 polys = [_placed_outline(x, xp) for x, xp in placed.values()]
+                turn = _turn_of(config, p["name"])
                 for name, da, db, cand in _door_fits(placed, p, grid, forced):
+                    if turn is not None and cand.q != turn:
+                        continue
                     score, overlap = _score(p, cand, polys, placed, da, db)
                     if forced:
                         score += 100
@@ -438,8 +449,9 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                 x0, z0, x1, z1 = g.bbox([q for x, xp in placed.values() for q in _placed_outline(x, xp)])
                 cursor = x1 + 1.5
                 for p in pending:
-                    px0, pz0, px1, pz1 = g.bbox(_outline(p))
-                    placed[p["name"]] = (p, Placement(0, cursor - px0, z0 - pz0))
+                    q = _turn_of(config, p["name"]) or 0
+                    px0, pz0, px1, pz1 = g.bbox(_placed_outline(p, Placement(q)))
+                    placed[p["name"]] = (p, Placement(q, cursor - px0, z0 - pz0))
                     method[p["name"]] = "unplaced"
                     cursor += (px1 - px0) + 1.0
                     notes.append(f"{p['name']}: no shared doorway found; set a link or a placement in the config")
