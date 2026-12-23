@@ -10,6 +10,7 @@ import asyncio
 import logging
 import re
 import time
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -29,7 +30,7 @@ _YEAR = re.compile(r"(?:19|20)\d{2}")
 _SKIP = frozenset({"the", "a", "an"})
 _BADGES = ("New", "Popular", "Top 10", "Requested")
 _REASONS = {
-    "new": "New this week",
+    "new": "New release",
     "popular": "Popular this week",
     "acclaimed": "Acclaimed",
     "library": "In your library",
@@ -73,14 +74,61 @@ async def refresh(h: Any) -> None:
 
 async def _tmdb(key: str) -> dict[str, list[dict[str, Any]]]:
     async with httpx.AsyncClient(timeout=20) as client:
-        new, popular, acclaimed = await _gather(_get(client, key, "/trending/all/week"),
-                                                _get(client, key, "/movie/now_playing"),
-                                                _get(client, key, "/movie/top_rated"))
+        week, today, playing, acclaimed = await _gather(_get(client, key, "/trending/all/week"),
+                                                        _get(client, key, "/trending/all/day"),
+                                                        _get(client, key, "/movie/now_playing"),
+                                                        _get(client, key, "/movie/top_rated"))
+    return tmdb_lists(week, today, playing, acclaimed, today=time.strftime("%Y-%m-%d", time.gmtime()))
+
+
+NEW_RELEASE_DAYS = 120
+
+
+def tmdb_lists(week: list[dict[str, Any]], today_rows: list[dict[str, Any]], playing: list[dict[str, Any]],
+               acclaimed: list[dict[str, Any]], *, today: str) -> dict[str, list[dict[str, Any]]]:
+    """TMDB's answers as the feed's lists, each meaning what its row says (Dec 22 2026, "we need to not lie"):
+
+    - new: released in the last NEW_RELEASE_DAYS days (now in theaters, or trending and recent), by TMDB's date.
+    - popular: TMDB's trending this week, in its order; each keeps its place (`trend_rank`).
+    - today: TMDB's trending today, for Top 10 today.
+    - acclaimed: TMDB's top rated films.
+    A trending title from years ago is popular, never new."""
+    week_cards = _ranked([_tmdb_card(row) for row in week if _is_title(row)])
+    playing_cards = [_tmdb_card(row) for row in playing if _is_title(row)]
+    seen: set[tuple[str, Any]] = set()
+    new = []
+    for card in playing_cards + week_cards:
+        if (card["kind"], card["tmdb_id"]) in seen or not _recent_release(card.get("released"), today):
+            continue
+        seen.add((card["kind"], card["tmdb_id"]))
+        new.append(card)
     return {
-        "new": [_tmdb_card(row) for row in (new + popular)[:20]],
-        "popular": [_tmdb_card(row) for row in popular[:20]],
-        "acclaimed": [_tmdb_card(row) for row in acclaimed[:20]],
+        "new": new[:20],
+        "popular": week_cards[:20],
+        "today": _ranked([_tmdb_card(row) for row in today_rows if _is_title(row)])[:20],
+        "acclaimed": [_tmdb_card(row) for row in acclaimed if _is_title(row)][:20],
     }
+
+
+def _is_title(row: dict[str, Any]) -> bool:
+    """A film or a show; trending lists also carry people."""
+    return row.get("media_type") in (None, "movie", "tv") and bool(row.get("title") or row.get("name"))
+
+
+def _ranked(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for place, card in enumerate(cards, start=1):
+        card["trend_rank"] = place
+    return cards
+
+
+def _recent_release(released: object, today: str) -> bool:
+    from datetime import date
+
+    try:
+        when, now = date.fromisoformat(str(released)), date.fromisoformat(today)
+    except ValueError:
+        return False
+    return 0 <= (now - when).days <= NEW_RELEASE_DAYS
 
 
 def _safe(exc: Exception) -> str:
@@ -109,9 +157,16 @@ def _tmdb_card(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "tmdb_id": row.get("id"), "kind": kind, "title": title,
         "year": (row.get("release_date") or row.get("first_air_date") or "")[:4],
+        "released": _date(row.get("release_date") or row.get("first_air_date")),
         "overview": row.get("overview"), "rating": None,
         "genres": _tmdb_genres(row.get("genre_ids")), "poster_path": row.get("poster_path"), "backdrop_path": row.get("backdrop_path"),
     }
+
+
+def _date(value: object) -> str | None:
+    """TMDB's YYYY-MM-DD, or nothing."""
+    text = str(value or "")
+    return text if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text) else None
 
 
 def _tmdb_genres(ids: object) -> list[str]:
@@ -182,7 +237,10 @@ def feed(h: Any, profile: str) -> dict[str, Any]:
         rows = cached.get("rows") or []
         if profile == "kids":
             rows = _kids_rewatch(rows)
-        return {"hero": cached.get("hero"), "rows": rows}
+        out = {"hero": cached.get("hero"), "rows": rows}
+        if isinstance(cached.get("heroes"), list):
+            out["heroes"] = cached["heroes"]
+        return out
     built = library_feed(h, profile)
     _store_profile(h, profile, built)
     return built
@@ -260,41 +318,67 @@ def _rewatch_names(h: Any) -> list[str]:
 
 def library_feed(h: Any, profile: str) -> dict[str, Any]:
     built, _links = build_feed(_library(h, profile == "kids"), None, can_request=False, kids=profile == "kids",
-                               allowed=_allowed(h), rewatch=_rewatch_names(h))
+                               allowed=_allowed(h), rewatch=_rewatch_names(h), now=_house_now(h))
     return built
 
 
 def build_feed(library: list[dict[str, Any]], lists: dict[str, list[dict[str, Any]]] | None, *,
                can_request: bool, kids: bool, allowed: set[str],
-               rewatch: list[str] | None = None) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+               rewatch: list[str] | None = None, now: datetime | None = None) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Turn a library and optional TMDB lists into the public feed. Nothing here touches the network."""
+    from . import tvhero
+    from .tvpicks import key_of
+
+    now = now or datetime.now().astimezone()
     shuffle_row = _rewatch_cards(library, rewatch, kids=kids)
     if not lists:
-        items = [_library_card(row) for row in _recent(library)]
+        items = [_library_card(row, now) for row in _recent(library)]
         packed = _pack("library", items)
         if shuffle_row:
             packed["rows"].append({"id": "rewatch", "title": _ROW_TITLES["rewatch"], "items": shuffle_row})
             packed["hero"] = packed["hero"] or _hero(shuffle_row)
+        _lead_with(packed, tvhero.build({}, {}, library, now=now))
         return packed, {}
     index = _index(library)
     rows = []
     links: dict[str, dict[str, Any]] = {}
-    for row_id in ("new", "popular", "acclaimed"):
+    facts: dict[str, dict[str, Any]] = {}
+    resolved: dict[str, list[dict[str, Any]]] = {}
+    for row_id in ("new", "popular", "acclaimed", "today"):
         cards = []
         for place, raw in enumerate(lists.get(row_id) or []):
-            card, link = _resolve(raw, index, can_request=can_request, kids=kids, allowed=allowed, row_id=row_id, place=place)
+            card, link = _resolve(raw, index, can_request=can_request, kids=kids, allowed=allowed,
+                                  row_id="popular" if row_id == "today" else row_id, place=place)
             if card is None:
                 continue
             cards.append(card)
+            if row_id != "today":
+                fact = facts.setdefault(key_of(card), {})
+                for name in ("released", "trend_rank"):
+                    if raw.get(name) is not None:
+                        fact.setdefault(name, raw[name])
             if link:
                 links[link[0]] = link[1]
-        rows.append((row_id, cards))
-    top = _top10(dict(rows))
+        resolved[row_id] = cards
+        if row_id != "today":
+            rows.append((row_id, cards))
+    # Top 10 today: TMDB's trending today; a list kept from before Dec 22 2026 has none, so its popular row.
+    top = _top10({"popular": resolved.get("today") or resolved.get("popular") or [],
+                  "acclaimed": resolved.get("acclaimed") or []})
     if top:
         rows.insert(0, ("top10", top))
     if shuffle_row:
         rows.append(("rewatch", shuffle_row))
-    return _dedupe(rows), links
+    packed = _dedupe(rows)
+    _lead_with(packed, tvhero.build(resolved, facts, library, now=now))
+    return packed, links
+
+
+def _lead_with(packed: dict[str, Any], heroes: list[dict[str, Any]]) -> None:
+    """The hero list (hub/tvhero.py) on the feed; its first title is the hero."""
+    if heroes:
+        packed["heroes"] = heroes
+        packed["hero"] = heroes[0]
 
 
 def _rewatch_cards(library: list[dict[str, Any]], names: list[str] | None, *,
@@ -344,6 +428,11 @@ def publish(h: Any, lists: dict[str, list[dict[str, Any]]] | None, *, can_reques
     return {"adult": built["adult"], "kids": built["kids"]}
 
 
+def _house_now(h: Any) -> datetime:
+    policy = getattr(h, "policy", None)
+    return policy.now() if policy is not None else datetime.now().astimezone()
+
+
 def _keep(h: Any, built: dict[str, Any]) -> None:
     raw = _cache(h)
     raw.update(built)
@@ -354,10 +443,11 @@ def _build(h: Any, lists: dict[str, list[dict[str, Any]]] | None, can_request: b
     allowed = _allowed(h)
     names = _rewatch_names(h)
     adult_library, kids_library = _library(h, False), _library(h, True)
+    now = _house_now(h)
     adult, links_a = build_feed(adult_library, lists, can_request=can_request, kids=False, allowed=allowed,
-                                rewatch=names)
+                                rewatch=names, now=now)
     kids, links_k = build_feed(kids_library, lists, can_request=can_request, kids=True, allowed=allowed,
-                               rewatch=names)
+                               rewatch=names, now=now)
     return {"adult": adult, "kids": kids, "links": {**links_k, **links_a},
             "pool": {"adult": _build_pool(h, adult_library), "kids": _build_pool(h, kids_library)},
             "shelves": {"adult": _build_shelves(adult_library), "kids": _build_shelves(kids_library)}}
@@ -531,40 +621,55 @@ def _from_library(h: Any, row: dict[str, Any], kind: str, kids: bool) -> dict[st
 
 
 PLEX_RECENT = "tv.plex.recent"
+PLEX_RECENT_LIMIT = 40
 
 
 async def remember_plex(h: Any) -> None:
-    """Keep a small Plex shelf so Explore can show its pictures without calling Plex on every open."""
+    """Keep a small Plex shelf so Explore can show its pictures without calling Plex on every open.
+
+    Each title keeps when Plex added it. Episodes and seasons count for their show, once, at its newest episode, so
+    the hero can say "New episode on Plex" and open the show (hub/tvhero.py)."""
     plex = getattr(h, "plex", None)
     if plex is None or not getattr(plex, "enabled", False):
         return
     try:
-        rows = await plex.recently_added(12)
+        rows = await plex.recently_added(PLEX_RECENT_LIMIT)
     except Exception as exc:  # noqa: BLE001
         log.info("plex shelf: %s", exc)
         return
     art = getattr(h, "artwork", None)
+    allowed = _allowed(h)
     stored = []
+    shows: set[str] = set()
     for row in rows or []:
         if not isinstance(row, dict) or not row.get("id") or not row.get("title"):
             continue
-        ident = str(row["id"])
-        if not ident.isalnum() or len(ident) > 80:
+        episode = row.get("kind") in ("episode", "season")
+        ident = str(row.get("show_id") if episode else row["id"])
+        title = str(row.get("show") if episode else row["title"] or "").strip()
+        if not title or not ident.isalnum() or len(ident) > 80 or (episode and ident in shows):
             continue
-        kind = "series" if row.get("kind") in ("show", "series") else "movie"
+        if episode:
+            shows.add(ident)
+        kind = "series" if episode or row.get("kind") in ("show", "series") else "movie"
         key = f"{'series' if kind == 'series' else 'vod'}:plex:{ident}"
         thumb = _plex_library_path(row.get("thumb_path")) or _plex_query_path(row.get("poster_url"))
         scene = _plex_library_path(row.get("art_path")) or thumb
         if art is not None and (thumb or scene):
-            art.remember(key, title=row.get("title"), year=row.get("year"), kind="tv" if kind == "series" else "movie",
-                         plex_thumb=thumb, plex_art=scene)
+            art.remember(key, title=title, year=None if episode else row.get("year"),
+                         kind="tv" if kind == "series" else "movie", plex_thumb=thumb, plex_art=scene)
         item = {
-            "kind": kind, "title": str(row["title"]), "year": _year(row.get("year")),
-            "overview": _text(row.get("summary")), "rating": _text(row.get("rating")),
+            "kind": kind, "title": title, "year": None if episode else _year(row.get("year")),
+            "overview": None if episode else _text(row.get("summary")), "rating": _text(row.get("rating")),
             "poster_url": art.public_url("poster", key) if art is not None else None,
             "backdrop_url": art.public_url("backdrop", key) if art is not None else None,
-            "kids": str(row.get("rating") or "") in _allowed(h),
+            "kids": str(row.get("rating") or "") in allowed,
+            "added": row.get("added_at") if isinstance(row.get("added_at"), int) else None,
         }
+        if episode:
+            item["new_episode"] = True
+            if row.get("kind") == "episode" and row.get("subtitle"):
+                item["episode_line"] = str(row["subtitle"])[:80]
         if kind == "movie":
             item["movie_id"] = key
         else:
@@ -589,6 +694,11 @@ def _plex_shelf(h: Any) -> list[dict[str, Any]]:
             "backdrop_url": row.get("backdrop_url") if _hub_path(row.get("backdrop_url")) else None,
             "logo_url": None, "rating": _text(row.get("rating")), "genres": [], "availability": "play",
             "kids": bool(row.get("kids")), "tmdb_id": None,
+            # Not sent: when Plex added it and whether that was a new episode (hub/tvhero.py says so in words).
+            "added": row.get("added") if isinstance(row.get("added"), (int, float)) else None,
+            "plex_added": True,
+            **({"new_episode": True} if row.get("new_episode") else {}),
+            **({"episode_line": str(row["episode_line"])} if row.get("episode_line") else {}),
             **({"movie_id": row["movie_id"]} if row.get("movie_id") else {}),
             **({"series_id": row["series_id"]} if row.get("series_id") else {}),
             **({"plex_id": row["plex_id"]} if row.get("plex_id") else {}),
@@ -779,7 +889,7 @@ def _recordings(h: Any) -> list[dict[str, Any]]:
 
 def _recent(library: list[dict[str, Any]]) -> list[dict[str, Any]]:
     library = [row for row in library if not row.get("match_only")]
-    return sorted(library, key=lambda row: (*_lead_rank(row), -(row.get("year") or 0),
+    return sorted(library, key=lambda row: (*_lead_rank(row), -(row.get("added") or 0), -(row.get("year") or 0),
                                             str(row.get("title") or "").casefold()))[:ROW_LIMIT]
 
 
@@ -822,9 +932,12 @@ def _lead_rank(row: dict[str, Any]) -> tuple[bool, bool]:
     return _foreign(row), not _has_art(row)
 
 
-def _library_card(row: dict[str, Any]) -> dict[str, Any]:
-    card = _view(row, reason="library", badges=["New"])
-    return card
+def _library_card(row: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """A "Recently added" card. "New" only on a title added in the last two weeks (Plex's or the provider's time);
+    an old title is not new because it sorts near the front."""
+    added = row.get("added")
+    fresh = isinstance(added, (int, float)) and now is not None and 0 <= now.timestamp() - added <= 14 * 86400
+    return _view(row, reason="library", badges=["New"] if fresh else [])
 
 
 def _index(library: list[dict[str, Any]]) -> dict[tuple, dict[str, Any]]:
@@ -867,6 +980,10 @@ def _resolve(raw: dict[str, Any], index: dict[tuple, dict[str, Any]], *, can_req
         hit = index.get(("tmdb", kind, tmdb))
     if hit is None and title:
         hit = index.get(("name", _norm(title), year)) or index.get(("name", _norm(title), None))
+        if hit is not None and not _same_year(year, hit.get("year") or _tail_year(hit.get("title"))):
+            # The same name from another year is another film: a 2026 remake's picture on the 1997 copy played
+            # the old one under the new one's name (Dec 22 2026). The house may have only the old one.
+            hit = None
     badges = _badges(row_id, place, requested=False)
     if hit is not None:
         if kids and not hit.get("kids") and (rating or hit.get("rating")) not in allowed:
@@ -902,6 +1019,17 @@ def _resolve(raw: dict[str, Any], index: dict[tuple, dict[str, Any]], *, can_req
         "media_id": f"{'tv' if kind == 'series' else 'movie'}:{tmdb}",
     }, reason=row_id, badges=badges)
     return card, None
+
+
+def _tail_year(title: object) -> int | None:
+    tail = _YEAR_TAIL.search(str(title or ""))
+    return int(tail.group(1)) if tail else None
+
+
+def _same_year(wanted: int | None, found: object) -> bool:
+    """Years a year apart still match (a film dated by its festival or its release); unknown years match."""
+    have = _year(found)
+    return wanted is None or have is None or abs(wanted - have) <= 1
 
 
 def _view(row: dict[str, Any], *, reason: str, badges: list[str]) -> dict[str, Any]:
