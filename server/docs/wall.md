@@ -123,7 +123,7 @@ plain words to show when there is nothing else (one that fails never takes the o
 Every other tile the hub fills (`hub/wallcards.py`, `CARDS`) is a card: `{title, line?, hide?, card}`. The tablet draws the
 card and doesn't know what it is about, so **a new kind of tile is a function on the hub and no app build**. A card has any
 of `icon, big, sub, tone, progress` · `text` · `columns[{top, icon, big, sub, tone}]` ·
-`rows[{group, icon, name, value, sub, tone, at, progress, done, tick, buttons}]` · `buttons[{title, action, target, params}]`
+`rows[{group, icon, name, value, sub, tone, at, progress, done, tick, buttons}]` · `buttons[{title, action, target, params, confirm}]` (`confirm`: the first tap only shows these words; a second one within a few seconds sends it)
 (sent to `POST /v1/actions` as they stand) · `images[path], every_s`. `tone` is `ok, warn, alert, accent`; `at` counts down;
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 

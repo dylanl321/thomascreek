@@ -132,6 +132,18 @@ def test_open_things_offer_a_fix_but_never_close_the_garage(tablet, hub):
     assert rows["Garage is open"]["buttons"] == []
 
 
+def test_all_off_asks_for_a_second_tap_and_one_light_does_not(tablet, hub):
+    hub.home.states.clear()
+    for name in ("one", "two"):
+        _state(hub, f"light.{name}", "on", friendly_name=name.title())
+        hub.home.entity_area[f"light.{name}"] = "kitchen"
+    card = _show(hub, tablet, {"tile": "lights_on"})["lights_on"]["card"]
+    assert [b["confirm"] for b in card["buttons"]] == ["Tap again for all 2"]
+    assert all("confirm" not in b for r in card["rows"] for b in r["buttons"])
+    lights = _show(hub, tablet, {"tile": "open_things"})["open_things"]["card"]["rows"][0]
+    assert lights["buttons"][0]["confirm"] == "Tap again for all 2"
+
+
 def test_thermostats_move_a_degree_and_leave_the_steam_shower_out(tablet, hub):
     hub.home.states.clear()
     _state(hub, "climate.steam_shower", "off", friendly_name="Steam Shower", current_temperature=70, temperature=105)

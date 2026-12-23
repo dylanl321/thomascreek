@@ -431,7 +431,11 @@ class WallCards:
                 return None
         except ActionError:
             return None
-        return {"title": title, "action": action, "target": target, "params": params}
+        button = {"title": title, "action": action, "target": target, "params": params}
+        # A whole house of lights is one brush of a sleeve away on a wall: anything that does several things at once
+        # asks for a second tap, in these words.
+        several = len(params.get("steps") or []) if action == "steps.run" else 0
+        return {**button, "confirm": f"Tap again for all {several}"} if several > 1 else button
 
     def _open(self, s: Subject) -> list[dict[str, Any]]:
         """What was left open or on, that this caller may see. Fixing a door is `doors`' own right."""
