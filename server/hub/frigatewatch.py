@@ -98,6 +98,7 @@ class FrigateWatch:
         self.checked: float | None = None
         self.last: dict[str, Any] = {}
         self.dead_since: dict[str, float] = {}
+        self._dead_loaded = False  # dead_since is kept, so a hub restart doesn't make "dark for hours" read "18 min"
         self._updated: Any = None
         self._updated_at: float | None = None
         self.names: dict[str, str] = {}
@@ -266,12 +267,20 @@ class FrigateWatch:
             selffix.log(self.h, key="service:frigate", area="house", action="frigate_restart", by="hub", ok=True,
                         words=f"Restarted Frigate: it was {WAS.get(reason, reason)}.", title="Camera feeds",
                         now=now)
-        self.dead_since.clear()
+        # dead_since is kept: a camera that was dark before the restart and stays dark has been dark all along.
         return True, "restarting"
 
     # -- one camera at a time ----------------------------------------------------------------------------------------
     async def _cameras(self, seen: dict[str, Any], now: float) -> None:
-        told = {k: float(v) for k, v in (self.saved().get("told") or {}).items()}
+        saved = self.saved()
+        told = {k: float(v) for k, v in (saved.get("told") or {}).items()}
+        if not self._dead_loaded:
+            self._dead_loaded = True
+            raw = saved.get("dead_since")
+            kept: dict[str, Any] = raw if isinstance(raw, dict) else {}
+            for k, v in kept.items():
+                self.dead_since.setdefault(str(k), float(v))
+        before = dict(self.dead_since)
         changed = False
         for name, fps in seen["cameras"].items():
             if fps > 0:
@@ -293,8 +302,10 @@ class FrigateWatch:
         for name in [n for n in told if n not in seen["cameras"]]:
             told.pop(name)
             changed = True
-        if changed:
-            self._save(told=told)
+        for name in [n for n in self.dead_since if n not in seen["cameras"]]:
+            self.dead_since.pop(name)
+        if changed or self.dead_since != before:
+            self._save(told=told, dead_since=dict(self.dead_since))
 
     async def _tell(self, title: str, body: str) -> None:
         try:

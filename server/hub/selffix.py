@@ -126,6 +126,21 @@ def log_fix(h: "Hub", *, key: str, area: str, action: str, by: str, ok: bool, wo
 log = log_fix  # the shared entry point for other modules (hub/mediafix.py calls `selffix.log(...)`)
 
 
+def action_label(action_id: str) -> str:
+    """A fix's plain name: ours, the media fixer's (hub/mediafix.py), else the id in words."""
+    if action_id in ACTIONS:
+        return ACTIONS[action_id].label
+    try:
+        from .mediafix import FIXES as MEDIA
+
+        if action_id in MEDIA:
+            return str(MEDIA[action_id].label)
+    except Exception:  # noqa: BLE001
+        pass
+    words = action_id.replace("_", " ").strip()
+    return words[:1].upper() + words[1:]
+
+
 def recent(h: "Hub", since: float | None = None, area: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
     """The fix log, newest first."""
     try:
@@ -140,7 +155,7 @@ def recent(h: "Hub", since: float | None = None, area: str | None = None, limit:
         _log.info("fix log read: %s", type(exc).__name__)
         return []
     return [{"id": r["id"], "at": r["ts"], "key": r["key"], "area": r["area"], "action": r["action"],
-             "label": ACTIONS[r["action"]].label if r["action"] in ACTIONS else r["action"],
+             "label": action_label(r["action"]),
              "by": "hub" if r["by"] == "hub" else "admin", "ok": bool(r["ok"]), "words": r["words"] or "",
              "title": r["title"] or ""} for r in rows]
 
@@ -522,7 +537,7 @@ class SelfFix:
         """GET /v1/upkeep."""
         now = time.time() if now is None else now
         held = self.held(now)
-        fixing = [{"key": k, "title": a.title, "label": ACTIONS[a.action].label if a.action in ACTIONS else a.action,
+        fixing = [{"key": k, "title": a.title, "label": action_label(a.action),
                    "since": a.at} for k, a in self.attempts.items() if k in held]
         fixed = [r for r in recent(self.hub, since=now - FIXED_SHOWN_S, limit=40)]
         every = self.jobs(found, now)

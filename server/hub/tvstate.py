@@ -66,7 +66,20 @@ def is_apple(tv: dict[str, Any], report: dict[str, Any]) -> bool:
     if str(health.get("platform") or "").lower() in ("appletv", "tvos"):
         return True
     model = str(tv.get("model") or report.get("model") or "").lower().replace(" ", "")
-    return model.startswith("appletv")
+    return model.startswith("appletv") or is_mac(tv, report)
+
+
+MAC_WORDS = ("macbook", "imac", "macmini", "macpro", "macstudio", "macos", "mac15", "mac14", "mac16")
+
+
+def is_mac(tv: dict[str, Any], report: dict[str, Any]) -> bool:
+    """A Mac running the Apple TV app (the simulator, or the iPad app on a Mac). It has no adb link to check, so it
+    is never "limited control" (Dec 23 2026: "Dylan's MacBook Pro" listed as a TV with limited control)."""
+    raw = tv.get("health")
+    health = raw if isinstance(raw, dict) else {}
+    words = " ".join(str(x or "") for x in (tv.get("model"), report.get("model"), tv.get("platform"),
+                                              health.get("platform"), tv.get("name"))).lower().replace(" ", "")
+    return any(w in words for w in MAC_WORDS)
 
 
 def app_name(pkg: str, installed: dict[str, str]) -> str:
