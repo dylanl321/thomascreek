@@ -50,6 +50,11 @@ struct ProfileView: View {
                         NavigationLink { SuggestionsView() } label: { Label("Suggestions on Home", systemImage: "sparkles") }
                         NavigationLink { TasteView() } label: { Label("What you like to watch", systemImage: "heart.text.square") }
                     }
+                    if store.me?.style != .little {
+                        NavigationLink { RoutinesView() } label: {
+                            Label(store.role.isGrownUp ? "Digest and routines" : "My digest", systemImage: "wand.and.stars")
+                        }
+                    }
                     Picker(selection: Binding(get: { SettingsStore.shared.string(SettingKey.appearance, "system") },
                                               set: { SettingsStore.shared.set(SettingKey.appearance, $0) })) {
                         Text("Match iPhone").tag("system")

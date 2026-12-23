@@ -280,6 +280,20 @@ final class HomeStore {
                 if doorAlert?.id == token { doorAlert = nil }
             }
             return
+        case "home_alert_end":
+            // The door was answered or the person left: the card goes now, not at its ttl.
+            guard case .object(let o)? = e.data else { return }
+            if let id = o["id"]?.string, doorAlert?.id == id { doorAlert = nil }
+            if o["kind"]?.string == "doorbell" { Task { await DoorbellLive.shared.endAll() } }
+            return
+        case "alert_clear":
+            // An alert group is over for this person: off the Lock Screen and out of the inbox list.
+            guard case .object(let o)? = e.data, let group = o["group"]?.string else { return }
+            Task {
+                await NotificationTidy.remove(groups: [group])
+                await loadInbox()
+            }
+            return
         case "camera_event":
             guard let ev = e.data.flatMap({ Self.decode(CameraEvent.self, $0) }) else { return }
             var list = recentEvents ?? []

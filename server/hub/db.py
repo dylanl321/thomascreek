@@ -369,6 +369,19 @@ SCHEMA += [
         PRIMARY KEY (bucket, kind, key)
     )""",
 ]
+# Lights, switches and fans flipped by hand (not by an automation or the hub), for suggested routines
+# (hub/routines.py). Five weeks kept.
+SCHEMA += [
+    """
+    CREATE TABLE IF NOT EXISTS habit_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        entity_id TEXT NOT NULL,
+        state TEXT NOT NULL,
+        ha_user TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS habit_log_ts ON habit_log(ts)",
+]
 WATCH_KINDS = ("channels", "series", "movies")
 WATCH_UPSERT = "INSERT OR REPLACE INTO watch_history (bucket, kind, key, data, last) VALUES (?,?,?,?,?)"
 DETAILS_PAGE = 300  # tv_details rows per read in `details_rows`

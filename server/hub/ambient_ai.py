@@ -203,7 +203,7 @@ async def ai_plan(hub: Any, moment: datetime, favorites: list[dict[str, Any]], s
     started = time.monotonic()
     try:
         thought = await brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier="cheap",
-                                           escalate=False, max_tokens=900)
+                                           escalate=False, max_tokens=900, feature="ambient", trigger="plan")
     except Exception as exc:  # noqa: BLE001
         log.info("ambient plan: %s", type(exc).__name__)
         return None

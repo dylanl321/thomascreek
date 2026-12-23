@@ -660,6 +660,10 @@ async def ask_model(hub: Any, pairs: list[dict[str, Any]]) -> dict[str, bool]:
     if used >= cap:
         log.info("catalog match: daily token cap reached")
         return {}
+    from . import aiusage
+
+    if aiusage.blocked(hub, "catalog_match"):
+        return {}
     model = getattr(getattr(hub.config, "iptv_match", None), "model", None) or "claude-haiku-5-5"
     try:
         import anthropic
@@ -674,6 +678,8 @@ async def ask_model(hub: Any, pairs: list[dict[str, Any]]) -> dict[str, bool]:
     tokens = int(getattr(getattr(response, "usage", None), "input_tokens", 0) or 0)
     tokens += int(getattr(getattr(response, "usage", None), "output_tokens", 0) or 0)
     _add_usage(hub.db, tokens)
+    aiusage.record(hub, "catalog_match", model=getattr(response, "model", None) or model,
+                   usage=getattr(response, "usage", None), trigger=f"pairs:{len(pairs)}")
     text = "".join(getattr(block, "text", "") for block in response.content)
     return _read_decisions(text)
 

@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -25,7 +25,8 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
-from .. import adultcontent, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks, tvsport
+from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks
+from .. import tvsport
 from .. import tvwho
 from ..tvapp import _household as household
 from ..upnext import shelf, warm_plex, who_key
@@ -236,7 +237,44 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
         person = watching
     await asyncio.to_thread(tvpicks.warm_rows, h)  # the snapshot is read off the loop; the feed then finds it ready
     body = tvpicks.personal_feed(h, "kids" if kids else "adult", who)
+    body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
     return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
+
+
+@router.get("/row")
+async def row_more(row_id: str = Query(alias="id", min_length=1, max_length=120), offset: int = Query(0, ge=0, le=5000),
+                   limit: int = Query(40, ge=1, le=100), profile: str | None = None, person: str | None = None,
+                   c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """"Show all" of a Home row marked `more`: the row's long list a page at a time (rowmore.py), starting with
+    the titles the row showed. {id, title, reason, items, offset, total, next}; `next` is null on the last page.
+    The same person and kids rule as /explore: a child only ever gets titles their level allows."""
+    from .. import rowmore
+
+    kids = _media(h, c)
+    if profile == "kids" or tvexplore._profile(h, c.subject) == "kids":
+        kids = True
+    subject = c.subject
+    if getattr(subject, "tv", False):
+        found = next((p for p in household(h.db) if p["id"] == person), None) if person else None
+        if found is not None and found.get("role") == "child":
+            kids = True
+        who = who_key(person=(found or {}).get("id") or subject.person_id, tv=subject.tv_id)
+    else:
+        watching, narrowed = watcher(h, c, person)
+        kids = kids or narrowed
+        who = who_key(person=watching)
+        person = watching
+    def allowed(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # Narrowed before paging, so every page is full and `total` counts only what this child may see.
+        return list(_narrow(h, c, {"items": items}, person, kids=True)["items"]) if kids else items
+
+    await asyncio.to_thread(tvpicks.warm_rows, h)
+    try:
+        body = await asyncio.to_thread(rowmore.page, h, "kids" if kids else "adult", who, row_id,
+                                       offset=offset, limit=limit, narrow=allowed)
+    except rowmore.RowGone:
+        raise error(404, "row_gone", "This row has changed. Go back to Home to see the new one.") from None
+    return _polished(body)
 
 
 @router.get("/watchers")
@@ -257,13 +295,17 @@ async def watchers(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[s
 class AskBody(BaseModel):
     text: str = Field(min_length=1, max_length=300)
     person: str | None = Field(default=None, max_length=64)
+    # The rules' answer at once, with `pending` true when asking again without `plain` may bring the model's. A
+    # screen sends both together and shows the first while the second thinks (Dylan: anything over a second is a bug).
+    plain: bool = False
 
 
 @router.post("/ask")
 async def ask_to_watch(body: AskBody, response: Response, c: Caller = Depends(caller),
                        h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Something to watch, asked in plain words ("something funny under 90 minutes"). {reply, items, by}: the
-    items are cards like Explore's, from the caller's own library, so a child only ever gets kids' titles."""
+    """Something to watch, asked in plain words ("something funny under 90 minutes", "the one where the guy ages
+    backwards"). {reply, items, by, title, pending}: the items are cards like Explore's, from the caller's own
+    library, so a child only ever gets kids' titles; `title` names a row of them (POST /v1/tv/rows keeps one)."""
     if getattr(c.subject, "tv", False):
         kids = _media(h, c) or tvexplore._profile(h, c.subject) == "kids"
         who = who_key(person=c.subject.person_id, tv=c.subject.tv_id)
@@ -273,7 +315,9 @@ async def ask_to_watch(body: AskBody, response: Response, c: Caller = Depends(ca
     t0 = time.monotonic()
     await _ready(h)
     timing = {"ready": round((time.monotonic() - t0) * 1000)}
-    answer = await tvask.ask(h, body.text, kids=kids, who=who, timing=timing)
+    answer = await tvask.ask(h, body.text, kids=kids, who=who, timing=timing, plain=body.plain)
+    if not kids:
+        answer["items"] = [card for card in answer["items"] if not adultcontent.row(card)]
     response.headers["Server-Timing"] = ", ".join(f"ask.{name};dur={ms}" for name, ms in timing.items())
     return _polished(_narrow(h, c, answer, body.person or c.subject.person_id) if kids else answer)
 
@@ -309,6 +353,76 @@ async def more_like_this(movie_id: str | None = None, series_id: str | None = No
                               series_id=series_id, tmdb_id=tmdb_id, title=(title or "")[:200] or None,
                               kind=kind if kind in ("movie", "series") else None)
     return _polished(_narrow(h, c, body, person) if kids else body)
+
+
+def _row_owner(h: Hub, c: Caller, person: str | None) -> tuple[str, bool]:
+    """Whose asked-for rows these are, and whether they are kids-only: the same person rule as /explore. A TV
+    with nobody picked keeps its own; a grown-up's phone watching as a child keeps that child's."""
+    if getattr(c.subject, "tv", False):
+        kids = _media(h, c) or tvexplore._profile(h, c.subject) == "kids"
+        found = next((p for p in household(h.db) if p["id"] == person), None) if person else None
+        if found is not None and found.get("role") == "child":
+            kids = True
+        who = who_key(person=(found or {}).get("id") or c.subject.person_id, tv=c.subject.tv_id)
+    else:
+        watching, kids = watcher(h, c, person)
+        who = who_key(person=watching)
+    if not who:
+        raise error(409, "no_viewer", "Pick who is watching to keep rows")
+    return who, kids
+
+
+class RowBody(BaseModel):
+    text: str = Field(min_length=2, max_length=200)
+    person: str | None = Field(default=None, max_length=64)
+
+
+class RowRename(BaseModel):
+    title: str = Field(min_length=1, max_length=40)
+    person: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/rows")
+async def asked_rows(person: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The rows this viewer made by asking, as Home rows (the same ones /explore places on the page)."""
+    who, kids = _row_owner(h, c, person)
+    rows = [askrows.shown(r) for r in askrows.load(h, who) if bool(r.get("kids")) == kids]
+    body = {"rows": rows, "max": askrows.MAX_ROWS}
+    return _polished(_narrow(h, c, body, person) if kids else body)
+
+
+@router.post("/rows")
+async def make_row(body: RowBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """A row made by asking ("cozy Christmas movies for the kids"): asked once now, kept for this viewer, shown
+    on their Home on every screen and refreshed by itself. 422 with a sentence when nothing fits or the viewer
+    has the most rows already."""
+    who, kids = _row_owner(h, c, body.person)
+    await _ready(h)
+    try:
+        row = await askrows.make(h, who, body.text, kids=kids)
+    except ValueError as exc:
+        raise error(422, "no_row", str(exc)) from None
+    shown = {"row": askrows.shown(row)}
+    return _polished(_narrow(h, c, shown, body.person) if kids else shown)
+
+
+@router.patch("/rows/{row_id}")
+async def rename_row(row_id: str, body: RowRename, c: Caller = Depends(caller),
+                     h: Hub = Depends(hub)) -> dict[str, Any]:
+    who, _kids = _row_owner(h, c, body.person)
+    row = askrows.rename(h, who, row_id.removeprefix(askrows.PREFIX), body.title)
+    if row is None:
+        raise error(404, "not_found", "That row is gone")
+    return {"row": askrows.shown(row)}
+
+
+@router.delete("/rows/{row_id}")
+async def remove_row(row_id: str, person: str | None = None, c: Caller = Depends(caller),
+                     h: Hub = Depends(hub)) -> dict[str, Any]:
+    who, _kids = _row_owner(h, c, person)
+    if not askrows.remove(h, who, row_id.removeprefix(askrows.PREFIX)):
+        raise error(404, "not_found", "That row is gone")
+    return {"ok": True}
 
 
 @router.get("/pick")
@@ -700,24 +814,24 @@ def names_reply(h: Hub, kids: bool) -> tuple[Any, str, bytes]:
     return memo
 
 
-SORTS = ("name", "year", "added")
+SORTS = ("name", "year", "added", "rating")
 
 
 def _sort(sort: str) -> str:
     if sort not in SORTS:
-        raise error(400, "bad_request", "Sort by name, year or added")
+        raise error(400, "bad_request", "Sort by name, year, added or rating")
     return sort
 
 
 @router.get("/series")
 async def series(request: Request, q: str | None = None, category: str | None = None, limit: int = 60,
-                 offset: int = 0, sort: str = "name", person: str | None = None, c: Caller = Depends(caller),
-                 h: Hub = Depends(hub)) -> Any:
+                 offset: int = 0, sort: str = "name", person: str | None = None, profile: str | None = None,
+                 c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Any:
     """Series in the provider library, a page at a time (`offset`, `limit` up to 100, `total`), sorted by `name`,
-    `year` or `added`. Sends an `ETag`; the same page asked with `If-None-Match` while the library is unchanged
+    `year`, `added` or `rating` (highest first, unrated last). Sends an `ETag`; the same page asked with `If-None-Match` while the library is unchanged
     answers 304 with no body."""
     return await _title_page(request, h, c, "series", q=q, category=category, limit=limit, offset=offset, sort=sort,
-                             person=person)
+                             person=person, profile=profile)
 
 
 @router.get("/series/{series_id:path}")
@@ -767,16 +881,17 @@ def _year_int(value: Any) -> int | None:
 
 @router.get("/movies")
 async def movies(request: Request, q: str | None = None, category: str | None = None, limit: int = 60,
-                 offset: int = 0, sort: str = "name", person: str | None = None, c: Caller = Depends(caller),
-                 h: Hub = Depends(hub)) -> Any:
+                 offset: int = 0, sort: str = "name", person: str | None = None, profile: str | None = None,
+                 c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Any:
     """Movies in the provider library, a page at a time (`offset`, `limit` up to 100, `total`), sorted by `name`,
-    `year` or `added`. Sends an `ETag`, like /series."""
+    `year`, `added` or `rating` (highest first, unrated last). Sends an `ETag`, like /series."""
     return await _title_page(request, h, c, "movies", q=q, category=category, limit=limit, offset=offset, sort=sort,
-                             person=person)
+                             person=person, profile=profile)
 
 
 async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str | None, category: str | None,
-                      limit: int, offset: int, sort: str, person: str | None = None) -> Any:
+                      limit: int, offset: int, sort: str, person: str | None = None,
+                      profile: str | None = None) -> Any:
     from .. import kidcerts, kidratings
 
     laps: list[str] = []
@@ -789,6 +904,7 @@ async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str 
         last = now
 
     kids, person = _kids_for(h, c, person)
+    kids = kids or profile == "kids"  # an Apple TV with its Kids switch on (only narrows)
     # A child's page holds only what that child's level allows (`kidratings`). Titles whose certification the
     # hub already knows are left out before paging, so pages stay full and `total` is right; the narrow after
     # the page catches the rest.

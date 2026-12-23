@@ -17,6 +17,7 @@ final class BodyTests: XCTestCase {
         "search": { try self.decoder.decode(SearchResults.self, from: $0) },
         "assistant_suggest": { try self.decoder.decode(AskSuggestions.self, from: $0) },
         "tv_explore": { try self.decoder.decode(TVFeed.self, from: $0) },
+        "tv_rows": { try self.decoder.decode(TVFeed.self, from: $0) },
         "tv_upnext": { try (self.decoder.decode(TVFeed.self, from: $0), self.decoder.decode(UpNextPage.self, from: $0)) },
         "tv_guide": { try self.decoder.decode(TVGuidePage.self, from: $0) },
         "tv_players": { try self.decoder.decode(TVPlayerList.self, from: $0) },
@@ -33,6 +34,14 @@ final class BodyTests: XCTestCase {
         "sport_teams_league": { try self.decoder.decode(SportTeamList.self, from: $0) },
         "sport_mine": { try self.decoder.decode(MySport.self, from: $0) },
         "taste": { try self.decoder.decode(TasteProfile.self, from: $0) },
+        "cameras_search": { try self.decoder.decode(CameraSearch.self, from: $0) },
+        "cameras_overnight": { try self.decoder.decode(CameraOvernight.self, from: $0) },
+        "cameras_events": { try self.decoder.decode(CameraEvents.self, from: $0) },
+        "cameras_days": { try self.decoder.decode(CameraDays.self, from: $0) },
+        "cameras_recordings": { try self.decoder.decode(CameraRecordings.self, from: $0) },
+        "routines": { try self.decoder.decode(RoutinesPage.self, from: $0) },
+        "digest": { try self.decoder.decode(DigestPage.self, from: $0) },
+        "ai": { try self.decoder.decode(AISummary.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {
@@ -81,6 +90,27 @@ final class BodyTests: XCTestCase {
         XCTAssertNil(try decoder.decode(PlayNextReply.self, from: Data("{}".utf8)).next)
         let parts = try decoder.decode(PlaySegments.self, from: Data(#"{"segments":[{"kind":"intro","start_s":12.5,"end_s":70}]}"#.utf8))
         XCTAssertEqual(parts.segments?.first?.label, "Skip intro")
+    }
+
+    func testTheCameraWordsKeepWhatTheScreenNeeds() throws {
+        func data(_ name: String) throws -> Data {
+            try Data(contentsOf: try XCTUnwrap(try fixtures().first { $0.lastPathComponent == name + ".json" }))
+        }
+        let found = try decoder.decode(CameraSearch.self, from: data("cameras_search"))
+        XCTAssertTrue(found.answer.hasPrefix("A package was left at the front door"))
+        XCTAssertEqual(found.items.first?.label, "package")
+        XCTAssertNotNil(found.items.first?.line)
+        let night = try decoder.decode(CameraOvernight.self, from: data("cameras_overnight"))
+        XCTAssertNotNil(night.summary)
+        XCTAssertFalse(night.visits?.isEmpty ?? true)
+        let days = try decoder.decode(CameraDays.self, from: data("cameras_days")).days
+        XCTAssertEqual(days.first?.day, "2026-11-17")
+        XCTAssertNotNil(days.first?.date)
+        let rec = try decoder.decode(CameraRecordings.self, from: data("cameras_recordings"))
+        XCTAssertEqual(rec.days.first?.hours.first?.minutes, 60)
+        XCTAssertEqual(CameraEvent.kind(of: "Truck"), "car")
+        // A person with no cameras gets no summary
+        XCTAssertNil(try decoder.decode(CameraOvernight.self, from: Data(#"{"day":"2026-11-17","summary":null,"visits":[]}"#.utf8)).summary)
     }
 
     func testTheFeedKeepsWhatAScreenNeeds() throws {

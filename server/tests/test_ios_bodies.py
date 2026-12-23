@@ -33,6 +33,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     # The Ask panel's chips for the screen the person is on (AI off in the test house: only "do" chips).
     "assistant_suggest": ("/v1/assistant/suggest", {"place": "house/room:kitchen"}),
     "tv_explore": ("/v1/tv/explore", {}),
+    # Rows this person made by asking ("Ask for a row" on the For you page).
+    "tv_rows": ("/v1/tv/rows", {}),
     "tv_upnext": ("/v1/tv/upnext", {}),
     "tv_guide": ("/v1/tv/guide", {}),
     "tv_players": ("/v1/tv/players", {}),
@@ -53,6 +55,17 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "sport_mine": ("/v1/sport/mine", {}),
     # What the hub learned this person likes to watch (hub/taste.py).
     "taste": ("/v1/me/taste", {}),
+    # The Cameras screen: search in plain words and last night's note (a fake Frigate, hub/camerasense.py).
+    "cameras_search": ("/v1/cameras/search", {"q": "when did the package arrive"}),
+    "cameras_overnight": ("/v1/cameras/overnight", {}),
+    "cameras_events": ("/v1/cameras/events", {"kind": "package"}),
+    "cameras_days": ("/v1/cameras/days", {}),
+    "cameras_recordings": ("/v1/cameras/140_frontdoor/recordings", {}),
+    # Profile › Digest and routines: one routine the house runs, one it offers, and tonight's digest.
+    "routines": ("/v1/routines", {}),
+    "digest": ("/v1/digest", {}),
+    # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
+    "ai": ("/v1/ai", {}),
 }
 
 
@@ -120,6 +133,37 @@ def _fake_sport(hub, people, monkeypatch) -> None:
          "logo": None}]})
     who = Subject(person_id=people["dylan"]["id"], role="admin")
     hub.settings.patch(who, {"sport.teams": ["NFL|23", "Formula 1|*"]}, None)
+def _fake_cameras(hub) -> None:
+    from tests.test_camera_sense import _e, _fake_frigate
+
+    start, end, _ = hub.camera_sense.night()
+    _fake_frigate(hub, [_e("140_driveway", "car", start + 600, eid="ev-car"),
+                        _e("140_frontdoor", "person", start + 3 * 3600, eid="ev-person", zones=["front_porch"]),
+                        _e("140_frontdoor", "package", end - 900, eid="ev-package")])
+
+    async def summary(timezone=None):
+        return [{"camera": "140_frontdoor", "day": "2026-11-17", "label": "package", "count": 1},
+                {"camera": "140_driveway", "day": "2026-11-16", "label": "car", "count": 2}]
+
+    async def recordings(camera, timezone=None):
+        return [{"day": "2026-11-17", "hours": [{"hour": "6", "duration": 3600, "events": 1}]}]
+
+    hub.frigate.events_summary = summary
+    hub.frigate.recordings_summary = recordings
+def _routines_and_digest(hub, people) -> None:
+    on = {"on": False, "days": "daily", "minute": 22 * 60 + 30, "entity_ids": ["light.kitchen"],
+          "detail": "That happened on 20 of the last 28 days."}
+    hub.db.kv_set("routines.list", [{**on, "id": "rtn_1", "title": "Turn off Kitchen", "enabled": True,
+                                     "accepted_by": people["dylan"]["id"], "accepted_by_name": "Dylan",
+                                     "accepted_at": 1765000000.0, "last_run": "2026-11-16T22:30:00-05:00",
+                                     "last_result": "1 changed, 0 left alone"}])
+    hub.db.kv_set("routines.suggested", {"off:weekdays:1380:light.living_room": {
+        **on, "id": "rsg_1", "key": "off:weekdays:1380:light.living_room", "days": "weekdays", "minute": 1380,
+        "entity_ids": ["light.living_room"], "title": "Turn off Living room at 11 pm?", "days_seen": 14,
+        "eligible": 20, "t": 1765000000.0}})
+    hub.db.kv_set("digest.last." + people["dylan"]["id"], {
+        "day": "2026-11-17", "t": 1765000000.0, "title": "Quiet evening at home", "detail": "",
+        "items": [{"title": "Alerts", "value": "Wind advisory tonight"}], "worded_by": "ai", "facts": ["alerts"]})
 
 
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
@@ -134,6 +178,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     _catalog(hub)
     _fake_tree(hub)
     _fake_sport(hub, people, monkeypatch)
+    _fake_cameras(hub)
     _, tv = _tv(hub, home_client)
     home_client.post("/v1/tv/state", headers=tv, json={"foreground": True, "playing": {
         "channel_key": "xc:thomas-creek:10", "title": "Newsroom"}})
@@ -144,6 +189,8 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
         assert ph.client.post("/v1/tv/phone/queue", headers=ph.h, json={"add": queued}).status_code == 200
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
+    _routines_and_digest(hub, people)
+    assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():
         r = ph.client.get(path, params=query, headers=ph.h)

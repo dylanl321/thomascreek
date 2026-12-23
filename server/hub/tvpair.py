@@ -53,7 +53,8 @@ class TvPair:
         tvs = self.hub.tv_app.tvs()
         existing = tvs.get(install_id)
         if existing and existing.get("status") == "approved":
-            if _proves(existing, install_id, body, now):
+            why = _why_not_proven(existing, install_id, body, now)
+            if why is None:
                 if caps is not None:
                     existing["caps"] = caps
                 existing.update(public_key=public_key, name=keeps(existing, name), model=model or existing.get("model"),
@@ -62,8 +63,10 @@ class TvPair:
                 self.hub.tv_app._save_tvs(tvs)
                 return self._approved(install_id)
             # Not proven: ask a parent once. The approved TV keeps working with its own key meanwhile.
-            self.hub.db.log("tv.pair", "held", target=install_id, detail="approved TV asked again without its key",
-                            source="tv")
+            # Say which check failed, so "asks every time" is found from the log (Dec 22 2026: the basement Apple
+            # TV asked on every launch and the log could not tell an unsigned old build from a wrong clock).
+            self.hub.db.log("tv.pair", "held", target=install_id,
+                            detail=f"approved TV asked again without its key ({why})", source="tv")
             return self._ask(install_id, keeps(existing, name), model, room, room_name, now,
                              rekey={"public_key": public_key, "app_version": version, "ip": ip,
                                     "profile": existing.get("profile") or "adult"})
@@ -292,19 +295,30 @@ class TvPair:
         self._save(rows)
 
 
-def _proves(tv: dict[str, Any], install_id: str, body: dict[str, Any], now: float) -> bool:
-    """The request is signed with the key the hub holds for this TV, within five minutes."""
+def _why_not_proven(tv: dict[str, Any], install_id: str, body: dict[str, Any], now: float) -> str | None:
+    """None when the request is signed with the key the hub holds for this TV, within five minutes; otherwise
+    which check failed, in a few words for the activity log (never the signature or the key)."""
     try:
         ts = int(body.get("ts") or 0)
     except (TypeError, ValueError):
-        return False
+        ts = 0
     signature = str(body.get("signature") or "")
-    if not ts or not signature or abs(now - ts) > PROOF_SKEW_S or not tv.get("public_key"):
-        return False
+    if not ts or not signature:
+        return "not signed: an app build that does not sign its rejoin"
+    if abs(now - ts) > PROOF_SKEW_S:
+        return f"TV clock off by {int(ts - now):+d} s"
+    if not tv.get("public_key"):
+        return "the hub holds no key for this TV"
     try:
-        return verify_signature(str(tv["public_key"]), f"tvpair:{install_id}:{ts}".encode(), signature)
+        good = verify_signature(str(tv["public_key"]), f"tvpair:{install_id}:{ts}".encode(), signature)
     except Exception:  # noqa: BLE001 - an unreadable stored key is no proof
-        return False
+        good = False
+    return None if good else "signed with a different key"
+
+
+def _proves(tv: dict[str, Any], install_id: str, body: dict[str, Any], now: float) -> bool:
+    """The request is signed with the key the hub holds for this TV, within five minutes."""
+    return _why_not_proven(tv, install_id, body, now) is None
 
 
 def _pending_body(row: dict[str, Any]) -> dict[str, Any]:

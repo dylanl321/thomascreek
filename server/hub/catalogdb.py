@@ -31,16 +31,18 @@ from . import iptvnorm, tvnames
 
 log = logging.getLogger("hub.catalogdb")
 
-VERSION = 7  # 2: programme words in their own narrow table (ptext), so a search scans words, not JSON;
+VERSION = 8  # 2: programme words in their own narrow table (ptext), so a search scans words, not JSON;
 # 3: `twin`, so a list shows one card per title (Nov 23 2026); 4: a bracketed run of years leaves the twin key;
 # 5: `tscan`, what a search or a filtered list needs to pick its page, without the JSON rows (Nov 24 2026);
 # 6: `tfts` and `pfts`, three-letter word indexes, so a search looks words up instead of reading every row (Dec 7 2026;
-# the number was not raised then); 7: the twin key is the loose spelling the title matcher uses (Dec 22 2026)
+# the number was not raised then); 7: the twin key is the loose spelling the title matcher uses (Dec 22 2026);
+# 8: `score`, the provider's rating as a number, for the "rating" sort (Apple TV's Top rated, Dec 23 2026)
 KINDS = ("movies", "series")
 SORTS = {
     "name": "sort_key, ord",
     "year": "year DESC, sort_key, ord",
     "added": "added DESC, ord DESC",
+    "rating": "score DESC, sort_key, ord",  # unrated titles last, A to Z
 }
 
 _SCHEMA = """
@@ -48,13 +50,13 @@ CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE titles (
   kind TEXT NOT NULL, ord INTEGER NOT NULL, name_cf TEXT NOT NULL, sort_key TEXT NOT NULL,
   year INTEGER NOT NULL, added REAL NOT NULL, category TEXT, category_cf TEXT, row TEXT NOT NULL,
-  twin TEXT NOT NULL, lead INTEGER NOT NULL, PRIMARY KEY (kind, ord));
+  twin TEXT NOT NULL, lead INTEGER NOT NULL, score REAL NOT NULL, PRIMARY KEY (kind, ord));
 CREATE INDEX titles_sort ON titles (kind, sort_key, ord);
 CREATE INDEX titles_category ON titles (kind, category_cf);
 CREATE TABLE tscan (
   kind TEXT NOT NULL, ord INTEGER NOT NULL, name_cf TEXT NOT NULL, category TEXT, category_cf TEXT,
   twin TEXT NOT NULL, sort_key TEXT NOT NULL, year INTEGER NOT NULL, added REAL NOT NULL, id TEXT NOT NULL,
-  PRIMARY KEY (kind, ord)) WITHOUT ROWID;
+  score REAL NOT NULL, PRIMARY KEY (kind, ord)) WITHOUT ROWID;
 CREATE TABLE progs (chan_ord INTEGER NOT NULL, item_ord INTEGER NOT NULL, channel TEXT NOT NULL,
   text_cf TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (chan_ord, item_ord));
 CREATE TABLE ptext (chan_ord INTEGER NOT NULL, item_ord INTEGER NOT NULL, text_cf TEXT NOT NULL,
@@ -84,6 +86,16 @@ def fts_query(needle: str) -> str | None:
 def _year(value: object) -> int:
     text = str(value or "").strip()[:4]
     return int(text) if text.isdigit() else 0
+
+
+def score(value: object) -> float:
+    """A provider rating as a number from 0 to 10 ("7.4", 7.4, "7.4/10"); 0 for none or anything else. A provider
+    that sends "N/A" or a certificate ("PG-13") in the rating field gets 0, so those titles sort last."""
+    found = re.match(r"\s*(\d{1,2}(?:[.,]\d+)?)\s*(?:/\s*10)?\s*$", str(value if value is not None else ""))
+    if not found:
+        return 0.0
+    number = float(found.group(1).replace(",", "."))
+    return number if 0 < number <= 10 else 0.0
 
 
 def _added(value: object) -> float:
@@ -143,11 +155,12 @@ def build(path: Path, doc: dict[str, Any], stamp: str) -> None:
                 ids[ord_] = str(row.get("id") or "")
                 rows.append((kind, ord_, name.casefold(), sort_key, _year(row.get("year")), _added(row.get("added")),
                              category, str(category).casefold() if category else None, json.dumps(row),
-                             twin, int(twin not in seen)))  # lead: the first copy, for a whole unfiltered list
+                             twin, int(twin not in seen),  # lead: the first copy, for a whole unfiltered list
+                             score(row.get("rating"))))
                 seen.add(twin)
-            conn.executemany("INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
-            conn.executemany("INSERT INTO tscan VALUES (?,?,?,?,?,?,?,?,?,?)",
-                             [(r[0], r[1], r[2], r[6], r[7], r[9], r[3], r[4], r[5], ids[r[1]]) for r in rows])
+            conn.executemany("INSERT INTO titles VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+            conn.executemany("INSERT INTO tscan VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                             [(r[0], r[1], r[2], r[6], r[7], r[9], r[3], r[4], r[5], ids[r[1]], r[11]) for r in rows])
             conn.executemany("INSERT INTO tfts (rowid, name_cf) VALUES (?,?)",
                              [(r[1] * 2 + _KIND_BIT[kind], r[2]) for r in rows])
         progs = []
@@ -163,7 +176,11 @@ def build(path: Path, doc: dict[str, Any], stamp: str) -> None:
         conn.executemany("INSERT INTO ptext VALUES (?,?,?)", [(p[0], p[1], p[3]) for p in progs])
         conn.executemany("INSERT INTO pfts (rowid, text_cf) VALUES (?,?)",
                          [(p[0] << _ITEM_BITS | p[1], p[3]) for p in progs if p[1] < 1 << _ITEM_BITS])
-        conn.executemany("INSERT INTO meta VALUES (?,?)", [("stamp", stamp), ("version", str(VERSION))])
+        # The provider's category order (get_vod_categories / get_series_categories): pages list categories in it.
+        cats = doc.get("categories") or {}
+        order = [(f"order:{kind}", json.dumps([n for n in cats.get(label) or [] if isinstance(n, str)]))
+                 for kind, label in (("movies", "vod"), ("series", "series"))]
+        conn.executemany("INSERT INTO meta VALUES (?,?)", [("stamp", stamp), ("version", str(VERSION)), *order])
         conn.commit()
     finally:
         conn.close()
@@ -208,6 +225,24 @@ class Reader:
         except sqlite3.Error:
             return None
         return got.get("stamp") if got.get("version") == str(VERSION) else None
+
+    def category_order(self, kind: str) -> list[str]:
+        """The provider's category names for `movies` or `series` in its own order (empty for an index built
+        before Dec 23 2026, which kept none)."""
+        conn = self._conn()
+        if conn is None:
+            raise sqlite3.OperationalError("no catalog index")
+        stamp = self.stamp()
+        memo = self.__dict__.setdefault("_order_memo", {})
+        held = memo.get(kind)
+        if held is None or held[0] != stamp:
+            got = conn.execute("SELECT v FROM meta WHERE k=?", [f"order:{kind}"]).fetchone()
+            try:
+                names = [str(n) for n in json.loads(got[0])] if got else []
+            except (TypeError, ValueError):
+                names = []
+            held = memo[kind] = (stamp, names)
+        return list(held[1])
 
     def categories(self) -> set[str]:
         """Every film and series category name (lower-cased) in the index, once per index build."""
@@ -263,7 +298,7 @@ class Reader:
         if skip:
             where.append("id NOT IN (SELECT value FROM json_each(?))")
             args.append(json.dumps(sorted(skip)))
-        found = conn.execute("SELECT ord, twin, category, sort_key, year, added FROM tscan "  # noqa: S608
+        found = conn.execute("SELECT ord, twin, category, sort_key, year, added, score FROM tscan "  # noqa: S608
                              f"WHERE {' AND '.join(where)} ORDER BY ord", args).fetchall()
         cats = {r[2] for r in found if r[2] is not None}
         firsts: dict[str, tuple[Any, ...]] = {}
@@ -274,6 +309,8 @@ class Reader:
             picked.sort(key=lambda r: (-r[4], r[3], r[0]))
         elif sort == "added":
             picked.sort(key=lambda r: (-r[5], -r[0]))
+        elif sort == "rating":
+            picked.sort(key=lambda r: (-r[6], r[3], r[0]))
         else:
             picked.sort(key=lambda r: (r[3], r[0]))
         ords = [r[0] for r in picked[max(0, offset):max(0, offset) + max(0, limit)]]

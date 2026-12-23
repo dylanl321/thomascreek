@@ -112,6 +112,11 @@ here behind an endpoint.
   stream and segments (`/v1/tv/alerts/...`) reach a child-like caller (a kids' TV, a child's phone) only
   when an adult switched door alerts on for kids. The Cameras screens are grown-up only. A new alert type
   carrying camera media must keep this, with a child-caller test like `server/tests/test_camera_roles.py`.
+- A camera picture goes to a model only for an alert's second line, and only when Frigate's own description is
+  missing (Dylan, Dec 22 2026: "If frigate cant, then send to the ai", "but it needs to be fast"). One small
+  snapshot per alerted event, through `hub/camerasense.py` (`see`), after the push went out, capped per day and
+  costed in `ai_runs`. Summaries and search send the model text only, and every one keeps to the cameras the
+  person may see (`CameraSense.allowed_cameras`).
 
 ## Checks
 

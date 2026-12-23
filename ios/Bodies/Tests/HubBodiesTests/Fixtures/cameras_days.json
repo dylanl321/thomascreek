@@ -1,0 +1,24 @@
+{
+ "days": [
+  {
+   "cameras": {
+    "140_frontdoor": 1
+   },
+   "count": 1,
+   "day": "2026-11-17",
+   "kinds": {
+    "package": 1
+   }
+  },
+  {
+   "cameras": {
+    "140_driveway": 2
+   },
+   "count": 2,
+   "day": "2026-11-16",
+   "kinds": {
+    "car": 2
+   }
+  }
+ ]
+}
