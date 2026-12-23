@@ -57,9 +57,61 @@ final class RoomLibrary: ObservableObject {
     }
 
     func delete(_ scan: ScanSummary) {
-        try? FileManager.default.removeItem(at: scan.folder)
-        if let zip = scan.zipURL { try? FileManager.default.removeItem(at: zip) }
+        delete([scan])
+    }
+
+    /// Deletes several scans, then reloads once (deleting by list index one at a time shifts the indexes).
+    func delete(_ scans: [ScanSummary]) {
+        for scan in scans {
+            try? FileManager.default.removeItem(at: scan.folder)
+            try? FileManager.default.removeItem(at: exportsDir.appendingPathComponent("\(scan.id).zip"))
+        }
         reload()
+    }
+
+    /// Fixes a room name the one-line description got wrong, and the description itself.
+    /// Only `roomName`, `description` and the first room entry change; the folder id stays, so the
+    /// Mac tools still find the scan. The zip is written again so a shared copy has the new name.
+    func rename(_ scan: ScanSummary, name: String, description: String) async throws -> ScanSummary {
+        let url = scan.folder.appendingPathComponent(PackageFormat.manifestFile)
+        var manifest = try PackageFormat.decoder.decode(Manifest.self, from: Data(contentsOf: url))
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newName = trimmed.isEmpty ? manifest.roomName : String(trimmed.prefix(40))
+        let newDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        manifest.roomName = newName
+        manifest.description = newDescription
+        if !manifest.rooms.isEmpty {
+            manifest.rooms[0].name = newName
+            manifest.rooms[0].description = newDescription
+        }
+        try PackageFormat.encoder.encode(manifest).write(to: url, options: .atomic)
+        let folder = scan.folder
+        let zip = exportsDir.appendingPathComponent("\(scan.id).zip")
+        try await Task.detached(priority: .userInitiated) { try PackageWriter.zipFolder(folder, to: zip) }.value
+        await MainActor.run { reload() }
+        return summary(for: folder) ?? scan
+    }
+
+    /// Bytes used by one scan (unzipped folder plus its zip).
+    func size(of scan: ScanSummary) -> Int64 {
+        Self.directorySize(scan.folder) + Self.fileSize(exportsDir.appendingPathComponent("\(scan.id).zip"))
+    }
+
+    /// Bytes used by every scan.
+    var totalSize: Int64 { Self.directorySize(roomsDir) + Self.directorySize(exportsDir) }
+
+    static func fileSize(_ url: URL) -> Int64 {
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
+    static func directorySize(_ folder: URL) -> Int64 {
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in e {
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            if values?.isRegularFile == true { total += Int64(values?.fileSize ?? 0) }
+        }
+        return total
     }
 
     /// "Guest bath, through the door on the left wall of the bedroom" -> "Guest Bath".

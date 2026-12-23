@@ -16,6 +16,11 @@ stylized dollhouse models used by the Thomas Creek app. It's a separate app (bun
 4. **Send.** The share button sends the zip (AirDrop to the Mac, Save to Files, iCloud Drive).
    Every scan is also in Files › On My iPhone › Room Scanner (`Rooms/` unzipped, `Exports/` zips).
 
+The screen stays awake while scanning, and Cancel asks first once there is something to lose.
+On a saved scan, the **…** menu renames it (fixes a name the description got wrong; the zip is
+rewritten, the folder id stays) or deletes it after a confirmation. The **ⓘ** button on the home
+screen has scanning tips, space used and the app version.
+
 **Next room** (optional) finishes the current room and keeps scanning in the same session, so
 rooms line up automatically and are merged with StructureBuilder.
 
