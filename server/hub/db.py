@@ -442,6 +442,8 @@ class DB:
         # a request's small read no longer waits for a worker thread's big write or read on the shared
         # connection (Nov 19 2026: the live hub stalled 3 to 7 s on `kv_get` and `people` behind them).
         self._readers = threading.local()
+        self._all_readers: list[sqlite3.Connection] = []  # every thread's, so close() can close them
+        self._readers_lock = threading.Lock()  # not `_lock`: a read never waits for a writer (see `_reader`)
         # Small hot reads (people, settings stamps, small settings) kept until the next write: every write goes
         # through `_conn`, so its change counter moving means something may differ (`_kept`).
         self._kept: dict[Any, tuple[int, Any]] = {}
@@ -579,7 +581,22 @@ class DB:
             except sqlite3.Error:
                 return None
             self._readers.conn = conn
+            with self._readers_lock:
+                self._all_readers.append(conn)
         return conn
+
+    def close(self) -> None:
+        """Close the shared connection and every thread's read connection. Tests call it when a hub is done: an
+        unclosed hub kept a dozen files open each, and closing thousands at interpreter exit (each a WAL checkpoint)
+        took 1.5 to 16 minutes after the suite had passed (Dec 23 2026)."""
+        with self._readers_lock:
+            readers, self._all_readers = self._all_readers, []
+        with self._lock:
+            for conn in [*readers, self._conn]:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
 
     def one(self, sql: str, args: Iterable[Any] = ()) -> dict[str, Any] | None:
         reader = self._reader()

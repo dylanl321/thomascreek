@@ -196,6 +196,8 @@ class Reader:
     def __init__(self, path: Path):
         self.path = path
         self._local = threading.local()
+        self._opened: list[sqlite3.Connection] = []  # every thread's, so close() can close them
+        self._opened_lock = threading.Lock()
 
     def _conn(self) -> sqlite3.Connection | None:
         try:
@@ -208,13 +210,27 @@ class Reader:
             return held[1]  # type: ignore[no-any-return]
         if held is not None:
             held[1].close()
+            with self._opened_lock:
+                self._opened = [c for c in self._opened if c is not held[1]]
         try:
             conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
         except sqlite3.Error:
             self._local.held = None
             return None
         self._local.held = (mark, conn)
+        with self._opened_lock:
+            self._opened.append(conn)
         return conn
+
+    def close(self) -> None:
+        """Close every thread's connection (tests, when a hub is done)."""
+        with self._opened_lock:
+            opened, self._opened = self._opened, []
+        for conn in opened:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
 
     def stamp(self) -> str | None:
         conn = self._conn()
