@@ -138,7 +138,7 @@ class WallSignals:
             return _light(BLUE, 0.35, alert["title"])
         if left := self._left_open(s, dim=quiet):
             return left
-        if not quiet and self.hub.wall_tiles.steam(s).get("on"):
+        if not quiet and not s.is_child_like and self.hub.wall_tiles.steam(s).get("on"):
             return _light(TEAL, 0.4, "The steam shower is on")
         return None
 

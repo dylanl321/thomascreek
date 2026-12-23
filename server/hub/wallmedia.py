@@ -596,6 +596,8 @@ class WallMedia:
         now = self.now(s, sc)
         if sc.why_not:
             return {"title": sc.name, "line": sc.why_not, "media": {"now": now, "items": []}}
+        if (tile.get("params") or {}).get("style") == "now":  # what plays and its buttons, nothing to pick from
+            return {"title": sc.name, "line": now["line"], "style": "now", "media": {"now": now, "items": []}}
         items: list[dict[str, Any]] = []
         seen: set[str] = set()
         for row in await self.rows(sc):
