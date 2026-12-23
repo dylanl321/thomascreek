@@ -175,8 +175,13 @@ def _routines_and_digest(hub, people) -> None:
         "items": [{"title": "Alerts", "value": "Wind advisory tonight"}], "worded_by": "ai", "facts": ["alerts"]})
 
 
-def _upkeep(hub) -> None:
+def _upkeep(hub, monkeypatch) -> None:
     from hub import selffix
+
+    monkeypatch.setattr(selffix, "_SOURCES", {"IT outlook": lambda h, now: [
+        {"key": "itoutlook:line", "level": "info", "title": "Storage is fine until May."},
+        {"key": "itoutlook:offsite", "level": "warn", "title": "The off-site copy missed last night",
+         "ref": "thomascreek://nas", "link": "/admin"}]})
 
     selffix.log(hub, key="service:mealie", area="house", action="recheck", by="hub", ok=True,
                 words="Checked again: it answers now.", title="Recipes is down")
@@ -229,7 +234,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     from tests.test_mediapipe import dec23_reads
 
     hub.mediapipe.apply(dec23_reads(), _time.time())
-    _upkeep(hub)
+    _upkeep(hub, monkeypatch)
     _fake_network(hub, people, monkeypatch)
     _uses(hub, people)
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200

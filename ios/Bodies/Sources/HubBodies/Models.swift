@@ -1414,6 +1414,8 @@ struct AISummary: Codable, Hashable {
 /// Chores off the Home screen, what the hub is fixing now, and what it fixed by itself this week. Admins only.
 struct UpkeepBody: Codable, Hashable {
     var jobs: [UpkeepJob]
+    /// One summary line per source, shown over its group ("Storage is fine until May."). Newer hubs only.
+    var notes: [UpkeepNote]?
     var fixing: [UpkeepFixing]
     var fixed: [FixRecord]
     var fixedByItself: Int
@@ -1437,6 +1439,11 @@ struct UpkeepJob: Codable, Hashable, Identifiable {
     /// "Why is this broken?" on the hub web page, when it has one.
     var whyRef: String?
     var id: String { key }
+}
+
+struct UpkeepNote: Codable, Hashable {
+    var group: String
+    var text: String
 }
 
 struct UpkeepFixing: Codable, Hashable, Identifiable {
