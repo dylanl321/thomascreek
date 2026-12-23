@@ -1,0 +1,234 @@
+"""Room Scanner uploads (hub/scans.py, scanner/docs/upload-contract.md, Dylan, Dec 23 2026).
+
+POST   /v1/scans                       raw zip body, X-Scan-Id, X-Scan-Name -> {scan}; converts in the background
+GET    /v1/scans                       {scans: [Scan]}, newest first
+GET    /v1/scans/{id}                  {scan}
+GET    /v1/scans/{id}/plan.svg         the floor plan, 404 until ready
+PUT    /v1/scans/{id}/doors            {links: [{room_index, door_id, leads_to}]} -> {scan}; converts again
+DELETE /v1/scans/{id}                  admin only
+
+The house app's device bearer; admins and adults only (a child, a guest, a pending device or a TV gets 403).
+
+GET /v1/agent/scans, /v1/agent/scans/{id}/zip, /v1/agent/scans/{id}/result.zip: an agent login with the
+`scans.read` scope (hub/agentlogins.py), home network only, every read logged. For the Mac tools.
+
+GET /admin/scans/{id}/plan.svg: the plan for the admin page's "Room scans" card (admin web sign-in).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+
+from .. import agentlogins, scans
+from ..state import Hub
+from .admin_web import _home_only, _session
+from .deps import Caller, caller, error, hub
+
+router = APIRouter(tags=["scans"])
+SCOPE = "scans.read"
+SVG_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+               "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def _grown_up(c: Caller) -> None:
+    if c.subject.tv or c.subject.role not in ("admin", "adult"):
+        raise error(403, "forbidden", "Only a grown-up's phone can send or read room scans")
+
+
+def _scan(h: Hub, sid: str) -> dict[str, Any]:
+    rec = scans.get(h, sid) if scans.valid_id(sid) else None
+    if rec is None:
+        raise error(404, "not_found", "No such scan. It may have been deleted.")
+    return rec
+
+
+def _err(exc: scans.ScanError):
+    return error(exc.status, exc.code, exc.message)
+
+
+def _drop(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        path.unlink()
+
+
+def _write(fh: Any, chunk: bytes) -> None:
+    fh.write(chunk)
+
+
+def _later(h: Hub, background: BackgroundTasks, sid: str) -> None:
+    background.add_task(scans.convert, h, sid)
+
+
+def _resume(h: Hub, background: BackgroundTasks) -> None:
+    for sid in scans.stuck(h):
+        _later(h, background, sid)
+
+
+@router.post("/v1/scans")
+async def upload(request: Request, background: BackgroundTasks, c: Caller = Depends(caller),
+                 h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    too_big = error(413, "too_large", "The scan is bigger than 600 MB. Split it into smaller scans.")
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > scans.MAX_UPLOAD:
+        raise too_big
+    tmp = scans.incoming_path(h)
+    size = 0
+    try:
+        fh = await asyncio.to_thread(open, tmp, "wb")
+        try:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > scans.MAX_UPLOAD:
+                    raise too_big
+                await asyncio.to_thread(_write, fh, chunk)
+        finally:
+            await asyncio.to_thread(fh.close)
+        if size == 0:
+            raise error(400, "bad_package", "The upload was empty. Send the scan again from Room Scanner.")
+        try:
+            checked = await asyncio.to_thread(scans.check_zip, tmp)
+        except scans.ScanError as exc:
+            raise _err(exc) from None
+        person = h.db.person(c.subject.person_id) if c.subject.person_id else None
+        # On the loop: a rename in the same folder, and the index row (database writes stay off worker threads).
+        rec = scans.accept(h, tmp, size, checked, client_id=scans.clean_client_id(request.headers.get("x-scan-id")),
+                           name=request.headers.get("x-scan-name"), person_id=c.subject.person_id,
+                           by=(person or {}).get("name") or c.subject.name)
+    except BaseException:
+        await asyncio.to_thread(_drop, tmp)
+        raise
+    h.db.log("scans.upload", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=rec["id"],
+             params={"bytes": size, "photos": rec.get("photos"), "voice_notes": rec.get("voice_notes")})
+    _later(h, background, rec["id"])
+    return {"scan": scans.public(rec)}
+
+
+@router.get("/v1/scans")
+async def list_scans(background: BackgroundTasks, c: Caller = Depends(caller),
+                     h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    _resume(h, background)
+    return {"scans": [scans.public(r) for r in scans.records(h)]}
+
+
+@router.get("/v1/scans/{sid}")
+async def one_scan(sid: str, background: BackgroundTasks, c: Caller = Depends(caller),
+                   h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    rec = _scan(h, sid)
+    if sid in scans.stuck(h):
+        _later(h, background, sid)
+    return {"scan": scans.public(rec)}
+
+
+def _svg(h: Hub, sid: str) -> Response:
+    _scan(h, sid)
+    path = scans.plan_path(h, sid)
+    if path is None:
+        raise error(404, "not_ready", "The floor plan isn't ready yet. Check again in a minute.")
+    return FileResponse(path, media_type="image/svg+xml", headers=SVG_HEADERS)
+
+
+@router.get("/v1/scans/{sid}/plan.svg")
+async def plan_svg(sid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    _grown_up(c)
+    return _svg(h, sid)
+
+
+class DoorLink(BaseModel):
+    room_index: int = Field(default=0, ge=0, le=1000)
+    door_id: str | None = Field(default=None, max_length=80)
+    leads_to: str | None = Field(default=None, max_length=80)
+    leads_to_room_index: int | None = Field(default=None, ge=0, le=1000)
+    outside: bool | None = None
+    position: list[float] | None = Field(default=None, min_length=3, max_length=3)
+
+
+class DoorsBody(BaseModel):
+    links: list[DoorLink] = Field(default_factory=list, max_length=500)
+
+
+@router.put("/v1/scans/{sid}/doors")
+async def put_doors(sid: str, body: DoorsBody, background: BackgroundTasks, c: Caller = Depends(caller),
+                    h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    _scan(h, sid)
+    rec = scans.set_user_links(h, sid, [link.model_dump(exclude_none=True) for link in body.links])
+    if rec is None:
+        raise error(404, "not_found", "No such scan. It may have been deleted.")
+    h.db.log("scans.doors", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=sid,
+             params={"links": len(rec.get("user_links") or [])})
+    _later(h, background, sid)
+    return {"scan": scans.public(rec)}
+
+
+@router.delete("/v1/scans/{sid}")
+async def delete_scan(sid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    if c.subject.tv or c.subject.role != "admin":
+        raise error(403, "forbidden", "Only an admin can delete a room scan")
+    _scan(h, sid)
+    scans.remove(h, sid)
+    await asyncio.to_thread(shutil.rmtree, scans.scan_dir(h, sid), True)
+    h.db.log("scans.delete", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=sid)
+    return {"ok": True}
+
+
+# -- agent logins (the Mac tools) -------------------------------------------------------------------------------------
+def _agent(request: Request, h: Hub) -> dict[str, Any]:
+    _home_only(request, h)
+    row = agentlogins.check(h.db, agentlogins.bearer(request.headers), SCOPE)
+    if row is None:
+        h.db.log("agent.scans", "refused", target=request.url.path, params={"scope": SCOPE}, source="agent")
+        raise error(401, "unauthorized", "This agent login is unknown, turned off, expired or not allowed to do this")
+    h.db.log("agent.read", "ok", target=request.url.path, params={"agent": row["name"], "agent_id": row["id"]},
+             source="agent")
+    return row
+
+
+@router.get("/v1/agent/scans")
+async def agent_scans(request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+    _agent(request, h)
+    return {"scans": [scans.public(r) for r in scans.records(h)]}
+
+
+@router.get("/v1/agent/scans/{sid}/zip")
+async def agent_zip(sid: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    _agent(request, h)
+    _scan(h, sid)
+    path = scans.upload_path(h, sid)
+    if not path.is_file():
+        raise error(404, "not_found", "The scan's zip is missing on the hub. Upload it again.")
+    return FileResponse(path, media_type="application/zip", filename=f"{sid}.zip")
+
+
+@router.get("/v1/agent/scans/{sid}/result.zip")
+async def agent_result(sid: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    _agent(request, h)
+    rec = _scan(h, sid)
+    if rec.get("status") != "ready":
+        raise error(404, "not_ready", "The plans aren't ready yet. Check the scan's status first.")
+    data = await asyncio.to_thread(scans.result_zip, h, sid)
+    if data is None:
+        raise error(404, "not_ready", "The plans aren't on the hub. Convert the scan again.")
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{sid}-result.zip"'})
+
+
+# -- admin page -------------------------------------------------------------------------------------------------------
+@router.get("/admin/scans/{sid}/plan.svg", include_in_schema=False)
+async def admin_plan(sid: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    _home_only(request, h)
+    if not _session(request, h):
+        raise error(401, "unauthorized", "Sign in to the hub's admin page first")
+    return _svg(h, sid)
