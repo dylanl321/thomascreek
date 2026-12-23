@@ -7,6 +7,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 
 from hub import wallcameras
@@ -131,7 +132,7 @@ def test_live_video_goes_through_the_hub(hub, tablet):
     hub.frigate.events = events
     got = tablet.client.get("/v1/wall/cameras/garden", headers=tablet.h).json()
     assert got["live_url"] == "/v1/wall/cameras/garden/stream" and got["every_s"] == 1
-    assert got["recent"][0]["what"] == "Someone" and got["recent"][0]["clip_url"] == "/v1/cameras/events/e1/clip.mp4"
+    assert got["recent"][0]["what"] == "Someone" and got["recent"][0]["clip_url"] == "/v1/wall/cameras/garden/clips/e1"
     live = tablet.client.get(got["live_url"], headers=tablet.h)
     line = next(x for x in live.text.splitlines() if x.startswith("/"))
     assert line.startswith("/v1/wall/cameras/garden/media?") and "go2rtc" not in live.text
@@ -139,6 +140,34 @@ def test_live_video_goes_through_the_hub(hub, tablet):
     for src in ("api/streams", "api/config", "http://elsewhere/api/hls/x", "api/hls/../streams"):
         r = tablet.client.get("/v1/wall/cameras/garden/media", params={"src": src}, headers=tablet.h)
         assert r.status_code == 404, src
+
+
+def test_a_clip_is_passed_on_as_it_comes(hub, tablet, monkeypatch):
+    closed = []
+
+    class Clip(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"first"
+            yield b"rest"
+
+        async def aclose(self):
+            closed.append(True)
+
+    def frigate(request):
+        if request.url.path == "/api/events/e1":
+            return httpx.Response(200, json={"id": "e1", "camera": "garden"})
+        if request.url.path == "/api/events/gone":
+            return httpx.Response(200, json={"id": "gone", "camera": "garden"})
+        if request.url.path == "/api/events/e1/clip.mp4":
+            return httpx.Response(200, headers={"content-type": "video/mp4"}, stream=Clip())
+        return httpx.Response(404)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(frigate), base_url="http://frigate.test")
+    monkeypatch.setattr(hub.frigate, "client", lambda: client)
+    r = tablet.client.get("/v1/wall/cameras/garden/clips/e1", headers=tablet.h)
+    assert (r.status_code, r.content, r.headers["content-type"]) == (200, b"firstrest", "video/mp4") and closed
+    for path in ("driveway/clips/e1", "garden/clips/gone", "garden/clips/nowhere", "garden/clips/..e1"):
+        assert tablet.client.get(f"/v1/wall/cameras/{path}", headers=tablet.h).status_code == 404, path
 
 
 async def test_a_wall_plays_the_small_stream_when_there_is_one(hub, monkeypatch):
@@ -170,7 +199,7 @@ def test_only_who_may_see_the_cameras(hub, home_client, people, cams):
     ipad = _tablet(hub, home_client, "Den iPad", "iOS")
     theo = people["phones"]["Theo"]
     for ph in (ipad, theo):
-        for path in ("", "/frame.jpg", "/stream", "/media?src=api/hls/x"):
+        for path in ("", "/frame.jpg", "/stream", "/media?src=api/hls/x", "/clips/e1"):
             assert ph.client.get(f"/v1/wall/cameras/garden{path}", headers=ph.h).status_code in (403, 404), path
     ev = {"type": "camera_event", "data": {"id": "e", "camera": "garden",
                                             "thumb_url": "/v1/cameras/events/e/thumb.jpg"}}
