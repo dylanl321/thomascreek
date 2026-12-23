@@ -277,3 +277,12 @@ async def test_a_dark_cameras_start_survives_a_hub_restart(hub):
 
 async def _quiet(**kw):
     return None
+def test_a_sources_summary_line_sits_over_its_group_and_is_not_a_chore(hub, people, world, monkeypatch):
+    monkeypatch.setattr(selffix, "_SOURCES", {})
+    selffix.add_upkeep_source("IT outlook", lambda h, now: [
+        {"key": "itoutlook:line", "level": "info", "title": "Storage is fine until May; one disk is wearing."},
+        {"key": "itoutlook:disk:sda", "level": "warn", "title": "Disk sda is wearing", "ref": "thomascreek://nas"}])
+    body = hub.self_fix.body([])
+    assert [j["key"] for j in body["jobs"]] == ["itoutlook:disk:sda"]
+    assert body["notes"] == [{"group": "IT outlook", "text": "Storage is fine until May; one disk is wearing."}]
+    assert body["summary"].startswith("1 job to do")
