@@ -1279,123 +1279,13 @@ def _needs_you(h: Hub) -> list[dict[str, str]]:
     return needsyou.items(h)
 
 
-def _tiles(h: Hub) -> str:
-    """One tile per area, each with a line and its state chips."""
-    from .. import tvstate
-
-    def tile(href: str, title: str, line: str, chips: list[str]) -> str:
-        return (f"<a class=tile href={href}><b>{html.escape(title)}</b><span class=s>{html.escape(line)}</span>"
-                f"<span class=chips>{''.join(chips)}</span></a>")
-
-    out = []
-    try:
-        rows = tvstate.rows(h)
-        n = {k: sum(1 for r in rows if r["state"] == k) for k in ("ok", "warn", "bad", "off")}
-        playing = next((r for r in rows if r["playing"]), None)
-        line = f"{len(rows)} TVs · {len(rows) - n['off']} on now"
-        if playing:
-            line += f" · {playing['name']}: {playing['playing']}"
-        words = (("ok", "working"), ("bad", "broken"), ("warn", "need a look"), ("off", "off"))
-        chips = [_chip(k, f"{n[k]} {w}") for k, w in words if n[k]]
-        out.append(tile("/admin/devices", "TVs", line, chips or [_chip("off", "No TVs yet")]))
-    except Exception:  # noqa: BLE001
-        out.append(tile("/admin/devices", "TVs", "Couldn't read the TVs", []))
-    people = len(h.db.people())
-    devs = {r["status"]: r["n"] for r in h.db.all("SELECT status, COUNT(*) AS n FROM devices GROUP BY status")}
-    chips = [_chip("ok", f"{devs.get('active', 0)} phones and iPads")]
-    if devs.get("pending"):
-        chips.insert(0, _chip("warn", f"{devs['pending']} waiting"))
-    out.append(tile("/admin/people", "People", f"{people} people", chips))
-    provs = iptvplay.providers(h)
-    try:
-        fold = catalog_fold_stats(h.db)
-        cat = f" · AI merged {fold['merged']} copies"
-    except Exception:  # noqa: BLE001
-        cat = ""
-    out.append(tile("/admin/watching", "Watching", f"{len(provs)} IPTV provider{'s' if len(provs) != 1 else ''}{cat}",
-                    [_chip("ok" if provs else "warn",
-                           "Main provider set" if any(p["main"] for p in provs) else "No provider yet")]))
-    keys = [r for r in h.keychecks.summary() if r["ready"]]
-    svcs = admin_health.service_rows(h)
-    down = sum(1 for s in svcs if s.get("error"))
-    kbad = sum(1 for r in keys if r["state"] == "bad")
-    kwarn = sum(1 for r in keys if r["state"] in ("warn", "down"))
-    chips = [_chip("ok", f"{len(svcs) - down} working")]
-    if down or kbad:
-        chips.append(_chip("bad", f"{down + kbad} broken"))
-    if kwarn:
-        chips.append(_chip("warn", f"{kwarn} to check"))
-    out.append(tile("/admin/connections", "Connections", f"{len(svcs)} services · {len(keys)} keys tested", chips))
-    try:
-        b = h.brain.summary()
-        line = f"House brain {b['status']} · ${b['total_usd']:.2f} this month"
-        chips = [_chip("ok" if b["status"] == "on" else "bad" if b["status"] in ("capped", "needs_key") else "warn",
-                       {"on": "On", "off": "Off", "paused": "Paused", "needs_key": "Needs the Claude key",
-                        "capped": "Monthly cap reached"}.get(b["status"], b["status"]))]
-    except Exception:  # noqa: BLE001
-        line, chips = "House brain", []
-    out.append(tile("/admin/ai", "AI", line, chips))
-    info = h.app_update.info()
-    latest_tv = (h.tv_app.latest() or {}).get("versionName")
-    line = f"iPhone build {info['latest_build'] or '?'}" + (f" · TV {latest_tv}" if latest_tv else "")
-    out.append(tile("/admin/updates", "App updates", line, []))
-    out.append(tile("/admin/security", "Hub and security", "VPN, push, sign-ins, warnings",
-                    [_chip("ok" if h.apns.enabled else "warn", "Push on" if h.apns.enabled else "Push off")]))
-    return "".join(out)
-
-
 def _overview_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
-    from urllib.parse import quote
+    """The Overview (hub/overview.py, drawn by routes/admin_overview.py): status, Needs you, fixes, changes."""
+    from . import admin_overview
 
-    from ..needsyou import NO_WHY
-
-    e = html.escape
-    csrf = _csrf(claims)
-    up = int(time.time() - h.started_at)
-    items = _needs_you(h)
-    bad = sum(1 for i in items if i["level"] == "bad")
-    warn = len(items) - bad
-    if not items:
-        sentence, level = "Everything is working.", "ok"
-    else:
-        parts = []
-        if bad:
-            parts.append(f"{bad} thing{'s are' if bad != 1 else ' is'} broken")
-        if warn:
-            parts.append(f"{warn} need{'s' if warn == 1 else ''} a look")
-        sentence, level = " and ".join(parts).capitalize() + ".", "bad" if bad else "warn"
-    rows = "".join(
-        f"<div class=item><span class='sev {e(i['level'])}'></span><div class=grow><div class=t>{e(i['title'])}</div>"
-        f"<div class=s>{e(i['why'])}</div></div>"
-        + (f"<a class='btn light small' href='/admin/why?key={quote(i['key'])}'>Why?</a>"
-           if i["kind"] not in NO_WHY and not i["link"].startswith("/admin/why") else "")
-        + f"<a class='btn light small' href='{e(i['link'])}'>{e(i['action'])}</a></div>"
-        for i in items)
-    needs = (f"<h2>Needs you</h2><div class='card list'>{rows}</div>" if items else "")
-    from .. import selffix
-
-    fixed = [r for r in selffix.recent(h, since=time.time() - 7 * 86400, limit=40) if r["by"] == "hub"][:6]
-    if fixed:  # fix first, tell after: what the hub tried by itself this week (hub/selffix.py)
-        needs += "<h2>Fixed by itself this week</h2><div class='card list'>" + "".join(
-            f"<div class=item><span class='sev {'ok' if r['ok'] else 'warn'}'></span><div class=grow>"
-            f"<div class=t>{e(r['title'] or r['label'])}</div><div class=s>{e(r['words'])} · "
-            f"{e(selffix.local_when(h, r['at']))}</div></div></div>" for r in fixed) + "</div>"
-    flash_html = f"<div class=flash>{e(flash)}</div>" if flash else ""
-    word = "All good" if level == "ok" else "Needs you" if bad else "Check soon"
     return _page("Thomas Creek Hub", f"""
 {_nav("/admin", h)}
-<div class=head><div><h1>Thomas Creek Hub</h1><div class=dim>v{e(__version__)} · up {admin_health.span(up)} ·
-{'practice mode' if h.config.hub.dry_run else 'live'}</div></div>
-<form method=post action=/admin/logout><input type=hidden name=csrf value={csrf}>
-<button class=light>Sign out</button></form></div>
-{flash_html}
-<div class='card health' style='margin-top:16px'>{_chip(level, word)}
-<div style='flex:1;min-width:220px'><b>{e(sentence)}</b><span class=dim>Anything that needs you is listed first;
-every area below opens on its own.</span></div>
-<form method=post action=/admin/services/check><input type=hidden name=csrf value={csrf}>
-<button class=light>Check every service now</button></form></div>
-{needs}
-<h2>Areas</h2><div class=tiles>{_tiles(h)}</div>
+{admin_overview.body(h, _csrf(claims), flash, __version__)}
 {_scans_html(h)}
 """)
 
