@@ -104,6 +104,9 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
                         "ref": APP_REFS["key_missing"], "short": "Needs setting up", "name": f["title"]})
     except Exception as exc:  # noqa: BLE001 - the rest of the list still counts
         log.warning("needs you: features failed: %s", type(exc).__name__)
+    from .selffix import login_chores
+
+    out = login_chores(h, out)  # a missing or refused login is a chore, never "isn't answering" (hub/selffix.py)
     out.sort(key=lambda i: (i["kind"] == "tv_test", 0 if i["level"] == "bad" else 1))
     return out
 
