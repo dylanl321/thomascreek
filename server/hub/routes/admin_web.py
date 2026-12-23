@@ -1000,9 +1000,20 @@ SECTION_AREA = {
     "Push notifications": "security", "Private VPN (PIA)": "security", "1Password": "security",
     "App updates (TestFlight)": "updates", "TV app (Thomas Creek TV)": "updates",
     "AI assistant (Claude API key)": "ai",
-    "YouTube (optional key)": "watching", "Media": "watching", "IPTV providers": "watching",
+    "YouTube (optional key)": "watching", "Media": "watching", "IPTV providers": "playlists",
     "Metadata sources (artwork, ratings, subtitles)": "watching",
 }
+
+
+def _iptv_section_html(h: Hub, csrf: str) -> str:
+    """The IPTV providers editor (providers, their addresses and logins, then the M3U and guide fields), drawn on
+    the Playlists page since Dec 23 2026. The Lists and guide card is on that page's Health view."""
+    sec = next(s for s in SECTIONS if s.get("iptv"))
+    # The M3U and guide links are only for a provider that gave links instead of a login: not "Missing" otherwise.
+    links = "".join(_field_html(h, csrf, *f) for f in sec["fields"]).replace(
+        "<span class=pill-miss>Missing</span>", "<span class=dim>Not used</span>")
+    return (_iptv_providers_html(h, csrf) + "<div class=row style='border:0;padding-top:14px'><div class=dim>"
+            "Only if a provider gave you links instead of a username and password:</div></div>" + links)
 
 
 def _sections_html(h: Hub, csrf: str, area: str | None = None) -> str:
@@ -1351,9 +1362,10 @@ or text files named after a key (for example trek.api_key.txt). Each goes to the
     elif area == "watching":
         body = f"""{_catalog_html(h, csrf)}
 {sections}
-<h3>Playlists</h3><div class=card><div class=row><div>Every provider side by side
-<div class=dim>What each one carries, how they overlap, and which names the hub still shows with a provider tag</div></div>
-<a class='btn light small' href=/admin/playlists>Open</a></div></div>
+<h3>IPTV providers and playlists</h3><div class=card><div class=row><div>Providers, logins and their health
+<div class=dim>Add or change a provider or login, see who is watching on which login, what each one carries and how
+well it plays. All on the Playlists page now.</div></div>
+<a class='btn light small' href=/admin/playlists>Open Playlists</a></div></div>
 <h3>Ambiance</h3><div class=card><div class=row><div>Fireplaces, snowy cabins and holiday scenes
 <div class=dim>The shelves the AI planned this week, search, favorites and schedules that turn TVs on</div></div>
 <a class='btn light small' href=/admin/ambiance>Open</a></div></div>
