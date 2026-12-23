@@ -419,6 +419,7 @@ final class HomeStore {
 
     /// A card's button.
     func use(_ b: SmartCard.Button, on card: SmartCard, router: Router) {
+        AppMetrics.shared.use("card:\(card.rule)", label: card.eyebrow)   // the house learns which cards get used
         switch b.kind {
         case "open":
             if let u = b.url.flatMap(URL.init(string:)) { router.follow(u) }

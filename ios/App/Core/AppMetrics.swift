@@ -28,6 +28,7 @@ final class AppMetrics: NSObject {
     private var timer: Timer?
     private var started = false
     private var lastScreen = ""
+    private var lastShown: [String: Date] = [:]
     private let session = UUID().uuidString.lowercased()
     private static let maxKept = 2000
     private static let every: TimeInterval = 60
@@ -84,6 +85,12 @@ final class AppMetrics: NSObject {
     /// the hub keeps it as the person's own (never in the app metrics).
     func use(_ key: String, _ ev: String = "press", label: String? = nil) {
         guard key.contains(":"), key.count <= 100 else { return }
+        if ev == "shown" {
+            // Once per thing per half hour: Home redrawing doesn't make a card "shown" again.
+            let now = Date()
+            if let last = lastShown[key], now.timeIntervalSince(last) < 1800 { return }
+            lastShown[key] = now
+        }
         var attrs = ["ev": ev]
         if let label, !label.isEmpty { attrs["label"] = String(label.prefix(60)) }
         add(Event(t: Self.now(), kind: "use", name: String(key.prefix(100)), attrs: attrs))

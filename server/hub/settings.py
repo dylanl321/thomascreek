@@ -210,8 +210,19 @@ class PersonSettings:
         for r in rows:
             k = (AUTO_ACTIONS[r["action"]], r["target"])
             uses[k] = uses.get(k, 0) + int(r["n"])  # one light turned on and off: one favourite
+        # The use log (hub/uselog.py) goes first: it fades old taps and drops what the person quieted. The activity
+        # count above still fills in what the log hasn't seen yet (taps from before it existed).
+        learned: list[tuple[str, str]] = []
+        use = getattr(self.hub, "uselog", None)
+        if use is not None:
+            owner = f"person:{pid}"[:80]
+            for kind, log_kind in (("device", "device"), ("mode", "scene")):
+                for ident in use.top(owner, log_kind, AUTO_MAX[kind], now):
+                    learned.append((kind, ident))
+                    uses[(kind, ident)] = max(uses.get((kind, ident), 0), AUTO_MIN_USES)
+        first = {k: n for n, k in enumerate(learned)}
         out: dict[str, list[dict[str, Any]]] = {}
-        for (kind, target), n in sorted(uses.items(), key=lambda kv: -kv[1]):
+        for (kind, target), n in sorted(uses.items(), key=lambda kv: (first.get(kv[0], len(first)), -kv[1])):
             if n < AUTO_MIN_USES or len(out.get(kind, [])) >= AUTO_MAX[kind]:
                 continue
             if self._allowed(s, kind, target):
