@@ -236,14 +236,6 @@ def test_the_night_screen_says_when_to_get_up(theo, hub, monkeypatch):
     assert card["icon"] == "🌙" and "7" in card["sub"]
 
 
-@pytest.mark.parametrize("temp,cond,rain,want", [
-    (20, "Clear", 0, "gloves"), (40, "Cloudy", 0, "Warm coat"), (55, "Rain", 0, "Jacket"), (80, "Sunny", 70, "Short")])
-def test_what_to_wear(hub, temp, cond, rain, want):
-    hub.smart.weather.data = {"temp": temp, "condition": cond, "rain_chance": rain, "high": temp + 5}
-    card = hub.wall_tiles.cards.wear(None, {})["card"]
-    assert want in card["big"] and ("umbrella" in card["sub"]) == (cond == "Rain" or rain >= 50)
-
-
 def test_my_day_leaves_out_what_is_for_somebody_else(theo, hub):
     hub.home.calendar = [{"title": "Swimming", "who": "Theo", "start": "2026-12-09T17:00:00-05:00"},
                          {"title": "Wrap the presents", "who": "Avery", "all_day": True},

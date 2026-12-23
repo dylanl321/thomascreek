@@ -23,14 +23,15 @@ PATH = "/admin/wall"
 
 # Tiles in the order a person looks for them; anything not named here is listed under More.
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Time and weather", ("clock", "weather", "hourly", "forecast", "sun")),
+    ("Time and weather", ("clock", "weather", "outside", "radar", "rain", "hourly", "forecast", "warnings",
+                          "wear", "sun", "moon", "outlook")),
     ("Family", ("today", "calendar", "chores", "countdown", "days_until", "trips", "bedtimes", "people", "games",
-                "note", "photo")),
-    ("For a child's room", ("my_day", "wear", "my_lights", "sleep", "call_grownup")),
-    ("Kitchen", ("dinner", "meals", "shopping", "ovens", "appliances", "bins")),
-    ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "lights_on",
-                   "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy", "printer",
-                   "console")),
+                "note", "photo", "question")),
+    ("For a child's room", ("my_day", "my_lights", "sleep", "call_grownup")),
+    ("Kitchen", ("dinner", "meals", "shopping", "ovens", "appliances", "fridge", "bins")),
+    ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "room_temps",
+                   "lights_on", "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy",
+                   "batteries", "printer", "console")),
     ("Fun and more", ("media", "now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),
@@ -52,6 +53,7 @@ TILE_OPTIONS: dict[str, tuple[Option, ...]] = {
     "cameras": (("style", "Looks like", "select",
                  {"grid": "All in a grid", "one_big": "One big, the rest small", "single": "One camera"}),
                 ("cameras", "Which cameras", "cameras", None)),
+    "radar": (("view", "Starts with", "select", {"near": "Around home", "region": "The whole region"}),),
     "media": (("style", "Shows", "select", {"": "What to watch", "now": "What is on, with its buttons"}),
               ("player", "Plays on (its name in Home Assistant)", "text", None),
               ("name", "What the room calls it", "text", None)),

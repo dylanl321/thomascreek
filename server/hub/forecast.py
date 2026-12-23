@@ -46,6 +46,7 @@ NWS = "https://api.weather.gov"
 BRIGHT_SKY = "https://api.brightsky.dev"
 CPC = "https://mapservices.weather.noaa.gov/vector/rest/services/outlooks"
 IEM_TMS = "https://mesonet.agron.iastate.edu/json/tms.json"
+IEM_SCAN = "ridge::USCOMP-N0Q-{at}"  # one scan by its time, which never changes
 IEM_TILE = "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/{layer}/{z}/{x}/{y}.png"
 DWD_WMS = "https://maps.dwd.de/geoserver/dwd/wms"
 RAINVIEWER = "https://api.rainviewer.com/public/weather-maps.json"
@@ -810,11 +811,16 @@ class Forecasts:
         url = self.tile_url(provider, frame, z, x, y)
         if not url:
             return None
-        # "now" moves every 5 minutes; key it by the newest scan so a cached tile never goes stale.
+        # "now" and "10 minutes ago" move every 5 minutes. Read and keep the scan by its own time, so a kept tile is
+        # never shown as a later scan.
         stamp = frame
-        if provider == "nexrad" and frame == "now":
-            frames = (self._c.get("radar:us") or (0, []))[1]
-            stamp = "now-" + (frames[-1]["t"].replace(":", "") if frames else str(int(time.time() // 300)))
+        if provider == "nexrad":
+            t = next((f["t"] for f in (self._c.get("radar:us") or (0, []))[1] if f["id"] == frame), None)
+            if t:
+                stamp = re.sub(r"\D", "", t)[:12]
+                url = IEM_TILE.format(layer=IEM_SCAN.format(at=stamp), z=z, x=x, y=y)
+            else:
+                stamp = f"{frame}-{int(time.time() // 300)}"
         path = self.cache_dir / provider / stamp / str(z) / str(x) / f"{y}.png"
         if path.exists():
             return path.read_bytes()

@@ -29,6 +29,7 @@ from .wallscreens import WallScreens
 from .wallactivity import WallActivity
 from .wallcameras import WallCameras
 from .wallkids import WallKids
+from .wallradar import WallRadar
 from .wallmedia import WallMedia
 from .wallsignals import WallSignals
 from .walltiles import WallTiles
@@ -255,6 +256,7 @@ class Hub:
         from .forecast import AlertWatch, Forecasts
 
         self.forecasts = Forecasts(self, data / "radar")
+        self.wall_radar = WallRadar(self, data / "radar")  # radar pictures for the wall (hub/wallradar.py)
         self.wx_watch = AlertWatch(self.forecasts)
         self.settings = PersonSettings(self)
         self.assistant = Assistant(self)

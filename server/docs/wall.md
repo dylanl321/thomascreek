@@ -142,14 +142,19 @@ Every other tile the hub fills (`hub/wallcards.py`, `CARDS`) is a card: `{title,
 card and doesn't know what it is about, so **a new kind of tile is a function on the hub and no app build**. A card has any
 of `icon, big, sub, tone, progress` · `text` · `columns[{top, icon, big, sub, tone}]` ·
 `rows[{group, icon, name, value, sub, tone, at, progress, done, tick, buttons}]` · `buttons[{title, action, target, params, confirm}]` (`confirm`: the first tap only shows these words; a second one within a few seconds sends it)
-(sent to `POST /v1/actions` as they stand) · `images[path], every_s`. `tone` is `ok, warn, alert, accent`; `at` counts down;
+(sent to `POST /v1/actions` as they stand) · `images[path], every_s` · `loop{ms, hold_ms, views[{name, frames[path]}]}`. `tone` is `ok, warn, alert, accent`; `at` counts down;
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 
-`hourly, forecast, sun, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
-bins, trips, days_until, games, bedtimes, house_mode, activity, systems, note, photo,
-my_day, wear, my_lights, sleep, call_grownup`
+`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
+bins, trips, days_until, games, bedtimes, house_mode, activity, systems, room_temps, fridge, batteries, question, note, photo,
+my_day, my_lights, sleep, call_grownup`
 
-- Settings: `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
+- `loop` is pictures played as a film: one every `ms`, the last held `hold_ms`, and a tap shows the next of its `views`. An
+  app that can't play one shows `images`, the newest picture. Each picture's address holds its time and never changes.
+- **Radar** (`hub/wallradar.py`): `GET /v1/wall/radar/{near|region}/{UTC time}/{w}x{h}.jpg`, the Weather page's radar over a
+  U.S. Geological Survey map with the house in the middle, made to the tile's size. 404 when that scan has passed (a loop
+  leaves it out). Never for a child-like caller, whose Weather page has no radar either.
+- Settings: `radar.view` (near, region), `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
   `photo.photos/every_s`, and `title` on any card.
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
 - A trip kept from the children never shows on a wall. `activity` is words only, and only what the children are told too.

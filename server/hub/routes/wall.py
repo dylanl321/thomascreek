@@ -12,6 +12,7 @@ GET    /v1/wall/data?id=            what the wall's own tiles on that screen sho
 POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
 POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
 GET    /v1/wall/photos/{id}         one of the family's pictures for backgrounds and photo frames (hub/wallphotos.py)
+GET    /v1/wall/radar/{view}/{time}/{w}x{h}.jpg   one radar picture, as `radar` lists them (hub/wallradar.py)
 GET    /v1/wall/update?version_code the wall app's own update (hub/phoneapp.py WallApp)
 GET    /v1/wall/update/apk
 
@@ -27,6 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import wallphotos
+from ..faults import note
 from ..policy import WALL_PLATFORM
 from ..state import Hub
 from ..wallscreens import VIEWERS, WallError
@@ -187,6 +189,22 @@ async def photo(pid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) ->
         raise error(404, "not_found", "That picture was removed")
     return FileResponse(path, media_type=wallphotos.TYPES[path.suffix[1:]],
                         headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/radar/{view}/{at}/{w}x{h}.jpg")
+async def radar(view: str, at: str, w: int, h: int, c: Caller = Depends(caller),
+                hb: Hub = Depends(hub)) -> Response:
+    """The map shows where the house is, so it goes where the radar tile goes and nowhere else."""
+    if c.subject.role not in VIEWERS or c.subject.is_child_like:
+        raise error(403, "forbidden", "The radar is for the house's own wall tablets and grown-ups")
+    try:
+        data = await hb.wall_radar.picture(view, at, w, h)
+    except Exception as exc:  # noqa: BLE001  answered below as a missing picture
+        note("wall radar", exc)
+        data = None
+    if data is None:
+        raise error(404, "gone", "No radar picture for that time")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=10800, immutable"})
 
 
 def _wall_only(c: Caller) -> None:
