@@ -32,7 +32,7 @@ struct ScanOutput {
 /// Drives one RoomPlan session: the standard coaching UI, automatic photos, optional
 /// "Next room" (same AR session, so rooms line up for StructureBuilder), area markers, and RoomBuilder.
 @MainActor
-final class ScanController: NSObject, ObservableObject, RoomCaptureViewDelegate {
+final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCaptureViewDelegate {
     enum Phase: Equatable {
         case scanning
         case processing
