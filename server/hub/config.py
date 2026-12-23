@@ -406,6 +406,24 @@ class SmartConfig(BaseModel):
     off_rules: list[str] = Field(default_factory=list)  # rule ids switched off for everyone
 
 
+class HouseModeConfig(BaseModel):
+    """Which mode the house is in (hub/housemode.py). It changes what screens show, never a device.
+    Times are local "HH:MM"; the dinner, bedtime and wake times come from `smart`."""
+
+    enabled: bool = True
+    out_the_door: str = "08:15"        # a school-day morning rush ends here
+    school_out: str = "15:30"          # school day until here; then home time
+    dinner_before_min: int = 15        # dinner mode starts this long before smart.dinner_time
+    dinner_after_min: int = 45         # and ends this long after
+    wind_down_lead_min: int = 60       # wind-down starts this long before the first child's bedtime
+    bedtime: str | None = None         # the house goes to bed here; default smart.lockup_time
+    # Days off school besides weekends: "YYYY-MM-DD" or "YYYY-MM-DD..YYYY-MM-DD". The family board's all-day
+    # events ("No school", "Winter break") count too.
+    no_school: list[str] = Field(default_factory=list)
+    override_hours: float = 3.0        # a mode a person picks holds this long
+    ai_tiebreak: bool = True           # ask the model whether today is a school day when the board is unclear
+
+
 class GuestLockCode(BaseModel):
     """Guest passes can put their door code on a lock: Z-Wave JS user codes or Keymaster slots."""
 
@@ -566,6 +584,7 @@ class Config(BaseModel):
     child_policy: ChildPolicy = Field(default_factory=ChildPolicy)
     smart: SmartConfig = Field(default_factory=SmartConfig)
     guest: GuestInfo = Field(default_factory=GuestInfo)
+    house_mode: HouseModeConfig = Field(default_factory=HouseModeConfig)
     ambient: AmbientConfig = Field(default_factory=AmbientConfig)
     areas: dict[str, AreaOverride] = Field(default_factory=dict)
     floors: list[dict[str, Any]] = Field(default_factory=list)

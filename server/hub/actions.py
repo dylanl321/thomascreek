@@ -929,6 +929,8 @@ class ActionRunner:
         if live and plan.target.entity_id and not plan.action.startswith("printer.") and \
                 (plan.custom is not None or not replied):
             self.hub.bus.publish({"type": "device", "entity_id": self.hub.home.event_id(plan.target.entity_id)})
+        if plan.action == "mode.run":
+            self._follow_mode(s, plan)
         await self._notice(s, plan, outcome)
         out: dict[str, Any] = {"ok": True, "message": msg, "dry_run": not live}
         if isinstance(plan.custom, dict) and plan.custom.get("job"):
@@ -936,6 +938,19 @@ class ActionRunner:
         if isinstance(plan.custom, dict) and plan.custom.get("command_id"):
             out["command_id"] = plan.custom["command_id"]
         return out
+
+    def _follow_mode(self, s: Subject, plan: Plan) -> None:
+        """A manual mode named for a part of the day ("Goodnight", "Away") moves the house mode too (screens only)."""
+        hm = getattr(self.hub, "housemode", None)
+        mode = next((m for m in self.hub.config.modes if m.id == plan.target.entity_id), None)
+        if hm is None or mode is None:
+            return
+        try:
+            person = self.hub.db.person(s.person_id) if s.person_id else None
+            who = str(person["name"]).split()[0] if person and person.get("name") else None
+            hm.note_manual(s, mode.id, mode.name, who=who)
+        except Exception as exc:  # noqa: BLE001 - the mode ran; the screens just don't follow
+            log.info("house mode didn't follow %s: %s", mode.id, exc)
 
     def _name(self, eid: str) -> str | None:
         return ((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("friendly_name")

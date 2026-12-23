@@ -18,7 +18,7 @@ from .deps import Caller, caller, error, hub, require_confirm
 
 # What a TV subscription is allowed to receive. Anything else (cameras, printers,
 # other people's now-playing) is dropped. Doorbell and house alerts arrive as inbox.
-_TV_EVENTS = frozenset({"device", "status", "inbox", "tv_command", "tv_remote", "tv_tune", "tv_manage", "snapshot", "home_alert", "home_alert_end", "bedtime", "explore", "dvr_update", "config_changed", "tv_watching"})
+_TV_EVENTS = frozenset({"device", "status", "inbox", "tv_command", "tv_remote", "tv_tune", "tv_manage", "snapshot", "home_alert", "home_alert_end", "bedtime", "explore", "dvr_update", "config_changed", "tv_watching", "house_mode"})
 _TV_ALERTS = frozenset({"house", "kitchen", "weather", "doors"})
 
 router = APIRouter(prefix="/v1", tags=["home"])
@@ -64,6 +64,8 @@ def shape_event(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | None
         if s.is_child_like and (ev.get("data") or {}).get("profile") not in (None, "kids"):
             return None
         return ev
+    if ev.get("type") == "house_mode" and s.role in ("pending", "guest"):
+        return None  # "Everyone's out" is not a guest's to know (hub/housemode.py)
     if ev.get("type") == "tv_pair":
         if s.role != "admin":
             return None
@@ -140,6 +142,8 @@ def _shape_for_tv(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | No
         if not s.is_child_like and level == "decision" and cat == "requests":
             return {"type": "inbox", "data": data}
         return None
+    if kind == "house_mode":
+        return {"type": "house_mode", "data": ev.get("data") or {}}
     return None
 
 

@@ -239,6 +239,7 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
     await asyncio.to_thread(tvpicks.warm_rows, h)  # the snapshot is read off the loop; the feed then finds it ready
     body = tvpicks.personal_feed(h, "kids" if kids else "adult", who)
     body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
+    body = {**body, "house_mode": h.housemode.public()}  # which mode the house is in and why (housemode.py)
     return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
 
 
