@@ -1,5 +1,4 @@
 import os
-import sys
 import tempfile
 import unittest
 
@@ -46,7 +45,8 @@ class HouseTests(unittest.TestCase):
         office = next(r for r in house["rooms"] if r["name"] == "Office")
         self.assertEqual(office["method"], "same scan")
         living = next(r for r in house["rooms"] if r["name"] == "Living Room")
-        self.assertLess(g.polygon_overlap([tuple(p) for p in living["outline"]], [tuple(p) for p in office["outline"]]), 0.05)
+        overlap = g.polygon_overlap([tuple(p) for p in living["outline"]], [tuple(p) for p in office["outline"]])
+        self.assertLess(overlap, 0.05)
         lb = g.bbox([tuple(p) for p in living["outline"]])
         ob = g.bbox([tuple(p) for p in office["outline"]])
         gaps = [abs(ob[0] - lb[2]), abs(lb[0] - ob[2]), abs(ob[1] - lb[3]), abs(lb[1] - ob[3])]
@@ -66,7 +66,7 @@ class HouseTests(unittest.TestCase):
         _, _, rel_sep = self.relative_outline(h_sep, "Living Room", "Office")
         _, _, rel_same = self.relative_outline(h_same, "Living Room", "Office")
         bs, bm = g.bbox(rel_sep), g.bbox(rel_same)
-        for a, b in zip(bs, bm):
+        for a, b in zip(bs, bm, strict=True):
             self.assertAlmostEqual(a, b, delta=0.12)
 
     def test_basement_goes_on_its_own_story_and_unmatched_rooms_are_parked(self):

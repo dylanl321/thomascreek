@@ -104,13 +104,13 @@ def orthogonalize(poly: Sequence[Pt], opts: TidyOptions, snap: bool = True) -> L
         x, z = pts[j]
         if snap:
             x, z = g.snap(x, opts.grid), g.snap(z, opts.grid)
-        if prev_k == "V":
+        if prev_k == "V" and prev_c is not None:
             x = prev_c
-        if next_k == "V":
+        if next_k == "V" and next_c is not None:
             x = next_c
-        if prev_k == "H":
+        if prev_k == "H" and prev_c is not None:
             z = prev_c
-        if next_k == "H":
+        if next_k == "H" and next_c is not None:
             z = next_c
         out.append((x, z))
     out = g.drop_collinear(g.dedupe(out, 0.005), 1e-6)
@@ -180,8 +180,11 @@ class Seed:
     source: str
 
 
-def _kd_leaves(rect, seeds: List[Seed], blockers: List[Tuple[float, float, float, float]],
-               partitions: List[Tuple[Pt, Pt]], grid: float):
+Rect = Tuple[float, float, float, float]
+
+
+def _kd_leaves(rect: Rect, seeds: List[Seed], blockers: List[Rect],
+               partitions: List[Tuple[Pt, Pt]], grid: float) -> List[Tuple[Rect, Optional[Seed]]]:
     """Recursively split a box between seeds. Split lines prefer real partition walls, then avoid
     cutting through furniture, and land on the grid. Yields (rect, seed, split_lines)."""
     if len(seeds) <= 1:
@@ -195,7 +198,7 @@ def _kd_leaves(rect, seeds: List[Seed], blockers: List[Tuple[float, float, float
     lo, hi = ordered[m - 1].at[axis], ordered[m].at[axis]
     mid = (lo + hi) / 2
     lo_lim, hi_lim = lo + 0.3, hi - 0.3
-    candidates = []
+    candidates: List[Tuple[int, float, float]] = []
     # real partition walls running across this axis
     for a, b in partitions:
         if axis == 0 and abs(a[0] - b[0]) < 0.05 and lo_lim < a[0] < hi_lim:
@@ -220,7 +223,8 @@ def _kd_leaves(rect, seeds: List[Seed], blockers: List[Tuple[float, float, float
     b_seeds = [s for s in ordered if s.at[axis] >= split]
     if not a_seeds or not b_seeds:
         a_seeds, b_seeds = ordered[:m], ordered[m:]
-    return _kd_leaves(left, a_seeds, blockers, partitions, grid) + _kd_leaves(right, b_seeds, blockers, partitions, grid)
+    return (_kd_leaves(left, a_seeds, blockers, partitions, grid)
+            + _kd_leaves(right, b_seeds, blockers, partitions, grid))
 
 
 # ---------------------------------------------------------------- main entry
@@ -236,7 +240,7 @@ class Frame:
         r = g.rot2(p, self.angle)
         return (r[0] - self.origin[0], r[1] - self.origin[1])
 
-    def p3(self, p) -> Tuple[float, float, float]:
+    def p3(self, p: Sequence[float]) -> Tuple[float, float, float]:
         x, z = self.pt((p[0], p[2]))
         return (x, p[1] - self.floor_y, z)
 
@@ -283,7 +287,8 @@ def _wall_match(edge: Tuple[Pt, Pt], walls: List[Tuple[Element, Pt, Pt]]) -> Opt
     if length < 1e-6:
         return None
     ux, uz = (b[0] - a[0]) / length, (b[1] - a[1]) / length
-    best, best_score = None, 1e9
+    best: Optional[Element] = None
+    best_score = 1e9
     for w, wa, wb in walls:
         wl = g.dist(wa, wb)
         if wl < 1e-6:
@@ -320,8 +325,11 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
         x0, z0, x1, z1 = g.bbox(pts)
         raw_outline = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
         notes.append("RoomPlan gave no floor outline; used the walls' box")
-    phi = g.dominant_angle(wall_segs or [(raw_outline[i], raw_outline[(i + 1) % len(raw_outline)])
-                                         for i in range(len(raw_outline))])
+    if room.plan_angle is not None:
+        phi = room.plan_angle
+    else:
+        phi = g.dominant_angle(wall_segs or [(raw_outline[i], raw_outline[(i + 1) % len(raw_outline)])
+                                             for i in range(len(raw_outline))])
     rough = orthogonalize([g.rot2(p, -phi) for p in raw_outline], opts, snap=False)
     obj_xz = [g.rot2(o.xz, -phi) for o in room.objects]
     if opts.back_corner is not None:
@@ -338,8 +346,7 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
     ox0, oz0, ox1, oz1 = g.bbox(outline)
     outline = [(g.snap(x - ox1, opts.grid), g.snap(z - oz0, opts.grid)) for x, z in outline]
     frame = Frame(angle=angle, origin=(frame.origin[0] + ox1, frame.origin[1] + oz0), floor_y=floor_y)
-    squared = sum(1 for i in range(len(raw_outline)))
-    notes.append(f"squared the outline ({squared} scanned corners -> {len(outline)})")
+    notes.append(f"squared the outline ({len(raw_outline)} scanned corners -> {len(outline)})")
 
     def tw(e: Element) -> Tuple[Pt, Pt]:
         a, b = e.segment()
@@ -353,18 +360,24 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
 
     # ---- areas
     seeds: List[Seed] = []
-    for m in pkg.areas:
-        if m.room_index == room.index:
-            seeds.append(Seed(m.name, frame.pt((m.position[0], m.position[2])), m.exclude, "marker"))
+    markers = room.markers if room.markers is not None else [m for m in pkg.areas if m.room_index == room.index]
+    for m in markers:
+        seeds.append(Seed(m.name, frame.pt((m.position[0], m.position[2])), m.exclude, m.source))
     if not seeds:
-        named = [(section_name(s.label), s) for s in room.sections]
-        named = [(n, s) for n, s in named if n]
+        named: List[Tuple[str, Pt]] = []
+        for sec in room.sections:
+            label = section_name(sec.label)
+            if label:
+                named.append((label, frame.pt((sec.center[0], sec.center[2]))))
         if len(named) >= 2:
-            for n, s in named:
-                seeds.append(Seed(n, frame.pt((s.center[0], s.center[2])), False, "roomplan-section"))
+            for label, at in named:
+                seeds.append(Seed(label, at, False, "roomplan-section"))
     if seeds and all(s.exclude for s in seeds):
-        inside = [b for b in blockers if g.point_in_polygon(b, outline)]
-        c = g.centroid(outline) if not inside else (sum(p[0] for p in inside) / len(inside), sum(p[1] for p in inside) / len(inside))
+        held = [b for b in blockers if g.point_in_polygon(b, outline)]
+        if held:
+            c = (sum(p[0] for p in held) / len(held), sum(p[1] for p in held) / len(held))
+        else:
+            c = g.centroid(outline)
         seeds.append(Seed(room.name, c, False, "room"))
     obj_boxes = []
     for o in room.objects:
@@ -423,24 +436,30 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
         areas = [a for a in areas if not a["exclude"]]
         # re-clip kept areas to the final outline
         for ar in areas:
-            ar["outline"] = [list(p) for p in g.ensure_ccw(g.clip_rect(outline, tuple(ar["rect"])))] or ar["outline"]
+            x0, z0, x1, z1 = ar["rect"]
+            clipped = g.ensure_ccw(g.clip_rect(outline, (x0, z0, x1, z1)))
+            ar["outline"] = [list(p) for p in clipped] or ar["outline"]
     elif seeds:
         areas.append({"name": seeds[0].name, "source": seeds[0].source, "exclude": False,
-                      "rect": [ox0, oz0, ox1, oz1], "outline": [list(p) for p in outline], "area_m2": round(g.area(outline), 2)})
+                      "rect": [ox0, oz0, ox1, oz1], "outline": [list(p) for p in outline],
+                      "area_m2": round(g.area(outline), 2)})
 
     # ---- walls from the outline
-    height = g.snap(sorted(w.dims[1] for w in room.walls)[len(room.walls) // 2], opts.grid) if room.walls else 2.45
+    if room.walls:
+        height = g.snap(sorted(w.dims[1] for w in room.walls)[len(room.walls) // 2], opts.grid)
+    else:
+        height = 2.45
     walls: List[Dict] = []
     poly = g.ensure_ccw(outline)
     for i in range(len(poly)):
         a, b = poly[i], poly[(i + 1) % len(poly)]
         match = _wall_match((a, b), walls_t)
-        n = g.outward_normal(a, b)
-        facing = n[0] * CAMERA_DIR[0] + n[1] * CAMERA_DIR[1]
+        normal = g.outward_normal(a, b)
+        facing = normal[0] * CAMERA_DIR[0] + normal[1] * CAMERA_DIR[1]
         walls.append({
             "id": f"wall_{i + 1}", "a": [a[0], a[1]], "b": [b[0], b[1]], "length": round(g.dist(a, b), 3),
             "height": g.snap(match.dims[1], opts.grid) if match else height,
-            "side": "front" if facing > 0.35 else "back", "normal": [round(n[0], 4), round(n[1], 4)],
+            "side": "front" if facing > 0.35 else "back", "normal": [round(normal[0], 4), round(normal[1], 4)],
             "source_id": match.id if match else None, "color": pkg.colors.get(match.id) if match else None,
             "open": False,
         })
@@ -450,7 +469,7 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
     for e in room.doors + room.windows + room.openings:
         c = frame.pt(e.xz)
         along = frame.dir2(e.yaw2d)
-        best = None
+        best: Optional[Tuple[float, float, Dict]] = None
         for wall in walls + [dict(p, side="partition") for p in partitions]:
             a, b = tuple(wall["a"]), tuple(wall["b"])
             wl = g.dist(a, b) or 1.0
@@ -468,7 +487,8 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
         width = max(opts.grid * 4, g.snap(e.dims[0], opts.grid))
         width = min(width, max(length - 0.1, opts.grid))
         offset = g.snap(t * length - width / 2, opts.grid)
-        offset = max(0.05 if length > width + 0.1 else 0.0, min(offset, length - width - (0.05 if length > width + 0.1 else 0.0)))
+        margin = 0.05 if length > width + 0.1 else 0.0
+        offset = max(margin, min(offset, length - width - margin))
         bottom = e.bottom - floor_y
         bottom = 0.0 if (e.kind != "window" and bottom < 0.12) else max(0.0, g.snap(bottom, opts.grid))
         openings.append({
@@ -483,24 +503,33 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
     for o in room.objects:
         x, y, z = frame.p3(o.center)
         yaw = frame.dir2(o.yaw2d)
-        q = round(yaw / QUARTER)
-        squared_yaw = abs(yaw - q * QUARTER) < math.radians(opts.yaw_snap_deg)
+        quarter = round(yaw / QUARTER)
+        squared_yaw = abs(yaw - quarter * QUARTER) < math.radians(opts.yaw_snap_deg)
         if squared_yaw:
-            yaw = (q % 4) * QUARTER
-        w, h, d = (max(opts.grid * 2, g.snap(v, opts.grid)) for v in o.dims)
-        bottom = y - o.dims[1] / 2
-        bottom = 0.0 if bottom < 0.12 else g.snap(bottom, opts.grid)
+            yaw = (quarter % 4) * QUARTER
+        sw, sh, sd = (max(opts.grid * 2, g.snap(v, opts.grid)) for v in o.dims)
+        raw_bottom = y - o.dims[1] / 2
+        bottom = 0.0 if raw_bottom < 0.12 else g.snap(raw_bottom, opts.grid)
         x, z = g.snap(x, opts.grid), g.snap(z, opts.grid)
-        inside = g.point_in_polygon((x, z), outline) or g.distance_to_polygon((x, z), outline) < 0.15
-        rec = {"id": f"{o.category}_{len([q for q in objects if q['category'] == o.category]) + 1}",
-               "category": o.category, "label": OBJECT_LABELS.get(o.category, o.category.title()),
-               "position": [x, bottom, z], "size": [w, h, d], "yaw2d": round(yaw, 4),
-               "rotation_y": round(-yaw, 4), "squared": squared_yaw, "source_id": o.id,
-               "color": pkg.colors.get(o.id), "attributes": o.attributes or None}
+        stairs = o.category == "stairs"
+        reach = 0.5 if stairs else 0.15       # a flight often pokes into the stairwell past the floor edge
+        inside = g.point_in_polygon((x, z), outline) or g.distance_to_polygon((x, z), outline) < reach
+        same = len([r for r in objects if r["category"] == o.category])
+        rec: Dict = {"id": f"{o.category}_{same + 1}",
+                     "category": o.category, "label": OBJECT_LABELS.get(o.category, o.category.title()),
+                     "position": [x, bottom, z], "size": [sw, sh, sd], "yaw2d": round(yaw, 4),
+                     "rotation_y": round(-yaw, 4), "squared": squared_yaw, "source_id": o.id,
+                     "color": pkg.colors.get(o.id), "attributes": o.attributes or None}
+        if stairs:
+            rec.update(_stairs_fields(o, yaw, raw_bottom))
+        shot = pkg.object_photos.get(o.id)
+        if shot:
+            rec["photo"] = object_photo_path(o.id)
+            rec["photo_source"] = shot.file
         if not inside:
             outside.append(dict(rec, reason="outside this room (seen through a doorway or opening)"))
             continue
-        if squared_yaw:
+        if squared_yaw and not stairs:
             _push_flush(rec, poly, opts)
         if areas:
             for ar in areas:
@@ -509,12 +538,12 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
                     break
         objects.append(rec)
 
-    floor_color = None
+    floor_color: Optional[str] = None
     if room.floors:
         floor_color = pkg.colors.get(max(room.floors, key=lambda f: f.dims[0] * f.dims[1]).id)
 
     photos = _photos_for(pkg, room, frame, walls)
-    base = {
+    base: Dict = {
         "format": FORMAT, "name": room.name, "slug": slugify(room.name), "description": room.description,
         "source": {"package": pkg.id, "room_index": room.index, "scanned_at": pkg.manifest.get("createdAt"),
                    "app_version": pkg.manifest.get("appVersion")},
@@ -526,6 +555,8 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
         "areas": areas, "outside": outside, "photos": photos, "notes": notes,
         "settings": {"grid": opts.grid, "square_tolerance_deg": opts.square_tolerance_deg, "min_jog": opts.min_jog},
     }
+    if room.split_from:
+        base["split_from"] = room.split_from
     if not opts.split_areas or len(areas) < 2:
         return [base]
     return [_split_plan(base, ar, opts) for ar in areas]
@@ -560,10 +591,35 @@ def _push_flush(rec: Dict, poly: List[Pt], opts: TidyOptions) -> None:
     rec["position"][2] = round(z, 3)
 
 
+def _stairs_fields(o: Element, yaw: float, raw_bottom: float) -> Dict:
+    """A flight of stairs from RoomPlan's box: the long side is the run, the height the rise. Which end
+    is up comes from the separation step (stair markers, the floor above) as a hint, else +long axis."""
+    w, h, d = o.dims
+    along_x = w >= d
+    run = w if along_x else d
+    axis = yaw if along_x else yaw + QUARTER     # local +z is local +x turned a quarter (right-handed, +Y up)
+    sign = -1.0 if o.hints.get("up_sign", 1) < 0 else 1.0
+    up = (round(sign * math.cos(axis), 4), round(sign * math.sin(axis), 4))
+    steps = max(2, int(round(h / 0.19)))
+    out: Dict = {"kind": "stairs", "run": round(run, 3), "rise": round(h, 3), "steps": steps,
+                 "up": [up[0] + 0.0, up[1] + 0.0], "up_known": bool(o.hints.get("up_known", False))}
+    if raw_bottom < -0.3:
+        out["below_floor"] = round(raw_bottom, 3)
+    return out
+
+
+def object_photo_path(object_id: str) -> str:
+    """Where an object's crop goes in the room's output folder."""
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "", object_id) or "object"
+    return f"objects/{safe}.jpg"
+
+
 def _photos_for(pkg: ScanPackage, room: ScannedRoom, frame: Frame, walls: List[Dict]) -> List[Dict]:
-    out = []
-    for i, p in enumerate(pkg.photos):
+    out: List[Dict] = []
+    for p in pkg.photos:
         if p.room_index != room.index:
+            continue
+        if room.outline and not g.point_in_polygon((p.position[0], p.position[2]), room.outline):
             continue
         pos = frame.p3(p.position)
         lx, ly, lz = p.look
@@ -575,7 +631,7 @@ def _photos_for(pkg: ScanPackage, room: ScannedRoom, frame: Frame, walls: List[D
         a, b = wall["a"], wall["b"]
         mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         n = wall["normal"]
-        scored = []
+        scored: List[Tuple[float, int]] = []
         for idx, ph in enumerate(out):
             px, pz = ph["position"][0], ph["position"][2]
             lx, lz = ph["look"][0], ph["look"][2]
@@ -622,8 +678,8 @@ def _split_plan(base: Dict, area: Dict, opts: TidyOptions) -> Dict:
                     break
         n = g.outward_normal(a, b)
         facing = n[0] * CAMERA_DIR[0] + n[1] * CAMERA_DIR[1]
-        walls.append({"id": f"wall_{i + 1}", "a": [moved[i][0], moved[i][1]],
-                      "b": [moved[(i + 1) % len(moved)][0], moved[(i + 1) % len(moved)][1]],
+        nxt = moved[(i + 1) % len(moved)]
+        walls.append({"id": f"wall_{i + 1}", "a": [moved[i][0], moved[i][1]], "b": [nxt[0], nxt[1]],
                       "length": round(g.dist(a, b), 3), "height": src["height"] if src else base["height"],
                       "side": "front" if facing > 0.35 else "back", "normal": [round(n[0], 4), round(n[1], 4)],
                       "source_id": src["source_id"] if src else None, "color": src["color"] if src else None,
@@ -663,7 +719,9 @@ def _split_plan(base: Dict, area: Dict, opts: TidyOptions) -> Dict:
     for p in base["partitions"]:
         mid = ((p["a"][0] + p["b"][0]) / 2, (p["a"][1] + p["b"][1]) / 2)
         if g.point_in_polygon(mid, poly):
-            plan["partitions"].append(dict(p, a=[p["a"][0] - dx, p["a"][1] - dz], b=[p["b"][0] - dx, p["b"][1] - dz]))
+            pa = [p["a"][0] - dx, p["a"][1] - dz]
+            pb = [p["b"][0] - dx, p["b"][1] - dz]
+            plan["partitions"].append(dict(p, a=pa, b=pb))
     plan["areas"] = []
     for ph in plan["photos"]:
         ph["position"][0] = round(ph["position"][0] - dx, 3)

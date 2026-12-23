@@ -1,6 +1,5 @@
 import math
 import os
-import sys
 import tempfile
 import unittest
 
@@ -170,7 +169,7 @@ class TidyTests(unittest.TestCase):
     def test_reads_a_zipped_package(self):
         import shutil
         w = World()
-        folder = write_package(os.path.join(self.tmp, "z"), [("Den", "", room_json(w, [(0, 0), (4, 0), (4, 3), (0, 3)]))])
+        write_package(os.path.join(self.tmp, "z"), [("Den", "", room_json(w, [(0, 0), (4, 0), (4, 3), (0, 3)]))])
         zip_base = shutil.make_archive(os.path.join(self.tmp, "den"), "zip", self.tmp, "z")
         pkg = load_package(zip_base)
         self.assertEqual(pkg.rooms[0].name, "Den")

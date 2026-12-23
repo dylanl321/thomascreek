@@ -9,16 +9,22 @@ import io
 import json
 import math
 import os
+import re
 import zipfile
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from .geometry import Pt, mat_apply, mat_from_list
+from .geometry import Pt, area, mat_apply, mat_from_list
 
-# RoomPlan section labels (iOS 17+) to readable names.
-SECTION_NAMES = {
+# RoomPlan section labels (iOS 17+) to readable area names (kept as they were: plans already use them).
+SECTION_NAMES: Dict[str, Optional[str]] = {
     "livingRoom": "Living Room", "bedroom": "Bedroom", "bathroom": "Bathroom", "kitchen": "Kitchen",
     "diningRoom": "Dining", "unidentified": None,
+}
+# The same labels as room names in plain English, for rooms separated from one capture.
+ROOM_NAMES: Dict[str, Optional[str]] = {
+    "livingRoom": "Living room", "bedroom": "Bedroom", "bathroom": "Bathroom", "kitchen": "Kitchen",
+    "diningRoom": "Dining room", "unidentified": None,
 }
 
 
@@ -37,6 +43,7 @@ class Element:
     polygon: List[Tuple[float, float, float]] = field(default_factory=list)
     confidence: Optional[str] = None
     attributes: Dict = field(default_factory=dict)
+    hints: Dict = field(default_factory=dict)     # converter notes (stairs direction), never from the scan
 
     @property
     def xz(self) -> Pt:
@@ -81,25 +88,33 @@ class ScannedRoom:
     openings: List[Element]
     objects: List[Element]
     sections: List[Section]
+    # Set when this room was separated out of a bigger capture (roomkit.separate):
+    outline: Optional[List[Pt]] = None          # floor outline in session plan space
+    floor_y_override: Optional[float] = None
+    markers: Optional[List["AreaMarker"]] = None  # the area markers inside this room only
+    plan_angle: Optional[float] = None          # the capture's wall direction, shared by all its rooms
+    split_from: Optional[str] = None            # the capture's name
+    level: Optional[int] = None                 # the phone's floor count for this pass (rooms[].level), a hint
 
     def floor_polygon(self) -> List[Pt]:
         """Biggest floor outline in plan space, or the walls' box when RoomPlan gave no floor."""
+        if self.outline:
+            return list(self.outline)
         best: List[Pt] = []
         best_area = 0.0
-        for f in self.floors:
-            m = _matrix(f)
-            corners = f.polygon or [(-f.dims[0] / 2, -f.dims[1] / 2, 0), (f.dims[0] / 2, -f.dims[1] / 2, 0),
-                                    (f.dims[0] / 2, f.dims[1] / 2, 0), (-f.dims[0] / 2, f.dims[1] / 2, 0)]
-            pts = [mat_apply(m, c) for c in corners]
-            poly = [(p[0], p[2]) for p in pts]
-            from .geometry import area
+        for poly in self.floor_polygons():
             a = area(poly)
             if a > best_area:
                 best, best_area = poly, a
         return best
 
+    def floor_polygons(self) -> List[List[Pt]]:
+        return [floor_outline(f) for f in self.floors]
+
     @property
     def floor_y(self) -> float:
+        if self.floor_y_override is not None:
+            return self.floor_y_override
         if self.floors:
             return min(f.center[1] for f in self.floors)
         if self.walls:
@@ -113,6 +128,7 @@ class AreaMarker:
     position: Tuple[float, float, float]
     room_index: int
     exclude: bool = False
+    source: str = "marker"         # "marker" (set in the app) or "voice" ("this is the entryway")
 
 
 @dataclass
@@ -138,6 +154,23 @@ class Photo:
 
 
 @dataclass
+class ObjectPhoto:
+    id: str
+    room_index: int
+    category: str
+    file: str
+    score: float
+
+
+@dataclass
+class StairMarker:
+    position: Tuple[float, float, float]
+    room_index: int
+    end: str                       # "bottom" or "top"
+    source: str = "user"           # "user" (marked) or "auto" (the phone saw the floor change)
+
+
+@dataclass
 class ScanPackage:
     path: str
     manifest: Dict
@@ -145,6 +178,11 @@ class ScanPackage:
     colors: Dict[str, str]
     photos: List[Photo]
     areas: List[AreaMarker]
+    object_photos: Dict[str, ObjectPhoto] = field(default_factory=dict)
+    voice_notes: List[Dict] = field(default_factory=list)
+    door_links: List[Dict] = field(default_factory=list)    # snake_case, as convert() takes them
+    stair_markers: List[StairMarker] = field(default_factory=list)
+    scan_mode: str = "rooms"                                 # "rooms" or "walkthrough"
 
     @property
     def id(self) -> str:
@@ -154,7 +192,16 @@ class ScanPackage:
         return _Reader(self.path).read(name)
 
 
-def _matrix(e: Element):
+def floor_outline(f: Element) -> List[Pt]:
+    """A RoomPlan floor as a plan-space polygon (its polygon corners, or its box)."""
+    m = _matrix(f)
+    corners = f.polygon or [(-f.dims[0] / 2, -f.dims[1] / 2, 0.0), (f.dims[0] / 2, -f.dims[1] / 2, 0.0),
+                            (f.dims[0] / 2, f.dims[1] / 2, 0.0), (-f.dims[0] / 2, f.dims[1] / 2, 0.0)]
+    pts = [mat_apply(m, c) for c in corners]
+    return [(p[0], p[2]) for p in pts]
+
+
+def _matrix(e: Element) -> List[List[float]]:
     m = [[e.xaxis[0], e.yaxis[0], e.zaxis[0], e.center[0]],
          [e.xaxis[1], e.yaxis[1], e.zaxis[1], e.center[1]],
          [e.xaxis[2], e.yaxis[2], e.zaxis[2], e.center[2]],
@@ -217,8 +264,10 @@ def parse_element(raw: Dict, kind: str) -> Element:
     m = mat_from_list(t)
     dims = raw.get("dimensions") or [0, 0, 0]
     category, is_open = _category(raw.get("category"))
-    poly = [tuple(float(v) for v in c[:3]) for c in (raw.get("polygonCorners") or []) if len(c) >= 2]
-    poly = [(c[0], c[1], c[2] if len(c) > 2 else 0.0) for c in poly]
+    poly: List[Tuple[float, float, float]] = []
+    for c in raw.get("polygonCorners") or []:
+        if isinstance(c, (list, tuple)) and len(c) >= 2:
+            poly.append((float(c[0]), float(c[1]), float(c[2]) if len(c) > 2 else 0.0))
     return Element(
         id=str(raw.get("identifier", "")),
         kind=kind,
@@ -242,7 +291,10 @@ def parse_captured_room(raw: Dict, index: int, name: str, description: str) -> S
 
     sections = []
     for s in raw.get("sections") or []:
-        label, _ = _category(s.get("label")) if isinstance(s.get("label"), dict) else (s.get("label"), None)
+        if not isinstance(s, dict):
+            continue
+        raw_label = s.get("label")
+        label = _category(raw_label)[0] if isinstance(raw_label, dict) else raw_label
         c = s.get("center") or [0, 0, 0]
         sections.append(Section(label=str(label or "unidentified"), center=(float(c[0]), float(c[1]), float(c[2]))))
     return ScannedRoom(
@@ -263,8 +315,11 @@ def load_package(path: str) -> ScanPackage:
         raw = reader.json(entry.get("capturedRoomFile", ""))
         if not isinstance(raw, dict):
             continue
-        rooms.append(parse_captured_room(raw, int(entry.get("index", i)), str(entry.get("name") or f"Room {i + 1}"),
-                                         str(entry.get("description") or "")))
+        room = parse_captured_room(raw, int(entry.get("index", i)), str(entry.get("name") or f"Room {i + 1}"),
+                                   str(entry.get("description") or ""))
+        if entry.get("level") is not None:
+            room.level = _int(entry.get("level"))
+        rooms.append(room)
     colors: Dict[str, str] = {}
     colors_raw = reader.json(manifest.get("colorsFile") or "colors.json") or {}
     for room in colors_raw.get("rooms", []):
@@ -277,20 +332,114 @@ def load_package(path: str) -> ScanPackage:
         t = p.get("transform") or []
         if len(t) != 16:
             continue
-        photos.append(Photo(file=str(p.get("file")), room_index=int(p.get("roomIndex", 0)), transform=[float(v) for v in t],
+        photos.append(Photo(file=str(p.get("file")), room_index=int(p.get("roomIndex", 0)),
+                            transform=[float(v) for v in t],
                             width=int(p.get("imageWidth", 0)), height=int(p.get("imageHeight", 0)),
-                            fx=float(p.get("fx", 0)), fy=float(p.get("fy", 0)), cx=float(p.get("cx", 0)), cy=float(p.get("cy", 0))))
+                            fx=float(p.get("fx", 0)), fy=float(p.get("fy", 0)),
+                            cx=float(p.get("cx", 0)), cy=float(p.get("cy", 0))))
     areas: List[AreaMarker] = []
     for a in manifest.get("areas") or []:
         pos = a.get("position") or [0, 0, 0]
-        areas.append(AreaMarker(name=str(a.get("name") or "Area"), position=(float(pos[0]), float(pos[1]), float(pos[2])),
+        areas.append(AreaMarker(name=str(a.get("name") or "Area"),
+                                position=(float(pos[0]), float(pos[1]), float(pos[2])),
                                 room_index=int(a.get("roomIndex", 0)), exclude=bool(a.get("exclude", False))))
-    return ScanPackage(path=path, manifest=manifest, rooms=rooms, colors=colors, photos=photos, areas=areas)
+    return ScanPackage(path=path, manifest=manifest, rooms=rooms, colors=colors, photos=photos, areas=areas,
+                       object_photos=_object_photos(reader, manifest), voice_notes=_voice_notes(reader, manifest),
+                       door_links=_door_links(reader, manifest), stair_markers=_stair_markers(manifest),
+                       scan_mode="walkthrough" if manifest.get("scanMode") == "walkthrough" else "rooms")
+
+
+def _vec3(v) -> Optional[Tuple[float, float, float]]:
+    if isinstance(v, (list, tuple)) and len(v) >= 3:
+        try:
+            return (float(v[0]), float(v[1]), float(v[2]))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _int(v, default: int = 0) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _object_photos(reader: _Reader, manifest: Dict) -> Dict[str, ObjectPhoto]:
+    """objectphotos.json (package v3, optional): one best crop per RoomPlan object."""
+    raw = reader.json(manifest.get("objectPhotosFile") or "objectphotos.json")
+    out: Dict[str, ObjectPhoto] = {}
+    if not isinstance(raw, dict):
+        return out
+    for p in raw.get("photos") or []:
+        if not isinstance(p, dict) or not p.get("id") or not p.get("file"):
+            continue
+        oid = str(p["id"])
+        try:
+            score = float(p.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        if oid in out and out[oid].score >= score:
+            continue
+        out[oid] = ObjectPhoto(id=oid, room_index=_int(p.get("roomIndex")), category=str(p.get("category") or ""),
+                               file=str(p["file"]), score=score)
+    return out
+
+
+def _voice_notes(reader: _Reader, manifest: Dict) -> List[Dict]:
+    raw = reader.json(manifest.get("voiceNotesFile") or "voicenotes.json")
+    if not isinstance(raw, dict):
+        return []
+    return [n for n in raw.get("notes") or [] if isinstance(n, dict) and isinstance(n.get("text"), str)]
+
+
+def _door_links(reader: _Reader, manifest: Dict) -> List[Dict]:
+    """doorlinks.json (package v3, optional), in the snake_case shape convert() takes."""
+    raw = reader.json(manifest.get("doorLinksFile") or "doorlinks.json")
+    if not isinstance(raw, dict):
+        return []
+    out = []
+    for lk in raw.get("links") or []:
+        if not isinstance(lk, dict):
+            continue
+        lri = lk.get("leadsToRoomIndex")
+        out.append({"room_index": _int(lk.get("roomIndex")),
+                    "door_id": str(lk["doorId"]) if lk.get("doorId") else None,
+                    "leads_to": str(lk.get("leadsTo") or "").strip() or None,
+                    "leads_to_room_index": _int(lri) if lri is not None else None,
+                    "outside": bool(lk.get("outside", False)),
+                    "position": list(_vec3(lk.get("position")) or []) or None,
+                    "source": str(lk.get("source") or "user")})
+    return out
+
+
+def _stair_markers(manifest: Dict) -> List[StairMarker]:
+    out = []
+    for m in manifest.get("stairs") or []:
+        if not isinstance(m, dict):
+            continue
+        pos = _vec3(m.get("position"))
+        if pos is None:
+            continue
+        end = "top" if m.get("end") == "top" else "bottom"
+        out.append(StairMarker(position=pos, room_index=_int(m.get("roomIndex")), end=end,
+                               source="auto" if m.get("source") == "auto" else "user"))
+    return out
 
 
 def section_name(label: str) -> Optional[str]:
     if label in SECTION_NAMES:
         return SECTION_NAMES[label]
     return label[:1].upper() + label[1:] if label else None
+
+
+def room_name_for_section(label: str) -> Optional[str]:
+    """RoomPlan section label as a room name in plain English: livingRoom -> "Living room"."""
+    if label in ROOM_NAMES:
+        return ROOM_NAMES[label]
+    if not label:
+        return None
+    words = re.sub(r"(?<!^)([A-Z])", r" \1", label).lower()
+    return words[:1].upper() + words[1:]
 
 
