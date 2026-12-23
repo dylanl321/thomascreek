@@ -97,6 +97,8 @@ def _load_starters() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any
 
 
 STARTERS, STARTER_THEMES = _load_starters()
+# Every tile no room uses yet, to look at on a test device (?id=all_tiles). No moment, rule or model picks it.
+TEST_SCREEN = "all_tiles"
 # How the app behaves around the screen, from the design (walk-up brightness by proximity, the moment-switch strip and
 # cross-fade) and the tablet RGB colour per moment (read by house mode's `light`). Sent as they are; the app ignores
 # what it doesn't know.
@@ -365,7 +367,8 @@ class WallScreens:
         wall_for = getattr(hm, "wall_for", None)
         if callable(wall_for):
             listing = [{"id": sid, "name": sc.get("name"), "room": sc.get("room"),
-                        "tiles": sorted({t["tile"] for t in sc.get("layout", [])})} for sid, sc in screens.items()]
+                        "tiles": sorted({t["tile"] for t in sc.get("layout", [])})} for sid, sc in screens.items()
+                       if sid != TEST_SCREEN]
             try:
                 ans = wall_for(home.get("room"), listing, own=home["id"])
             except Exception:  # noqa: BLE001  house mode failing never blanks a wall

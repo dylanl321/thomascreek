@@ -145,3 +145,6 @@ problems, the screen it shows right now and why (its own, a house-mode rule, the
 this body in its theme. It lists the tablets still on Fully Kiosk (read from Home Assistant), gives setup steps while
 none run our app, draws every screen, and edits screens (tiles, theme, night, idle; saved through the same checks as
 `PUT /v1/wall/screens`) and themes. The drawings are the layout the hub sends; tablet cameras are never used.
+
+The starter screen `all_tiles` holds the tiles no room uses yet. It is there to look at on an admin's or test device
+(`?id=all_tiles`); no moment, rule or model puts it on a wall, though an admin may still assign it.

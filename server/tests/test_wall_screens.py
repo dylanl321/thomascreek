@@ -34,6 +34,19 @@ def test_every_starter_screen_and_theme_passes_its_own_check():
         assert check_theme(tid, theme)["colors"], tid
 
 
+def test_the_test_screen_is_for_an_admins_device_and_no_moment(tablet, hub, people, monkeypatch):
+    dylan = people["phones"]["Dylan"]
+    r = dylan.client.get("/v1/wall/screen?id=all_tiles", headers=dylan.h)
+    assert {"countdown", "chores", "cameras", "tree", "energy"} <= {t["tile"] for t in r.json()["screen"]["layout"]}
+    data = dylan.client.get("/v1/wall/data?id=all_tiles", headers=dylan.h)
+    assert data.status_code == 200 and len(data.json()["tiles"]) >= 6
+    assert tablet.client.get("/v1/wall/screen?id=all_tiles", headers=tablet.h).status_code == 403
+    offered = []
+    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: offered.extend(screens))
+    tablet.client.get("/v1/wall/screen", headers=tablet.h)
+    assert offered and "all_tiles" not in {x["id"] for x in offered}
+
+
 def test_a_tablet_gets_the_screen_for_its_room_with_full_control(tablet, hub):
     r = tablet.client.get("/v1/wall/screen", headers=tablet.h)
     assert r.status_code == 200, r.text
