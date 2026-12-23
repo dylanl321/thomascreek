@@ -31,6 +31,7 @@ final class BodyTests: XCTestCase {
         "sport_teams": { try self.decoder.decode(SportLeagues.self, from: $0) },
         "sport_teams_league": { try self.decoder.decode(SportTeamList.self, from: $0) },
         "sport_mine": { try self.decoder.decode(MySport.self, from: $0) },
+        "taste": { try self.decoder.decode(TasteProfile.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {

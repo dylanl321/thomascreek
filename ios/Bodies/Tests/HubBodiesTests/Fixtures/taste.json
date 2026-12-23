@@ -1,0 +1,63 @@
+{
+ "channels": [],
+ "choices": [
+  "action",
+  "adventure",
+  "animation",
+  "comedy",
+  "crime",
+  "documentary",
+  "drama",
+  "family",
+  "fantasy",
+  "history",
+  "horror",
+  "music",
+  "mystery",
+  "romance",
+  "science fiction",
+  "sport",
+  "thriller",
+  "western"
+ ],
+ "curated_by": "rules",
+ "films_share": 0,
+ "genres": [],
+ "hidden": [
+  {
+   "key": "vod:thomas-creek:102",
+   "title": "Some film"
+  }
+ ],
+ "learning": false,
+ "less": [
+  {
+   "genre": "horror",
+   "label": "Horror"
+  }
+ ],
+ "more": [
+  {
+   "genre": "comedy",
+   "label": "Comedy"
+  }
+ ],
+ "paused": false,
+ "person": {
+  "id": "per_8d98029df3ad40fd88a8",
+  "name": "Parent",
+  "role": "admin"
+ },
+ "summary": "Watch a few more things while picked as yourself and your rows will start to fit you.",
+ "titles": [
+  {
+   "genres": [],
+   "key": "series:thomas-creek:50",
+   "kind": "series",
+   "plays": 1,
+   "title": "Cartoon Show"
+  }
+ ],
+ "when": "evening",
+ "when_label": "evenings"
+}

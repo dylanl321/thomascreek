@@ -1178,3 +1178,66 @@ struct DinnerReply: Codable, Hashable {
     var message: String
     var resumed: [String]?
 }
+// MARK: - Taste profile
+
+/// `GET /v1/me/taste` (or `/v1/people/{id}/taste` for a parent looking at a child), and the answer to every
+/// change under it: what the hub learned this person likes to watch, and what they told it. The hub orders the
+/// TVs' rows and picks the hero with it; the phone only shows it and sends the person's choices back.
+struct TasteProfile: Codable, Hashable {
+    var person: Person
+    var paused: Bool
+    var learning: Bool
+    var summary: String
+    var curatedBy: String?
+    var genres: [Genre]
+    var more: [Choice]
+    var less: [Choice]
+    var filmsShare: Int?
+    var when: String?
+    var whenLabel: String?
+    var channels: [Channel]?
+    var titles: [Title]
+    var hidden: [Hidden]
+    var choices: [String]?
+
+    struct Person: Codable, Hashable {
+        var id: String
+        var name: String?
+        var role: String?
+    }
+
+    struct Genre: Codable, Hashable, Identifiable {
+        var genre: String
+        var label: String
+        var share: Int
+        var id: String { genre }
+    }
+
+    struct Choice: Codable, Hashable, Identifiable {
+        var genre: String
+        var label: String
+        var id: String { genre }
+    }
+
+    struct Channel: Codable, Hashable, Identifiable {
+        var key: String
+        var title: String
+        var plays: Int
+        var id: String { key }
+    }
+
+    struct Title: Codable, Hashable, Identifiable {
+        var key: String
+        var kind: String
+        var title: String
+        var plays: Int
+        var genres: [String]?
+        var id: String { key }
+    }
+
+    struct Hidden: Codable, Hashable, Identifiable {
+        var key: String
+        var title: String
+        var id: String { key }
+    }
+}
