@@ -25,6 +25,7 @@ from .settings import PersonSettings
 from .smart import Smart
 from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
+from .wallscreens import WallScreens
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
 from .adapters.trips import Trek
@@ -40,7 +41,7 @@ from .events import EventBus
 from .home import HomeModel
 from .household import Household
 from .notify import Notifier
-from .policy import Policy, Subject
+from .policy import WALL_PLATFORM, Policy, Subject
 from .push import APNs
 from .onepassword import OnePasswordSync
 from .kitchen import Kitchen
@@ -112,6 +113,7 @@ class Hub:
         self.trek = Trek(config.trek, vault)
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
+        self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
         self.onepassword = OnePasswordSync(config.onepassword, vault)
@@ -385,6 +387,7 @@ class Hub:
             shared_areas=person.get("shared_areas") or [], grants=person.get("grants") or [],
             denies=person.get("denies") or [], tv_device=person.get("tv_device"), at_home=at_home,
             device_id=device["id"], name=f"{person['name']}'s {device.get('model') or 'device'}",
+            wall=person["role"] == "tablet" and at_home and device.get("platform") == WALL_PLATFORM,
         )
 
     def subject_for_person(self, person: dict[str, Any], at_home: bool = True, device_id: str | None = None) -> Subject:

@@ -49,7 +49,8 @@ ROLE_CAPABILITIES: dict[str, frozenset[str]] = {
     }),
     # A guest gets "own room" style control of their area (e.g. the apartment).
     "guest": frozenset({"lights.own_room", "climate.own_room", "media.own_tv"}),
-    # Shared wall screen: everyday adult controls, nothing private.
+    # Shared wall screen: everyday adult controls, nothing private. A wall tablet running our own app gets WALL_EXTRA
+    # on top (see below).
     "tablet": frozenset({
         "lights.all", "climate.all", "media.all", "holiday.looks", "family.view",
         "shopping.add", "inventory.search", "chores.do", "trips.view",
@@ -57,6 +58,13 @@ ROLE_CAPABILITIES: dict[str, frozenset[str]] = {
     # A phone nobody has been assigned to yet: the child's limits, no room.
     "pending": frozenset({"family.view", "holiday.pick"}),
 }
+
+# Dylan chose full control on the wall tablets (Dec 23 2026, thread "Build our own wall tablet app"): locks, the
+# garage and cameras for anyone at one. Only for a device that is our wall tablet app (enrolled with platform
+# WALL_PLATFORM), given to a "Shared tablet" person, calling from home. An iPad, a TV or a guest device given the same
+# role keeps the plain tablet list.
+WALL_PLATFORM = "android-wall"
+WALL_EXTRA = frozenset({"doors", "cameras"})
 
 TIERS = ("look", "everyday", "secure", "admin")
 
@@ -80,6 +88,8 @@ class Subject:
     # grant or a role would otherwise allow them.
     tv: bool = False
     tv_id: str | None = None
+    # Our own wall tablet app on the home network (state.subject_for): the tablet role plus WALL_EXTRA.
+    wall: bool = False
 
     @property
     def is_child_like(self) -> bool:
@@ -229,6 +239,8 @@ class Policy:
 
     def capabilities_for(self, s: Subject) -> list[str]:
         caps = set(ROLE_CAPABILITIES.get(s.role, frozenset()))
+        if s.wall and s.role == "tablet" and s.at_home and not s.tv:
+            caps |= WALL_EXTRA
         for g in s.grants:
             if "capability" in g:
                 caps.add(g["capability"])

@@ -37,6 +37,7 @@ include = ["hub*"]
 
 [tool.setuptools.package-data]
 hub = ["routes/*.css", "routes/*.js"]
+hub = ["routes/*.css", "wall_starters.json"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
