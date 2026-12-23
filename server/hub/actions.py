@@ -926,9 +926,13 @@ class ActionRunner:
             raise ActionError(status, code, message) from exc
         db.log(plan.action, outcome, person_id=s.person_id, device_id=s.device_id,
                target=plan.target.entity_id, params=_safe(plan.params), detail=detail, source=source)
+        if outcome == "ok" and source in ("app", "tv"):
+            _learn(self.hub, s, plan)
         if live and plan.target.entity_id and not plan.action.startswith("printer.") and \
                 (plan.custom is not None or not replied):
             self.hub.bus.publish({"type": "device", "entity_id": self.hub.home.event_id(plan.target.entity_id)})
+        if plan.action == "mode.run":
+            self._follow_mode(s, plan)
         await self._notice(s, plan, outcome)
         out: dict[str, Any] = {"ok": True, "message": msg, "dry_run": not live}
         if isinstance(plan.custom, dict) and plan.custom.get("job"):
@@ -936,6 +940,19 @@ class ActionRunner:
         if isinstance(plan.custom, dict) and plan.custom.get("command_id"):
             out["command_id"] = plan.custom["command_id"]
         return out
+
+    def _follow_mode(self, s: Subject, plan: Plan) -> None:
+        """A manual mode named for a part of the day ("Goodnight", "Away") moves the house mode too (screens only)."""
+        hm = getattr(self.hub, "housemode", None)
+        mode = next((m for m in self.hub.config.modes if m.id == plan.target.entity_id), None)
+        if hm is None or mode is None:
+            return
+        try:
+            person = self.hub.db.person(s.person_id) if s.person_id else None
+            who = str(person["name"]).split()[0] if person and person.get("name") else None
+            hm.note_manual(s, mode.id, mode.name, who=who)
+        except Exception as exc:  # noqa: BLE001 - the mode ran; the screens just don't follow
+            log.info("house mode didn't follow %s: %s", mode.id, exc)
 
     def _name(self, eid: str) -> str | None:
         return ((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("friendly_name")
@@ -1136,3 +1153,21 @@ def friendly_failure(plan: Plan, exc: BaseException, name_of: Any = None) -> tup
         return 502, "failed", (f"{label} didn't answer, even after the hub tried to reconnect. Check it's plugged in "
                                "and on Wi-Fi, then try again.")
     return 502, "failed", f"The house didn't respond: {exc}"
+
+
+def _learn(hub: Any, s: Any, plan: Any) -> None:
+    """A person (or a TV with nobody picked) used something by hand: the use log learns it (hub/uselog.py)."""
+    use = getattr(hub, "uselog", None)
+    if use is None:
+        return
+    from .upnext import who_key
+
+    owner = who_key(person=s.person_id, tv=getattr(s, "tv_id", None) if getattr(s, "tv", False) else None)
+    if not plan.target.entity_id:
+        return
+    if plan.action == "mode.run":
+        key = f"scene:{plan.target.entity_id}"   # a mode's target is the mode's own id
+    else:
+        key = f"device:{plan.target.entity_id}"
+    use.record(owner, key, "press", screen="action")
+

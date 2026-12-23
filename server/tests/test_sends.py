@@ -202,6 +202,111 @@ def test_request_waits_then_becomes_a_send(plex, people, hub, monkeypatch):
     assert s["kind"] == "title" and s["ref"] == "42"
 
 
+def _seerr(hub, monkeypatch, info):
+    hub.config.jellyseerr.enabled = True
+    hub.config.jellyseerr.url = "http://seerr.test"
+    asked: list = []
+
+    async def details(kind, tmdb, fresh=False):
+        return info
+
+    async def submit(kind, tmdb, seasons):
+        asked.append((kind, tmdb, seasons))
+        info["mediaInfo"] = {"status": 2}
+        return {"id": 77}
+
+    monkeypatch.setattr(hub.jellyseerr, "details", details)
+    monkeypatch.setattr(hub.jellyseerr, "submit", submit)
+    monkeypatch.setattr(hub.actions, "is_live", lambda action: True)
+    return asked
+
+
+def test_sending_a_show_not_on_plex_requests_it(plex, people, hub, monkeypatch):
+    """Dec 23 2026: a show that isn't on Plex is requested by the send, then copied to the iPad when it lands."""
+    dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
+    info: dict = {"mediaInfo": None}
+    asked = _seerr(hub, monkeypatch, info)
+    pushes: list = []
+
+    async def send(**kw):
+        pushes.append(kw)
+
+    monkeypatch.setattr(hub.notify, "send", send)
+    r = dylan.client.post("/v1/sends", json={"person_ids": [people["theo"]["id"]], "kind": "request", "ref": "tv:50",
+                                             "title": "Bluey", "scope": "next", "count": 2}, headers=dylan.h)
+    assert r.status_code == 200, r.text
+    assert r.json()["request"] == "requested"
+    assert asked == [("tv", 50, None)]  # the whole show, so "next up" can start at episode 1
+    row = hub.db.one("SELECT * FROM requests WHERE external_id='77'")
+    assert row and row["requester_id"] == people["dylan"]["id"]
+    assert _ids(theo) == []
+    # Downloading: the grown-up sees how far along it is.
+    info["mediaInfo"] = {"status": 3, "downloadStatus": [{"size": 100, "sizeLeft": 25}]}
+    hub.sends.changed(people["theo"]["id"])
+    send_row = dylan.client.get("/v1/sends", headers=dylan.h).json()["people"][0]["sends"][0]
+    assert send_row["state"] == "downloading" and send_row["progress"] == 0.75
+    assert "75%" in send_row["detail"]
+    # It lands on Plex: the send becomes a show send, the iPad gets its next two, and the sender hears about it.
+    info["mediaInfo"] = {"status": 5, "ratingKey": 50}
+    hub.sends.changed(people["theo"]["id"])
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_show(mock)
+        assert _ids(theo) == ["101", "102"]
+    s = hub.sends.all(people["theo"]["id"])[0]
+    assert (s["kind"], s["ref"], s["scope"], s["count"]) == ("show", "50", "next", 2)
+    assert pushes and pushes[0]["person_ids"] == [people["dylan"]["id"]] and "Theo" in pushes[0]["body"]
+
+
+def test_sending_something_already_requested_doesnt_ask_twice(plex, people, hub, monkeypatch):
+    dylan = people["phones"]["Dylan"]
+    asked = _seerr(hub, monkeypatch, {"mediaInfo": {"status": 3, "requests": [{"id": 5}]}})
+    r = dylan.client.post("/v1/sends", json={"person_ids": [people["theo"]["id"]], "kind": "request", "ref": "movie:99",
+                                             "title": "Moana 2"}, headers=dylan.h)
+    assert r.status_code == 200, r.text
+    assert r.json()["request"] == "already" and asked == []
+
+
+def test_sending_a_request_thats_on_plex_is_a_plain_send(plex, people, hub, monkeypatch):
+    dylan = people["phones"]["Dylan"]
+    asked = _seerr(hub, monkeypatch, {"mediaInfo": {"status": 5, "ratingKey": 42}})
+    r = dylan.client.post("/v1/sends", json={"person_ids": [people["theo"]["id"]], "kind": "request", "ref": "movie:99",
+                                             "title": "Big Film"}, headers=dylan.h)
+    assert r.status_code == 200, r.text
+    assert r.json()["request"] == "on_plex" and asked == []
+    s = hub.sends.all(people["theo"]["id"])[0]
+    assert (s["kind"], s["ref"], s["scope"]) == ("title", "42", "one")
+
+
+def test_season_send_asks_for_that_season(plex, people, hub, monkeypatch):
+    dylan = people["phones"]["Dylan"]
+    asked = _seerr(hub, monkeypatch, {"mediaInfo": None})
+    r = dylan.client.post("/v1/sends", json={"person_ids": [people["theo"]["id"]], "kind": "request", "ref": "tv:8",
+                                             "title": "Show", "scope": "season", "season": 3}, headers=dylan.h)
+    assert r.status_code == 200, r.text
+    assert asked == [("tv", 8, [3])]
+
+
+
+def test_latest_season_send_asks_for_the_newest_season_only(plex, people, hub, monkeypatch):
+    dylan = people["phones"]["Dylan"]
+    asked = _seerr(hub, monkeypatch, {"mediaInfo": None, "seasons": [{"seasonNumber": 0}, {"seasonNumber": 1},
+                                                                     {"seasonNumber": 2}]})
+    r = dylan.client.post("/v1/sends", json={"person_ids": [people["theo"]["id"]], "kind": "request", "ref": "tv:8",
+                                             "title": "Show", "scope": "season"}, headers=dylan.h)
+    assert r.status_code == 200, r.text
+    assert asked == [("tv", 8, [2])]
+
+
+def test_request_send_says_when_requests_are_off(plex, people, hub, monkeypatch):
+    dylan = people["phones"]["Dylan"]
+    _seerr(hub, monkeypatch, {"mediaInfo": None})
+    monkeypatch.setattr(hub.actions, "is_live", lambda action: False)
+    r = dylan.client.post("/v1/sends", json={"person_ids": [people["theo"]["id"]], "kind": "request", "ref": "tv:8",
+                                             "title": "Show"}, headers=dylan.h)
+    assert r.status_code == 503 and r.json()["error"] == "dry_run"
+    assert hub.sends.all(people["theo"]["id"]) == []
+
+
 def test_overview_shows_whats_on_each_ipad(plex, people, hub):
     dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
     with respx.mock(assert_all_called=False) as mock:

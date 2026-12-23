@@ -173,7 +173,8 @@ def _page_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
     return _page("People · Thomas Creek Hub", f"""
 {_nav("/admin/people", h)}
 <h1>People and devices</h1>
-<div class=dim>{len(people)} people · {sum(len(v) for v in by_person.values())} devices in use</div>
+<div class=dim>{len(people)} people · {sum(len(v) for v in by_person.values())} devices in use ·
+<a href=/admin/network/devices>Network devices: names and owners for everything on the Wi-Fi</a></div>
 {flash_html}
 {waiting}
 <div class=card style="margin-top:14px"><details class=key><summary><span>Add a device or a person</span><span class=dim>how</span></summary>

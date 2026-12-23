@@ -127,6 +127,11 @@ def test_every_camera_dark_is_a_frigate_problem_but_one_camera_is_not(watch):
     assert run(watch, stats(12, one), t + fw.CAMERA_DOWN_S + 1)[1] == 0
     assert watch.told == [("Front house camera has no picture", watch.told[0][1])]
     assert "Front house" in watch.row(now=t + fw.CAMERA_DOWN_S + 1)["error"]
+    # Needs you names the camera as a "check soon", not "Camera feeds is down" (Dec 23 2026).
+    assert watch.row(now=t + fw.CAMERA_DOWN_S - 1)["attention"] is None
+    item = watch.row(now=t + fw.CAMERA_DOWN_S + 1)["attention"]
+    assert item["level"] == "warn" and item["key"] == "camera_dark:140_front_house"
+    assert item["text"].startswith("Front house camera has no picture: Front house for 15 min; the other 2 cameras")
     run(watch, stats(13, one), t + fw.CAMERA_DOWN_S + 120)
     assert len(watch.told) == 1                                    # told once, not every minute
     run(watch, stats(14), t + fw.CAMERA_DOWN_S + 180)
@@ -162,3 +167,18 @@ def test_admin_page_shows_camera_feeds_and_restarts_frigate(watch, hub, people, 
         r = home_client.post("/admin/frigate/restart", data={"csrf": csrf}, follow_redirects=False)
     assert r.status_code == 303 and "restarting" in r.headers["location"] and restart.call_count == 1
     assert hub.db.one("SELECT outcome FROM activity WHERE action='frigate.restart'")["outcome"] == "ok"
+
+
+def test_one_dark_camera_is_a_check_soon_on_needs_you(watch, hub):
+    from hub import needsyou
+
+    t = 7_000_000.0
+    one = {"140_driveway": 5.0, "140_front_house": 0.0, "140_garden": 5.0}
+    run(watch, stats(1, one), t)
+    run(watch, stats(2, one), t + fw.CAMERA_DOWN_S + 1)
+    items = admin_health.attention_items(hub)
+    cams = [i for i in items if "camera" in i["text"].lower()]
+    assert len(cams) == 1 and cams[0]["kind"] == "camera" and cams[0]["level"] == "warn"
+    assert not any(i["text"].startswith("Camera feeds is down") for i in items)
+    found = [i for i in needsyou.items(hub) if i["kind"] == "camera"]
+    assert found[0]["title"] == "Front house camera has no picture" and found[0]["short"] == "Check soon"

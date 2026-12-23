@@ -84,7 +84,8 @@ struct SmartCard: Codable, Hashable, Identifiable {
     var style: String?
     var buttons: [Button]
 
-    struct Item: Codable, Hashable { var title: String; var value: String?; var url: String? }
+    /// `level` (optional): "bad", "warn" or "more", so each line's dot says how serious that line is.
+    struct Item: Codable, Hashable { var title: String; var value: String?; var url: String?; var level: String? }
 
     struct Button: Codable, Hashable {
         var title: String
@@ -224,6 +225,8 @@ struct HomeSnapshot: Codable, Hashable {
     var appliances: [Appliance]?
     /// What each house feature has behind it ("inventory", "workshop", "youtube", "recipes"). Nil from an older hub.
     var features: [String: Feature]?
+    /// Which mode the house is in and why (hub housemode.py). Nil from an older hub and for a guest.
+    var houseMode: HouseModeNow?
 
     /// The hub's word on one feature: `hidden` means leave its tile out; `detail` is the tile's line.
     struct Feature: Codable, Hashable {
@@ -245,6 +248,8 @@ struct HomeSnapshot: Codable, Hashable {
         var items: [StatusItem]?
         /// The hub's live link to Home Assistant is up (nil from an older hub).
         var haLive: Bool?
+        /// Every problem is already on the "Needs you" card on this screen: the strip has nothing of its own to say.
+        var covered: Bool?
     }
     struct StatusItem: Codable, Hashable, Identifiable {
         var id: String
@@ -278,6 +283,38 @@ struct HomeSnapshot: Codable, Hashable {
 }
 
 struct Mode: Codable, Hashable, Identifiable { var id: String; var name: String; var symbol: String?; var active: Bool? }
+
+/// The house mode (GET /v1/house/mode, /v1/home `house_mode`, event `house_mode`): morning rush, school day, home day,
+/// dinner, wind-down, bedtime, away or guests over. It changes what screens show, never a device. A grown-up gets
+/// `choices` and may get `suggest`: one of the house's own modes to run by hand (the hub never runs it).
+struct HouseModeNow: Codable, Hashable {
+    var id: String
+    var name: String
+    var symbol: String?
+    var why: String?
+    var source: String?          // auto, set (picked by a person), mode (a manual mode ran)
+    var by: String?
+    var until: String?
+    var next: Next?
+    var canSet: Bool?
+    var choices: [Choice]?
+    var suggest: Suggest?
+
+    struct Next: Codable, Hashable { var id: String; var name: String; var at: String?; var clock: String? }
+    struct Choice: Codable, Hashable, Identifiable { var id: String; var name: String; var symbol: String? }
+    struct Suggest: Codable, Hashable { var modeId: String; var name: String; var symbol: String?; var line: String? }
+
+    var picked: Bool { source == "set" || source == "mode" }
+    /// An event carries only the mode; keep the choices and suggestion the last full answer gave.
+    func merged(into old: HouseModeNow?) -> HouseModeNow {
+        var out = self
+        out.canSet = canSet ?? old?.canSet
+        out.choices = choices ?? old?.choices
+        if out.id != old?.id { out.suggest = suggest } else { out.suggest = suggest ?? old?.suggest }
+        return out
+    }
+}
+struct HouseModeReply: Codable, Hashable { var ok: Bool?; var message: String?; var houseMode: HouseModeNow? }
 struct Floor: Codable, Hashable, Identifiable { var id: String; var name: String; var roomIds: [String] }
 
 struct Room: Codable, Hashable, Identifiable {
@@ -1369,5 +1406,203 @@ struct AISummary: Codable, Hashable {
         var brainJob: Bool?
         /// Spend under a name nobody registered: counted toward the limit, no switch.
         var unregistered: Bool?
+    }
+}
+
+// MARK: - House upkeep (GET /v1/upkeep, hub/selffix.py)
+
+/// Chores off the Home screen, what the hub is fixing now, and what it fixed by itself this week. Admins only.
+struct UpkeepBody: Codable, Hashable {
+    var jobs: [UpkeepJob]
+    var fixing: [UpkeepFixing]
+    var fixed: [FixRecord]
+    var fixedByItself: Int
+    var nextReminder: String?
+    var summary: String
+}
+
+struct UpkeepJob: Codable, Hashable, Identifiable {
+    var key: String
+    var kind: String
+    /// "Hub", or the name another part of the hub gave its chores ("Smart home devices").
+    var group: String
+    /// warn or bad
+    var level: String
+    var title: String
+    var why: String
+    var short: String?
+    /// Where the iPhone opens it (thomascreek://…).
+    var ref: String?
+    var link: String?
+    /// "Why is this broken?" on the hub web page, when it has one.
+    var whyRef: String?
+    var id: String { key }
+}
+
+struct UpkeepFixing: Codable, Hashable, Identifiable {
+    var key: String
+    var title: String
+    var label: String
+    var since: Double
+    var id: String { key }
+}
+
+/// One row of the hub's fix log: something it (or an admin) fixed or tried.
+struct FixRecord: Codable, Hashable, Identifiable {
+    var id: String
+    var at: Double
+    var key: String
+    /// house or media
+    var area: String
+    var action: String
+    var label: String
+    /// hub (by itself) or admin
+    var by: String
+    var ok: Bool
+    var words: String
+    var title: String
+    var date: Date { Date(timeIntervalSince1970: at) }
+}
+
+// MARK: - Network activity
+
+/// `GET /v1/network/activity` and `/v1/network/activity/summary` (hub/netsense.py): what the kids' devices did on
+/// the home network, summed by the hub from the Firewalla's flows, for all the kids or one child. Kids only: the hub
+/// never sends a grown-up's, shared or unassigned device. The hub decides what stands out and writes the summary.
+struct NetworkActivity: Codable, Hashable {
+    var period: String
+    var since: Double?
+    var until: Double?
+    var readAt: Double?
+    var scope: Scope
+    var totals: Totals
+    var categories: [Category]
+    var devices: [Device]
+    var sites: [Site]
+    var flags: [Flag]
+    var partial: Bool?
+    var views: [ViewOption]?
+    var summary: Summary?
+    var knownKidDevices: Int?
+
+    struct Scope: Codable, Hashable {
+        var kind: String
+        var id: String
+        var title: String
+    }
+
+    struct Totals: Codable, Hashable {
+        var total: Double
+        var down: Double
+        var up: Double
+        var size: String
+        var devices: Int
+        var blocked: Int?
+        var inboundBlocked: Int?
+    }
+
+    struct Category: Codable, Hashable, Identifiable {
+        var id: String
+        var label: String
+        var size: String
+        var share: Double
+    }
+
+    struct Device: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var type: String?
+        var owner: String?
+        var ownerId: String?
+        var total: Double
+        var up: Double
+        var down: Double
+        var size: String
+        var categories: [Category]?
+        var sites: [Site]?
+        var blocked: Int?
+
+        struct Category: Codable, Hashable, Identifiable {
+            var id: String
+            var label: String
+            var size: String
+        }
+    }
+
+    struct Site: Codable, Hashable, Identifiable {
+        var domain: String
+        var size: String
+        var id: String { domain }
+    }
+
+    struct Flag: Codable, Hashable, Identifiable {
+        var level: String       // bad | warn | note
+        var kind: String
+        var text: String
+        var device: String?
+        var id: String { "\(kind):\(device ?? ""):\(text)" }
+    }
+
+    struct ViewOption: Codable, Hashable, Identifiable {
+        var id: String
+        var title: String
+    }
+
+    struct Summary: Codable, Hashable {
+        var headline: String
+        var text: String
+        var points: [String]
+        var by: String          // ai | rules
+        var note: String?
+    }
+}
+
+/// `POST /v1/network/ask`: a question about the network, answered in plain words.
+struct NetworkAnswer: Codable, Hashable {
+    var answer: String
+    var by: String
+}
+// MARK: - What the house learned from use
+
+/// `GET /v1/me/use` (or `/v1/people/{id}/use` for a parent looking at a child), and the answer to every change
+/// under it (hub/uselog.py): what this person uses most, what keeps showing and is never opened (it sinks), and
+/// the hub's "You never open X. Quiet it?" offers. The hub learns and decides; the phone shows it and answers.
+struct UseProfile: Codable, Hashable {
+    var paused: Bool
+    var learned: [Learned]
+    var sinking: [Sinking]
+    var quieted: [Quieted]
+    var offers: [Offer]
+
+    struct Learned: Codable, Hashable, Identifiable {
+        var useKey: String
+        var kind: String
+        var label: String
+        var weight: Double
+        var lastUsed: Double?
+        var id: String { useKey }
+    }
+
+    struct Sinking: Codable, Hashable, Identifiable {
+        var useKey: String
+        var kind: String
+        var label: String
+        var why: String
+        var id: String { useKey }
+    }
+
+    struct Quieted: Codable, Hashable, Identifiable {
+        var useKey: String
+        var at: Double?
+        var id: String { useKey }
+    }
+
+    struct Offer: Codable, Hashable, Identifiable {
+        var useKey: String
+        var kind: String
+        var label: String
+        var why: String
+        var ask: String
+        var id: String { useKey }
     }
 }

@@ -14,6 +14,11 @@ The push tells each problem once:
   working or expire soon (`keycheck`), services that don't answer (the house brain's health watch), phones
   waiting to be approved (`routes/auth`), and push itself being off (it can't be pushed).
 - New items found in one pass go out as one push, and every push replaces the last one on the Lock Screen.
+
+Fix first, tell after (Dec 23 2026, hub/selffix.py): each pass the hub first tries its own safe fix for anything
+broken and looks again. What it fixed is never pushed and never on the Home card (it goes in the fix log); what it is
+still fixing is held; what it tried in vain is pushed at once with what was tried. Warnings are chores: they leave
+the Home card and the push for the House upkeep list under Systems, with one reminder on Sunday.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("hub.needsyou")
 
 KV = "needs_you.told"
+LEGACY_GROUP = "needs_you"  # each push's group is "needs_you:<hash of its items>"
 CHECK_S = 120.0
 STARTUP_GRACE_S = 10 * 60.0   # after a restart TVs and services are still checking in
 BAD_FOR_S = 5 * 60.0
@@ -88,7 +94,8 @@ def items(h: "Hub", now: float | None = None) -> list[dict[str, str]]:
                     "link": link, "action": "Approve" if link == "/admin/people" else "Open",
                     "ref": APP_REFS.get(i["kind"]) or (why_ref(i["key"]) if i["kind"] == "downloads"
                                                        else "thomascreek://systems"),
-                    "short": "Broken" if i["level"] == "bad" else "Check soon", "name": title})
+                    "short": i.get("short") or ("Broken" if i["level"] == "bad" else "Check soon"),
+                    "name": i.get("name") or title})
     try:  # house-app features hidden from the family until a key is added (hub/features.py)
         for f in h.features.setup_list():
             title = f"{f['title']} is hidden in the app"
@@ -113,6 +120,8 @@ def push_words(new: list[dict[str, str]], total: int) -> tuple[str, str, str]:
         i = new[0]
         title = i["title"] if i["kind"] not in ("tv", "tv_test") else f"{i['name']}: {i['short'].lower()}"
         body = i["why"] or "Open to see what to do."
+        if i.get("tried"):
+            body += f" The hub tried first: {i['tried']}"
         ref = i["ref"]
     else:
         bad = sum(1 for i in new if i["level"] == "bad")
@@ -122,8 +131,6 @@ def push_words(new: list[dict[str, str]], total: int) -> tuple[str, str, str]:
         if len(new) > 4:
             body += f"; and {len(new) - 4} more"
         ref = "thomascreek://home"
-    if total > len(new):
-        body += f" ({total} on the list in all.)"
     return title[:120], body[:600], ref
 
 
@@ -137,8 +144,8 @@ class NeedsYou:
         self.first_seen: dict[str, float] = {}
         self._task: asyncio.Task[None] | None = None
 
-    def current(self) -> list[dict[str, str]]:
-        """The list as of the last check (worked out now if there hasn't been one)."""
+    def everything(self) -> list[dict[str, str]]:
+        """The whole list as of the last check, chores included (worked out now if there hasn't been one)."""
         if self.checked_at is None:
             try:
                 self.latest = items(self.hub)
@@ -147,6 +154,20 @@ class NeedsYou:
                 log.info("needs you: %s", type(exc).__name__)
                 return []
         return self.latest
+
+    def current(self) -> list[dict[str, str]]:
+        """What the Home card shows: real problems the hub isn't fixing right now. Chores wait in House upkeep."""
+        from .selffix import is_upkeep
+
+        sf = getattr(self.hub, "self_fix", None)
+        held = sf.held() if sf is not None else set()
+        out = []
+        for i in self.everything():
+            if is_upkeep(i) or i["key"] in held:
+                continue
+            t = sf.tried(i["key"]) if sf is not None else None
+            out.append({**i, "tried": t.words} if t is not None else i)
+        return out
 
     def due(self, found: list[dict[str, str]], now: float) -> list[dict[str, str]]:
         """The items to push now, and the told list brought up to date. Updates `first_seen` too."""
@@ -159,9 +180,17 @@ class NeedsYou:
         told = {k: v for k, v in told.items() if now - float(v.get("seen") or v.get("t") or 0) < FORGET_S}
         for k in live & told.keys():
             told[k]["seen"] = now
+        from .selffix import is_upkeep
+
+        sf = getattr(self.hub, "self_fix", None)
+        held = sf.held(now) if sf is not None else set()
         out = []
         for i in found:
-            if i["key"] in told or i["kind"] in TOLD_ELSEWHERE:
+            if i["key"] in told or i["kind"] in TOLD_ELSEWHERE or i["key"] in held or is_upkeep(i):
+                continue
+            t = sf.tried(i["key"]) if sf is not None else None
+            if t is not None:  # the hub already waited and tried: tell now, with what it tried
+                out.append({**i, "tried": t.words})
                 continue
             if now - self.first_seen[i["key"]] < (BAD_FOR_S if i["level"] == "bad" else WARN_FOR_S):
                 continue
@@ -169,28 +198,66 @@ class NeedsYou:
         self.hub.db.kv_set(KV, told)
         return out
 
-    def mark_told(self, told_items: list[dict[str, str]], now: float) -> None:
+    def mark_told(self, told_items: list[dict[str, str]], now: float, group: str | None = None) -> None:
         told = dict(self.hub.db.kv_get(KV) or {})
-        told.update({i["key"]: {"t": now, "seen": now} for i in told_items})
+        told.update({i["key"]: {"t": now, "seen": now, **({"g": group} if group else {})} for i in told_items})
         self.hub.db.kv_set(KV, told)
+
+    async def clear_fixed(self, found: list[dict[str, str]]) -> None:
+        """A push whose problems have all gone leaves the inbox and the Lock Screen by itself (History keeps it)."""
+        live = {i["key"] for i in found}
+        raw = self.hub.db.kv_get(KV) or {}
+        told: dict[str, dict] = {k: dict(v) for k, v in raw.items() if isinstance(v, dict)}
+        groups: dict[str, list[str]] = {}
+        for k, v in told.items():
+            if v.get("g") and not v.get("cleared"):
+                groups.setdefault(str(v["g"]), []).append(k)
+        changed = False
+        for g, keys in groups.items():
+            if live.isdisjoint(keys):
+                await self.hub.notify.clear_group(g, reason="fixed")
+                for k in keys:
+                    told[k]["cleared"] = 1
+                changed = True
+        if changed:
+            self.hub.db.kv_set(KV, told)
+        if not any(i["kind"] not in TOLD_ELSEWHERE for i in found):
+            # Pushes from before each one had its own group: gone once nothing on the list is pushed about.
+            await self.hub.notify.clear_group(LEGACY_GROUP, reason="fixed")
 
     async def check(self, now: float | None = None) -> list[dict[str, str]]:
         """One pass: refresh the list, tell admins about anything new. Returns what was pushed."""
         now = time.time() if now is None else now
         before = {i["key"] for i in self.latest}
         found = items(self.hub, now)
+        starting = now - self.hub.started_at < STARTUP_GRACE_S
+        sf = getattr(self.hub, "self_fix", None)
+        if sf is not None and not starting:
+            for i in found:
+                self.first_seen.setdefault(i["key"], now)
+            try:
+                found = await sf.heal(found, self.first_seen, now)  # fix first, tell after
+            except Exception as exc:  # noqa: BLE001 - telling still works without healing
+                log.info("needs you: self-fix failed: %s", type(exc).__name__)
         self.latest, self.checked_at = found, now
         if {i["key"] for i in found} != before:
             self.hub.bus.publish({"type": "smart", "data": {}})  # Home redraws the card
-        if now - self.hub.started_at < STARTUP_GRACE_S:
+        if starting:
             return []
+        if sf is not None:
+            try:
+                await sf.sunday(found, now)
+            except Exception as exc:  # noqa: BLE001
+                log.info("needs you: upkeep reminder failed: %s", type(exc).__name__)
+        await self.clear_fixed(found)
         new = self.due(found, now)
         if not new:
             return []
         title, body, ref = push_words(new, len(found))
+        group = LEGACY_GROUP + ":" + hashlib.sha1("|".join(sorted(i["key"] for i in new)).encode()).hexdigest()[:10]
         await self.hub.notify.send(title=title, body=body, cat="systems", level="maintenance", roles=["admin"],
-                                   ref=ref, group_key="needs_you", sort=False)
-        self.mark_told(new, now)
+                                   ref=ref, group_key=group, sort=False)
+        self.mark_told(new, now, group)
         log.info("needs you: told admins about %d item(s)", len(new))
         return new
 

@@ -53,9 +53,25 @@
    "year": null
   }
  ],
+ "house_mode": {
+  "by": null,
+  "id": "bedtime",
+  "name": "Bedtime",
+  "next": {
+   "at": "2026-11-18T07:00-05:00",
+   "clock": "7:00 AM",
+   "id": "morning_rush",
+   "name": "Morning rush"
+  },
+  "source": "auto",
+  "symbol": "moon.zzz",
+  "until": null,
+  "why": "Lights out at 9:30 PM, up at 7:00 AM"
+ },
  "layout": [
   "tiles",
   "continue",
+  "ask:42e54222",
   "chnow",
   "favch",
   "library",
@@ -121,6 +137,32 @@
    "more": true,
    "reason": "Newest in the house's library",
    "title": "Recently added"
+  },
+  {
+   "asked": "cartoon shows",
+   "curated_by": "rules",
+   "id": "ask:42e54222",
+   "items": [
+    {
+     "availability": "play",
+     "backdrop_url": "/v1/art/backdrop/series:thomas-creek:50",
+     "badges": [],
+     "genres": [],
+     "kind": "series",
+     "logo_url": null,
+     "overview": null,
+     "poster_url": "/v1/art/poster/series:thomas-creek:50",
+     "rating": null,
+     "series_id": "series:thomas-creek:50",
+     "tagline": null,
+     "title": "Cartoon Show",
+     "title_card_url": null,
+     "year": null
+    }
+   ],
+   "mine": true,
+   "reason": "You asked for \u201ccartoon shows\u201d",
+   "title": "Cartoon shows"
   }
  ]
 }

@@ -4,11 +4,13 @@ downloads that stopped.
 1. Gather what the hub already knows about it (`facts`): the item, its service row or TV state, key checks that
    cover it, stuck downloads and their reasons, and recent hub warnings that mention it. Every line is cleaned:
    saved key values are blanked and addresses and host names removed, so nothing secret reaches a model.
-2. Offer only fixes the hub already knows how to do safely (`fixes_for`): check the services again, test a key
-   again, restart Frigate, ask Radarr and Sonarr to look at their downloads again. Nothing here deletes anything.
+2. Offer only fixes the hub already knows how to do safely (`fixes_for`, the actions in hub/selffix.py): check the
+   services again, start a stopped NAS app, test a key again, restart Frigate, ask Radarr and Sonarr to look at their
+   downloads again. Nothing here deletes anything.
 3. Ask the cheap model to explain it in plain words and pick at most one of those fixes (feature "why_broken" on
    the AI page). With no key, the feature off or the month's limit reached, plain rules explain it instead.
-4. The fix runs only when an admin presses it (`apply`), and lands in the activity log.
+4. Here the fix runs only when an admin presses it (`apply`) and lands in the shared fix log. The hub runs the same
+   safe fixes by itself before telling anyone (hub/selffix.py).
 
 Answers are kept CACHE_S per item and its facts, so opening the same item twice costs nothing.
 """
@@ -43,14 +45,14 @@ class Fix:
     detail: str
 
 
-FIXES: dict[str, Fix] = {
-    "recheck": Fix("recheck", "Check every service again", "Asks each service for an answer now."),
-    "key_retest": Fix("key_retest", "Test the key again", "Runs this key's check once more."),
-    "frigate_restart": Fix("frigate_restart", "Restart Frigate",
-                           "Restarts the camera recorder; pictures come back in about five minutes."),
-    "downloads_recheck": Fix("downloads_recheck", "Ask Radarr and Sonarr to look again",
-                             "Refreshes their download list and health check. Deletes nothing."),
-}
+def _fixes() -> dict[str, Fix]:
+    """The house's fix actions (hub/selffix.py), as this page shows them."""
+    from . import selffix
+
+    return {a.id: Fix(a.id, a.label, a.detail) for a in selffix.ACTIONS.values() if a.area == "house"}
+
+
+FIXES: dict[str, Fix] = _fixes()
 
 SYSTEM = """You help the admin of a family's home server understand why something is broken.
 You get facts the server gathered (its own checks, error messages, recent warnings) and a list of fixes it can do.
@@ -203,14 +205,17 @@ def facts(h: "Hub", item: dict[str, Any], now: float | None = None) -> dict[str,
 
 
 def fixes_for(h: "Hub", item: dict[str, Any], f: dict[str, Any]) -> list[Fix]:
-    out: list[Fix] = []
+    from . import selffix
+
+    out: list[Fix] = [Fix(a.id, a.label, a.detail) for a in selffix.offered(h, item)]
     k = item["kind"]
     if k in ("service",):
         out.append(FIXES["recheck"])
     if k in ("key_check",) or (f.get("service") or {}).get("key_saved"):
         out.append(FIXES["key_retest"])
     svc = (f.get("service") or {}).get("name", "")
-    if getattr(getattr(h, "frigate_watch", None), "enabled", False) and (
+    # A "camera" item is one dark camera while Frigate is fine: restarting Frigate wouldn't help.
+    if k != "camera" and getattr(getattr(h, "frigate_watch", None), "enabled", False) and (
             svc in ("Camera feeds", "Frigate") or "camera" in (item.get("title") or "").lower()):
         out.append(FIXES["frigate_restart"])
     if k == "downloads" or svc == "Downloads":
@@ -314,8 +319,8 @@ async def explain(h: "Hub", key: str, fresh: bool = False, now: float | None = N
     return out
 
 
-async def apply(h: "Hub", key: str, fix_id: str) -> tuple[bool, str]:
-    """Run one offered fix. Returns (worked, what to tell the admin)."""
+async def apply(h: "Hub", key: str, fix_id: str, by: str = "admin") -> tuple[bool, str]:
+    """Run one offered fix and write it to the shared fix log. Returns (worked, what to tell the admin)."""
     item = find_item(h, key)
     if item is None:
         return True, "That isn't on the list any more: it looks fixed."
@@ -323,47 +328,6 @@ async def apply(h: "Hub", key: str, fix_id: str) -> tuple[bool, str]:
     if fix_id not in {x.id for x in fixes_for(h, item, f)}:
         return False, "That fix isn't offered for this problem."
     _cache.pop(key, None)
-    if fix_id == "recheck":
-        import asyncio
+    from . import selffix
 
-        try:
-            await asyncio.wait_for(h.probe_once(), timeout=25)
-        except asyncio.TimeoutError:
-            pass
-        svc = _service_for(h, item)
-        if svc and svc.get("error"):
-            return False, f"Checked again: {svc['title']} still isn't answering."
-        return True, "Checked again: it answers now."
-    if fix_id == "key_retest":
-        secret = None
-        if item["kind"] == "key_check":
-            cid = item["key"].split(":")[1]
-            done = await h.keychecks.run(ids=[cid])
-        else:
-            a = next((x for x in h.adapters if x.name == (_service_for(h, item) or {}).get("id")), None)
-            secret = getattr(getattr(a, "cfg", None), "token_secret", None) or \
-                getattr(getattr(a, "cfg", None), "password_secret", None)
-            done = await h.keychecks.run(secret=secret) if secret else []
-        if not done:
-            return False, "The hub has no test for that key."
-        bad = [c.title for c, r in done if r.get("state") in ("bad", "down")]
-        return (not bad), ("Tested again: " + (f"still not working ({', '.join(bad)})." if bad else "it works now."))
-    if fix_id == "frigate_restart":
-        ok, why = await h.frigate_watch.restart(reason="why")
-        return ok, ("Frigate is restarting. The cameras come back in about five minutes." if ok
-                    else f"Frigate wasn't restarted: {why}.")
-    if fix_id == "downloads_recheck":
-        sent = []
-        for a in h.download_watch.apps():
-            for cmd in ("RefreshMonitoredDownloads", "CheckHealth"):
-                try:
-                    await a.post_json("/api/v3/command", {"name": cmd})
-                    sent.append(a.name)
-                except Exception as exc:  # noqa: BLE001
-                    log.info("why: %s %s failed: %s", a.name, cmd, type(exc).__name__)
-        await h.download_watch.check()
-        if not sent:
-            return False, "Neither Radarr nor Sonarr took the request."
-        d = h.download_watch.latest or {}
-        return True, f"Asked {' and '.join(sorted(set(sent))).title()} to look again. {d.get('stuck', 0)} still stuck."
-    return False, "Unknown fix."
+    return await selffix.run_action(h, item, fix_id, by=by)

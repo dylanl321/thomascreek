@@ -68,6 +68,12 @@ struct MainTabs: View {
         if store.role == .admin, store.previewing == nil { TVPairBanner() }
         TabView(selection: $router.tab) {
             switch store.role {
+            case .admin where nowLayout, .adult where nowLayout, .tablet where nowLayout:
+                // Layout A (Dec 23): Now, Places, Watch, Family. Systems lives on Now as House upkeep.
+                Tab("Now", image: "tc.home", value: AppTab.home) { stack(.home) { NowView() } }
+                Tab("Places", systemImage: "square.grid.2x2.fill", value: AppTab.house) { stack(.house) { HouseView() } }
+                Tab("Watch", systemImage: "play.tv.fill", value: AppTab.media) { stack(.media) { MediaView() } }
+                Tab("Family", systemImage: "person.2.fill", value: AppTab.family) { stack(.family) { FamilyView() } }
             case .admin, .adult, .tablet:
                 Tab("Home", image: "tc.home", value: AppTab.home) { stack(.home) { if simple { SimpleHomeView() } else { HomeView() } } }
                 Tab("House", systemImage: "square.grid.2x2.fill", value: AppTab.house) { stack(.house) { HouseView() } }
@@ -132,6 +138,7 @@ struct MainTabs: View {
     }
 
     private var little: Bool { store.me?.style == .little }
+    private var nowLayout: Bool { NowLayout.on }
     private var simple: Bool { store.role != .tablet && SettingsStore.shared.bool(SettingKey.simpleMode) }
 
     /// The Control Center button, Action Button and Siri leave this flag: open the panel, listening.
@@ -185,7 +192,7 @@ struct DestinationView: View {
         case .myTeams: MyTeamsView()
         case .watch: WatchView()
         case .requests: RequestsView()
-        case .pipeline: PipelineView()
+        case .pipeline: PipelineMapScreen()
         case .kidsIPads: KidsIPadsView()
         case .askMedia: AskMediaView()
         case .mediaTitle(let id): MediaTitleView(mediaId: id)
@@ -215,8 +222,10 @@ struct DestinationView: View {
         case .activity: ActivityView()
         case .people: PeopleView()
         case .kidNet: KidNetView()
+        case .netActivity: NetworkActivityView()
         case .vpnPool: VPNPoolView()
         case .houseBrain: HouseBrainView()
+        case .upkeep: UpkeepView()
         case .brainRun(let id): BrainRunView(id: id)
         case .hubWeb: HubWebPageView()
         case .youtube: YouTubeManageView()

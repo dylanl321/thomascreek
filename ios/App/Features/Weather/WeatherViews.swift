@@ -317,7 +317,8 @@ struct HomeWeatherCard: View {
     var body: some View {
         if let w = store.home?.weather {
             VStack(spacing: 8) {
-                if let a = w.alert {
+                // The same alert as a Right-now card above says it once; after "Got it" this row keeps it on Home.
+                if let a = w.alert, !(store.home?.smart ?? []).contains(where: { $0.id == "wx_alert:\(a.id)" }) {
                     Button { router.go(.weatherAlert(a.id)) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white)
@@ -345,7 +346,7 @@ struct HomeWeatherCard: View {
                                 }
                             }
                             Spacer()
-                            Text("Forecast").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
+                            // No "Forecast" word: the whole row opens it, and the floating mic sat on the word.
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.dim)
                         }
                         .card(padding: 14)

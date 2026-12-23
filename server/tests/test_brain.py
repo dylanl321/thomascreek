@@ -227,13 +227,13 @@ async def test_unavailable_devices_reach_the_admin_inbox_once(hub, brain, home_c
                       "unsure": False})
     hub.home.states["light.kitchen"].update(state="unavailable", last_changed=iso_ago(3600))
     assert await brain.run("health") == "notified"
-    inbox = hub.db.all("SELECT * FROM inbox WHERE group_key='brain.health'")
+    inbox = hub.db.all("SELECT * FROM inbox WHERE group_key='health:devices'")
     assert [i["person_id"] for i in inbox] == [people["dylan"]["id"]]
     assert inbox[0]["level"] == "maintenance" and inbox[0]["title"] == "Kitchen light dropped off"
     assert fake.items()[0]["kind"] == "unavailable" and fake.items()[0]["count"] == 1
     assert "eids" not in fake.items()[0]
     assert await brain.run("health") == "nothing"
-    assert len(hub.db.all("SELECT * FROM inbox WHERE group_key='brain.health'")) == 1
+    assert len(hub.db.all("SELECT * FROM inbox WHERE group_key='health:devices'")) == 1
 
 
 def restarted(hub):
@@ -261,7 +261,8 @@ async def test_a_hub_restart_does_not_repeat_the_health_note(hub, brain, home_cl
     assert await b2.run("health") == "notified"          # only the new problem
     assert [i["kind"] for i in b2.router.provider.items()] == ["nas_alert"]
     assert b2.router.provider.items()[0]["text"] == "Disk sdb failed"
-    assert len(hub.db.all("SELECT * FROM inbox WHERE group_key='brain.health'")) == 2
+    # one note per problem: the light and the first NAS alert, then the new disk alert
+    assert len(hub.db.all("SELECT * FROM inbox WHERE group_key LIKE 'health:%'")) == 3
 
 
 async def test_devices_that_were_already_dead_are_not_reported_on_first_run(hub, brain, home_client, people):
@@ -312,6 +313,58 @@ async def test_ha_link_down_and_nas_alerts(hub, brain, people):
     kinds = [i["kind"] for i in brain.router.provider.items()]
     assert "nas_alert" in kinds and "nas_apps" in kinds
     assert ("ha_link" in kinds) == hub.ha_ws.enabled
+
+
+async def test_one_slow_answer_is_not_an_outage_and_a_fixed_service_clears_itself(hub, brain, home_client, people):
+    """Dec 23: Plex and the Family board each timed out once at night and sat in the inbox for hours."""
+    brain.use(*[{"title": "", "detail": "", "items": [], "unsure": False}] * 3)  # no words: the plain fallback
+    plex = hub.plex
+    plex.cfg.enabled, plex.cfg.url = True, plex.cfg.url or "http://plex.test"
+    plex.last_ok, plex.last_error, plex.down_since = time.time() - 600, "no answer from Plex: ReadTimeout", None
+    assert await brain.run("health") == "nothing"               # one failed call, the checks never saw it down
+    plex.down_since = time.time() - 60
+    assert await brain.run("health") == "nothing"               # down for a minute: wait
+    plex.down_since = time.time() - 600
+    assert await brain.run("health") == "notified"
+    row = hub.db.one("SELECT * FROM inbox WHERE group_key='health:service:plex'")
+    assert row["title"] == "Plex isn't answering" and "clears itself" in row["body"]
+    assert [a["id"] for a in row["actions"]] == ["open", "recheck"] and "admin%2Fwhy" in row["ref"]
+    assert len(row["body"]) < 120
+    plex.last_error, plex.down_since, plex.last_ok = None, None, time.time()
+    assert await brain.run("health") == "nothing"
+    assert hub.db.one("SELECT acked_at FROM inbox WHERE id=?", [row["id"]])["acked_at"] is not None
+
+
+async def test_old_single_group_health_notes_are_replaced_once(hub, brain, home_client, people):
+    hub.db.kv_set("brain.health.v2", None)
+    await hub.notify.send(title="Family board isn't answering", body="A long paragraph.", cat="systems",
+                          level="maintenance", roles=["admin"], group_key="brain.health", sort=False)
+    brain.use({"title": "x", "detail": "", "items": [], "unsure": False})
+    assert await brain.run("health") == "nothing"
+    assert all(r["acked_at"] for r in hub.db.all("SELECT * FROM inbox WHERE group_key='brain.health'"))
+    assert hub.db.kv_get("brain.health.v2")
+
+
+async def test_check_again_on_a_service_note(hub, brain, home_client, people, monkeypatch):
+    from hub import whybroken
+
+    await hub.notify.send(title="Plex isn't answering", body="b", cat="systems", level="maintenance",
+                          roles=["admin"], group_key="health:service:plex", sort=False,
+                          actions=[{"id": "open", "title": "Why?"}, {"id": "recheck", "title": "Check again"}])
+    row = hub.db.one("SELECT * FROM inbox WHERE group_key='health:service:plex'")
+    phone = people["phones"]["Dylan"]
+    calls = []
+
+    async def fake_apply(h, key, fix):
+        calls.append((key, fix))
+        return True, "Checked again: it answers now."
+    monkeypatch.setattr(whybroken, "apply", fake_apply)
+    r = home_client.post(f"/v1/inbox/{row['id']}/act", json={"action": "recheck"}, headers=phone.h)
+    assert r.status_code == 200 and r.json() == {"ok": True, "message": "Checked again: it answers now."}
+    assert calls == [("service:plex", "recheck")]
+    assert hub.db.one("SELECT acked_at FROM inbox WHERE id=?", [row["id"]])["acked_at"] is not None
+    r = home_client.post(f"/v1/inbox/{row['id']}/act", json={"action": "open"}, headers=phone.h)
+    assert r.status_code in (200, 404)
 
 
 # -- 4. morning briefing ----------------------------------------------------------------------------------------------

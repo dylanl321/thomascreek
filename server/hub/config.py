@@ -69,6 +69,9 @@ class FirewallaConfig(BaseModel):
     # Dylan creates one "block internet" rule per child device group in the
     # Firewalla app; the hub only pauses (= internet allowed) and resumes them.
     person_rules: dict[str, list[str]] = Field(default_factory=dict)
+    # Device names the hub tidies (hub/netdevices.py) are written back to the Firewalla app too, so its lists and
+    # flow logs read the same. The old name is kept on the hub for undo.
+    write_names: bool = True
 
 
 # Files the show player's /house page loads by absolute path.
@@ -240,6 +243,24 @@ class IptvMatchConfig(BaseModel):
     daily_tokens: int = 100000
 
 
+class MediaFixConfig(BaseModel):
+    """Pipeline fixes (hub/mediafix.py). Safe fixes run by themselves when `auto` is on (the admin page can switch
+    each one); fixes that remove torrents or files never do."""
+    enabled: bool = True
+    auto: bool = True
+    # The NAS app behind each part of the chain, for "Restart the app that stopped". A part not listed is never
+    # restarted. The hub itself is never restarted from here.
+    nas_apps: dict[str, str] = Field(default_factory=lambda: {
+        "radarr": "radarr", "sonarr": "sonarr", "prowlarr": "prowlarr", "seedsync": "seedsync", "plex": "plex",
+        "jellyseerr": "jellyseerr"})
+    # Folder (as Radarr and Sonarr see it) SeedSync copies into, for "Scan the download folder". Empty: hidden.
+    import_paths: dict[str, str] = Field(default_factory=dict)
+    seedsync_parallel: int = Field(default=4, ge=1, le=16)
+    dead_after_h: float = Field(default=48.0, ge=6)
+    restart_wait_s: float = Field(default=150.0, ge=10, le=600)
+    search_wait_s: float = Field(default=40.0, ge=0, le=300)
+
+
 class AssistantConfig(BaseModel):
     """Ask Thomas Creek (hub/assistant.py)."""
 
@@ -406,6 +427,24 @@ class SmartConfig(BaseModel):
     off_rules: list[str] = Field(default_factory=list)  # rule ids switched off for everyone
 
 
+class HouseModeConfig(BaseModel):
+    """Which mode the house is in (hub/housemode.py). It changes what screens show, never a device.
+    Times are local "HH:MM"; the dinner, bedtime and wake times come from `smart`."""
+
+    enabled: bool = True
+    out_the_door: str = "08:15"        # a school-day morning rush ends here
+    school_out: str = "15:30"          # school day until here; then home time
+    dinner_before_min: int = 15        # dinner mode starts this long before smart.dinner_time
+    dinner_after_min: int = 45         # and ends this long after
+    wind_down_lead_min: int = 60       # wind-down starts this long before the first child's bedtime
+    bedtime: str | None = None         # the house goes to bed here; default smart.lockup_time
+    # Days off school besides weekends: "YYYY-MM-DD" or "YYYY-MM-DD..YYYY-MM-DD". The family board's all-day
+    # events ("No school", "Winter break") count too.
+    no_school: list[str] = Field(default_factory=list)
+    override_hours: float = 3.0        # a mode a person picks holds this long
+    ai_tiebreak: bool = True           # ask the model whether today is a school day when the board is unclear
+
+
 class GuestLockCode(BaseModel):
     """Guest passes can put their door code on a lock: Z-Wave JS user codes or Keymaster slots."""
 
@@ -541,6 +580,13 @@ class Config(BaseModel):
     sonarr: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="sonarr.api_key"))
     radarr: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="radarr.api_key"))
     truenas: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="truenas.api_key"))
+    # The rest of the download chain (hub/adapters/pipeline.py). seedbox.extra.quota_gib: the seedbox's quota.
+    prowlarr: ServiceConfig = Field(
+        default_factory=lambda: ServiceConfig(enabled=False, token_secret="prowlarr.api_key"))
+    seedbox: ServiceConfig = Field(
+        default_factory=lambda: ServiceConfig(enabled=True, password_secret="seedbox.password"))
+    seedsync: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False))
+    media_fix: MediaFixConfig = Field(default_factory=MediaFixConfig)
     mealie: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="mealie.token"))
     homebox: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, password_secret="homebox.password"))
     family_board: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="family_board.admin_token"))
@@ -566,6 +612,7 @@ class Config(BaseModel):
     child_policy: ChildPolicy = Field(default_factory=ChildPolicy)
     smart: SmartConfig = Field(default_factory=SmartConfig)
     guest: GuestInfo = Field(default_factory=GuestInfo)
+    house_mode: HouseModeConfig = Field(default_factory=HouseModeConfig)
     ambient: AmbientConfig = Field(default_factory=AmbientConfig)
     areas: dict[str, AreaOverride] = Field(default_factory=dict)
     floors: list[dict[str, Any]] = Field(default_factory=list)

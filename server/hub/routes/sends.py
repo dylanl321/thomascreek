@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ..adapters.base import AdapterError
+from ..db import new_id
 from ..home import iso
 from ..sends import SHOW_SCOPES
 from ..state import Hub
@@ -83,6 +84,7 @@ async def overview(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[s
                 "scope": s["scope"], "count": s.get("count"), "season": s.get("season"), "quality": s["quality"],
                 "from": _first(who["name"]) if who else None, "created_at": iso(s["created_at"]),
                 "state": st.get("state", "waiting"), "detail": st.get("detail"), "error": s.get("last_error"),
+                "progress": st.get("progress"),
                 "items": rows,
             })
         out.append({"person": {"id": p["id"], "name": p["name"], "role": p["role"], "ui_style": p.get("ui_style")},
@@ -154,6 +156,7 @@ async def create(body: SendBody, c: Caller = Depends(caller), h: Hub = Depends(h
         raise error(404, "not_found", "Pick someone in the house")
     kind, ref, title, poster = body.kind, body.ref, body.title, body.poster_url
     scope, count = body.scope or "one", body.count
+    asked: str | None = None
     try:
         if kind == "title":
             if ref.startswith("yt-"):
@@ -208,6 +211,9 @@ async def create(body: SendBody, c: Caller = Depends(caller), h: Hub = Depends(h
             scope = scope if kind_ == "tv" and scope in SHOW_SCOPES else ("next" if kind_ == "tv" else "one")
             if scope in ("next", "last"):
                 count = count or 10
+            kind, ref, asked = await _ask_for_it(h, c, kind_, int(tmdb), title, poster, scope, body.season)
+            if kind == "title":
+                scope = "one"
     except YouTubeError as exc:
         raise error(400, "bad_link", str(exc)) from None
     except AdapterError as exc:
@@ -220,7 +226,58 @@ async def create(body: SendBody, c: Caller = Depends(caller), h: Hub = Depends(h
         made.append(s["id"])
         h.db.log("sends.add", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=p["id"],
                  params={"title": title, "kind": kind, "scope": scope, "count": count})
-    return {"ids": made, "title": title}
+    out: dict[str, Any] = {"ids": made, "title": title}
+    if body.kind == "request":
+        out["request"] = asked
+    return out
+
+
+async def _ask_for_it(h: Hub, c: Caller, kind: str, tmdb: int, title: str, poster: str | None, scope: str,
+                      season: int | None) -> tuple[str, str, str]:
+    """A send for something not on Plex yet also asks for it (Dylan, Dec 23 2026: "Allow adding shows that don't
+    [exist] and then we go through the download and then auto copy when done"). Returns (kind, ref, what happened):
+    already on Plex turns straight into a film or show send; requested or downloading already just waits; otherwise
+    the hub files the request in Jellyseerr now, as the grown-up who sent it."""
+    from .media_requests import _avail, _poster
+
+    ref = f"{kind}:{tmdb}"
+    if not h.jellyseerr.enabled:
+        raise error(503, "unavailable", "Requests aren't set up on the hub, so only titles already on Plex can be sent")
+    d = await h.jellyseerr.details(kind, tmdb, fresh=True)
+    mi = d.get("mediaInfo") or {}
+    state, rid = _avail(mi)
+    if state == "ready" and mi.get("ratingKey"):
+        return ("show" if kind == "tv" else "title"), str(mi["ratingKey"]), "on_plex"
+    if state in ("requested", "downloading", "partial") and not (kind == "tv" and scope in ("all", "season")):
+        return "request", ref, "already"
+    if not h.actions.is_live("media.approve"):
+        raise error(503, "dry_run", "Requests are switched off while the hub is in test mode")
+    # "Next up" and "newest" start at the beginning or the end of the show, so ask for all of it; a season send asks
+    # for that season (the newest when none was picked).
+    seasons = None
+    if kind == "tv" and scope == "season":
+        if season is None:
+            numbers = [x.get("seasonNumber") for x in d.get("seasons") or [] if (x.get("seasonNumber") or 0) > 0]
+            season = max(numbers) if numbers else None
+        seasons = [season] if season is not None else None
+    try:
+        res = await h.jellyseerr.submit(kind, tmdb, seasons)
+    except AdapterError as exc:
+        if state in ("requested", "downloading", "partial"):
+            return "request", ref, "already"  # Jellyseerr says those seasons are asked for already
+        h.db.log("media.request", "error", person_id=c.subject.person_id, device_id=c.device["id"], target=ref,
+                 detail=str(exc)[:300])
+        raise error(502, "failed", f"Couldn't request it: {exc}") from None
+    ext = str((res or {}).get("id") or "")
+    # The hub's own row, so the grown-up gets the usual "ready to watch" push too (routes/media_requests.push_ready).
+    h.db.insert("requests", {"id": new_id("req"), "created_at": time.time(), "kind": "media",
+                             "requester_id": c.subject.person_id, "title": title,
+                             "payload": {"media_id": ref, "seasons": seasons, "for_send": True},
+                             "poster_url": poster or _poster(d), "status": "approved",
+                             "decided_by": c.subject.person_id, "decided_at": time.time(), "external_id": ext or None})
+    h.db.log("media.request", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=ref,
+             params={"title": title, "seasons": seasons, "for_send": True})
+    return "request", ref, "requested"
 
 
 class UpdateBody(BaseModel):

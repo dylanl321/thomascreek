@@ -1,6 +1,6 @@
 """Firewalla MSP API, called directly by the hub, for a child's internet time.
 
-Endpoints used (MSP API v2): GET /boxes, GET /devices, GET /rules,
+Endpoints used (MSP API v2): GET /boxes, GET /devices, GET /rules, GET /flows (grouped, read only),
 POST /rules (MSP 2.10+), POST /rules/:id/pause, POST /rules/:id/resume.
 
 When Dylan links a device to a child, the hub creates one rule for it:
@@ -23,6 +23,7 @@ alarms or rules never reach the app or push alerts.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -31,6 +32,8 @@ import httpx
 from ..config import FirewallaConfig
 from ..vault import Vault
 from .base import AdapterError
+
+_MAC = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 
 
 class Firewalla:
@@ -142,10 +145,46 @@ class Firewalla:
         gid = await self.gid()
         out = []
         for d in self._mine(self._rows(await self._req("GET", "/devices", params={"box": gid})), gid):
-            mac = (d.get("mac") or d.get("id") or "").upper()
+            raw = str(d.get("mac") or d.get("id") or "")
+            # A VPN client's id is its key, not a MAC: keep its case.
+            mac = raw.upper() if _MAC.match(raw.upper()) else raw
+            net = d.get("network")
             out.append({"mac": mac, "name": d.get("name") or d.get("macVendor") or mac, "ip": d.get("ip"),
                         "online": d.get("online"), "gid": d.get("gid") or gid, "last_seen": d.get("lastSeen"),
-                        "group": (d.get("group") or {}).get("name") if isinstance(d.get("group"), dict) else None})
+                        "group": (d.get("group") or {}).get("name") if isinstance(d.get("group"), dict) else None,
+                        "vendor": d.get("macVendor"), "network": net.get("name") if isinstance(net, dict) else None,
+                        "type": d.get("deviceType") or d.get("type") or (
+                            d["detect"].get("type") if isinstance(d.get("detect"), dict) else None),
+                        "ip_reserved": d.get("ipReserved")})
+        return out
+
+    async def rename_device(self, mac: str, name: str) -> None:
+        """Rename a device in the Firewalla app (MSP 2.9+, 32 characters at most)."""
+        name = " ".join(str(name or "").split())[:32]
+        if not name:
+            raise AdapterError("A device name can't be empty")
+        gid = await self.gid()
+        await self._req("PATCH", f"/boxes/{quote(gid)}/devices/{quote(mac)}", json={"name": name})
+    async def flows_grouped(self, group_by: str, *, start: float, end: float, query: str = "",
+                            sort_by: str = "total:desc", limit: int = 500) -> list[dict[str, Any]]:
+        """Flows of the Thomas Creek box between two times, grouped by Firewalla (GET /flows ?groupBy=).
+
+        Each row is one group: {"device": {...} | None, "category": str | None, "domain": str | None,
+        "region": str | None, "count": n, "download": bytes, "upload": bytes, "total": bytes}. Only the first
+        page is read (at most 500 groups), which, sorted by `sort_by`, is the part worth looking at.
+        """
+        gid = await self.gid()
+        q = f"box.id:{gid} ts:{int(start)}-{int(end)}" + (f" {query}" if query else "")
+        data = await self._req("GET", "/flows", params={"query": q, "groupBy": group_by, "sortBy": sort_by,
+                                                        "limit": max(1, min(500, limit))})
+        out = []
+        for r in self._rows(data):
+            key: dict[str, Any] = r["key"] if isinstance(r.get("key"), dict) else r
+            dev = key.get("device") if isinstance(key.get("device"), dict) else None
+            down, up = int(r.get("download") or 0), int(r.get("upload") or 0)
+            out.append({"device": dev, "category": key.get("category"), "domain": key.get("domain"),
+                        "region": key.get("region") or key.get("country"), "count": int(r.get("count") or 0),
+                        "download": down, "upload": up, "total": int(r.get("total") or down + up)})
         return out
 
     async def create_block_rule(self, mac: str, gid: str, note: str) -> str:

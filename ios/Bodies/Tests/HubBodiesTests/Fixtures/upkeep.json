@@ -1,0 +1,125 @@
+{
+ "fixed": [
+  {
+   "action": "recheck",
+   "area": "house",
+   "at": 1798036687.0702028,
+   "by": "hub",
+   "id": "fix_99a31f7f9eea439dba50",
+   "key": "service:mealie",
+   "label": "Check every service again",
+   "ok": true,
+   "title": "Recipes is down",
+   "words": "Checked again: it answers now."
+  }
+ ],
+ "fixed_by_itself": 1,
+ "fixing": [
+  {
+   "key": "service:homebox",
+   "label": "Start its app on the NAS",
+   "since": 1765000000.0,
+   "title": "Inventory is down"
+  }
+ ],
+ "jobs": [
+  {
+   "group": "Hub",
+   "key": "tv:tv_office_0123456789:limited control",
+   "kind": "tv",
+   "level": "warn",
+   "link": "/admin/devices/tv_office_0123456789?tab=status",
+   "ref": "thomascreek://tvs/tv_office_0123456789",
+   "short": "Limited control",
+   "title": "Living room: limited control",
+   "why": "Not added. The hub can't set the home screen or install updates by itself.",
+   "why_ref": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Dtv%253Atv_office_0123456789%253Alimited%2520control"
+  },
+  {
+   "group": "Hub",
+   "key": "key_missing:home_assistant",
+   "kind": "key_missing",
+   "level": "warn",
+   "link": "/admin/connections#keys",
+   "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
+   "short": "Key missing",
+   "title": "Home Assistant needs its key",
+   "why": "it's switched on but no key is saved",
+   "why_ref": null
+  },
+  {
+   "group": "Hub",
+   "key": "key_missing:firewalla",
+   "kind": "key_missing",
+   "level": "warn",
+   "link": "/admin/connections#keys",
+   "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
+   "short": "Key missing",
+   "title": "Network needs its key",
+   "why": "it's switched on but no key is saved",
+   "why_ref": null
+  },
+  {
+   "group": "Hub",
+   "key": "ai_key",
+   "kind": "ai_key",
+   "level": "warn",
+   "link": "/admin/connections#keys",
+   "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
+   "short": "Missing",
+   "title": "No Claude API key",
+   "why": "the assistant and house brain are off",
+   "why_ref": null
+  },
+  {
+   "group": "Hub",
+   "key": "downloads:pipeline-seedbox-stalled",
+   "kind": "downloads",
+   "level": "warn",
+   "link": "/admin/pipeline",
+   "ref": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Ddownloads%253Apipeline-seedbox-stalled",
+   "short": "Check soon",
+   "title": "4 downloads need help",
+   "why": "4 downloads barely moving",
+   "why_ref": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Ddownloads%253Apipeline-seedbox-stalled"
+  },
+  {
+   "group": "Hub",
+   "key": "feature_setup:inventory",
+   "kind": "feature_setup",
+   "level": "warn",
+   "link": "/admin/connections#keys",
+   "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
+   "short": "Needs setting up",
+   "title": "Inventory is hidden in the app",
+   "why": "Needs Homebox turned on and its password added on the hub page",
+   "why_ref": null
+  },
+  {
+   "group": "Hub",
+   "key": "feature_setup:workshop",
+   "kind": "feature_setup",
+   "level": "warn",
+   "link": "/admin/connections#keys",
+   "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
+   "short": "Needs setting up",
+   "title": "Workshop is hidden in the app",
+   "why": "Needs the printer's access code, serial and address on the hub page",
+   "why_ref": null
+  },
+  {
+   "group": "Hub",
+   "key": "feature_setup:recipes",
+   "kind": "feature_setup",
+   "level": "warn",
+   "link": "/admin/connections#keys",
+   "ref": "thomascreek://hubweb?next=/admin/connections%23keys",
+   "short": "Needs setting up",
+   "title": "Recipes is hidden in the app",
+   "why": "Needs Mealie on the hub page",
+   "why_ref": null
+  }
+ ],
+ "next_reminder": "2026-12-27T10:00:00-05:00",
+ "summary": "8 jobs to do, the hub fixed 1 thing by itself this week."
+}

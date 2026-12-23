@@ -36,9 +36,13 @@ struct SystemsView: View {
                     NavigationLink(value: Destination.storage) { InfoRow("server.rack", "NAS and apps", "Pools, apps, updates, logs", chevron: true) }
                     NavigationLink(value: Destination.pipeline) { InfoRow("arrow.down.circle.fill", "Media pipeline", nil, chevron: true) }
                     NavigationLink(value: Destination.vpnPool) { InfoRow("lock.shield", "Away-from-home VPN", nil, chevron: true) }
+                    if store.role == .admin {
+                        NavigationLink(value: Destination.netActivity) { InfoRow("network", "Kids online", "What the kids' devices used, in plain words", chevron: true) }
+                    }
                     NavigationLink(value: Destination.activity) { InfoRow("clock.arrow.circlepath", "Activity log", nil, chevron: true) }
                     NavigationLink(value: Destination.people) { InfoRow("person.2.badge.key.fill", "People and permissions", nil, chevron: true) }
                     if store.role == .admin {
+                        NavigationLink(value: Destination.upkeep) { InfoRow("wrench.and.screwdriver.fill", "House upkeep", "Chores, and what the hub fixed by itself", chevron: true) }
                         NavigationLink(value: Destination.houseBrain) { InfoRow("sparkles", "House brain", "Background AI: cards, spend, run log", chevron: true) }
                         NavigationLink(value: Destination.hubWeb) { InfoRow("globe", "Hub web page", "Status and keys in a browser", chevron: true) }
                     }

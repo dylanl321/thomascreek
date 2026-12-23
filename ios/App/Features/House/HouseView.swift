@@ -32,7 +32,7 @@ struct HouseView: View {
             .screen()
         }
         .background(Backdrop())
-        .navigationTitle("House")
+        .navigationTitle(NowLayout.on ? "Places" : "House")
         .topBar()
         .refreshable { await store.loadHome() }
     }

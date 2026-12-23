@@ -11,6 +11,7 @@ final class BodyTests: XCTestCase {
     private lazy var decoders: [String: (Data) throws -> Any] = [
         "home": { try self.decoder.decode(HomeSnapshot.self, from: $0) },
         "me": { try self.decoder.decode(Me.self, from: $0) },
+        "upkeep": { try self.decoder.decode(UpkeepBody.self, from: $0) },
         "smart": { try self.decoder.decode(SmartList.self, from: $0) },
         "inbox": { try self.decoder.decode(InboxList.self, from: $0) },
         "activity": { try self.decoder.decode(ActivityList.self, from: $0) },
@@ -34,6 +35,7 @@ final class BodyTests: XCTestCase {
         "sport_teams_league": { try self.decoder.decode(SportTeamList.self, from: $0) },
         "sport_mine": { try self.decoder.decode(MySport.self, from: $0) },
         "taste": { try self.decoder.decode(TasteProfile.self, from: $0) },
+        "use": { try self.decoder.decode(UseProfile.self, from: $0) },
         "cameras_search": { try self.decoder.decode(CameraSearch.self, from: $0) },
         "cameras_overnight": { try self.decoder.decode(CameraOvernight.self, from: $0) },
         "cameras_events": { try self.decoder.decode(CameraEvents.self, from: $0) },
@@ -42,6 +44,9 @@ final class BodyTests: XCTestCase {
         "routines": { try self.decoder.decode(RoutinesPage.self, from: $0) },
         "digest": { try self.decoder.decode(DigestPage.self, from: $0) },
         "ai": { try self.decoder.decode(AISummary.self, from: $0) },
+        "network_activity": { try self.decoder.decode(NetworkActivity.self, from: $0) },
+        "pipeline_map": { try self.decoder.decode(PipelineMap.self, from: $0) },
+        "pipeline_title": { try self.decoder.decode(PipelineTitle.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {

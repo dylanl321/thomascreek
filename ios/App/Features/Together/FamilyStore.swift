@@ -76,6 +76,10 @@ struct SkyGradient: View {
         }
     }
 
+    /// Pale skies (morning, afternoon) need dark words; evening and night keep white.
+    static func isLight(_ part: String) -> Bool { part == "morning" || part == "afternoon" }
+    static func ink(_ part: String) -> Color { isLight(part) ? Color(red: 0.09, green: 0.11, blue: 0.2) : .white }
+
     static var nowPart: String {
         let h = Calendar.current.component(.hour, from: .now)
         return h < 12 ? "morning" : h < 17 ? "afternoon" : h < 21 ? "evening" : "night"

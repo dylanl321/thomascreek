@@ -23,7 +23,11 @@ struct RightNowSection: View {
                     }
                 }
                 ForEach(shown) { c in
-                    if c.style == "picture" { PictureCard(card: c) } else { SmartCardView(card: c, lead: c.id == shown.first?.id && c.priority >= 85) }
+                    Group {
+                        if c.style == "picture" { PictureCard(card: c) } else { SmartCardView(card: c, lead: c.id == shown.first?.id && c.priority >= 85) }
+                    }
+                    // Shown, for the hub's use log: a card shown day after day and never used sinks (uselog.py).
+                    .onAppear { AppMetrics.shared.use("card:\(c.rule)", "shown", label: c.eyebrow) }
                 }
                 if all.count > limit {
                     Button(showAll ? "Show less" : "Show \(all.count - limit) more") { withAnimation(.snappy) { showAll.toggle() } }
@@ -81,7 +85,10 @@ struct SmartCardView: View {
                     .frame(height: 130).frame(maxWidth: .infinity).clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.leading, 52)
-                    .onTapGesture { if let r = card.ref, let u = URL(string: r) { router.follow(u) } }
+                    .onTapGesture {
+                        AppMetrics.shared.use("card:\(card.rule)", label: card.eyebrow)
+                        if let r = card.ref, let u = URL(string: r) { router.follow(u) }
+                    }
             }
             if let items = card.items, !items.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -90,7 +97,7 @@ struct SmartCardView: View {
                             if let u = it.url.flatMap(URL.init(string:)) { router.follow(u) }
                         } label: {
                             HStack(spacing: 8) {
-                                Circle().fill(color).frame(width: 6, height: 6)
+                                Circle().fill(dot(it.level, card: color)).frame(width: 6, height: 6)
                                 Text(it.title).font(.subheadline).foregroundStyle(Theme.fg)
                                 Spacer()
                                 if let v = it.value, !v.isEmpty { Text(v).font(.footnote).foregroundStyle(Theme.dim) }
@@ -133,6 +140,16 @@ struct SmartCardView: View {
 }
 
 extension SmartCardView {
+    /// A line's own level when the hub sends one ("Needs you": red for broken, amber for check soon), else the card's.
+    func dot(_ level: String?, card color: Color) -> Color {
+        switch level {
+        case "bad": Theme.crit
+        case "warn": Theme.warn
+        case "more": Theme.dim.opacity(0.6)
+        default: color
+        }
+    }
+
     @ViewBuilder var buttonViews: some View {
         ForEach(card.buttons, id: \.self) { b in
             if b.primary == true {
