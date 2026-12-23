@@ -66,6 +66,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "digest": ("/v1/digest", {}),
     # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
     "ai": ("/v1/ai", {}),
+    # Home network in plain words (hub/netsense.py): a fake Firewalla, AI off in the test house so rules word it.
+    "network_activity": ("/v1/network/activity/summary", {}),
 }
 
 
@@ -166,6 +168,22 @@ def _routines_and_digest(hub, people) -> None:
         "items": [{"title": "Alerts", "value": "Wind advisory tonight"}], "worded_by": "ai", "facts": ["alerts"]})
 
 
+def _fake_network(hub, people, monkeypatch) -> None:
+    from tests import test_netsense as ns
+
+    hub.firewalla.cfg.enabled, hub.firewalla.cfg.msp_domain = True, "msp.invalid"
+    flows = ns._flows(theo_porn=40 * ns.MB)
+
+    async def flows_grouped(group_by, *, start, end, query="", sort_by="", limit=500):
+        return flows["blocked"] if query == "status:blocked" else flows[group_by]
+
+    monkeypatch.setattr(hub.firewalla, "flows_grouped", flows_grouped)
+    hub.db.kv_set("presence.wifi_devices", {people["dylan"]["id"]: {"d1": {"mac": ns.DYLAN_MAC, "at": 1}},
+                                            people["avery"]["id"]: {"d2": {"mac": ns.AVERY_MAC, "at": 1}}})
+    hub.db.insert("network_rules", {"rule_id": "r1", "person_id": people["theo"]["id"], "mac": ns.THEO_MAC,
+                                    "device_name": "Child's iPad", "gid": "g", "created_at": 1.0})
+
+
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     from datetime import datetime
 
@@ -190,6 +208,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     _routines_and_digest(hub, people)
+    _fake_network(hub, people, monkeypatch)
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():

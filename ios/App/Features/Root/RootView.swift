@@ -215,6 +215,7 @@ struct DestinationView: View {
         case .activity: ActivityView()
         case .people: PeopleView()
         case .kidNet: KidNetView()
+        case .netActivity: NetworkActivityView()
         case .vpnPool: VPNPoolView()
         case .houseBrain: HouseBrainView()
         case .brainRun(let id): BrainRunView(id: id)

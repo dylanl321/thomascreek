@@ -28,6 +28,7 @@ enum Destination: Hashable {
     case recipeSections, feasts, feast(String), shopBuilder([String])   // sections, holiday plans, one list for many meals
     case trips, trip(Int), tripDay(Int, String)
     case systems, storage, activity, people, kidNet, vpnPool, hubWeb, youtube
+    case netActivity                      // grown-ups: the home network in plain words (hub/netsense.py)
     case houseBrain, brainRun(String)     // admin: the background AI's spend, jobs and run log
     case nasApps(String?), nasApp(String), nasLogs(String, String?), nasUpdates, nasSettings
     case today, leaving, intercom, guestPasses, bedtimes, kidRatings, feedback
@@ -174,6 +175,7 @@ final class Router {
         case .houseRemote: return store.role != .guest
         case .calendar, .shopping, .inventory, .chores: return !kid && store.role != .guest
         case .kidNet: return me?.can(.networkManage) == true
+        case .netActivity: return store.role == .admin || store.role == .adult
         default: return !kid && store.role != .guest
         }
     }
@@ -312,6 +314,7 @@ final class Router {
             hubWebNext = (role == .admin && next?.hasPrefix("/admin") == true) ? next : nil
             show(.systems, .hubWeb)
         case "vpnpool": show(.systems, .vpnPool)
+        case "network": if role == .admin { show(.systems, .netActivity) } else if role == .adult { show(.family, .netActivity) }
         case "brain": show(.systems, .houseBrain)
         case "downloads": showOffline = true
         case "today": show(.home, .today)
