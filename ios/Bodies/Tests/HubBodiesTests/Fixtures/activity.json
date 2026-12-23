@@ -2,7 +2,7 @@
  "items": [
   {
    "action": "tvapp.state",
-   "at": "2026-12-23T15:04:47.901476+00:00",
+   "at": "2026-12-23T15:08:57.906867+00:00",
    "detail": "Living room checked in",
    "device_id": "tv:tv_office_0123456789",
    "id": "6",
@@ -14,13 +14,13 @@
    },
    "person_id": null,
    "source": "tv",
-   "t": 1798038287.9014757,
+   "t": 1798038537.9068668,
    "target": "tv_office_0123456789",
    "who": null
   },
   {
    "action": "tvapp.token",
-   "at": "2026-12-23T15:04:47.890459+00:00",
+   "at": "2026-12-23T15:08:57.898385+00:00",
    "detail": "Living room signed in",
    "device_id": "tv:tv_office_0123456789",
    "id": "5",
@@ -33,13 +33,13 @@
    },
    "person_id": null,
    "source": "tv",
-   "t": 1798038287.8904588,
+   "t": 1798038537.898385,
    "target": "tv_office_0123456789",
    "who": null
   },
   {
    "action": "tvapp.enroll",
-   "at": "2026-12-23T15:04:47.880400+00:00",
+   "at": "2026-12-23T15:08:57.889157+00:00",
    "detail": null,
    "device_id": null,
    "id": "4",
@@ -51,15 +51,15 @@
    },
    "person_id": null,
    "source": "tv",
-   "t": 1798038287.8803997,
+   "t": 1798038537.8891573,
    "target": "tv_office_0123456789",
    "who": null
   },
   {
    "action": "device.enroll",
-   "at": "2026-12-23T15:04:47.624854+00:00",
+   "at": "2026-12-23T15:08:57.636015+00:00",
    "detail": "Joined with a new device",
-   "device_id": "dev_b0022b8af8f448089da9",
+   "device_id": "dev_8eca6bca365c4656ae0c",
    "id": "3",
    "outcome": "ok",
    "params": {
@@ -69,15 +69,15 @@
    "person_id": null,
    "ref": "thomascreek://people",
    "source": "app",
-   "t": 1798038287.6248543,
-   "target": "dev_b0022b8af8f448089da9",
+   "t": 1798038537.636015,
+   "target": "dev_8eca6bca365c4656ae0c",
    "who": null
   },
   {
    "action": "device.enroll",
-   "at": "2026-12-23T15:04:47.599246+00:00",
+   "at": "2026-12-23T15:08:57.612364+00:00",
    "detail": "Joined with a new device",
-   "device_id": "dev_366ab77479db4060aba2",
+   "device_id": "dev_1b41f310cfc84524b0b4",
    "id": "2",
    "outcome": "ok",
    "params": {
@@ -87,15 +87,15 @@
    "person_id": null,
    "ref": "thomascreek://people",
    "source": "app",
-   "t": 1798038287.5992463,
-   "target": "dev_366ab77479db4060aba2",
+   "t": 1798038537.612364,
+   "target": "dev_1b41f310cfc84524b0b4",
    "who": null
   },
   {
    "action": "device.enroll",
-   "at": "2026-12-23T15:04:47.558099+00:00",
+   "at": "2026-12-23T15:08:57.580743+00:00",
    "detail": "Joined with a new device",
-   "device_id": "dev_e1c6e063cfe3488aa4cd",
+   "device_id": "dev_66f173da020d4a43863d",
    "id": "1",
    "outcome": "ok",
    "params": {
@@ -105,8 +105,8 @@
    "person_id": null,
    "ref": "thomascreek://people",
    "source": "app",
-   "t": 1798038287.5580993,
-   "target": "dev_e1c6e063cfe3488aa4cd",
+   "t": 1798038537.5807428,
+   "target": "dev_66f173da020d4a43863d",
    "who": null
   }
  ],
