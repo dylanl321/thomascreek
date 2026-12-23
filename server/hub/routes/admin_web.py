@@ -1225,7 +1225,19 @@ every area below opens on its own.</span></div>
 <button class=light>Check every service now</button></form></div>
 {needs}
 <h2>Areas</h2><div class=tiles>{_tiles(h)}</div>
+{_scans_html(h)}
 """)
+
+
+def _scans_html(h: Hub) -> str:
+    """Room Scanner uploads (hub/scans.py): a small list with each plan. Never costs the page."""
+    try:
+        from .. import scans
+
+        return scans.admin_html(h)
+    except Exception as exc:  # noqa: BLE001
+        log.info("admin page: room scans not shown: %s", type(exc).__name__)
+        return ""
 
 
 AREA_TEXT = {

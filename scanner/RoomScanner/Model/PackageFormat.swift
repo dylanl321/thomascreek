@@ -3,8 +3,9 @@ import UIKit
 
 /// Everything written into one scan package. Bump `currentSchemaVersion` when the layout changes.
 enum PackageFormat {
-    /// 2 added `areas` (area markers). Readers treat a missing field as "none".
-    static let currentSchemaVersion = 2
+    /// 2 added `areas` (area markers). 3 added the optional files in scanner/docs/upload-contract.md
+    /// (objectphotos.json, voicenotes.json, doorlinks.json). Readers treat a missing field as "none".
+    static let currentSchemaVersion = 3
     static let manifestFile = "manifest.json"
     static let photosFile = "photos.json"
     static let colorsFile = "colors.json"
@@ -13,6 +14,10 @@ enum PackageFormat {
     static let structureUSDZFile = "structure.usdz"
     static let thumbnailFile = "thumbnail.png"
     static let photosFolder = "photos"
+    static let voiceNotesFile = "voicenotes.json"
+    static let voiceFolder = "voice"
+    /// Which room each door leads to (Door markers, the Doors list, voice). See ScanMarkers.swift.
+    static let doorLinksFile = "doorlinks.json"
 
     /// Room 1 uses the plain names; extra rooms from "Next room" get a numeric suffix.
     static func capturedRoomFile(index: Int) -> String { index == 0 ? "capturedroom.json" : "capturedroom_\(index + 1).json" }
@@ -56,6 +61,8 @@ struct RoomEntry: Codable, Hashable {
     var description: String
     var capturedRoomFile: String
     var usdzFile: String?
+    /// Floor this pass was on, from the phone's height: 0 where the scan started, 1 one up, -1 one down.
+    var level: Int?
 }
 
 struct Manifest: Codable {
@@ -81,6 +88,16 @@ struct Manifest: Codable {
     var reviewFile: String?
     /// Spots marked during the scan ("Mark area"): named parts of a shared space, or "not this room".
     var areas: [AreaMarker]?
+    /// objectphotos.json: one photo crop per RoomPlan object (ObjectPhotos.swift).
+    var objectPhotosFile: String?
+    /// Spoken notes during the scan (voicenotes.json, clips in voice/). Missing means none.
+    var voiceNotesFile: String?
+    /// "rooms" or "walkthrough" (ScanMode). Missing means "rooms".
+    var scanMode: String?
+    /// Ends of stairs, marked by hand or found from the phone's height.
+    var stairs: [StairMark]?
+    /// `doorlinks.json` when any door has a "leads to".
+    var doorLinksFile: String?
     var files: [String]
 }
 
