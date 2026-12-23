@@ -333,7 +333,8 @@ def test_an_episode_line_drops_the_show_name_and_its_own_number():
 
 
 def test_continue_watching_keeps_a_shuffle_going(hub, people):
-    """Dec 22 2026: a show stopped mid-episode in a shuffle went on in order from Continue watching."""
+    """Dec 22 2026: a show stopped mid-episode in a shuffle went on in order from Continue
+    watching."""
     _catalog(hub)
     hub.tv_catalog.store_series({
         "info": {"name": "Cartoon Show"},
@@ -360,6 +361,7 @@ def test_continue_watching_keeps_a_shuffle_going(hub, people):
 
     # Played in order from the show page: the shuffle ends, and so does the card's promise.
     remember(hub.db, "adult", {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
-                               "title": "Pilot", "position_s": 400, "duration_s": 1300}, now=now + 4000, person="p_dylan")
+                               "title": "Pilot", "position_s": 400, "duration_s": 1300},
+             now=now + 4000, person="p_dylan")
     item = resume()
     assert item["episode_id"] == "ep:thomas-creek:900" and "shuffle" not in item
