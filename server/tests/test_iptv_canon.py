@@ -377,3 +377,23 @@ def test_the_sure_rule_folds_waiting_look_alikes_and_records_them(hub):
     alpha = next(s for s in office[0]["sources"] if s["provider"] == "alpha")
     assert split(db, office[0]["id"], "alpha", alpha["stream_id"])["ok"]
     assert len(search(db, "office", "movie")["items"]) == 2
+
+
+def test_a_separated_copy_is_never_folded_back_by_the_sure_rule(hub):
+    """A second waiting pair that names the separated copy opens again after Separate; the admin's answer wins."""
+    from hub import iptvcanon
+
+    db = hub.db
+    observe(db, [
+        {"provider": "alpha", "kind": "movie", "stream_id": "1", "name": "The Office (2005)"},
+        {"provider": "beta", "kind": "movie", "stream_id": "2", "name": "Office (2005)"},
+    ])
+    state = db.kv_get(iptvcanon.KV)
+    pair = state["unsure"][0]
+    state["unsure"].append({**pair, "id": "another-spelling"})
+    iptvcanon._put_state(db, state)
+    assert iptvcanon.settle_sure(db) == 1
+    item = search(db, "office", "movie")["items"][0]
+    assert split(db, item["id"], "alpha", "1")["ok"]
+    assert iptvcanon.settle_sure(db) == 0
+    assert len(search(db, "office", "movie")["items"]) == 2
