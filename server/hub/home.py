@@ -752,6 +752,9 @@ class HomeModel:
         }
         if plan is not None:
             snap["plan"] = plan
+        handled = self.hub.smart.handled(s)
+        if handled:
+            snap["handled"] = handled  # what the editor kept off Home, for one quiet "handled" line
         if policy.has(s, "appliances"):
             snap["appliances"] = self.appliances()
         if self.hub.workshop.enabled and (policy.has(s, "appliances") or s.role == "child"):

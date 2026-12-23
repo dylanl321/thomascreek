@@ -72,12 +72,14 @@
   "tiles",
   "continue",
   "ask:42e54222",
+  "ask:96e63663",
   "chnow",
   "favch",
   "library",
   "mylist",
   "history"
  ],
+ "layout_complete": true,
  "rows": [
   {
    "id": "library",
@@ -142,6 +144,7 @@
    "asked": "cartoon shows",
    "curated_by": "rules",
    "id": "ask:42e54222",
+   "id": "ask:96e63663",
    "items": [
     {
      "availability": "play",

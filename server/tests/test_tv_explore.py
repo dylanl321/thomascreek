@@ -116,6 +116,8 @@ def test_the_feed_is_the_contract(hub, people):
     # The page order for the TVs (tvhome): their own blocks and every row, Top 10 high, Shuffle near the end.
     order = body.pop("layout")
     assert body.pop("house_mode")["name"]  # which mode the house is in (hub/housemode.py, test_house_mode.py)
+    # The editor (editor.py) lists only what Home shows; the screens add nothing it left out.
+    assert body.pop("layout_complete") is True
     assert order[:2] == ["tiles", "continue"] and order.index("acclaimed") > order.index("new")
     assert {row["id"] for row in want["rows"]} <= set(order)
     assert body == want
@@ -182,6 +184,7 @@ def test_no_tmdb_key_uses_the_library(hub, people):
     body = dylan.client.get("/v1/tv/explore", headers=dylan.h).json()
     assert "library" in body.pop("layout")
     body.pop("house_mode")
+    body.pop("layout_complete")
     card = {
         "kind": "movie", "title": "Kids Movie", "year": 2018, "overview": None, "tagline": None,
         "poster_url": "/v1/art/poster/vod:thomas-creek:101",
@@ -196,6 +199,9 @@ def test_no_tmdb_key_uses_the_library(hub, people):
     hub.db.kv_set("tv.explore", {})
     hub.tv_catalog.ingest()
     assert _feed(dylan) == {"hero": None, "rows": [], "curated_by": "rules", "layout": EMPTY}
+    assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [],
+                                                                          "curated_by": "rules", "layout": EMPTY,
+                                                                          "layout_complete": True}
 
 
 def test_one_tap_asks_and_a_ready_title_reaches_up_next(hub, people):
@@ -285,6 +291,8 @@ def test_plex_index_rows_never_fill_the_library_row(hub, people):
     publish(hub, None, can_request=False)
     dylan = people["phones"]["Dylan"]
     assert _feed(dylan) == {"hero": None, "rows": [], "curated_by": "rules", "layout": EMPTY}
+    assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [], "curated_by": "rules",
+                                                                          "layout": EMPTY, "layout_complete": True}
 
 
 def test_top10_leads_with_popular_titles_the_house_can_play(hub, people):
