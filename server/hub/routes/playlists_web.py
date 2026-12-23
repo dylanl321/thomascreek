@@ -16,7 +16,7 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from .. import iptvplay, pipeline, playlistsview, provgrade, streamtest, titlelab
+from .. import iptvcanon, iptvplay, pipeline, playlistsview, provgrade, streamtest, titlelab
 from ..state import Hub
 from .admin_health import ago
 from . import admin_ui as ui, iptvread_html, playlists_health as draw
@@ -275,7 +275,23 @@ def _copy_cells(kind: str, copies: list[dict[str, Any]]) -> list[str]:
     return [f"{len(copies)}", written, category, quality, tmdb, art]
 
 
-def _find_html(found: dict[str, Any], kind: str, csrf: str) -> str:
+def _auto_html(stats: dict[str, Any], csrf: str) -> str:
+    """The sure rule's tally above the Find box: how many look-alikes the hub combined itself, and how many wait."""
+    e = html.escape
+    auto, left = int(stats.get("auto") or 0), stats.get("left")
+    latest = ", ".join(e(str(r.get("title") or "")) + (f" ({e(str(r['year']))})" if r.get("year") else "")
+                       for r in stats.get("latest") or [])
+    words = (f"<b>{auto:,}</b> look-alike {'title' if auto == 1 else 'titles'} combined by the hub on its own (same "
+             f"name and year, nothing contradicting it)" + (f", latest {latest}" if latest else "") + ". ")
+    if left is not None:
+        words += (f"<b>{left:,}</b> {'pair is' if left == 1 else 'pairs are'} left to decide: the model looks at "
+                  "them after each list read, and the doubtful ones show a Combine button below. ")
+    button = (f"<form method=post action=/admin/playlists/settle class=inline>{_hidden(csrf, '', '')}"
+              f"<button class=ghost2>Combine the sure ones now</button></form>")
+    return (f"<div class=pl-auto>{words}<span class=s>Each one can be undone with Separate.</span> {button}</div>")
+
+
+def _find_html(found: dict[str, Any], kind: str, csrf: str, auto: dict[str, Any] | None = None) -> str:
     e = html.escape
     q = found.get("query") or ""
     opts = "".join(f"<option value='{k}'{' selected' if k == kind else ''}>{w}</option>"
@@ -285,30 +301,105 @@ def _find_html(found: dict[str, Any], kind: str, csrf: str) -> str:
             f"<input id=labq name=q value='{e(q)}' placeholder='Gladiator, ESPN, The Office…' autofocus "
             f"minlength=2>"
             f"<select name=kind aria-label=Kind>{opts}</select><button>Find</button></form>")
+    if auto is not None:
+        form = _auto_html(auto, csrf) + form
     if len(q) < 2:
         return form + ("<p class=dim>Type at least two letters. Every provider is shown for each title, "
                        "carrying it or not.</p>")
     if not found["results"]:
         return form + f"<p class=dim>Nothing in the folded catalog matches {e(q)}.</p>"
     out = [form]
-    n = len(found["providers"])
+    if found.get("plex") is False:
+        out.append("<p class=dim>Plex didn't answer in time, so only the IPTV providers are shown.</p>")
+    ids = {r["id"]: r for r in found["results"]}
+    order = {r["id"]: i for i, r in enumerate(found["results"])}
     for r in found["results"]:
-        live = r["kind"] == "live"
-        head = ["Provider", "Copies", "As they write it", "Category", "Quality, language",
-                "Guide id" if live else "TMDB id", "Programmes now" if live else "Artwork"]
-        rows = [[f"<b>{e(p['name'])}</b>" + (" <span class=tag>Main</span>" if p["main"] else "")]
-                + _copy_cells(r["kind"], p["copies"]) for p in r["providers"]]
-        year = f" ({e(str(r['year']))})" if r.get("year") else ""
-        test = (f"<form method=post action=/admin/playlists/test class=inline style='margin-left:8px'>"
-                f"<input type=hidden name=csrf value={csrf}><input type=hidden name=id value='{e(r['id'])}'>"
-                f"<button class=ghost2>Test on every provider</button></form>")
-        out.append(f"<h3>{e(str(r['title']))}{year} <span class=dim style='font-weight:400'>{e(r['kind_word'])} · "
-                   f"carried by {r['carried_by']} of {n} providers · {r['copies']} "
-                   f"{'copy' if r['copies'] == 1 else 'copies'} folded into one card</span>{test}</h3>"
-                   + _table(head, rows))
+        out.append(_result_html(r, ids, order, q, kind, csrf))
     if found.get("more"):
         out.append(f"<p class=dim>And {found['more']} more. Type more of the name to narrow it.</p>")
     return "".join(out)
+
+
+def _hidden(csrf: str, q: str, kind: str, **values: Any) -> str:
+    e = html.escape
+    fields = {"csrf": csrf, "q": q, "kind": kind, **values}
+    return "".join(f"<input type=hidden name={k} value='{e(str(v))}'>" for k, v in fields.items() if v is not None)
+
+
+def _result_html(r: dict[str, Any], ids: dict[str, dict[str, Any]], order: dict[str, int], q: str, kind: str,
+                 csrf: str) -> str:
+    """One title: a line per source (each provider and Plex), its copies summed up and opened on a click."""
+    e = html.escape
+    live = r["kind"] == "live"
+    plex_only = str(r["id"]).startswith(titlelab.PLEX + ":")
+    sources = [p for p in r["providers"] if p["copies"]]
+    missing = [p for p in r["providers"] if not p["copies"]]
+    year = f" ({e(str(r['year']))})" if r.get("year") else ""
+    n = len(r["providers"])
+    test = "" if plex_only else (
+        f"<form method=post action=/admin/playlists/test class=inline style='margin-left:8px'>"
+        f"{_hidden(csrf, '', '', id=r['id'])}<button class=ghost2>Test on every provider</button></form>")
+    folded = sum(max(0, len(p["copies"]) - 1) for p in sources)
+    fold_word = f" · {folded} extra {'copy' if folded == 1 else 'copies'} folded in" if folded else ""
+    head = (f"<h3>{e(str(r['title']))}{year} <span class=dim style='font-weight:400'>{e(r['kind_word'])} · "
+            f"in {r['carried_by']} of {n} sources{fold_word}</span>{test}</h3>")
+    rows = []
+    for p in sources:
+        summ = titlelab.summary(p["copies"])
+        label = f"<b>{e(p['name'])}</b>" + (" <span class=tag>Main</span>" if p.get("main") else "") + (
+            " <span class=tag>Library</span>" if p.get("plex") else "")
+        ident = ""
+        if live:
+            gids = sorted({str(c.get("guide_id")) for c in p["copies"] if c.get("guide_id")})
+            ident = e(", ".join(gids) or "no guide id")
+        else:
+            tmdbs = sorted({str(c.get("tmdb")) for c in p["copies"] if c.get("tmdb")})
+            ident = e(", ".join(tmdbs) or "no TMDB id")
+        cats = sorted({str(c.get("category")) for c in p["copies"] if c.get("category")})
+        lines = []
+        for c in p["copies"]:
+            bits = " · ".join(e(str(x)) for x in (c.get("quality"), c.get("language"),
+                                                    c.get("year") if not live else None) if x)
+            sep = ""
+            if not p.get("plex") and not plex_only and c.get("stream_id") is not None and r["copies"] > 1:
+                sep = (f"<form method=post action=/admin/playlists/separate class=inline>"
+                       f"{_hidden(csrf, q, kind, id=r['id'], provider=p['id'], stream_id=c['stream_id'])}"
+                       f"<button class=ghost2 title='This copy is a different title'>Separate</button></form>")
+            lines.append(f"<li>{e(str(c.get('name') or ''))} <span class=s>{bits}</span> {sep}</li>")
+        count = len(p["copies"])
+        what = (f"<details><summary>{count} copies</summary><ul class=pl-copies>{''.join(lines)}</ul></details>"
+                if count > 1 else f"<ul class=pl-copies>{''.join(lines)}</ul>")
+        rows.append([label, what, e(", ".join(summ["qualities"]) or "–"), e(", ".join(summ["languages"]) or "–"),
+                     ident, e(", ".join(cats[:3]) + (" …" if len(cats) > 3 else "") or "–")])
+    table = _table(["Source", "Copies", "Quality", "Language", "Guide id" if live else "TMDB id", "Category"], rows)
+    not_in = (f"<p class=dim>Not in {e(', '.join(p['name'] for p in missing))}.</p>" if missing else "")
+    twins = []
+    for other_id in r.get("twins") or []:
+        other = ids.get(other_id)
+        if not other or order.get(other_id, 0) < order.get(r["id"], 0):
+            continue  # each pair once, on the first of the two on the page
+        oyear = f" ({e(str(other['year']))})" if other.get("year") else ""
+        # The title with more copies keeps its id and name; the other folds into it.
+        keep, drop = (r["id"], other_id) if r["copies"] >= other["copies"] else (other_id, r["id"])
+        twins.append(f"<div class=pl-twin>Looks like the same {e(r['kind_word'].lower())} as <b>"
+                     f"{e(str(other['title']))}{oyear}</b> ({other['copies']} "
+                     f"{'copy' if other['copies'] == 1 else 'copies'}). "
+                     f"<form method=post action=/admin/playlists/combine class=inline>"
+                     f"{_hidden(csrf, q, kind, keep=keep, other=drop)}"
+                     f"<button>Combine into one</button></form> <span class=s>Nothing is deleted; Separate undoes "
+                     f"it, and the TVs and phones show one card.</span></div>")
+    return head + "".join(twins) + table + not_in
+
+
+_FIND_STYLE = """<style>
+.pl-copies{margin:0;padding-left:16px}.pl-copies li{margin:2px 0}.pl-copies form{display:inline;margin-left:6px}
+.pl-copies button{padding:1px 8px;font-size:12px;min-height:0}
+details summary{cursor:pointer;color:var(--accent,#7aa7ff)}
+.pl-auto{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:rgba(60,160,120,.08);
+border:1px solid rgba(60,160,120,.30)}.pl-auto form{display:inline;margin-left:6px}
+.pl-twin{margin:6px 0 10px;padding:8px 12px;border-radius:10px;background:rgba(255,190,60,.10);
+border:1px solid rgba(255,190,60,.35)}.pl-twin form{display:inline;margin:0 6px}
+</style>"""
 
 
 def _ms(value: Any) -> str:
@@ -438,6 +529,67 @@ async def start_stream_test(request: Request, h: Hub = Depends(hub)) -> Response
     return RedirectResponse(f"/admin/playlists?tab=test&id={quote(item_id)}&m={quote(msg)}", status_code=303)
 
 
+PLEX_WAIT_S = 1.5
+
+
+async def _plex_rows(h: Hub, q: str, kind: str) -> list[dict[str, Any]] | None | bool:
+    """Plex's films and shows for the Find tab: None when Plex is off or not asked, False when it didn't answer in
+    time (the page says so), else its rows."""
+    if len(q) < 2 or kind == "live" or not getattr(h.plex, "enabled", False):
+        return None
+    try:
+        return await asyncio.wait_for(h.plex.search_with_ids(q, limit=30), PLEX_WAIT_S)
+    except Exception:  # noqa: BLE001 - a slow or broken Plex leaves the providers on the page
+        return False
+
+
+def _back(form: Any, msg: str) -> RedirectResponse:
+    from urllib.parse import quote
+
+    q = str(form.get("q") or "")[:80]
+    kind = str(form.get("kind") or "")
+    kind = kind if kind in titlelab.KIND_WORDS else ""
+    return RedirectResponse(f"/admin/playlists?tab=find&q={quote(q)}&kind={kind}&m={quote(msg)}", status_code=303)
+
+
+@pages.post("/admin/playlists/combine")
+async def combine_titles(request: Request, h: Hub = Depends(hub)) -> Response:
+    """Fold a title the matcher kept apart into another (iptvcanon.merge: saved as an override, nothing deleted)."""
+    claims, form = await _form_session(request, h)
+    keep, other = str(form.get("keep") or "")[:120], str(form.get("other") or "")[:120]
+    done = await asyncio.to_thread(iptvcanon.merge, h.db, [keep, other]) if keep and other and keep != other else {}
+    h.db.log("admin.catalog_combine", "ok" if done else "error", person_id=claims.get("per"),
+             device_id=claims.get("dev"), target=f"{keep}+{other}", source="web")
+    ok = ("Combined into one title. It shows as one here within a minute, and on the TVs and phones from their "
+          "next catalog read.")
+    return _back(form, ok if done else "Couldn't combine those: one of them has changed since the page opened.")
+
+
+@pages.post("/admin/playlists/settle")
+async def settle_sure_now(request: Request, h: Hub = Depends(hub)) -> Response:
+    """Run the sure rule now instead of after the next list read."""
+    claims, form = await _form_session(request, h)
+    n = await asyncio.to_thread(iptvcanon.settle_sure, h.db)
+    h.db.log("admin.catalog_settle", "ok", person_id=claims.get("per"), device_id=claims.get("dev"),
+             target=str(n), source="web")
+    return _back(form, f"Combined {n} more look-alike {'title' if n == 1 else 'titles'}." if n
+                 else "Nothing more is sure enough to combine on its own.")
+
+
+@pages.post("/admin/playlists/separate")
+async def separate_copy(request: Request, h: Hub = Depends(hub)) -> Response:
+    """Take one provider copy out of a folded title (iptvcanon.split), for a copy that is a different film."""
+    claims, form = await _form_session(request, h)
+    item_id = str(form.get("id") or "")[:120]
+    provider, stream_id = str(form.get("provider") or "")[:80], str(form.get("stream_id") or "")[:80]
+    done = (await asyncio.to_thread(iptvcanon.split, h.db, item_id, provider, stream_id)
+            if item_id and provider and stream_id else {})
+    h.db.log("admin.catalog_separate", "ok" if done else "error", person_id=claims.get("per"),
+             device_id=claims.get("dev"), target=f"{item_id}:{provider}", source="web")
+    return _back(form, "Separated. That copy is its own title now." if done
+                 else "Couldn't separate that copy: the title has changed since the page opened.")
+
+
 @pages.get("/admin/playlists/test")
 async def stream_test_results(request: Request, h: Hub = Depends(hub)) -> Response:
     _home_only(request, h)
@@ -465,8 +617,15 @@ async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
         kind = request.query_params.get("kind") or ""
         kind = kind if kind in titlelab.KIND_WORDS else ""
         item_id = (request.query_params.get("id") or streamtest.running() or "")[:120]
-        found = await asyncio.to_thread(titlelab.find, h, q, kind=kind or None)
-        body = _find_html(found, kind, csrf)
+        found, plex = await asyncio.gather(asyncio.to_thread(titlelab.find, h, q, kind=kind or None),
+                                           _plex_rows(h, q, kind))
+        if plex is False:
+            found["plex"] = False
+        else:
+            titlelab.add_plex(found, plex, kind=kind or None)
+        titlelab.pair_twins(found)
+        auto = await asyncio.to_thread(iptvcanon.auto_stats, h.db)
+        body = _FIND_STYLE + _find_html(found, kind, csrf, auto)
         if item_id:
             results = await asyncio.to_thread(_test_html, h, item_id)
             body = (f"<h2>Stream test</h2>{results}" + _POLL % json.dumps(item_id).replace("<", "\\u003c")
