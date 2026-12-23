@@ -114,10 +114,12 @@ final class HomeStore {
 
     func refreshAll() async {
         await loadMe()
-        await SettingsStore.shared.load()
-        await loadHome()
-        await loadInbox()
-        await loadRecentEvents()
+        // Side by side once the hub knows who this is: one after another they added up to a 12 s cold start (#481).
+        async let settings: Void = SettingsStore.shared.load()
+        async let homeLoad: Void = loadHome()
+        async let inbox: Void = loadInbox()
+        async let events: Void = loadRecentEvents()
+        _ = await (settings, homeLoad, inbox, events)
     }
 
     func loadRecentEvents() async {
@@ -149,7 +151,8 @@ final class HomeStore {
             AppSettings.deviceName = m.device?.name ?? AppSettings.deviceName
             phase = m.role == .pending ? .pending : .ready
             markReachable()
-            if m.role != .pending { await VPN.shared.ensureInstalled() }
+            // Reading the VPN preferences can take a second or two; Home doesn't wait for it.
+            if m.role != .pending { Task { await VPN.shared.ensureInstalled() } }
         } catch HubClient.HubError.notEnrolled {
             phase = .findingHome
         } catch HubClient.HubError.forbidden {

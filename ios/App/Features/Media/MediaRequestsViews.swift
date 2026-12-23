@@ -228,8 +228,8 @@ struct RequestsView: View {
                 Text(r.who ?? "").font(.caption).foregroundStyle(Theme.dim)
             }
             Spacer()
-            Button { decide(r, "deny") } label: { Image(systemName: "xmark") }.buttonStyle(.bordered).tint(Theme.dim)
-            Button { decide(r, "approve") } label: { Image(systemName: "checkmark") }.buttonStyle(.borderedProminent)
+            Button { decide(r, "deny") } label: { Image(systemName: "xmark").accessibilityLabel("Deny") }.buttonStyle(.bordered).tint(Theme.dim)
+            Button { decide(r, "approve") } label: { Image(systemName: "checkmark").accessibilityLabel("Approve") }.buttonStyle(.borderedProminent)
         }
     }
 

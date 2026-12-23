@@ -880,7 +880,14 @@ async def one_series(series_id: str, c: Caller = Depends(caller), h: Hub = Depen
         body = await h.tv_catalog.fetch_series(series_id)
     except TvAppError as exc:
         raise error(exc.status, exc.code, exc.message) from None
-    return await _fill_series_notes(h, body)
+    return _with_display_name(await _fill_series_notes(h, body))
+
+
+def _with_display_name(body: Any) -> Any:
+    """A title page with the optional cleaned `display_name` beside the provider's `name` (as on the list pages)."""
+    if isinstance(body, dict) and body.get("name") and not body.get("display_name"):
+        body = {**body, "display_name": tvnames.title(body["name"])["name"] or body["name"]}
+    return body
 
 
 async def _fill_series_notes(h: Hub, body: dict[str, Any]) -> dict[str, Any]:
@@ -984,6 +991,11 @@ async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str 
     if certs is not None and allowed is not None:
         body = kidratings.narrow(body, allowed, certs)
         lap("narrow")
+    for row in body.get(kind) or []:
+        # Optional, for the screens: the cleaned name ("EN - #1 Happy Family USA (2025)" as "#1 Happy Family USA"), the
+        # same cleaning as /v1/tv/names, so a phone showing one page needn't load every name. `name` stays as before.
+        if isinstance(row, dict) and row.get("name"):
+            row.setdefault("display_name", tvnames.title(row["name"])["name"] or row["name"])
     text = json.dumps(body)
     lap("json")
     # Each step's milliseconds, so a slow first page after a start says where the time went (Nov 19 2026: a
@@ -1011,7 +1023,7 @@ async def one_movie(movie_id: str, c: Caller = Depends(caller), h: Hub = Depends
     await _ready(h)
     _known(h, "movies", movie_id, kids)
     try:
-        return await h.tv_catalog.fetch_movie(movie_id)
+        return _with_display_name(await h.tv_catalog.fetch_movie(movie_id))
     except TvAppError as exc:
         raise error(exc.status, exc.code, exc.message) from None
 

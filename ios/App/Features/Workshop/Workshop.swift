@@ -591,11 +591,11 @@ struct TempSheet: View {
             VStack(spacing: 20) {
                 Text(spec.note).font(.subheadline).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                 HStack(spacing: 18) {
-                    Button { value = max(0, value - 5) } label: { Image(systemName: "minus").font(.title2.weight(.semibold)).frame(width: 52, height: 52) }
+                    Button { value = max(0, value - 5) } label: { Image(systemName: "minus").font(.title2.weight(.semibold)).frame(width: 52, height: 52).accessibilityLabel("Less") }
                         .buttonStyle(.bordered).buttonBorderShape(.circle)
                     Text(value == 0 ? "Off" : "\(value)°").font(.system(size: 52, weight: .semibold, design: .rounded))
                         .monospacedDigit().frame(minWidth: 150)
-                    Button { value = min(spec.max, value + 5) } label: { Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 52, height: 52) }
+                    Button { value = min(spec.max, value + 5) } label: { Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 52, height: 52).accessibilityLabel("More") }
                         .buttonStyle(.bordered).buttonBorderShape(.circle)
                 }
                 HStack(spacing: 8) {
@@ -684,7 +684,7 @@ struct PrinterCameraScreen: View {
             .padding()
         }
         .overlay(alignment: .topTrailing) {
-            Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical) }
+            Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical).accessibilityLabel("Close") }
                 .foregroundStyle(.white).padding()
         }
         .background(Color.black)

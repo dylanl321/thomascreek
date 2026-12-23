@@ -1746,6 +1746,8 @@ class TvCatalog:
             if picked or programmes or current:
                 wanted.append({
                     "key": shown["key"], "name": shown["name"], "number": shown["number"],
+                    # Optional: the guide editor's name, else the provider's cleaned (as on the lineup and search).
+                    "display_name": shown.get("display_name"),
                     "group": shown["group"], "logo": shown["logo"], "logo_url": self._art("logo", shown["key"]),
                     "kids": shown["kids"],
                     "catchup_days": shown["catchup_days"] or None, "now": current, "next": nxt,

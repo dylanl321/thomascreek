@@ -602,7 +602,7 @@ enum LocalSearch {
 struct SearchButton: View {
     @Environment(Router.self) private var router
     var body: some View {
-        Button { router.showSearch = true } label: { Image(systemName: "magnifyingglass") }
+        Button { router.showSearch = true } label: { Image(systemName: "magnifyingglass").accessibilityLabel("Search") }
             .accessibilityLabel("Search")
     }
 }

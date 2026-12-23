@@ -902,7 +902,9 @@ class HomeModel:
         if s.role == "admin":
             for h in self.hub.health():
                 if h["enabled"] and h["error"]:
-                    issues.append(h["error"])
+                    said = service_line(h)
+                    if said:
+                        issues.append(said)
             # Broken things on the "Needs you" list too, so the status line never says all good above that card.
             watch = getattr(self.hub, "needs_you", None)
             for i in (watch.latest if watch is not None else []):
@@ -946,9 +948,31 @@ class HomeModel:
         return {
             "storage": s.get("storage", []),
             "apps": {k: v for k, v in s.get("apps", {"total": 0, "crashed": 0, "updates": 0}).items() if k != "items"},
-            "internet": {"up": self.hub.firewalla.last_error is None, "latency_ms": None},
+            "internet": {"up": internet_up(self.hub.firewalla.last_error), "latency_ms": None},
             "services": self.hub.health(),
         }
+
+
+def service_line(h: dict[str, Any]) -> str | None:
+    """A service's failure as one line for the Home card: words a person reads, not the adapter's exception name
+    ("cannot reach Holiday lights: ConnectError"). A rate limit (429) is a service that answered, not a problem."""
+    err = str(h.get("error") or "")
+    title = str(h.get("title") or h.get("id") or "A service")
+    if not err or " answered 429" in err:
+        return None
+    if err.startswith("cannot reach"):
+        return f"{title} isn't answering"
+    if re.search(r" answered 5\d\d", err):
+        return f"{title} is having trouble"
+    if re.search(r" answered 40[13]", err):
+        return f"{title} refused the hub's sign-in"
+    return err
+
+
+def internet_up(firewalla_error: str | None) -> bool:
+    """Firewalla is reached over the internet: any answer from it, even a refusal or a rate limit, means the line is up.
+    Only no answer at all says it may be down."""
+    return firewalla_error is None or " answered " in firewalla_error
 
 
 def _ts(v: str) -> float:

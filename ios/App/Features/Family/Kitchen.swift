@@ -392,7 +392,7 @@ struct DinnersView: View {
         .navigationTitle("Dinners")
         .onAppear { CatDirector.shared.perform(.kikiFood, chance: 0.25) }
         .toolbar {
-            if canEdit { ToolbarItem(placement: .topBarTrailing) { Button { adding = true } label: { Image(systemName: "plus") } } }
+            if canEdit { ToolbarItem(placement: .topBarTrailing) { Button { adding = true } label: { Image(systemName: "plus").accessibilityLabel("Add") } } }
         }
         .task { await load() }
         .refreshable { await load() }
@@ -588,7 +588,7 @@ struct RecipesView: View {
         .background(Backdrop())
         .navigationTitle("Recipes")
         .searchable(text: $search, prompt: total > 0 ? "Search \(total) recipes" : "Search recipes")
-        .toolbar { if canEdit { ToolbarItem(placement: .topBarTrailing) { Button { adding = true } label: { Image(systemName: "plus") } } } }
+        .toolbar { if canEdit { ToolbarItem(placement: .topBarTrailing) { Button { adding = true } label: { Image(systemName: "plus").accessibilityLabel("Add") } } } }
         .task(id: "\(search)|\(tag ?? "")") {
             if tag == Self.mine {
                 let mine = SettingsStore.shared.favorites(.recipe).map { RecipeSummary(slug: $0.id, title: $0.title, imageUrl: $0.image) }
@@ -688,7 +688,7 @@ struct RecipeView: View {
                     StarButton(kind: .recipe, id: r.slug ?? recipeID, name: r.title,
                                label: FavoriteRef(id: r.slug ?? recipeID, title: r.title, image: r.imageUrl))
                     if canEdit {
-                        Button { favorite(r) } label: { Image(systemName: r.favorite == true ? "heart.fill" : "heart") }
+                        Button { favorite(r) } label: { Image(systemName: r.favorite == true ? "heart.fill" : "heart").accessibilityLabel(r.favorite == true ? "Remove from family favorites" : "Add to family favorites") }
                             .accessibilityLabel(r.favorite == true ? "Remove family favorite" : "Mark as a family favorite")
                         Button("Edit") { editing = true }
                     }
@@ -728,7 +728,7 @@ struct RecipeView: View {
                         .multilineTextAlignment(.center)
                     Spacer()
                     HStack(spacing: 16) {
-                        Button { step = max(0, step - 1) } label: { Image(systemName: "chevron.left").font(.title).frame(maxWidth: .infinity, minHeight: 64) }
+                        Button { step = max(0, step - 1) } label: { Image(systemName: "chevron.left").font(.title).frame(maxWidth: .infinity, minHeight: 64).accessibilityLabel("Previous step") }
                             .buttonStyle(.bordered).disabled(step == 0)
                         Button {
                             if step < r.steps.count - 1 { step += 1 } else {

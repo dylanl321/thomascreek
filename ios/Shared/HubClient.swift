@@ -88,9 +88,22 @@ actor HubClient {
     private struct Nonce: Decodable { var nonce: String }
     private struct TokenReply: Decodable { var accessToken: String; var expiresAt: String? }
 
-    /// Current access token, logging in again with the device key when it has expired.
+    /// The login in flight, shared by every call that finds the token expired at the same moment.
+    private var refreshing: Task<String, Error>?
+
+    /// Current access token, logging in again with the device key when it has expired. Calls that arrive while a
+    /// login is under way wait for that one: the actor lets them in at each await, and each used to start its own
+    /// challenge and token round trip (four at once when Home, the inbox and settings load side by side).
     func accessToken() async throws -> String {
         if let token, tokenExpiry.timeIntervalSinceNow > 30 { return token }
+        if let refreshing { return try await refreshing.value }
+        let login = Task { try await self.login() }
+        refreshing = login
+        defer { refreshing = nil }
+        return try await login.value
+    }
+
+    private func login() async throws -> String {
         guard let id = AppSettings.deviceID else { throw HubError.notEnrolled }
         let n: Nonce = try await call("POST", "/v1/auth/challenge", body: ["device_id": id], auth: false)
         let sig = try DeviceKeys.signChallenge(n.nonce)
@@ -197,6 +210,9 @@ actor HubClient {
                               requestID: requestID ?? Self.newRequestID())
     }
 
+    /// How long a read waits once home has taken the connection but not answered yet.
+    static let slowReadTimeout: TimeInterval = 25
+
     /// One per tap. The hub runs a request id once, however many copies of it arrive.
     nonisolated static func newRequestID() -> String { UUID().uuidString.lowercased() }
 
@@ -221,10 +237,22 @@ actor HubClient {
             let data: Data, resp: URLResponse
             // Slow calls (the assistant thinks for a while) use the long-lived session: the regular one
             // gives up after 10 s of silence whatever the request's own timeout says.
-            let probe = ConnectProbe()
+            var probe = ConnectProbe()
+            var waitedLong = false
             let sent = Date()
-            do { (data, resp) = try await (timeout == nil ? session : Self.streamSession).data(for: req, delegate: probe) }
-            catch {
+            do {
+                do { (data, resp) = try await (timeout == nil ? session : Self.streamSession).data(for: req, delegate: probe) }
+                catch where method == "GET" && (error as? URLError)?.code == .timedOut && probe.connected
+                            && req.timeoutInterval < Self.slowReadTimeout {
+                    // Home took the connection but is slow to answer (a big list being built). It is home, so wait
+                    // for it here: sending the read through the published address too only doubles the hub's work
+                    // and fails the screen after both waits (the TV Movies tab, #481).
+                    req.timeoutInterval = Self.slowReadTimeout
+                    probe = ConnectProbe()
+                    waitedLong = true
+                    (data, resp) = try await Self.streamSession.data(for: req, delegate: probe)
+                }
+            } catch {
                 if !(Task.isCancelled || (error as? URLError)?.code == .cancelled), path != "/v1/metrics" {
                     Self.onCall?(path, Date().timeIntervalSince(sent) * 1000, 0)
                 }
@@ -234,6 +262,9 @@ actor HubClient {
                 // A change that may have reached the hub is never sent again by another road: it could happen
                 // twice. Only a request that never got a connection moves on to the next address.
                 if method != "GET", !Self.neverSent(error, probe) { throw HubError.noAnswer }
+                // Home held the connection and still didn't answer: the published address leads to the same hub,
+                // so don't wait a second time there. The caller falls back to its saved copy.
+                if waitedLong { throw HubError.unreachable }
                 lastError = HubError.unreachable; continue
             }
             lastGood = base

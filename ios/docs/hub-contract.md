@@ -406,8 +406,8 @@ Adults and admins (`remotes.setup`). Pairing runs through Home Assistant's own s
 
 The source of truth is `server/docs/API.md` (Thomas Creek TV). Shapes the iOS app now calls:
 
-- `GET /v1/tv/guide` → `{channels:[{key,name,number,logo,now,next,programmes}]}`. Programme: `{start,end,title,subtitle,desc,icon,catchup}`.
-- `GET /v1/tv/series`, `GET /v1/tv/series/<id>`, `GET /v1/tv/movies`, `GET /v1/tv/movies/<id>`, `GET /v1/tv/library/search?q=`.
+- `GET /v1/tv/guide` → `{channels:[{key,name,display_name?,number,logo,now,next,programmes}]}`. `display_name` is the guide editor's name or the provider's cleaned; screens show it, else `name`. Programme: `{start,end,title,subtitle,desc,icon,catchup}`.
+- `GET /v1/tv/series`, `GET /v1/tv/series/<id>`, `GET /v1/tv/movies`, `GET /v1/tv/movies/<id>`, `GET /v1/tv/library/search?q=`. Titles carry an optional `display_name` (the same cleaning as `/v1/tv/names`) beside the provider's `name`.
 - `GET /v1/tv/players` → `{tvs:[{id,name,room,room_name,profile,online,playing,last_command}]}`. `id` is the TV install id, the `target` of `tv.play`.
 - `POST /v1/actions` `{action:"tv.play", target:<install id>, params}`. Params: `{channel_key, title?}` live; `{kind:"catchup", channel_key, start, resume?}`; `{movie_id, resume?}`; `{episode_id, series_id, resume?}`. Response adds `command_id` when the hub actually delivered it (`dry_run` means practice mode, nothing was sent).
 - SSE `tv`: `{id,name,room,playing,command?:{id,ok,error}}`. The app toasts `command`. A failure is `ok: false` and `error`.
