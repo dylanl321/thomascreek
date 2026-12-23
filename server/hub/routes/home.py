@@ -61,6 +61,9 @@ def shape_event(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | None
         if s.is_child_like and not h.home_alerts.shows_on(True):
             return None
         return ev
+    if ev.get("type") == "camera_event":
+        # What a camera saw, and the links to its pictures, only for who may see that camera.
+        return ev if (ev.get("data") or {}).get("camera") in h.camera_sense.allowed_cameras(s) else None
     if ev.get("type") == "explore":
         if s.role in ("pending", "guest"):
             return None
