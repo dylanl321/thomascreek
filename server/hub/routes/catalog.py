@@ -16,7 +16,9 @@ router = APIRouter(prefix="/v1/tv/catalog", tags=["tv"])
 
 @router.get("")
 async def catalog(q: str = "", kind: str | None = None, c: Caller = Depends(caller), h=Depends(hub)) -> dict[str, Any]:
-    _media(h, c)
+    if _media(h, c):
+        # Every provider title, unfiltered: a child or a kids' TV reads its titles from the kids' lists instead.
+        return {"items": []}
     if kind not in (None, "", "movie", "series", "live"):
         raise error(400, "bad_request", "kind is movie, series, or live")
     return search(h.db, q, kind or None)
@@ -62,3 +64,30 @@ async def catalog_playlists(c: Caller = Depends(caller), h=Depends(hub)) -> dict
     building = h.tv_catalog.playlist_report_soon()
     report = await asyncio.to_thread(h.tv_catalog.playlist_report)
     return {**report, "building": building, "ready": bool(report)}
+
+
+@router.get("/sources")
+async def catalog_sources(movie_id: str | None = None, series_id: str | None = None, person: str | None = None,
+                          c: Caller = Depends(caller), h=Depends(hub)) -> dict[str, Any]:
+    """Every source of one film or series for its page: a line per provider (its copies as versions, best first)
+    and Plex when the house has it (hub/titlesources.py). Names, quality and language only, never an address. A
+    child, a kids' TV or someone watching as a child gets only a title and copies their level allows."""
+    from ..titlesources import sources
+    from .tvguide import child_ratings, watcher
+
+    if getattr(c.subject, "tv", False):
+        kids_only = _media(h, c)
+    else:
+        kids_only = watcher(h, c, person)[1]
+    ref = str(movie_id or series_id or "")
+    if not ref or (movie_id and not ref.startswith("vod:")) or (series_id and not ref.startswith("series:")):
+        raise error(400, "bad_params", "Say which film or series")
+    allowed = child_ratings(h, c, person)
+    if kids_only and allowed is None:
+        from .. import kidratings
+
+        allowed = kidratings.for_person(h, None)
+    found = await asyncio.to_thread(sources, h, ref, allowed=allowed)
+    if found is None:
+        raise error(404, "not_found", "That isn't in the library")
+    return found
