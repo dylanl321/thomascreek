@@ -199,3 +199,30 @@ def test_not_ours_removes_a_waiting_tablet(hub, people, home_client, monkeypatch
     csrf = _sign_in(people, home_client)
     home_client.post("/admin/wall/forget", data={"csrf": csrf, "device": ph.device_id})
     assert hub.db.device(ph.device_id)["status"] == "revoked"
+
+
+def test_a_wall_tablet_approved_as_a_persons_device_moves_to_a_room_and_loses_their_rights(
+        hub, people, home_client, monkeypatch):
+    """The first tablet was approved as Dylan's own phone (admin rights) before the room step existed. The page says
+    so and one step makes it the house's, dropping the admin rights at once."""
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    dylan = hub.db.people_with_role("admin")[0]
+    ph = Phone(home_client, "Wall tablet")
+    ph.enroll()
+    hub.db.update("devices", "id", ph.device_id, {"platform": "android-wall", "status": "active",
+                                                   "person_id": dylan["id"]})
+    ph.sign_in()
+    assert hub.policy.has(hub.subject_for(hub.db.device(ph.device_id), True), "systems")
+    assert ph.client.get("/v1/wall/screens", headers=ph.h).status_code == 200  # admin-only today
+    csrf = _sign_in(people, home_client)
+    page = home_client.get("/admin/wall").text
+    assert "Approved as Dylan" in page and "admin rights" in page and "Move to this room" in page
+    r = home_client.post("/admin/wall/move", follow_redirects=False,
+                         data={"csrf": csrf, "device": ph.device_id, "room": "kitchen"})
+    assert "no%20longer%20has%20Dylan" in r.headers["location"]
+    sub = hub.subject_for(hub.db.device(ph.device_id), True)
+    assert sub.role == "tablet" and not hub.policy.has(sub, "systems") and hub.policy.has(sub, "doors")
+    assert ph.client.get("/v1/wall/screens", headers=ph.h).status_code == 403
+    assert ph.client.get("/v1/wall/screen", headers=ph.h).json()["screen"]["id"] == "kitchen"
+    # Dylan himself is untouched.
+    assert hub.db.person(dylan["id"])["role"] == "admin"
