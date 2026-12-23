@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// "Home network": what used the internet, in plain words. The hub reads the Firewalla's flows, sums them per
-/// device and kind of traffic, flags what stands out and has the house AI write a short summary; this screen shows
-/// it, lets the person switch between the views they may open (whole house for an admin, their own devices, each
-/// child's) and ask a question about it.
+/// "Kids online": what the kids' devices did on the home network, in plain words. The hub reads the Firewalla's
+/// flows, keeps only devices assigned to a child (never a grown-up's, shared or unassigned one), flags what stands
+/// out and has the house AI write a short summary; this screen shows it, switches between all the kids and each
+/// child, and asks a question about it.
 /// `GET /v1/network/activity` (fast), then `/v1/network/activity/summary` (the words), `POST /v1/network/ask`.
 struct NetworkActivityView: View {
-    /// nil = the hub's default (whole house for an admin, your own devices otherwise).
+    /// nil = all the kids; a child's id for one child.
     @State var view: String?
     @State private var period = "24h"
     @State private var page: NetworkActivity?
@@ -49,7 +49,7 @@ struct NetworkActivityView: View {
 
                 Section {
                     HStack {
-                        TextField("Ask, e.g. What was the big upload?", text: $question)
+                        TextField("Ask, e.g. What did they use most last night?", text: $question)
                             .submitLabel(.send).onSubmit { Task { await ask() } }
                         if asking { ProgressView() } else {
                             Button("Ask") { Task { await ask() } }.disabled(question.trimmingCharacters(in: .whitespaces).count < 2)
@@ -102,9 +102,7 @@ struct NetworkActivityView: View {
                     Section {
                         ForEach(page.sites.prefix(10)) { s in LabeledContent(s.domain) { Text(s.size).monospacedDigit() } }
                     } header: { Text("Busiest sites") } footer: {
-                        Text(page.scope.kind == "house"
-                             ? "From the house Firewalla's largest flows. Another grown-up's own devices show only how much they used."
-                             : "From the house Firewalla's largest flows.")
+                        Text("Only devices assigned to a child are shown. From the house Firewalla's largest flows.")
                     }
                 }
             } else if problem == nil {
@@ -112,7 +110,7 @@ struct NetworkActivityView: View {
             }
         }
         .scrollContentBackground(.hidden).background(Backdrop())
-        .navigationTitle("Home network")
+        .navigationTitle("Kids online")
         .loadFailure(problem) { await load() }
         .task { await load() }
         .refreshable { await load(fresh: true) }
@@ -151,7 +149,6 @@ struct NetworkActivityView: View {
     private func totalsLine(_ p: NetworkActivity) -> String {
         var parts = ["\(p.totals.size) used", "\(p.totals.devices) device\(p.totals.devices == 1 ? "" : "s")"]
         if let b = p.totals.blocked, b > 0 { parts.append("\(b.formatted()) blocked connections") }
-        if let b = p.totals.inboundBlocked, b > 0 { parts.append("\(b.formatted()) blocked tries from outside") }
         if p.partial == true { parts.append("part of Firewalla's answer is missing") }
         return parts.joined(separator: " · ")
     }
@@ -159,13 +156,9 @@ struct NetworkActivityView: View {
     private func deviceLine(_ d: NetworkActivity.Device) -> String {
         var parts: [String] = []
         if let o = d.owner { parts.append(o) }
-        if d.private == true {
-            parts.append("details are theirs")
-        } else {
-            parts += (d.categories ?? []).map(\.label)
-            let sites = (d.sites ?? []).prefix(2).map(\.domain)
-            if !sites.isEmpty { parts.append(sites.joined(separator: ", ")) }
-        }
+        parts += (d.categories ?? []).map(\.label)
+        let sites = (d.sites ?? []).prefix(2).map(\.domain)
+        if !sites.isEmpty { parts.append(sites.joined(separator: ", ")) }
         if d.up > d.down { parts.append("mostly sending out") }
         return parts.joined(separator: " · ")
     }

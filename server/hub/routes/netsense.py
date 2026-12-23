@@ -1,11 +1,11 @@
-"""The home network in plain words (hub/netsense.py): for the app, Ask, and the admin page's Network area.
+"""The kids online in plain words (hub/netsense.py): for the app, Ask, and the admin page's Network area.
 
 GET  /v1/network/activity          the facts: categories, devices, busiest sites, what stands out
 GET  /v1/network/activity/summary  the same, plus a few AI sentences about it (slower the first time)
 POST /v1/network/ask               a question about it, answered in plain words
 
-`view` is "house" (admins only), a person's id (yourself, or a child if you are a parent), or empty for the
-default (house for an admin, your own devices for an adult). `period` is 1h, 24h or 7d.
+Kids only (Dylan, Dec 23 2026: "Just kids for now. No adults anything"). `view` is "kids" (the default, every
+child) or one child's id, for parents (admin or adult). `period` is 1h, 24h or 7d.
 """
 
 from __future__ import annotations
@@ -29,21 +29,17 @@ e = html.escape
 
 
 def _scope(h: Hub, viewer: dict[str, Any], want: str | None, *, preview: bool = False) -> netsense.Scope:
-    role = viewer.get("role")
-    if role not in ("admin", "adult"):
-        raise error(403, "forbidden", "Network activity is for grown-ups")
-    want = (want or "").strip() or ("house" if role == "admin" and not preview else viewer["id"])
-    if want == "house":
-        if role != "admin" or preview:
-            raise error(403, "forbidden", "Only an admin sees the whole house")
-        return netsense.Scope("house", viewer)
-    if want == viewer["id"]:
-        return netsense.Scope("person", viewer, viewer)
+    """Kids only (Dylan, Dec 23 2026): all the kids, or one child. Never a grown-up, shared or unknown device."""
+    if viewer.get("role") not in ("admin", "adult"):
+        raise error(403, "forbidden", "This is for parents")
+    want = (want or "").strip() or "kids"
+    if want == "kids":
+        return netsense.Scope("kids", viewer)
     person = h.db.person(want)
     if person is None or person.get("role") == "pending":
         raise error(404, "not_found", "No such person")
     if person.get("role") != "child":
-        raise error(403, "private", "Each grown-up's network activity is only theirs")
+        raise error(403, "kids_only", "This only covers the kids' devices")
     return netsense.Scope("person", viewer, person)
 
 
@@ -52,8 +48,8 @@ def _who(h: Hub, c: Caller) -> tuple[dict[str, Any], bool]:
     if getattr(s, "tv", False) or not s.person_id:
         raise error(403, "forbidden", "Network activity opens on a signed-in phone")
     if c.viewer is not None and s.role != "child":
-        # An admin previewing someone: a grown-up's activity stays theirs.
-        raise error(403, "private", "Each grown-up's network activity is only theirs")
+        # An admin previewing a grown-up: this only ever covers the kids.
+        raise error(403, "kids_only", "This only covers the kids' devices")
     me = c.viewer or s
     person = h.db.person(me.person_id)
     if person is None:
@@ -74,16 +70,15 @@ async def build(h: Hub, viewer: dict[str, Any], want: str | None, period: str, *
         raise error(503, "unavailable", str(exc)) from None
     w = netsense.world(h, pic)
     v = netsense.view(h, w, scope)
-    v["views"] = netsense.scopes_for(h, viewer) if not preview else [{"id": scope.person["id"],  # type: ignore[index]
-                                                                       "title": scope.title}]
+    v["views"] = netsense.scopes_for(h, viewer) if not preview else [{"id": scope.id, "title": scope.title}]
     return v, w
 
 
 @router.get("/activity")
 async def activity(view: str | None = None, period: str = "24h", c: Caller = Depends(caller),
                    h: Hub = Depends(hub)) -> dict[str, Any]:
-    """What used the home network (Firewalla): kinds of traffic, busiest devices and sites, anything unusual.
-    view=house|<person id>, period=1h|24h|7d."""
+    """What the kids' devices did on the home network (Firewalla): kinds of traffic, busiest devices and sites,
+    anything unusual. Kids only. view=kids|<child id>, period=1h|24h|7d."""
     me, preview = _who(h, c)
     if preview:
         view = c.subject.person_id
@@ -94,7 +89,7 @@ async def activity(view: str | None = None, period: str = "24h", c: Caller = Dep
 @router.get("/activity/summary")
 async def activity_summary(view: str | None = None, period: str = "24h", fresh: bool = False,
                            c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    """The same facts with a short plain-words summary of the home network written by the hub's AI."""
+    """The same facts about the kids' devices with a short plain-words summary written by the hub's AI."""
     me, preview = _who(h, c)
     if preview:
         view = c.subject.person_id
@@ -111,7 +106,7 @@ class AskBody(BaseModel):
 
 @router.post("/ask")
 async def ask(body: AskBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Answer a question about the home network's activity in plain words."""
+    """Answer a parent's question about the kids' network activity in plain words."""
     me, preview = _who(h, c)
     view = c.subject.person_id if preview else body.view
     if not netsense.sense(h).may_ask(me["id"]):
@@ -150,8 +145,6 @@ def page_body(v: dict[str, Any], csrf: str, flash: str | None, answer: dict[str,
     extra = []
     if t.get("blocked"):
         extra.append(f"{t['blocked']:,} blocked connections")
-    if t.get("inbound_blocked"):
-        extra.append(f"{t['inbound_blocked']:,} blocked tries from outside")
     flags = "".join(f"<div class=row><div>{e(f['text'])}</div><span class=pill-{LEVEL_PILL[f['level']]}>"
                     f"{ {'bad': 'Check', 'warn': 'Look', 'note': 'Note'}[f['level']] }</span></div>"
                     for f in v["flags"]) or "<div class=row><div class=dim>Nothing stands out.</div></div>"
@@ -161,13 +154,10 @@ def page_body(v: dict[str, Any], csrf: str, flash: str | None, answer: dict[str,
     devs = []
     for d in v["devices"][:20]:
         sub = [d["owner"]] if d.get("owner") else []
-        if d.get("private"):
-            sub.append("details are theirs")
-        else:
-            sub += [c["label"] for c in d.get("categories") or []]
-            sites = ", ".join(x["domain"] for x in (d.get("sites") or [])[:3])
-            if sites:
-                sub.append(sites)
+        sub += [c["label"] for c in d.get("categories") or []]
+        sites = ", ".join(x["domain"] for x in (d.get("sites") or [])[:3])
+        if sites:
+            sub.append(sites)
         devs.append(f"<div class=row><div>{e(d['name'])}<div class=dim>{e(' · '.join(sub))}</div></div>"
                     f"<span class=dim style='white-space:nowrap'>{e(d['size'])}"
                     f"{' · ' + e(netsense.size(d['up'])) + ' out' if d['up'] > d['down'] else ''}</span></div>")
@@ -181,7 +171,7 @@ def page_body(v: dict[str, Any], csrf: str, flash: str | None, answer: dict[str,
     more = " · " + " · ".join(extra) if extra else ""
     partial = ("<div class=dim>Part of Firewalla's answer didn't arrive, so categories or sites may be missing."
                "</div>" if v.get("partial") else "")
-    return f"""{flash_html}<h1>Network</h1>
+    return f"""{flash_html}<h1>Kids online</h1>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px">{views}<span style="flex:1"></span>{tabs}</div>
 <div class=card><div class=row><div><b>{e(s.get('headline') or '')}</b>
 <div style="margin-top:4px">{e(s.get('text') or '')}</div>
@@ -191,15 +181,15 @@ def page_body(v: dict[str, Any], csrf: str, flash: str | None, answer: dict[str,
 <div class=card style="margin-top:10px"><div class=row><form method=post action=/admin/network/ask
  style="display:flex;gap:8px;align-items:center;margin:0;flex:1"><input type=hidden name=csrf value={csrf}>
 <input type=hidden name=view value="{e(scope)}"><input type=hidden name=period value="{e(period)}">
-<input name=q placeholder="Ask about the network, e.g. What was the big upload?" value="{e(question)}"
+<input name=q placeholder="Ask about the kids, e.g. What did they use most last night?" value="{e(question)}"
  style="flex:1" maxlength=500><button class=ghost2>Ask</button></form></div>{ans}</div>
 <h2>What stands out</h2><div class=card>{flags}</div>
 <h2>Kinds of traffic</h2><div class=card>{cats or "<div class=row><div class=dim>No traffic.</div></div>"}</div>
 <h2>Busiest devices</h2><div class=card>{''.join(devs) or "<div class=row><div class=dim>No devices.</div></div>"}</div>
 <h2>Busiest sites</h2><div class=card>{sites or "<div class=row><div class=dim>No sites.</div></div>"}</div>
 {_devices_link()}
-<p class=dim>From the 140Thomas Firewalla. Sites and kinds come from its largest flows, so small ones may be left out.
-Another grown-up's own devices show only how much they used.</p>"""
+<p class=dim>Only devices assigned to a child are shown; grown-ups', shared and unassigned devices are left out.
+From the 140Thomas Firewalla's largest flows, so small ones may be left out.</p>"""
 
 
 def _devices_link() -> str:
@@ -208,8 +198,9 @@ def _devices_link() -> str:
 
     if importlib.util.find_spec("hub.routes.netdevices_web") is None:
         return ""
-    return ("<div class=card style='margin-top:10px'><div class=row><div>Names and owners make these summaries "
-            "clearer.</div><a class='btn light small' href=/admin/network/devices>Name and assign devices</a>"
+    return ("<div class=card style='margin-top:10px'><div class=row><div>A child's tablet or phone shows here once "
+            "it's assigned to them.</div>"
+            "<a class='btn light small' href=/admin/network/devices>Name and assign devices</a>"
             "</div></div>")
 
 
@@ -237,9 +228,9 @@ async def _render(request: Request, h: Hub, claims: dict[str, Any], person: dict
         msg = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
         if isinstance(msg, dict):
             msg = msg.get("message") or msg.get("error")
-        body = (f"<h1>Network</h1><div class=card><div class=row><div>The hub couldn't read the network just now: "
+        body = (f"<h1>Kids online</h1><div class=card><div class=row><div>The hub couldn't show this: "
                 f"{e(str(msg))}</div><a class='btn light small' href=/admin/network>Try again</a></div></div>")
-    return HTMLResponse(w._page("Network", w._nav("/admin/network", h) + body), headers=w._headers())
+    return HTMLResponse(w._page("Kids online", w._nav("/admin/network", h) + body), headers=w._headers())
 
 
 @pages.get("/admin/network")

@@ -1,5 +1,6 @@
-"""The home network in plain words: Firewalla's grouped flows summed per person, unusual things flagged by rules,
-the model only gets names and sizes (never addresses), and another grown-up's sites stay theirs."""
+"""The kids online in plain words: Firewalla's grouped flows summed for the children's devices only (Dylan: "Just
+kids for now. No adults anything"), unusual things flagged by rules, and the model only gets the kids' names and
+sizes, never addresses and never a grown-up's, shared or unassigned device."""
 
 from __future__ import annotations
 
@@ -75,54 +76,52 @@ def _get(people, who: str, path: str) -> Any:
     return ph.client.get(path, headers=ph.h)
 
 
-def test_admin_sees_the_house_but_not_another_grown_ups_sites(net, people):
-    r = _get(people, "Dylan", "/v1/network/activity")
-    assert r.status_code == 200, r.text
-    v = r.json()
-    assert v["scope"]["kind"] == "house" and v["totals"]["devices"] == 5
-    assert v["totals"]["inbound_blocked"] == 900 and v["totals"]["blocked"] == 40
-    avery = next(d for d in v["devices"] if d["id"] == AVERY_MAC)
-    assert avery["private"] and avery["owner"] == "Avery" and "sites" not in avery and "categories" not in avery
-    body = json.dumps(v)
-    assert "secret-gift-shop.com" not in body and "Shopping" not in body
-    assert "netflix.com" in body and "roblox.com" in body
-    cats = {c["id"]: c for c in v["categories"]}
-    assert cats["av"]["label"] == "Video and streaming" and cats["_private"]["total"] == 2 * GB
-    assert {x["id"] for x in v["views"]} >= {"house", people["dylan"]["id"], people["theo"]["id"]}
+ADULT_THINGS = ("secret-gift-shop.com", "instagram.com", "netflix.com", "Living Room TV", "Unknown (10.0.2.122)",
+                DYLAN_MAC, AVERY_MAC, TV_MAC, ODD_MAC, "Shopping", "Social media", "Video and streaming")
 
 
-def test_adult_sees_own_and_kids_but_never_the_house_or_another_adult(net, people):
-    me = _get(people, "Avery", "/v1/network/activity").json()
-    assert me["scope"]["kind"] == "person" and [d["id"] for d in me["devices"]] == [AVERY_MAC]
-    assert me["devices"][0]["sites"][0]["domain"] == "secret-gift-shop.com"  # their own, in full
-    kid = _get(people, "Avery", f"/v1/network/activity?view={people['theo']['id']}").json()
-    assert [d["id"] for d in kid["devices"]] == [THEO_MAC]
-    assert _get(people, "Avery", "/v1/network/activity?view=house").status_code == 403
-    assert _get(people, "Avery", f"/v1/network/activity?view={people['dylan']['id']}").status_code == 403
-    assert _get(people, "Dylan", f"/v1/network/activity?view={people['avery']['id']}").status_code == 403
+def test_parents_see_only_the_kids(net, people):
+    for who in ("Dylan", "Avery"):
+        r = _get(people, who, "/v1/network/activity")
+        assert r.status_code == 200, r.text
+        v = r.json()
+        assert v["scope"] == {"kind": "kids", "id": "kids", "title": "The kids"}
+        assert [d["id"] for d in v["devices"]] == [THEO_MAC] and v["devices"][0]["owner"] == "Theo"
+        assert v["totals"]["total"] == 1 * GB and v["totals"]["inbound_blocked"] is None
+        body = json.dumps(v)
+        for leak in ADULT_THINGS:
+            assert leak not in body, (who, leak)
+        assert "roblox.com" in body
+        assert [x["id"] for x in v["views"]] == ["kids", people["theo"]["id"]]
+    one = _get(people, "Avery", f"/v1/network/activity?view={people['theo']['id']}").json()
+    assert one["scope"]["title"] == "Theo's devices" and [d["id"] for d in one["devices"]] == [THEO_MAC]
+
+
+def test_no_grown_up_or_house_view_for_anyone(net, people):
+    for who, view in (("Dylan", "house"), ("Dylan", people["dylan"]["id"]), ("Dylan", people["avery"]["id"]),
+                      ("Avery", people["avery"]["id"]), ("Avery", "house")):
+        r = _get(people, who, f"/v1/network/activity?view={view}")
+        assert r.status_code in (403, 404), (who, view, r.status_code)
     assert _get(people, "Theo", "/v1/network/activity").status_code == 403
 
 
-def test_kid_on_adult_sites_and_a_nameless_heavy_device_stand_out(net, people):
-    net["flows"] = _flows(theo_porn=40 * MB)
+def test_kid_on_adult_sites_stands_out_and_nothing_about_other_devices(net, people):
+    net["flows"] = _flows(theo_porn=40 * MB, odd_up=20 * GB)
     v = _get(people, "Dylan", "/v1/network/activity").json()
-    kinds = {f["kind"]: f for f in v["flags"]}
-    assert kinds["kid_porn"]["level"] == "bad" and "Theo" in kinds["kid_porn"]["text"]
-    assert v["flags"][0]["kind"] == "kid_porn"  # worst first
-    assert "unnamed" in kinds
-    # The parent sees the same flag on the child's own view; the child's flag isn't hidden from parents.
-    kid = _get(people, "Avery", f"/v1/network/activity?view={people['theo']['id']}").json()
-    assert [f["kind"] for f in kid["flags"]] == ["kid_porn"]
+    assert [f["kind"] for f in v["flags"]] == ["kid_porn"]
+    assert v["flags"][0]["level"] == "bad" and "Theo" in v["flags"][0]["text"]
+    assert "Adult sites" in {c["label"] for c in v["categories"]}
 
 
 def test_upload_far_above_its_usual_is_flagged_after_a_few_days(net, people, hub):
-    days = {f"2026-12-{d:02d}": {ODD_MAC: [5 * GB, 100 * MB]} for d in range(10, 15)}
+    days = {f"2026-12-{d:02d}": {THEO_MAC: [GB, 50 * MB]} for d in range(10, 15)}
     hub.db.kv_set(netsense.DAILY_KV, days)
-    net["flows"] = _flows(odd_up=8 * GB)
+    net["flows"]["device"] = [_g(THEO_MAC, 4 * GB, up=3 * GB)] + net["flows"]["device"][:3]
     v = _get(people, "Dylan", "/v1/network/activity").json()
     up = [f for f in v["flags"] if f["kind"] == "upload"]
     assert up and up[0]["level"] == "warn" and "sent out" in up[0]["text"]
-    assert hub.db.kv_get(netsense.DAILY_KV)[netsense._today(hub)][ODD_MAC][1] == 8 * GB  # today kept
+    today = hub.db.kv_get(netsense.DAILY_KV)[netsense._today(hub)]
+    assert today == {THEO_MAC: [4 * GB, 3 * GB]}  # only the child's device is remembered
 
 
 def test_a_failed_side_read_still_answers(net, people, hub, monkeypatch):
@@ -136,7 +135,7 @@ def test_a_failed_side_read_still_answers(net, people, hub, monkeypatch):
 
     monkeypatch.setattr(hub.firewalla, "flows_grouped", flaky)
     v = _get(people, "Dylan", "/v1/network/activity?period=7d").json()
-    assert v["partial"] and v["totals"]["devices"] == 5 and v["sites"] == []
+    assert v["partial"] and v["totals"]["devices"] == 1 and v["sites"] == []
 
 
 def test_picture_is_cached(net, people):
@@ -146,18 +145,24 @@ def test_picture_is_cached(net, people):
     assert len(net["calls"]) == n == 4
 
 
-def test_summary_sends_names_not_addresses_and_keeps_private_detail_out(net, people, brain):  # noqa: F811
-    fake = brain.use({"headline": "Busy TV night", "summary": "The living room TV streamed most of it.",
-                      "points": ["A device with no name used 5 GB."], "unsure": False})
+def test_summary_gets_only_the_kids_and_no_addresses(net, people, brain):  # noqa: F811
+    fake = brain.use({"headline": "Roblox evening", "summary": "Theo's iPad was mostly Roblox.",
+                      "points": [], "unsure": False})
     v = _get(people, "Dylan", "/v1/network/activity/summary").json()
-    assert v["summary"]["by"] == "ai" and v["summary"]["headline"] == "Busy TV night"
-    sent = fake.requests[0]["prompt"]
-    for leak in (DYLAN_MAC, "10.0.0.11", "secret-gift-shop.com", AVERY_MAC):
-        assert leak not in sent
-    assert "Living Room TV" in sent and "private" in sent
-    # Same facts: no second model call.
+    assert v["summary"]["by"] == "ai" and v["summary"]["headline"] == "Roblox evening"
+    sent = fake.requests[0]["system"] + fake.requests[0]["prompt"]
+    for leak in ADULT_THINGS + ("10.0.0.11", THEO_MAC):
+        assert leak not in fake.requests[0]["prompt"], leak
+    assert "Theo's iPad" in sent and "roblox.com" in sent
     _get(people, "Dylan", "/v1/network/activity/summary")
-    assert len(fake.requests) == 1
+    assert len(fake.requests) == 1  # same facts: no second model call
+
+
+def test_no_kids_devices_says_so(net, people, hub, brain):  # noqa: F811
+    hub.db.execute("DELETE FROM network_rules")
+    fake = brain.use({"headline": "x", "summary": "y", "points": [], "unsure": False})
+    v = _get(people, "Dylan", "/v1/network/activity/summary").json()
+    assert v["devices"] == [] and "assigned to the kids" in v["summary"]["text"] and not fake.requests
 
 
 def test_summary_falls_back_to_rules_when_ai_is_off(net, people, brain, hub):  # noqa: F811
@@ -166,16 +171,22 @@ def test_summary_falls_back_to_rules_when_ai_is_off(net, people, brain, hub):  #
     brain.use({"headline": "x", "summary": "y", "points": [], "unsure": False})
     aiusage.set_on(hub, netsense.SUMMARY.id, False)
     s = _get(people, "Dylan", "/v1/network/activity/summary").json()["summary"]
-    assert s["by"] == "rules" and "used" in s["text"] and "switched off" in s.get("note", "")
+    assert s["by"] == "rules" and "The kids used" in s["text"] and "switched off" in s.get("note", "")
 
 
 def test_ask_answers_within_the_askers_view(net, people, brain):  # noqa: F811
-    fake = brain.use({"answer": "Your iPhone used 2 GB, mostly shopping."})
-    r = people["phones"]["Avery"].client.post("/v1/network/ask", json={"question": "What did I use?"},
+    fake = brain.use({"answer": "Theo's iPad used 1 GB, mostly games."})
+    r = people["phones"]["Avery"].client.post("/v1/network/ask", json={"question": "What did Theo use?"},
                                               headers=people["phones"]["Avery"].h)
     assert r.status_code == 200 and r.json()["by"] == "ai"
     sent = fake.requests[0]["prompt"]
-    assert "Living Room TV" not in sent and "Avery's iPhone" in sent
+    for leak in ADULT_THINGS:
+        assert leak not in sent, leak
+    assert "Theo's iPad" in sent
+    mine = people["phones"]["Avery"].client.post("/v1/network/ask",
+                                                 json={"question": "Me?", "view": people["avery"]["id"]},
+                                                 headers=people["phones"]["Avery"].h)
+    assert mine.status_code == 403
 
 
 def test_no_firewalla_says_so(hub, people):
@@ -187,12 +198,16 @@ def test_admin_page_shows_network(net, people, home_client, brain):  # noqa: F81
     brain.use({"headline": "Quiet day", "summary": "Not much happened.", "points": [], "unsure": False})
     csrf = _sign_in(home_client, people)
     page = home_client.get("/admin/network")
-    assert page.status_code == 200 and "Quiet day" in page.text and "Living Room TV" in page.text
-    assert "secret-gift-shop.com" not in page.text and 'href=/admin/network class=on' in page.text
-    brain.use({"answer": "The unnamed device pulled 5 GB."})
-    r = home_client.post("/admin/network/ask", data={"csrf": csrf, "q": "What was the unnamed thing?",
-                                                     "period": "24h", "view": "house"})
-    assert r.status_code == 200 and "pulled 5 GB" in r.text
+    assert page.status_code == 200 and "Quiet day" in page.text and "Theo&#x27;s iPad" in page.text
+    for leak in ADULT_THINGS:
+        assert leak not in page.text, leak
+    assert 'href=/admin/network class=on' in page.text
+    brain.use({"answer": "Theo played Roblox."})
+    r = home_client.post("/admin/network/ask", data={"csrf": csrf, "q": "What did Theo do?", "period": "24h",
+                                                     "view": "kids"})
+    assert r.status_code == 200 and "Theo played Roblox." in r.text
+    house = home_client.get("/admin/network?view=house").text  # no house view: an error card, no devices
+    assert "show this:" in house and "Theo&#x27;s iPad" not in house
 
 
 def test_size_words():

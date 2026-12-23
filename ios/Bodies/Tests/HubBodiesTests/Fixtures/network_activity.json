@@ -3,127 +3,26 @@
   {
    "id": "",
    "label": "Everything else",
-   "share": 0.5,
-   "size": "8.5 GB",
-   "total": 9139388416
-  },
-  {
-   "id": "av",
-   "label": "Video and streaming",
-   "share": 0.293,
-   "size": "5.0 GB",
-   "total": 5368709120
-  },
-  {
-   "id": "_private",
-   "label": "Other grown-ups' devices",
-   "share": 0.117,
-   "size": "2.0 GB",
-   "total": 2147483648
-  },
-  {
-   "id": "social",
-   "label": "Social media",
-   "share": 0.059,
-   "size": "1.0 GB",
-   "total": 1073741824
+   "share": 0.492,
+   "size": "524 MB",
+   "total": 549453824
   },
   {
    "id": "games",
    "label": "Games",
-   "share": 0.029,
+   "share": 0.47,
    "size": "500 MB",
    "total": 524288000
   },
   {
    "id": "porn",
    "label": "Adult sites",
-   "share": 0.002,
+   "share": 0.038,
    "size": "40.0 MB",
    "total": 41943040
   }
  ],
  "devices": [
-  {
-   "blocked": 40,
-   "categories": [
-    {
-     "id": "av",
-     "label": "Video and streaming",
-     "size": "5.0 GB",
-     "total": 5368709120
-    }
-   ],
-   "down": 6442450944,
-   "id": "AA:00:00:00:00:04",
-   "name": "Living Room TV",
-   "owner": null,
-   "owner_id": null,
-   "sites": [
-    {
-     "domain": "netflix.com",
-     "size": "5.0 GB",
-     "total": 5368709120
-    }
-   ],
-   "size": "6.0 GB",
-   "total": 6442450944,
-   "type": "phone",
-   "up": 0
-  },
-  {
-   "blocked": 0,
-   "categories": [],
-   "down": 5368709120,
-   "id": "AA:00:00:00:00:05",
-   "name": "Unknown (10.0.2.122)",
-   "owner": null,
-   "owner_id": null,
-   "sites": [],
-   "size": "5.0 GB",
-   "total": 5368709120,
-   "type": "phone",
-   "up": 0
-  },
-  {
-   "blocked": 0,
-   "categories": [
-    {
-     "id": "social",
-     "label": "Social media",
-     "size": "1.0 GB",
-     "total": 1073741824
-    }
-   ],
-   "down": 3221225472,
-   "id": "AA:00:00:00:00:01",
-   "name": "Parent's iPhone",
-   "owner": "Parent",
-   "owner_id": "per_974c5e6995234716b6b9",
-   "sites": [
-    {
-     "domain": "instagram.com",
-     "size": "1.0 GB",
-     "total": 1073741824
-    }
-   ],
-   "size": "3.0 GB",
-   "total": 3221225472,
-   "type": "phone",
-   "up": 0
-  },
-  {
-   "down": 2147483648,
-   "id": "AA:00:00:00:00:02",
-   "name": "Grown-up's iPhone",
-   "owner": "Grown-up",
-   "owner_id": "per_6025f501105d41ef838b",
-   "private": true,
-   "size": "2.0 GB",
-   "total": 2147483648,
-   "type": "phone",
-   "up": 0
-  },
   {
    "blocked": 0,
    "categories": [
@@ -144,7 +43,7 @@
    "id": "AA:00:00:00:00:03",
    "name": "Child's iPad",
    "owner": "Child",
-   "owner_id": "per_933ef67753be4c3b8a87",
+   "owner_id": "per_548defd18feb43fdbd86",
    "sites": [
     {
      "domain": "roblox.com",
@@ -164,34 +63,19 @@
    "kind": "kid_porn",
    "level": "bad",
    "text": "Child's iPad used adult sites (40.0 MB)."
-  },
-  {
-   "device": "AA:00:00:00:00:05",
-   "kind": "unnamed",
-   "level": "note",
-   "text": "A device with no name (Unknown (10.0.2.122)) used 5.0 GB. Naming it makes these summaries clearer."
   }
  ],
+ "known_kid_devices": 1,
  "partial": false,
  "period": "24h",
- "read_at": 1798034633.0349793,
+ "read_at": 1798036597.5681558,
  "scope": {
-  "id": "house",
-  "kind": "house",
-  "title": "The whole house"
+  "id": "kids",
+  "kind": "kids",
+  "title": "The kids"
  },
- "since": 1797948233.0349793,
+ "since": 1797950197.5681558,
  "sites": [
-  {
-   "domain": "netflix.com",
-   "size": "5.0 GB",
-   "total": 5368709120
-  },
-  {
-   "domain": "instagram.com",
-   "size": "1.0 GB",
-   "total": 1073741824
-  },
   {
    "domain": "roblox.com",
    "size": "400 MB",
@@ -202,33 +86,28 @@
   "by": "rules",
   "headline": "Worth a look",
   "points": [
-   "Child's iPad used adult sites (40.0 MB).",
-   "A device with no name (Unknown (10.0.2.122)) used 5.0 GB. Naming it makes these summaries clearer."
+   "Child's iPad used adult sites (40.0 MB)."
   ],
-  "text": "The whole house used 17.0 GB in the last day across 5 devices. The biggest named kind was video and streaming (5.0 GB), then social media (1.0 GB). The busiest device was Living Room TV (6.0 GB)."
+  "text": "The kids used 1.0 GB in the last day across 1 device. The biggest named kind was games (500 MB), then adult sites (40.0 MB). The busiest device was Child's iPad (1.0 GB)."
  },
  "totals": {
-  "blocked": 40,
-  "devices": 5,
-  "down": 18295554048,
-  "flows": 50,
-  "inbound_blocked": 900,
-  "size": "17.0 GB",
-  "total": 18295554048,
+  "blocked": 0,
+  "devices": 1,
+  "down": 1115684864,
+  "flows": 10,
+  "inbound_blocked": null,
+  "size": "1.0 GB",
+  "total": 1115684864,
   "up": 0
  },
- "until": 1798034633.0349793,
+ "until": 1798036597.5681558,
  "views": [
   {
-   "id": "house",
-   "title": "Whole house"
+   "id": "kids",
+   "title": "All kids"
   },
   {
-   "id": "per_974c5e6995234716b6b9",
-   "title": "My devices"
-  },
-  {
-   "id": "per_933ef67753be4c3b8a87",
+   "id": "per_548defd18feb43fdbd86",
    "title": "Child"
   }
  ]
