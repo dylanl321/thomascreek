@@ -546,6 +546,9 @@ def _add_title(it: dict[str, Any], t: dict[str, Any]) -> None:
     if len(it["titles"]) < 5:
         it["titles"].append(t["name"])
     since = t.get("since")
+    seen = t.get("first_seen")
+    if since and seen and float(since) < float(seen):
+        since = seen  # an issue is as old as the hub has seen it: not a film's add date from years ago
     if since and (it.get("since") is None or since < it["since"]):
         it["since"] = since
 
