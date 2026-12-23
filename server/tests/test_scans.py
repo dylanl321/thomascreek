@@ -437,3 +437,38 @@ def test_a_conversion_asks_the_model_once_and_never_fails_on_it(hub, people, tmp
     hub.brain.router.provider = Broken()
     sid2 = _up(dylan, data, scan_id="other").json()["scan"]["id"]
     assert dylan.client.get(f"/v1/scans/{sid2}", headers=dylan.h).json()["scan"]["status"] == "ready"
+
+
+# -- end to end with the real converter -------------------------------------------------------------------------------
+def test_a_walkthrough_upload_comes_back_as_separate_rooms_and_a_door_edit_sticks(hub, people, tmp_path):
+    """No fake converter: one pass through three rooms, no markers, is split by hub.roomkit, and a door the person
+    names afterwards ("Basement stairs") is in the next answer."""
+    from tests.test_roomkit_rooms import three_room_walk
+
+    folder = tmp_path / "walk"
+    write_package(str(folder), [("Walk", "", three_room_walk(World(angle_deg=-17, noise=0.01)))],
+                  package_id="20261223-100000-walk", extra={"schemaVersion": 3, "scanMode": "walkthrough"})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for p in sorted(folder.iterdir()):
+            z.write(p, f"walk/{p.name}")
+    avery = people["phones"]["Avery"]
+    r = _up(avery, buf.getvalue(), scan_id="20261223-100000-walk", name="Downstairs")
+    assert r.status_code == 200, r.text
+    sid = r.json()["scan"]["id"]
+    got = avery.client.get(f"/v1/scans/{sid}", headers=avery.h).json()["scan"]
+    assert got["status"] == "ready", got
+    assert [room["name"] for room in got["rooms"]] == ["Living room", "Bedroom", "Bathroom"]
+    svg = avery.client.get(got["plan_url"], headers=avery.h)
+    assert svg.status_code == 200 and b"<svg" in svg.content
+    # The bathroom's back door goes nowhere scanned; say where.
+    bath = got["rooms"][2]
+    shared = {d["id"] for d in got["rooms"][1]["doors"]}
+    back = next(d for d in bath["doors"] if d["id"] not in shared)
+    r = avery.client.put(f"/v1/scans/{sid}/doors", headers=avery.h, json={"links": [
+        {"room_index": back["room_index"], "door_id": back["id"], "leads_to": "Basement stairs"}]})
+    assert r.status_code == 200, r.text
+    again = avery.client.get(f"/v1/scans/{sid}", headers=avery.h).json()["scan"]
+    assert again["status"] == "ready"
+    door = next(d for d in again["rooms"][2]["doors"] if d["id"] == back["id"])
+    assert door["leads_to"] == "Basement stairs" and door["source"] == "user"
