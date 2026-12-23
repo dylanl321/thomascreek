@@ -83,7 +83,16 @@ def _add(bucket: dict[str, Any], playing: dict[str, Any], now: float) -> dict[st
     changed = False
     channel = _text(playing.get("channel_key"))
     if channel:
-        channels[channel] = _touch(channels.get(channel), now, title=title or channels.get(channel, {}).get("title"))
+        before = channels.get(channel)
+        row = _touch(before, now, title=title or (before or {}).get("title"))
+        if int(row.get("n") or 0) != int((before or {}).get("n") or 0):
+            # Which hours (UTC) this channel gets watched: Live TV starts on what a person watches about now
+            # (hub/tvlive.py). A counted play only, so progress reports don't add up.
+            hours = dict(row.get("hrs") or {})
+            hour = str(time.gmtime(now).tm_hour)
+            hours[hour] = int(hours.get(hour) or 0) + 1
+            row["hrs"] = hours
+        channels[channel] = row
         changed = True
     movie = _text(playing.get("movie_id"))
     if movie:
