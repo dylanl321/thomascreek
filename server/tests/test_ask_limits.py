@@ -82,3 +82,40 @@ def test_a_copy_without_a_picture_borrows_its_twins(hub, people):
     # A copy with no year shows its named twin's picture.
     assert by_id["304"]["_art"] is True and by_id["304"]["poster_url"] == by_id["303"]["poster_url"]
     assert by_id["302"]["_art"] is False
+
+
+def test_a_mood_the_library_cannot_see_still_answers_within_the_limits():
+    """Dec 23 2026 live ask: provider titles carry no genre, so "funny movies from the 90s" found nothing at all.
+    The genre-less titles inside the limits stand in (the model picks the comedies among them)."""
+    cards = [c for c in _cards() if c["title"] != "Heat"]
+    for card in cards:
+        card["_genre"], card["genres"] = "", []
+    cards.append({"title": "Labelled Drama", "kind": "movie", "year": 1996, "genres": ["Drama"], "_art": True,
+                  "_title": "labelled drama", "_genre": "drama", "movie_id": "d"})
+    assert tvask.plain_match(cards, "funny movies from the 90s") == []
+    loose = _titles(tvask.loose_match(cards, "funny movies from the 90s"))
+    assert set(loose) == {"Groundhog Day", "Home Alone"}  # films, 1990s, saying nothing of their genre
+    assert tvask.loose_match(cards, "groundhog movies from the 90s") == []  # title words: no stand-ins
+    assert tvask.loose_match(cards, "funny movies") == []  # no limit: no stand-ins
+
+
+def test_the_plain_answer_says_more_is_coming_rather_than_nothing_fits():
+    assert "Looking" in tvask._plain_reply("x", [], pending=True)
+    assert "Nothing" in tvask._plain_reply("x", [])
+
+
+def test_podcasts_are_not_films_and_folded_titles_get_a_picture(hub, people):
+    hub.tv_catalog.ingest(
+        live=[], live_categories=[],
+        vod=[{"stream_id": 400, "name": "Only Murders in the Building Official Podcast", "year": "2025",
+              "category_id": "7"},
+             {"stream_id": 401, "name": "Real Film", "year": "2025", "category_id": "7"}],
+        vod_categories=[{"category_id": "7", "category_name": "Comedy"}],
+        series=[], series_categories=[], xmltv=b"<tv/>")
+    titles = [c["title"] for c in tvask._cards(hub, False)]
+    assert "Real Film" in titles and not any("Podcast" in t for t in titles)
+    # A card with no picture (a folded title from another provider) gets the hub's art address, noted by name.
+    card = {"title": "EN - Groundhog Day (1993)", "kind": "movie", "year": 1993, "movie_id": "vod:other-1:77"}
+    tvask._picture(hub, card)
+    assert card["poster_url"] == "/v1/art/poster/vod:other-1:77"
+    assert hub.artwork.note("vod:other-1:77")["title"] == "Groundhog Day"
