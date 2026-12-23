@@ -185,7 +185,7 @@ struct DestinationView: View {
         case .myTeams: MyTeamsView()
         case .watch: WatchView()
         case .requests: RequestsView()
-        case .pipeline: PipelineView()
+        case .pipeline: PipelineMapScreen()
         case .kidsIPads: KidsIPadsView()
         case .askMedia: AskMediaView()
         case .mediaTitle(let id): MediaTitleView(mediaId: id)

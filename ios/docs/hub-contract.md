@@ -120,6 +120,11 @@ More routes
 - TV remote: media device state may carry `commands` (only these buttons are shown), `sources` and `source`, `volume` 0-100 and `muted`. New `media.command` params: `{command:"source", source}` and `{command:"volume", volume}`.
 - Activity entries decode leniently: `id` string or number, `t` epoch seconds or ISO (`at` as fallback).
 - `GET /v1/pipeline` -> `{requests, downloads, recent, upcoming, failures:[{source,error}], services}`; the app shows Problems, Requests, Downloading, Coming up, Recently added. Download `progress` may be 0-1 or 0-100.
+- Pipeline map (Dec 23 2026, shared words in the project's api/media-pipeline-contract.md): `GET /v1/pipeline/map`,
+  `GET /v1/pipeline/title/{key}`, `POST /v1/pipeline/recheck`, `POST /v1/pipeline/fix {fix, issue?, title?, dry_run?}`
+  (admin only). A hub with only the home-only `/v1/admin/pipeline*` routes is used at home; with neither (404, 403)
+  the screen shows the lists above. SSE `pipeline` re-reads the map. Models: Bodies PipelineBodies.swift; screen:
+  Features/Media/PipelineMap.swift.
 
 ## Trips (TREK)
 
