@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+from hub import wallcameras
 from hub.adapters.base import AdapterError
 from hub.home import iso
 from hub.routes.home import shape_event
@@ -137,6 +139,22 @@ def test_live_video_goes_through_the_hub(hub, tablet):
     for src in ("api/streams", "api/config", "http://elsewhere/api/hls/x", "api/hls/../streams"):
         r = tablet.client.get("/v1/wall/cameras/garden/media", params={"src": src}, headers=tablet.h)
         assert r.status_code == 404, src
+
+
+async def test_a_wall_plays_the_small_stream_when_there_is_one(hub, monkeypatch):
+    have = {"garden", "garden_sub", "creek"}
+
+    async def playlist(name):
+        if name == "driveway_sub":
+            await asyncio.sleep(5)
+        return f"#EXTM3U {name}" if name in have | {"driveway"} else None
+
+    monkeypatch.setattr(wallcameras, "SMALL_WAIT_S", 0.05)
+    hub.frigate.hls_playlist = playlist
+    assert await hub.wall_cameras.playlist("garden") == "#EXTM3U garden_sub"
+    assert await hub.wall_cameras.playlist("creek") == "#EXTM3U creek", "no small one: the full one"
+    assert await hub.wall_cameras.playlist("driveway") == "#EXTM3U driveway", "a small one that hangs"
+    assert await hub.wall_cameras.playlist("nowhere") is None
 
 
 def test_an_opened_camera_still_answers_when_frigate_does_not(hub, tablet):
