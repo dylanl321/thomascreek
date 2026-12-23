@@ -260,6 +260,12 @@ class FrigateWatch:
             return False, why
         log.warning("frigate watch: restarted Frigate (%s)", reason)
         self._save(restarted_at=now, restarts=self.restarts(now) + [now], last_reason=reason)
+        if reason not in ("why", "admin"):  # a press is logged by whoever ran it (hub/selffix.py)
+            from . import selffix
+
+            selffix.log(self.h, key="service:frigate", area="house", action="frigate_restart", by="hub", ok=True,
+                        words=f"Restarted Frigate: it was {WAS.get(reason, reason)}.", title="Camera feeds",
+                        now=now)
         self.dead_since.clear()
         return True, "restarting"
 

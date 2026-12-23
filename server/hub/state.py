@@ -78,6 +78,9 @@ class Hub:
         from .frigatewatch import FrigateWatch
 
         self.frigate_watch = FrigateWatch(self)
+        from .selffix import SelfFix
+
+        self.self_fix = SelfFix(self)  # fix first, tell after; House upkeep
         from .needsyou import NeedsYou
 
         self.needs_you = NeedsYou(self)
@@ -460,6 +463,9 @@ class Hub:
         self._dropbox = asyncio.create_task(watch(self.vault))
         self._frigate = asyncio.create_task(self._watch_frigate()) if self.frigate.enabled else None
         self.frigate_watch.start()
+        from .selffix import wire as _wire_selffix
+
+        _wire_selffix(self)  # the screen editor's "fix" step, once hub/editor.py is there
         self.needs_you.start()
         self.download_watch.start()
         self.mediapipe.start()

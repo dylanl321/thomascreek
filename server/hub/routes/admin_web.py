@@ -1175,6 +1175,14 @@ def _overview_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
         + f"<a class='btn light small' href='{e(i['link'])}'>{e(i['action'])}</a></div>"
         for i in items)
     needs = (f"<h2>Needs you</h2><div class='card list'>{rows}</div>" if items else "")
+    from .. import selffix
+
+    fixed = [r for r in selffix.recent(h, since=time.time() - 7 * 86400, limit=40) if r["by"] == "hub"][:6]
+    if fixed:  # fix first, tell after: what the hub tried by itself this week (hub/selffix.py)
+        needs += "<h2>Fixed by itself this week</h2><div class='card list'>" + "".join(
+            f"<div class=item><span class='sev {'ok' if r['ok'] else 'warn'}'></span><div class=grow>"
+            f"<div class=t>{e(r['title'] or r['label'])}</div><div class=s>{e(r['words'])} · "
+            f"{e(selffix.local_when(h, r['at']))}</div></div></div>" for r in fixed) + "</div>"
     flash_html = f"<div class=flash>{e(flash)}</div>" if flash else ""
     word = "All good" if level == "ok" else "Needs you" if bad else "Check soon"
     return _page("Thomas Creek Hub", f"""
