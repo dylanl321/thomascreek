@@ -197,8 +197,20 @@ def page_body(v: dict[str, Any], csrf: str, flash: str | None, answer: dict[str,
 <h2>Kinds of traffic</h2><div class=card>{cats or "<div class=row><div class=dim>No traffic.</div></div>"}</div>
 <h2>Busiest devices</h2><div class=card>{''.join(devs) or "<div class=row><div class=dim>No devices.</div></div>"}</div>
 <h2>Busiest sites</h2><div class=card>{sites or "<div class=row><div class=dim>No sites.</div></div>"}</div>
+{_devices_link()}
 <p class=dim>From the 140Thomas Firewalla. Sites and kinds come from its largest flows, so small ones may be left out.
 Another grown-up's own devices show only how much they used.</p>"""
+
+
+def _devices_link() -> str:
+    """The device clean-up page (names and owners), when this hub has it."""
+    import importlib.util
+
+    if importlib.util.find_spec("hub.routes.netdevices_web") is None:
+        return ""
+    return ("<div class=card style='margin-top:10px'><div class=row><div>Names and owners make these summaries "
+            "clearer.</div><a class='btn light small' href=/admin/network/devices>Name and assign devices</a>"
+            "</div></div>")
 
 
 async def _admin(request: Request, h: Hub) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
