@@ -328,7 +328,7 @@ class Household:
 
     # -- Today ---------------------------------------------------------------
     def today(self, s: "Subject", chores: dict[str, Any] | None, now: datetime | None = None) -> dict[str, Any]:
-        now = now or datetime.now(self.hub.policy.tz)
+        now = now or self.hub.policy.now()
         h = self.hub
         me = h.db.person(s.person_id) if s.person_id else None
         weather = h.smart.weather.data or h.smart.weather.from_ha()
@@ -351,6 +351,14 @@ class Household:
         if dinner:
             dinner_out = {**dinner, "time": clock(hm(h.config.smart.dinner_time, 1095))}
         bedtime = self.bedtime(me, now) if me else None
+        if bedtime and bedtime.get("enabled") is not False and me:
+            # The phase every kids' screen follows (kidbedtime): the phone counts down in wind-down.
+            from . import kidbedtime
+
+            row = kidbedtime.phase(h, me, now)
+            if row is not None:
+                bedtime = {**bedtime, "phase": row["phase"], "line": kidbedtime.line(row),
+                           "countdown": row["minutes_left"] if row["phase"] == "wind_down" else None}
         part = "morning" if now.hour < 12 else "afternoon" if now.hour < 17 else "evening" if now.hour < 21 else "night"
         out: dict[str, Any] = {
             "date": now.date().isoformat(),

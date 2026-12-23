@@ -165,6 +165,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         # alert goes to that person only (hub/nowplaying_live.py).
         watcher = self._watcher(body.get("person_id"), tv) if playing else None
         tv["watcher"] = watcher
+        # Who is picked on the TV even between shows: a kids' TV's bedtime follows that child (kidbedtime).
+        tv["picked"] = watcher if playing else self._watcher(body.get("person_id"), tv)
         if health.get("app_version"):
             tv["app_version"] = health["app_version"]
         command = _command_result(body)

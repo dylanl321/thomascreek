@@ -60,8 +60,6 @@ struct TVBedtimeNotice: Equatable {
 
 struct TVBedtimeSettings: View {
     @State private var daily = 90
-    @State private var from = "20:30"
-    @State private var wake = "07:00"
     @State private var warn = 10
     @State private var note: String?
     @State private var loaded = false
@@ -70,11 +68,9 @@ struct TVBedtimeSettings: View {
         Form {
             Section {
                 Stepper("\(daily) minutes a day", value: $daily, in: 15...240, step: 15)
-                TextField("Bedtime", text: $from)
-                TextField("Until", text: $wake)
                 Stepper("Warn \(warn) minutes before", value: $warn, in: 5...30, step: 5)
             } footer: {
-                Text("This is already on for the kids' TV. Bedtime and the daily limit both count, and a warning comes first.")
+                Text("This is already on for the kids' TV. It turns off at the bedtime of the child picked on it (the earliest bedtime when nobody is picked), set under Bedtimes, and the daily limit counts too. A warning comes first.")
             }
             if let note { Section { Text(note).foregroundStyle(Theme.dim) } }
         }
@@ -91,8 +87,6 @@ struct TVBedtimeSettings: View {
             return
         }
         daily = rules.dailyMinutes ?? 90
-        from = rules.from ?? "20:30"
-        wake = rules.to ?? "07:00"
         warn = rules.warnMinutes ?? 10
         loaded = true
     }
@@ -100,7 +94,7 @@ struct TVBedtimeSettings: View {
     private func save() async {
         do {
             let _: TVBedtimeRules = try await HubClient.shared.call("PUT", "/v1/tv/bedtime", body: [
-                "profile": "kids", "daily_minutes": daily, "from": from, "to": wake, "warn_minutes": warn,
+                "profile": "kids", "daily_minutes": daily, "warn_minutes": warn,
             ])
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             note = "Saved."

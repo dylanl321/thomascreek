@@ -55,6 +55,20 @@ final class FamilyStore {
         return m >= s || m < w
     }
 
+    /// Minutes until a child's bedtime while the hub says it is wind-down, counted on the phone's clock so the
+    /// number moves every minute between loads. Nil outside wind-down.
+    var windDownLeft: Int? {
+        guard let b = today?.bedtime, b.phase == "wind_down", !bedtimeActive else { return nil }
+        let now = Date.now
+        if let ext = b.extendedUntil.flatMap(ISO.parse), ext > now {
+            return max(1, Int((ext.timeIntervalSince(now) / 60).rounded(.up)))
+        }
+        guard let start = b.time else { return b.countdown }
+        let m = Calendar.current.component(.hour, from: now) * 60 + Calendar.current.component(.minute, from: now)
+        let left = Self.minutes(start) - m
+        return left > 0 ? left : nil
+    }
+
     static func minutes(_ hhmm: String) -> Int {
         let p = hhmm.split(separator: ":").compactMap { Int($0) }
         return p.count == 2 ? p[0] * 60 + p[1] : 0
