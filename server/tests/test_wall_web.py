@@ -152,3 +152,50 @@ def test_the_theme_editor_saves_day_and_night_colours(hub, people, home_client, 
     assert t["colors"]["accent"] == "#112233" and t["radius"] == 12 and t["night"]["colors"]["bg"] == "#000000"
     bad = home_client.post("/admin/wall/theme", data={**data, "c_bg": "red"}, follow_redirects=False)
     assert "Not%20saved" in bad.headers["location"]
+
+
+def test_a_waiting_wall_tablet_is_approved_for_a_room_without_a_person(hub, people, home_client, monkeypatch):
+    """Dylan (Dec 23 2026): a tablet is the house and a room, not a person. It waits on the Wall tablets page,
+    approving it is picking its room, and the People page doesn't list it."""
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    ph = Phone(home_client, "Wall tablet")
+    ph.enroll()
+    hub.db.update("devices", "id", ph.device_id, {"platform": "android-wall", "status": "pending",
+                                                   "model": "rk3566_t", "enrolled_ip": "10.0.0.29"})
+    csrf = _sign_in(people, home_client)
+    page = home_client.get("/admin/wall").text
+    assert "Waiting to join" in page and "10.0.0.29" in page and "Approve for this room" in page
+    people_page = home_client.get("/admin/people").text
+    assert "rk3566_t" not in people_page and "Wall tablets</a> page" in people_page
+    # A room that isn't known is refused; Kitchen (a starter screen's room) works.
+    r = home_client.post("/admin/wall/approve", follow_redirects=False,
+                         data={"csrf": csrf, "device": ph.device_id, "room": "nowhere"})
+    assert "Pick" in r.headers["location"] and hub.db.device(ph.device_id)["status"] == "pending"
+    r = home_client.post("/admin/wall/approve", follow_redirects=False,
+                         data={"csrf": csrf, "device": ph.device_id, "room": "kitchen"})
+    assert r.status_code == 303 and "Approved" in r.headers["location"]
+    d = hub.db.device(ph.device_id)
+    rec = hub.db.person(d["person_id"])
+    assert d["status"] == "active" and rec["role"] == "tablet" and rec["areas"] == ["kitchen"]
+    # It gets the kitchen screen with full control, and the house record is on no person list.
+    ph.sign_in()
+    b = ph.client.get("/v1/wall/screen", headers=ph.h).json()
+    assert b["screen"]["id"] == "kitchen" and all(t["access"] == "full" for t in b["screen"]["layout"])
+    people_page = home_client.get("/admin/people").text
+    assert "Kitchen wall tablet" not in people_page
+    # A second tablet in the same room shares the record; moving makes or reuses another room's record.
+    r = home_client.post("/admin/wall/move", data={"csrf": csrf, "device": ph.device_id,
+                                                   "room": "basement_main_room"})
+    assert hub.db.person(hub.db.device(ph.device_id)["person_id"])["areas"] == ["basement_main_room"]
+    assert ph.client.get("/v1/wall/screen", headers=ph.h).json()["screen"]["id"] == "basement"
+    assert set(wall_web.room_records(hub)) == {"kitchen", "basement_main_room"}
+
+
+def test_not_ours_removes_a_waiting_tablet(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    ph = Phone(home_client, "Stranger")
+    ph.enroll()
+    hub.db.update("devices", "id", ph.device_id, {"platform": "android-wall", "status": "pending"})
+    csrf = _sign_in(people, home_client)
+    home_client.post("/admin/wall/forget", data={"csrf": csrf, "device": ph.device_id})
+    assert hub.db.device(ph.device_id)["status"] == "revoked"
