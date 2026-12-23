@@ -1,0 +1,101 @@
+{
+ "following": [
+  {
+   "abbr": "PIT",
+   "color": "000000",
+   "id": "NFL|23",
+   "league": "NFL",
+   "logo": null,
+   "name": "Pittsburgh Steelers",
+   "short": "Steelers"
+  },
+  {
+   "abbr": "",
+   "color": null,
+   "id": "Formula 1|*",
+   "league": "Formula 1",
+   "logo": null,
+   "name": "Formula 1",
+   "short": "Formula 1"
+  }
+ ],
+ "game_push": true,
+ "hide_scores": false,
+ "leagues": [
+  {
+   "name": "NFL",
+   "sport": "nfl",
+   "whole": false
+  },
+  {
+   "name": "NBA",
+   "sport": "basketball",
+   "whole": false
+  },
+  {
+   "name": "MLB",
+   "sport": "mlb",
+   "whole": false
+  },
+  {
+   "name": "Formula 1",
+   "sport": "f1",
+   "whole": true
+  },
+  {
+   "name": "NASCAR",
+   "sport": "racing",
+   "whole": true
+  },
+  {
+   "name": "IndyCar",
+   "sport": "racing",
+   "whole": true
+  },
+  {
+   "name": "College Football",
+   "sport": "nfl",
+   "whole": false
+  },
+  {
+   "name": "NHL",
+   "sport": "nhl",
+   "whole": false
+  },
+  {
+   "name": "WNBA",
+   "sport": "basketball",
+   "whole": false
+  },
+  {
+   "name": "Men's College Basketball",
+   "sport": "basketball",
+   "whole": false
+  },
+  {
+   "name": "MLS",
+   "sport": "soccer",
+   "whole": false
+  },
+  {
+   "name": "Premier League",
+   "sport": "soccer",
+   "whole": false
+  },
+  {
+   "name": "Champions League",
+   "sport": "soccer",
+   "whole": false
+  },
+  {
+   "name": "UFC",
+   "sport": "ufc",
+   "whole": true
+  },
+  {
+   "name": "PGA Tour",
+   "sport": "golf",
+   "whole": true
+  }
+ ]
+}

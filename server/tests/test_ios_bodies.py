@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,14 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_phone_segments": ("/v1/tv/phone/segments", {"episode_id": "ep:thomas-creek:900", "duration_s": "1200"}),
     # The Christmas tree screen (a fake WLED controller shaped like the real one).
     "tree": ("/v1/tree", {}),
+    # Dinner's ready: what a tap would do (hub/dinnercall.py).
+    "dinner": ("/v1/dinner", {}),
+    # Follow my teams: the picker (a whole series needs no ESPN call) and "Your games" (one game, faked below).
+    "sport_teams": ("/v1/sport/teams", {}),
+    "sport_teams_league": ("/v1/sport/teams", {"league": "Formula 1"}),
+    "sport_mine": ("/v1/sport/mine", {}),
+    # What the hub learned this person likes to watch (hub/taste.py).
+    "taste": ("/v1/me/taste", {}),
 }
 
 
@@ -84,6 +93,33 @@ def _fake_tree(hub) -> None:
     hub.tree_lights.request = request
 
 
+def _fake_sport(hub, people, monkeypatch) -> None:
+    import time
+
+    from hub import sportfollow, tvsport
+    from hub.policy import Subject
+
+    from tests.test_tvsport import _nfl
+
+    async def matched(h, kids, now):
+        start = datetime.fromtimestamp(time.time() - 1800, timezone.utc)
+        games = tvsport.match(tvsport.parse(_nfl(start), tvsport.LEAGUES[0]), None, None, kids_only=kids, now=now)
+        for game in games:  # the shape tvsport.match gives a game it found on the house lineup
+            game["channels"] = [{"key": "xc:thomas-creek:10", "name": "NBC 11", "number": 11, "logo_url": None,
+                                 "why": "broadcast", "show": None}]
+            game["watch"] = "xc:thomas-creek:10"
+            for side in ("home", "away"):
+                game[side]["logo"] = None  # no outside addresses in the fixtures
+        return games
+
+    monkeypatch.setattr(sportfollow, "matched", matched)
+    hub.db.kv_set("sport.teams.NFL", {"at": time.time(), "teams": [
+        {"id": "NFL|23", "name": "Pittsburgh Steelers", "short": "Steelers", "abbr": "PIT", "color": "000000",
+         "logo": None}]})
+    who = Subject(person_id=people["dylan"]["id"], role="admin")
+    hub.settings.patch(who, {"sport.teams": ["NFL|23", "Formula 1|*"]}, None)
+
+
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     from datetime import datetime
 
@@ -95,6 +131,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     monkeypatch.setattr(hub.policy, "now", lambda: at)
     _catalog(hub)
     _fake_tree(hub)
+    _fake_sport(hub, people, monkeypatch)
     _, tv = _tv(hub, home_client)
     home_client.post("/v1/tv/state", headers=tv, json={"foreground": True, "playing": {
         "channel_key": "xc:thomas-creek:10", "title": "Newsroom"}})
@@ -103,6 +140,8 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
                                "title": "Pilot", "position_s": 80}, person=people["dylan"]["id"])
     for queued in ("vod:thomas-creek:101", "ep:thomas-creek:901"):
         assert ph.client.post("/v1/tv/phone/queue", headers=ph.h, json={"add": queued}).status_code == 200
+    ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
+    ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     out = {}
     for name, (path, query) in ROUTES.items():
         r = ph.client.get(path, params=query, headers=ph.h)

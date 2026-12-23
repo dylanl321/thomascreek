@@ -48,6 +48,9 @@ class Plex(Adapter):
             "season": m.get("parentIndex"),
             "episode": m.get("index"),
             "episode_title": m.get("title") if kind == "episode" else None,
+            # The episode's own picture (not the show's poster), for the TVs' episode lists through /v1/art/still
+            "still_path": (m.get("thumb") if kind == "episode" and str(m.get("thumb") or "").startswith("/library/")
+                           else None),
             # The line under an episode's card: "S2 E5 · The Name", so Continue watching says which episode it is.
             "subtitle": (episode_line(m.get("parentIndex"), m.get("index"), m.get("title"))
                          if kind == "episode" else None),
@@ -114,6 +117,12 @@ class Plex(Adapter):
         data = await self.get_json(f"/library/metadata/{quote(item_id)}")
         items = data.get("MediaContainer", {}).get("Metadata", [])
         return self._item(items[0]) if items else None
+
+    async def marked(self, item_id: str) -> dict[str, Any] | None:
+        """One film or episode as Plex has it, with the intro and credits marks Plex found (`Marker`)."""
+        data = await self.get_json(f"/library/metadata/{quote(item_id)}", params={"includeMarkers": 1})
+        items = data.get("MediaContainer", {}).get("Metadata", [])
+        return items[0] if items else None
 
     async def episodes(self, show_id: str) -> list[dict[str, Any]]:
         data = await self.get_json(f"/library/metadata/{quote(show_id)}/allLeaves")

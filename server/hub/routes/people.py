@@ -13,6 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from .. import sportfollow
 from ..home import iso
 from ..notify import Notifier, categories_for
 from ..policy import ROLES
@@ -139,6 +140,15 @@ async def inbox_act(item_id: str, body: InboxAct, request: Request, c: Caller = 
     elif ref.startswith("thomascreek://requests/"):
         req_id = ref.rsplit("/", 1)[-1]
         await media_routes.decide_request(req_id, body.action, request, c, h)
+    elif ref.startswith(sportfollow.REF) and body.action == "watch":
+        game_id = sportfollow.game_id_from_ref(ref) or ""
+        tv_id = body.params.get("tv_id")
+        try:
+            out = await sportfollow.watch(h, c.subject, game_id, tv_id if isinstance(tv_id, str) and tv_id else None)
+        except sportfollow.WatchError as exc:
+            raise error(exc.status, exc.code, exc.message) from None
+        h.db.update("inbox", "id", row["id"], {"acked_at": time.time()})
+        return out
     elif ref.startswith("thomascreek://family/approvals/"):
         from . import family as family_routes
 

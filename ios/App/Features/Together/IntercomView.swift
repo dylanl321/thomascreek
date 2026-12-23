@@ -24,6 +24,8 @@ struct IntercomView: View {
                 }
                 .padding(.top, 8)
 
+                DinnerCallCard()
+
                 if let rs = info?.rooms, !rs.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {

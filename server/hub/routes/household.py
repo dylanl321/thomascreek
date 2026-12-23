@@ -148,6 +148,44 @@ async def intercom(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[s
     return {"phrases": INTERCOM_PHRASES, "rooms": sorted(rooms.values(), key=lambda r: r["name"])}
 
 
+# -- Dinner's ready --------------------------------------------------------------
+class DinnerCall(BaseModel):
+    text: str | None = Field(default=None, max_length=200)
+
+
+@router.get("/dinner")
+async def dinner_preview(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """What "Dinner's ready" would do right now (TVs playing, speakers, lights), and the call in progress."""
+    from .. import dinnercall
+
+    try:
+        return dinnercall.preview(h, c.subject)
+    except dinnercall.DinnerError as exc:
+        raise error(exc.status, exc.code, exc.message) from None
+
+
+@router.post("/dinner")
+async def dinner_ring(body: DinnerCall, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Call everyone to the table: pause the TVs, announce, flash the lights, push the family at home."""
+    from .. import dinnercall
+
+    try:
+        return await dinnercall.ring(h, c.subject, body.text)
+    except dinnercall.DinnerError as exc:
+        raise error(exc.status, exc.code, exc.message) from None
+
+
+@router.post("/dinner/over")
+async def dinner_over(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Dinner's over: start again what the call paused."""
+    from .. import dinnercall
+
+    try:
+        return await dinnercall.over(h, c.subject)
+    except dinnercall.DinnerError as exc:
+        raise error(exc.status, exc.code, exc.message) from None
+
+
 class AskParent(BaseModel):
     text: str = Field(min_length=1, max_length=200)
     emoji: str | None = Field(default=None, max_length=8)

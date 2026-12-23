@@ -25,10 +25,12 @@ from .routes import tvxtream as tvxtream_routes
 from .routes import admin_web, agentpair, agentrooms, alerts, ambient, ambient_web, cloud, people_web, playlists_web, appupdate, art, assistant, auth, brain, cameras, catalog, climate, downloads, dvr, family, feasts, fleet_web, home, home_alerts, household, iptvplay, kitchen, layout, lights, me, media, media_requests, nas, network, people, printers, recipes, remotes, search, smart, titles, tree, trips, tvapp, tvfleet, tvguide, tvcameras, tvpair, tvphone, tvs, weather, youtube
 from .routes.deps import http_error_handler
 from .state import Hub
-from .timings import HOST_EVERY_S, HostLoad, TimingMiddleware, Timings
+from .timings import HOST_EVERY_S, HostLoad, MeasuredPool, TimingMiddleware, Timings
 from .routes import sends as sends_routes
 from .routes import metrics as metrics_routes
+from .routes import taste as taste_routes
 from .routes import phonelogs, phoneproviders, tvpress
+from .routes import sport as sport_routes
 from .vault import Vault, load_master_key
 
 SWITCH_INTERVAL_S = 0.001  # see `run`
@@ -49,7 +51,12 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         names_task = None
         report_task = None
         feed_task = None
+        follow_task = None
         if start_background:
+            # Worker threads that say how long a job waited for one (#474), on /v1/ping/timings as `pool`.
+            pool = MeasuredPool()
+            asyncio.get_running_loop().set_default_executor(pool)
+            app.state.pool = pool
             # A hub whose loop is stuck restarts itself and leaves a note on where (see watchdog.py).
             from .watchdog import Watchdog
 
@@ -89,6 +96,9 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
 
                 grade_task = asyncio.create_task(provgrade.loop(h))
                 names_task = asyncio.create_task(h.tv_names.loop())
+            from . import sportfollow
+
+            follow_task = asyncio.create_task(sportfollow.loop(h))  # a push as a followed team's game starts
             if h.config.hub.bonjour:
                 from .bonjour import advertise
 
@@ -117,6 +127,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             report_task.cancel()
         if feed_task is not None:
             feed_task.cancel()
+        if follow_task is not None:
+            follow_task.cancel()
         if zc is not None:
             await zc.async_close()
         await h.stop()
@@ -186,7 +198,12 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
                 "proxies": len(hub._proxies), "callers": tally, "now_playing": _now_playing(),
                 "sidecar": _sidecar(), "canon": _canon(),
                 "host": host.last(), "host_hour": host.hour(),
-                "routes": t.summary(window_s=float(window) if window else None), "slow": t.slow()}
+                "pool": _pool(window), "routes": t.summary(window_s=float(window) if window else None),
+                "slow": t.slow()}
+
+    def _pool(window: int | None) -> dict[str, Any] | None:
+        pool = getattr(app.state, "pool", None)
+        return pool.summary(window_s=float(window) if window else None) if pool is not None else None
 
     def _sidecar() -> dict[str, Any]:
         from . import sidecar
@@ -327,6 +344,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(sends_routes.router)  # films and shows sent to the kids' iPads
     app.include_router(metrics_routes.router)  # app usage, errors, crashes and timings (hub/metrics.py)
     app.include_router(metrics_routes.pages)
+    app.include_router(sport_routes.router)  # follow my teams (hub/sportfollow.py)
+    app.include_router(taste_routes.router)  # each person's taste profile (hub/taste.py)
     for r in (auth.router, alerts.router, home.router, people.router, media_requests.router, media.router, family.router, feasts.router, trips.router, network.router,
               cameras.router, kitchen.router, nas.router, printers.router, remotes.router, tvapp.router, tvapp.tv_router, tvguide.router, tvphone.router, tvpress.router, phonelogs.router, phoneproviders.router, catalog.router, iptvplay.router, tvfleet.router, tvpair.router, tvs.router, tvs.tv_router, home_alerts.router, tvcameras.router, ambient.router, art.router, dvr.router, titles.router, layout.router, recipes.router, search.router, lights.router, tree.router, appupdate.router, lights.pages, admin_web.api, admin_web.pages, people_web.pages, playlists_web.pages, ambient_web.pages, fleet_web.pages, downloads.router, cloud.router, agentpair.router, agentrooms.router, threadfin_routes.router, tvxtream_routes.router,
               assistant.router, brain.router, youtube.router, smart.router, weather.router, climate.router, me.router, household.router, household.pages):

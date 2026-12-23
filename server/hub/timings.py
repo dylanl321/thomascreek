@@ -15,10 +15,12 @@ average, so a ZFS scrub raises the load without using the CPU.
 from __future__ import annotations
 
 import collections
+import contextvars
 import os
 import re
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Callable
 
 KEEP = 500
@@ -30,6 +32,76 @@ HOST_EVERY_S = 10.0
 # so their time is the wait by design, not a slow answer. They are listed with `long_poll: true`, last, and never
 # counted as over a second (Nov 21 2026: /v1/tv/commands 25 s and /v1/tv/manage 20 s topped the slow list).
 LONG_POLL = frozenset({"GET /v1/tv/commands", "GET /v1/tv/manage"})
+
+
+# The hub's worker threads (`asyncio.to_thread`, about 160 call sites) share one pool. Python's default of
+# min(32, cpus + 4) threads ran out on the live hub: routes whose own work took 0.2 s answered in 0.6 to 1.6 s on and
+# off (Dec 12 2026, #474), the time spent waiting for a free thread. HUB_POOL_THREADS sets the size.
+POOL_THREADS = 48
+POOL_KEEP = 2000
+# Set per request by TimingMiddleware: each worker job the request queues adds its wait for a thread here, and the
+# answer's Server-Timing names it `pool` when it is a millisecond or more.
+POOL_WAIT: contextvars.ContextVar[dict[str, float] | None] = contextvars.ContextVar("pool_wait", default=None)
+
+
+class MeasuredPool(ThreadPoolExecutor):
+    """The loop's default executor, which notes how long each job waited for a free thread."""
+
+    def __init__(self, max_workers: int | None = None, clock: Callable[[], float] = time.monotonic):
+        size = max_workers or _env_int("HUB_POOL_THREADS", POOL_THREADS)
+        super().__init__(max_workers=size, thread_name_prefix="hub-worker")
+        self.size = size
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._waits: collections.deque[tuple[float, float]] = collections.deque(maxlen=POOL_KEEP)
+        self._queued = 0
+        self._busy = 0
+        self._peak_busy = 0
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        asked = self._clock()
+        bucket = POOL_WAIT.get()  # submit runs on the loop thread, inside the request that asked
+        with self._lock:
+            self._queued += 1
+
+        def run() -> Any:
+            started = self._clock()
+            wait_ms = (started - asked) * 1000
+            with self._lock:
+                self._queued -= 1
+                self._busy += 1
+                self._peak_busy = max(self._peak_busy, self._busy)
+                self._waits.append((time.time(), wait_ms))
+            if bucket is not None:
+                bucket["ms"] = bucket.get("ms", 0.0) + wait_ms
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                with self._lock:
+                    self._busy -= 1
+
+        return super().submit(run)
+
+    def summary(self, window_s: float | None = None) -> dict[str, Any]:
+        """Thread count, jobs waiting and running now, and the wait for a thread over the kept jobs (ms)."""
+        now = time.time()
+        with self._lock:
+            waits = [w for at, w in self._waits if window_s is None or now - at <= window_s]
+            out: dict[str, Any] = {"threads": self.size, "queued": self._queued, "busy": self._busy,
+                                   "peak_busy": self._peak_busy}
+        waits.sort()
+        out.update({"n": len(waits), "wait_p50_ms": round(_pct(waits, 0.50), 1),
+                    "wait_p95_ms": round(_pct(waits, 0.95), 1), "wait_max_ms": round(waits[-1], 1) if waits else 0.0,
+                    "waits_over_100ms": sum(1 for w in waits if w >= 100)})
+        return out
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        value = int(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return value if 4 <= value <= 256 else default
 
 
 def _pct(sorted_ms: list[float], p: float) -> float:
@@ -137,6 +209,8 @@ class TimingMiddleware:
             return
         started = time.monotonic()
         state: dict[str, Any] = {"done": False}
+        pool: dict[str, float] = {}
+        token = POOL_WAIT.set(pool)
 
         async def wrapped(message: dict[str, Any]) -> None:
             if message.get("type") == "http.response.start" and not state["done"]:
@@ -145,6 +219,9 @@ class TimingMiddleware:
                 status = int(message.get("status") or 0)
                 headers = list(message.get("headers") or [])
                 total = f"total;dur={ms:.0f}".encode()
+                waited = f"pool;dur={pool['ms']:.0f}" if pool.get("ms", 0.0) >= 1 else ""
+                if waited:  # time this answer's worker jobs waited for a free thread
+                    total = waited.encode() + b", " + total
                 parts: str | None = None
                 for i, (k, v) in enumerate(headers):
                     if k.lower() == b"server-timing":
@@ -153,6 +230,8 @@ class TimingMiddleware:
                         break
                 else:
                     headers.append((b"server-timing", total))
+                if waited:
+                    parts = f"{parts}, {waited}" if parts else waited
                 message = {**message, "headers": headers}
                 try:
                     self.timings.record(scope.get("method", "GET"), _route_of(scope), ms, status, parts)
@@ -163,6 +242,7 @@ class TimingMiddleware:
         try:
             await self.app(scope, receive, wrapped)
         finally:
+            POOL_WAIT.reset(token)
             if not state["done"]:  # the route raised before answering; uvicorn will send a 500
                 self.timings.record(scope.get("method", "GET"), _route_of(scope),
                                     (time.monotonic() - started) * 1000, 500)

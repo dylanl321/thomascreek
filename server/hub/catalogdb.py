@@ -27,14 +27,15 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
-from . import tvnames
+from . import iptvnorm, tvnames
 
 log = logging.getLogger("hub.catalogdb")
 
-VERSION = 5  # 2: programme words in their own narrow table (ptext), so a search scans words, not JSON;
+VERSION = 7  # 2: programme words in their own narrow table (ptext), so a search scans words, not JSON;
 # 3: `twin`, so a list shows one card per title (Nov 23 2026); 4: a bracketed run of years leaves the twin key;
 # 5: `tscan`, what a search or a filtered list needs to pick its page, without the JSON rows (Nov 24 2026);
-# 6: `tfts` and `pfts`, three-letter word indexes, so a search looks words up instead of reading every row (Dec 7 2026)
+# 6: `tfts` and `pfts`, three-letter word indexes, so a search looks words up instead of reading every row (Dec 7 2026;
+# the number was not raised then); 7: the twin key is the loose spelling the title matcher uses (Dec 22 2026)
 KINDS = ("movies", "series")
 SORTS = {
     "name": "sort_key, ord",
@@ -110,6 +111,7 @@ def twin_key(row: dict[str, Any], ord_: int) -> str:
     clean = " ".join(_COPY_WORDS.sub(" ", re.sub(r"[\W_]+", " ", bare.casefold())).split())
     if not clean:
         return f"#{ord_}"
+    clean = iptvnorm.loose_key(clean)  # "Spider-Man" and "Spiderman", "Rocky II" and "Rocky 2": one card
     year = year or _year(row.get("year")) or None
     if year:
         return f"{clean}|{year}"

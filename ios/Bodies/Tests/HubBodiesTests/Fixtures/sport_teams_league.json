@@ -1,0 +1,15 @@
+{
+ "league": "Formula 1",
+ "teams": [
+  {
+   "abbr": "",
+   "color": null,
+   "following": true,
+   "id": "Formula 1|*",
+   "logo": null,
+   "name": "Formula 1",
+   "short": "Formula 1"
+  }
+ ],
+ "whole": true
+}
