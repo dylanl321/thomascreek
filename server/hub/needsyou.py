@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("hub.needsyou")
 
 KV = "needs_you.told"
+LEGACY_GROUP = "needs_you"  # each push's group is "needs_you:<hash of its items>"
 CHECK_S = 120.0
 STARTUP_GRACE_S = 10 * 60.0   # after a restart TVs and services are still checking in
 BAD_FOR_S = 5 * 60.0
@@ -122,8 +123,6 @@ def push_words(new: list[dict[str, str]], total: int) -> tuple[str, str, str]:
         if len(new) > 4:
             body += f"; and {len(new) - 4} more"
         ref = "thomascreek://home"
-    if total > len(new):
-        body += f" ({total} on the list in all.)"
     return title[:120], body[:600], ref
 
 
@@ -169,10 +168,32 @@ class NeedsYou:
         self.hub.db.kv_set(KV, told)
         return out
 
-    def mark_told(self, told_items: list[dict[str, str]], now: float) -> None:
+    def mark_told(self, told_items: list[dict[str, str]], now: float, group: str | None = None) -> None:
         told = dict(self.hub.db.kv_get(KV) or {})
-        told.update({i["key"]: {"t": now, "seen": now} for i in told_items})
+        told.update({i["key"]: {"t": now, "seen": now, **({"g": group} if group else {})} for i in told_items})
         self.hub.db.kv_set(KV, told)
+
+    async def clear_fixed(self, found: list[dict[str, str]]) -> None:
+        """A push whose problems have all gone leaves the inbox and the Lock Screen by itself (History keeps it)."""
+        live = {i["key"] for i in found}
+        raw = self.hub.db.kv_get(KV) or {}
+        told: dict[str, dict] = {k: dict(v) for k, v in raw.items() if isinstance(v, dict)}
+        groups: dict[str, list[str]] = {}
+        for k, v in told.items():
+            if v.get("g") and not v.get("cleared"):
+                groups.setdefault(str(v["g"]), []).append(k)
+        changed = False
+        for g, keys in groups.items():
+            if live.isdisjoint(keys):
+                await self.hub.notify.clear_group(g, reason="fixed")
+                for k in keys:
+                    told[k]["cleared"] = 1
+                changed = True
+        if changed:
+            self.hub.db.kv_set(KV, told)
+        if not any(i["kind"] not in TOLD_ELSEWHERE for i in found):
+            # Pushes from before each one had its own group: gone once nothing on the list is pushed about.
+            await self.hub.notify.clear_group(LEGACY_GROUP, reason="fixed")
 
     async def check(self, now: float | None = None) -> list[dict[str, str]]:
         """One pass: refresh the list, tell admins about anything new. Returns what was pushed."""
@@ -184,13 +205,15 @@ class NeedsYou:
             self.hub.bus.publish({"type": "smart", "data": {}})  # Home redraws the card
         if now - self.hub.started_at < STARTUP_GRACE_S:
             return []
+        await self.clear_fixed(found)
         new = self.due(found, now)
         if not new:
             return []
         title, body, ref = push_words(new, len(found))
+        group = LEGACY_GROUP + ":" + hashlib.sha1("|".join(sorted(i["key"] for i in new)).encode()).hexdigest()[:10]
         await self.hub.notify.send(title=title, body=body, cat="systems", level="maintenance", roles=["admin"],
-                                   ref=ref, group_key="needs_you", sort=False)
-        self.mark_told(new, now)
+                                   ref=ref, group_key=group, sort=False)
+        self.mark_told(new, now, group)
         log.info("needs you: told admins about %d item(s)", len(new))
         return new
 

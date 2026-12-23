@@ -8,6 +8,8 @@ struct InboxView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var tab = 0
+    @State private var open: Set<InboxLevel> = []
+    static let foldAfter = 3
 
     var body: some View {
         NavigationStack {
@@ -47,7 +49,18 @@ struct InboxView: View {
                     let items = store.inbox.filter { $0.bucket == level }
                     if !items.isEmpty {
                         Section(level.title) {
-                            ForEach(items) { InboxRow(item: $0, close: { dismiss() }) }
+                            // Act now and decisions always show in full. Upkeep notes and FYIs show the newest
+                            // few; the rest fold under one row so a long night doesn't bury the list.
+                            let folds = (level == .maintenance || level == .fyi) && items.count > Self.foldAfter
+                            let shown = folds && !open.contains(level) ? Array(items.prefix(Self.foldAfter)) : items
+                            ForEach(shown) { InboxRow(item: $0, close: { dismiss() }) }
+                            if folds {
+                                Button(open.contains(level) ? "Show fewer"
+                                       : "\(items.count - Self.foldAfter) more \(level == .fyi ? "notes" : "upkeep notes")") {
+                                    withAnimation { if open.contains(level) { open.remove(level) } else { open.insert(level) } }
+                                }
+                                .font(.subheadline)
+                            }
                         }
                     }
                 }
@@ -186,6 +199,9 @@ struct AlertHistoryList: View {
     }
 }
 
+/// What a notice's button answers: `message` says how it went ("Checked again: it answers now.").
+private struct ActReply: Decodable { var ok: Bool?; var message: String? }
+
 struct InboxRow: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
@@ -202,7 +218,7 @@ struct InboxRow: View {
                         Spacer()
                         Text(item.date, format: .relative(presentation: .numeric)).font(.caption).foregroundStyle(Theme.dim)
                     }
-                    Text(item.body).font(.subheadline).foregroundStyle(Theme.dim)
+                    Text(item.body).font(.subheadline).foregroundStyle(Theme.dim).lineLimit(3)
                 }
             }
             if let actions = item.actions, !actions.isEmpty, item.acked != true {
@@ -240,11 +256,14 @@ struct InboxRow: View {
     private func act(_ a: InboxItem.InboxAction) {
         // Choosing whose new device it is needs a person picker.
         if a.id == "assign" { close(); router.show(.systems, .people); return }
+        // "Why?" opens the notice's own link (the hub's explanation, with a fix to approve there).
+        if a.id == "open" { if let ref = item.ref, let url = URL(string: ref) { close(); router.open(url) }; return }
         Task {
             do {
-                try await HubClient.shared.send("/v1/inbox/\(item.id)/act", ["action": a.id],
-                                                confirm: "\(a.title): \(item.title)")
-                store.show(a.title)
+                // "Check again" only asks; nothing changes, so no confirmation.
+                let reply: ActReply = try await HubClient.shared.post("/v1/inbox/\(item.id)/act", ["action": a.id],
+                                                                      confirm: a.id == "recheck" ? nil : "\(a.title): \(item.title)")
+                store.show(reply.message ?? a.title, isError: reply.ok == false)
                 await store.loadInbox()
             } catch { store.show(error.localizedDescription, isError: true) }
         }

@@ -126,6 +126,17 @@ async def inbox_act(item_id: str, body: InboxAct, request: Request, c: Caller = 
     if body.action not in ids:
         raise error(400, "bad_action", "That button isn't on this notice")
     ref = row.get("ref") or ""
+    group = str(row.get("group_key") or "")
+    if body.action == "open":
+        # "Why?" opens the notice's link in the app; an older app sends it here instead.
+        return {"ok": True, "message": "Tap the notice to see why."}
+    if body.action == "recheck" and group.startswith("health:service:"):
+        from .. import whybroken
+
+        ok, message = await whybroken.apply(h, group.split(":", 1)[1], "recheck")
+        if ok:  # it answers again: the note leaves every admin's inbox
+            await h.notify.clear_group(group, reason="fixed")
+        return {"ok": ok, "message": message}
     from . import media as media_routes
 
     if ref.startswith("thomascreek://people/devices/"):

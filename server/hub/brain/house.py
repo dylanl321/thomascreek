@@ -349,8 +349,12 @@ RELINK_GRACE_S = 5 * 60      # same after the live Home Assistant link comes bac
 UNAVAILABLE_S = 15 * 60      # a device counts once Home Assistant has had it unavailable this long
 BACK_FOR_S = 60 * 60         # a told device has to work this long before it can be told about again
 RETELL_S = 24 * 3600         # a problem that is still there gets one reminder a day
+SERVICE_DOWN_S = 5 * 60      # a service counts as down only after the 2-minute checks have failed this long
 TOLD_KV = "brain.health.told"
 TOLD_ITEMS_KV = "brain.health.told_items"
+GROUP = "health:"            # each problem has its own inbox group, so it can clear itself when it's fixed
+LEGACY_GROUP = "brain.health"  # before Dec 23 every problem shared one group
+MIGRATED_KV = "brain.health.v2"
 
 
 def _unavailable_items(b: "Brain", now: float) -> list[dict[str, Any]]:
@@ -423,18 +427,28 @@ async def health_detect(b: "Brain", trig: Trigger) -> Finding | None:
     if crashed:
         items.append({"key": "crashed:" + ",".join(sorted(crashed)), "kind": "nas_apps", "apps": crashed,
                       "say": f"{len(crashed)} NAS app{'s' if len(crashed) != 1 else ''} stopped", "detail": ", ".join(crashed)})
+    adapters = {a.name: a for a in b.hub.adapters}
     for h in b.hub.health():
         if h.get("id") == "frigate" and b.hub.frigate_watch.in_grace(now):
             continue  # the watchdog just restarted it and tells the admin itself
         if h.get("enabled") and not h.get("ok") and h.get("error") and h.get("id") != "home_assistant":
+            since = None
+            if h.get("id") in adapters:
+                # One slow answer (a busy Plex at night, a hub restart) isn't an outage: only a service the
+                # 2-minute checks have found down for SERVICE_DOWN_S counts.
+                since = getattr(adapters[h["id"]], "down_since", None)
+                if not since or now - since < SERVICE_DOWN_S:
+                    continue
             items.append({"key": f"service:{h['id']}", "kind": "service", "service": h.get("title"),
                           "error": str(h["error"])[:200], "say": f"{h.get('title')} isn't answering",
-                          "detail": str(h["error"])[:160]})
+                          "detail": str(h["error"])[:160], **({"since": _clock(b, since)} if since else {})})
     b.memory["health_open"] = len(items)
+    await _migrate(b)
     # Each problem is told once while it lasts (and again after a day if it still does); a hub restart or a
     # second problem showing up doesn't repeat the first. A problem that clears and comes back is told again.
     told = {k: float(t) for k, t in (b.hub.db.kv_get(TOLD_ITEMS_KV) or {}).items()}
     live = {i["key"] for i in items}
+    await _clear_fixed(b, [k for k in told if k not in live], any(i["kind"] == "unavailable" for i in items))
     told = {k: t for k, t in told.items() if k in live}
     b.hub.db.kv_set(TOLD_ITEMS_KV, told)
     items = [i for i in items if i["kind"] == "unavailable" or now - told.get(i["key"], 0) >= RETELL_S]
@@ -443,25 +457,97 @@ async def health_detect(b: "Brain", trig: Trigger) -> Finding | None:
     return Finding(items=items, summary="; ".join(i["say"] for i in items), audience={"roles": ["admin"]})
 
 
-HEALTH_SYSTEM = VOICE + (" You are writing one maintenance note for the person who runs the house's systems. Title: "
-                         "at most 8 words naming the most important problem. Detail: one or two sentences with the "
-                         "likely cause and the first thing to check. Items: one per problem, title = the thing, "
-                         "value = a few words on its state.")
+def _clock(b: "Brain", ts: float) -> str:
+    return datetime.fromtimestamp(ts, b.hub.policy.tz).strftime("%-I:%M %p")
+
+
+async def _migrate(b: "Brain") -> None:
+    """Once: notes from before each problem had its own group (long, all in one group, never cleared) leave the
+    inbox, and what is still wrong is told again in the new short form."""
+    db = b.hub.db
+    if db.kv_get(MIGRATED_KV):
+        return
+    await b.hub.notify.clear_group(LEGACY_GROUP, reason="replaced")
+    db.kv_set(TOLD_ITEMS_KV, {})
+    b._last_hash.pop("health:", None)
+    db.kv_set(MIGRATED_KV, time.time())
+
+
+async def _clear_fixed(b: "Brain", gone: list[str], devices_open: bool) -> None:
+    """Problems that ended take their note out of the inbox and off the Lock Screen (History keeps it)."""
+    for key in gone:
+        await b.hub.notify.clear_group(GROUP + key, reason="fixed")
+    if not devices_open:
+        # Devices: the note clears once every device told about in the last day works again.
+        told = b.hub.db.kv_get(TOLD_KV) or {}
+        day = time.time() - 86400
+        if not any(v.get("ok") is None and float(v.get("t") or 0) > day for v in told.values()):
+            await b.hub.notify.clear_group(GROUP + "devices", reason="fixed")
+
+
+HEALTH_SYSTEM = VOICE + (" You are writing short maintenance notes for the person who runs the house's systems, "
+                         "read on a phone at a glance. Return one entry in items per input item, in the same order: "
+                         "title = at most 6 plain words naming the problem (\"Plex isn't answering\", \"NAS disk "
+                         "failing\"); value = one sentence of at most 14 plain words on what it means or the one "
+                         "thing to do. No IP addresses, version numbers, API or protocol names, error class names "
+                         "or jargon. Title and detail: the same for the most important item.")
+
+
+def _group(item: dict[str, Any]) -> str:
+    return GROUP + ("devices" if item["kind"] == "unavailable" else item["key"])
+
+
+def _plain(b: "Brain", item: dict[str, Any]) -> tuple[str, str]:
+    """Words without the model: short and the same every time."""
+    k = item["kind"]
+    if k == "service":
+        when = f" since {item['since']}" if item.get("since") else ""
+        return item["say"], f"Not answering{when}. This clears itself when it's back."
+    if k == "nas_alert":
+        text = str(item.get("text") or "")
+        first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+        return ("NAS problem" if item.get("level") in ("CRITICAL", "ALERT", "EMERGENCY") else "NAS warning"), first[:140]
+    if k == "ha_link":
+        return "Home Assistant link dropped", "The app is using a slower backup until it reconnects."
+    return item["say"], str(item.get("detail") or "")[:160]
+
+
+def _actions(item: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """Buttons and where a tap goes. A service gets "Why?" (the hub's explanation, with a safe fix to approve)
+    and "Check again"; other problems open Systems."""
+    if item["kind"] == "service":
+        from ..needsyou import why_ref
+
+        return ([{"id": "open", "title": "Why?"}, {"id": "recheck", "title": "Check again"}], why_ref(item["key"]))
+    return [], "thomascreek://systems"
 
 
 async def health_deliver(b: "Brain", trig: Trigger, finding: Finding, words: dict[str, Any] | None,
                          run_id: str) -> dict[str, Any]:
+    """One note per problem, each in its own group so it leaves the inbox by itself once fixed."""
     n = len(finding.items)
-    title = (words or {}).get("title") or (finding.items[0]["say"] if n == 1 else f"{n} things need a look")
-    body = (words or {}).get("detail") or "; ".join(f"{i['say']}" + (f" ({i['detail']})" if i.get("detail") else "")
-                                                     for i in finding.items[:5])
-    ids = await b.hub.notify.send(title=str(title)[:120], body=str(body)[:600], cat="systems", level="maintenance",
-                                  roles=["admin"], ref="thomascreek://systems", group_key="brain.health")
+    worded = (words or {}).get("items") or []
+    worded = worded if len(worded) == n else []
+    sent: list[str] = []
+    first = ""
+    for idx, item in enumerate(finding.items):
+        title, body = _plain(b, item)
+        if n == 1 and words and words.get("title"):
+            title, body = str(words["title"]), str(words.get("detail") or body)
+        elif worded and worded[idx].get("title"):
+            title, body = str(worded[idx]["title"]), str(worded[idx].get("value") or body)
+        if item["kind"] == "service" and "clears itself" not in body:
+            body = (body.rstrip(".") + ". " if body else "") + "This clears itself when it's back."
+        actions, ref = _actions(item)
+        sent += await b.hub.notify.send(title=title[:80], body=body[:240], cat="systems", level="maintenance",
+                                        roles=["admin"], ref=ref, actions=actions, group_key=_group(item))
+        first = first or title
     _told(b, [e for i in finding.items for e in i.get("eids") or []])
     told = dict(b.hub.db.kv_get(TOLD_ITEMS_KV) or {})
     told.update({i["key"]: time.time() for i in finding.items if i["kind"] != "unavailable"})
     b.hub.db.kv_set(TOLD_ITEMS_KV, told)
-    return {"notice": str(title)[:120], "outcome": "notified" if ids else "nobody", "action": "inbox"}
+    notice = first if n == 1 else f"{n} things need a look"
+    return {"notice": notice[:120], "outcome": "notified" if sent else "nobody", "action": "inbox"}
 
 
 # -- 4. morning briefing ------------------------------------------------------------------------------------------------

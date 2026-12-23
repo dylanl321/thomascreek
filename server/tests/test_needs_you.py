@@ -15,7 +15,7 @@ from tests.test_tv_api import TV_ID
 
 
 def _inbox(hub, person_id):
-    return hub.db.all("SELECT * FROM inbox WHERE person_id=? AND group_key='needs_you' ORDER BY ts", [person_id])
+    return hub.db.all("SELECT * FROM inbox WHERE person_id=? AND group_key LIKE 'needs_you:%' ORDER BY ts", [person_id])
 
 
 def _tv_only(found):
@@ -56,6 +56,11 @@ def test_each_problem_is_pushed_to_admins_once(hub, people, home_client, monkeyp
 
     assert asyncio.run(run(t0 + needsyou.BAD_FOR_S + 120)) == []  # still there: not told again
     assert len(_inbox(hub, people["dylan"]["id"])) == 1
+    assert _inbox(hub, people["dylan"]["id"])[0]["acked_at"] is None
+
+    monkeypatch.setattr(needsyou, "items", lambda h, now=None: [])  # fixed: the push leaves the inbox by itself
+    assert asyncio.run(run(t0 + needsyou.BAD_FOR_S + 240)) == []
+    assert _inbox(hub, people["dylan"]["id"])[0]["acked_at"] is not None
 
 
 def test_a_told_problem_that_comes_back_is_not_told_again_for_a_week(hub, people):
@@ -96,7 +101,7 @@ def test_several_new_problems_go_out_as_one_push():
          "ref": "thomascreek://hubweb", "short": "Check soon", "name": "No Claude API key"}
     title, body, ref = needsyou.push_words([a, b], 3)
     assert title == "2 things need you, 1 broken"
-    assert body.startswith("Den: home screen differs; No Claude API key") and "(3 on the list in all.)" in body
+    assert body.startswith("Den: home screen differs; No Claude API key") and "on the list in all" not in body
     assert ref == "thomascreek://home"
     title, body, ref = needsyou.push_words([b], 1)
     assert (title, body, ref) == ("No Claude API key", "the brain is off", "thomascreek://hubweb")
