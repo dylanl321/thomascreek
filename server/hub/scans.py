@@ -45,7 +45,7 @@ MAX_MANIFEST = 4 * 1024 * 1024
 MAX_SIDE_FILE = 32 * 1024 * 1024
 MAX_SCANS = 200
 CHUNK = 1024 * 1024
-LINK_KEYS = ("room_index", "door_id", "leads_to", "leads_to_room_index", "outside", "position", "source")
+LINK_KEYS = ("room_index", "door_id", "leads_to", "leads_to_room_index", "outside", "position", "timestamp", "source")
 
 
 class ScanError(Exception):
@@ -282,6 +282,10 @@ def _link(raw: dict[str, Any], source: str) -> dict[str, Any] | None:
             out["position"] = [float(pos[0]), float(pos[1]), float(pos[2])]
         except (TypeError, ValueError):
             pass
+    # A Door marker's AR frame time (same clock as photos.json): the converter tells which side the walker came from.
+    ts = pick("timestamp")
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        out["timestamp"] = float(ts)
     return out
 
 
