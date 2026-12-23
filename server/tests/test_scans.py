@@ -504,3 +504,17 @@ def test_a_walkthrough_upload_comes_back_as_separate_rooms_and_a_door_edit_stick
     assert again["status"] == "ready"
     door = next(d for d in again["rooms"][2]["doors"] if d["id"] == back["id"])
     assert door["leads_to"] == "Basement stairs" and door["source"] == "user"
+
+
+def test_scans_from_an_older_converter_are_converted_again(hub, people, tmp_path, fake_convert):
+    avery = people["phones"]["Avery"]
+    data, _ = _package(tmp_path)
+    sid = _up(avery, data).json()["scan"]["id"]
+    assert scans.get(hub, sid)["converter"] == scans.CONVERTER and len(fake_convert) == 1
+    scans._update(hub, sid, converter=None)  # made before the converter was stamped
+    assert scans.stale(hub) == [sid]
+    assert avery.client.get("/v1/scans", headers=avery.h).status_code == 200
+    assert len(fake_convert) == 2 and scans.get(hub, sid)["converter"] == scans.CONVERTER
+    assert scans.stale(hub) == []
+    avery.client.get("/v1/scans", headers=avery.h)
+    assert len(fake_convert) == 2

@@ -68,7 +68,7 @@ def _later(h: Hub, background: BackgroundTasks, sid: str) -> None:
 
 
 def _resume(h: Hub, background: BackgroundTasks) -> None:
-    for sid in scans.stuck(h):
+    for sid in scans.stuck(h) + scans.stale(h):
         _later(h, background, sid)
 
 

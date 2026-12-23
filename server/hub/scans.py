@@ -38,6 +38,9 @@ from . import scanvoice
 log = logging.getLogger("hub.scans")
 
 KV_INDEX = "scans.index"
+# Bump when hub.roomkit's output for the same upload changes: ready scans made by an older converter are converted
+# again the next time the list is read (2: wall photos that look at the wall are kept, Dec 23 2026).
+CONVERTER = 2
 MAX_UPLOAD = 600 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 MAX_MEMBERS = 5000
@@ -441,7 +444,7 @@ async def convert(h: Any, sid: str) -> dict[str, Any] | None:
             links = merge_links(rec.get("user_links"), links_file, reading.links)
             summary = await asyncio.to_thread(_run_convert, path, result_dir(h, sid), links, reading.names)
             fields: dict[str, Any] = {
-                "status": "ready", "message": None, "converted_at": time.time(),
+                "status": "ready", "message": None, "converted_at": time.time(), "converter": CONVERTER,
                 "rooms": _rooms(summary, reading.notes), "svg": str(summary.get("svg") or "plan.svg"),
                 "voice": {"links": reading.links, "names": reading.names, "notes": reading.notes,
                           "unread": [n["text"] for n in reading.unread][:20]}}
@@ -490,6 +493,13 @@ def stuck(h: Any) -> list[str]:
     return [str(r["id"]) for r in records(h) if r.get("status") == "converting" and r["id"] not in running
             and not (r["id"] in locks and locks[r["id"]].locked())
             and time.time() - float(r.get("received_at") or 0) > 60]
+
+
+def stale(h: Any) -> list[str]:
+    """Ready scans an older converter made (converted again in the background, one at a time per scan)."""
+    running = converting_now(h)
+    return [str(r["id"]) for r in records(h) if r.get("status") == "ready"
+            and int(r.get("converter") or 1) < CONVERTER and r["id"] not in running]
 
 
 # -- result zip -------------------------------------------------------------------------------------------------------
