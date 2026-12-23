@@ -69,7 +69,7 @@ struct PipelineStep: Decodable, Hashable, Identifiable {
 
     struct Counts: Decodable, Hashable {
         var waiting: Int?; var moving: Int?; var stuck: Int?; var done24h: Int?
-        enum CodingKeys: String, CodingKey { case waiting, moving, stuck, done24h }
+        enum CodingKeys: String, CodingKey { case waiting, moving, stuck; case done24h = "done24H" }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             waiting = Loose.number(c, .waiting).map { Int($0) }
