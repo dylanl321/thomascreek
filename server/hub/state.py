@@ -18,6 +18,7 @@ from .artwork import Artwork
 from .dvr import Dvr
 from .assistant import Assistant
 from .alerts import Alerts
+from .camerasense import CameraSense
 from .adapters.cameras import Frigate, mqtt_to_event, parse_frigate_mqtt
 from .settings import PersonSettings
 from .smart import Smart
@@ -143,6 +144,7 @@ class Hub:
         dvr_dir = Path(config.dvr.dir) if config.dvr.dir else data / "dvr"
         self.dvr = Dvr(self, dvr_dir)
         self.alerts = Alerts(self)
+        self.camera_sense = CameraSense(self)
         from .ha_ws import HAConnection
 
         self.ha_ws = HAConnection(self)

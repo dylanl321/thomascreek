@@ -1,0 +1,15 @@
+{
+ "camera": "140_frontdoor",
+ "days": [
+  {
+   "day": "2026-11-17",
+   "hours": [
+    {
+     "events": 1,
+     "hour": 6,
+     "minutes": 60
+    }
+   ]
+  }
+ ]
+}

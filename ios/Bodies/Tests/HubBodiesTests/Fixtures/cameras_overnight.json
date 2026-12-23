@@ -1,0 +1,42 @@
+{
+ "by": "rules",
+ "counts": {
+  "car": 1,
+  "package": 1,
+  "person": 1
+ },
+ "day": "2026-11-17",
+ "from": "2026-11-17T03:00:00+00:00",
+ "ready": true,
+ "summary": "Overnight: 1 person, 1 package and 1 car. Someone came up to the front porch by the front door at 1:00 AM. A package was left at the front door at 6:15 AM.",
+ "to": "2026-11-17T11:30:00+00:00",
+ "visits": [
+  {
+   "camera": "140_driveway",
+   "event_id": "ev-car",
+   "kind": "car",
+   "text": "A car pulled into the driveway",
+   "thumb_url": "/v1/cameras/events/ev-car/thumb.jpg",
+   "time": "2026-11-17T03:10:00+00:00",
+   "times": 1
+  },
+  {
+   "camera": "140_frontdoor",
+   "event_id": "ev-person",
+   "kind": "person",
+   "text": "Someone came up to the front porch by the front door",
+   "thumb_url": "/v1/cameras/events/ev-person/thumb.jpg",
+   "time": "2026-11-17T06:00:00+00:00",
+   "times": 1
+  },
+  {
+   "camera": "140_frontdoor",
+   "event_id": "ev-package",
+   "kind": "package",
+   "text": "A package was left at the front door",
+   "thumb_url": "/v1/cameras/events/ev-package/thumb.jpg",
+   "time": "2026-11-17T11:15:00+00:00",
+   "times": 1
+  }
+ ]
+}

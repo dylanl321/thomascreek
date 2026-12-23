@@ -771,9 +771,19 @@ struct CameraEvent: Codable, Hashable, Identifiable {
     var thumbUrl: String?
     var snapshotUrl: String?
     var clipUrl: String?
+    /// What happened in plain words ("A package was left at the front door"); search answers carry it.
+    var line: String?
 
     var date: Date { ISO.parse(start) ?? .distantPast }
     var title: String { (subLabel?.isEmpty == false ? subLabel! : label).capitalized }
+    /// person, car, package or animal: the hub's kinds (hub/camerasense.py KIND_LABELS).
+    static func kind(of label: String) -> String {
+        switch label.lowercased() {
+        case "car", "truck", "motorcycle", "bus", "bicycle": "car"
+        case "dog", "cat", "deer", "bear", "horse", "fox", "raccoon", "bird", "squirrel", "rabbit", "skunk": "animal"
+        default: label.lowercased()
+        }
+    }
     var symbol: String {
         switch label.lowercased() {
         case "person", "face": "figure.walk"
@@ -801,6 +811,65 @@ struct CameraEvents: Codable {
     private enum CodingKeys: String, CodingKey { case items, nextBeforeValue = "nextBefore" }
 }
 struct CameraList: Codable { var cameras: [Camera] }
+
+/// GET /v1/cameras/search?q=: a question in plain words, a one-line answer and the events behind it.
+struct CameraSearch: Codable {
+    var answer: String
+    var items: [CameraEvent]
+    var by: String?
+    var count: Int?
+}
+
+/// GET /v1/cameras/days: each day Frigate still keeps events for, newest first.
+struct CameraDays: Codable {
+    var days: [Day]
+    struct Day: Codable, Hashable, Identifiable {
+        var day: String
+        var count: Int
+        var kinds: [String: Int]?
+        var cameras: [String: Int]?
+        var id: String { day }
+        /// Local midnight of that day.
+        var date: Date? {
+            let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"
+            f.timeZone = .current
+            return f.date(from: day)
+        }
+    }
+}
+
+/// GET /v1/cameras/{id}/recordings: the days and hours Frigate keeps video for, newest first.
+struct CameraRecordings: Codable {
+    var camera: String
+    var days: [Day]
+    struct Day: Codable, Hashable, Identifiable {
+        var day: String
+        var hours: [Hour]
+        var id: String { day }
+    }
+    struct Hour: Codable, Hashable { var hour: Int; var minutes: Int; var events: Int? }
+}
+
+/// GET /v1/cameras/overnight: what the cameras saw last night, in two or three sentences.
+struct CameraOvernight: Codable {
+    var day: String
+    var summary: String?
+    var by: String?
+    var ready: Bool?
+    var counts: [String: Int]?
+    var visits: [Visit]?
+    struct Visit: Codable, Hashable, Identifiable {
+        var time: String?
+        var camera: String
+        var kind: String
+        var text: String
+        var times: Int?
+        var eventId: String?
+        var thumbUrl: String?
+        var id: String { eventId ?? "\(camera)|\(time ?? "")" }
+        var date: Date { time.flatMap { ISO.parse($0) } ?? .distantPast }
+    }
+}
 struct StreamInfo: Codable { var hlsUrl: String; var expiresAt: String? }
 
 /// Requests (Overseerr), active downloads, what was recently added, what's coming up, and anything broken.
