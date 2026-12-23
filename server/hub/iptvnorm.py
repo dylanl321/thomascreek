@@ -158,6 +158,10 @@ _ANY_TAG = re.compile(
     rf"|(?:{_TAG_PART}|[A-Z0-9]{{1,4}}\+?(?:-[A-Z0-9]{{1,4}}\+?)+)(?:\s*[-\u2013|](?=\s)|\s+[-\u2013|]))\s*(?=\S)")
 
 
+_COUNTRY_NOTE = re.compile(r"\((US|GB|UK|CA|AU|NZ|IE|KR|JP|CN|TW|TH|PH|IN|TR|FR|DE|ES|IT|PT|NL|BE|DK|SE|NO|FI"
+                           r"|PL|RU|MX|BR|AR|CO|CL|ZA|NG|EG|IL)\)")
+
+
 def strip_tags(name: str) -> str:
     """`name` without up to three provider tags in front. A name that would be left empty is kept."""
     text = name
@@ -193,6 +197,12 @@ def _parse_title(name: str, year: object, language: str | None) -> Parsed:
         region = region or _REGIONS.get(tag)
         lang = lang or _LANGS.get(tag)
         lead = lead[found.end():].strip()
+    if region is None:
+        # The country a provider writes after a series name: "The Family (2012) (KR)", "The Office (US)".
+        found_country = _COUNTRY_NOTE.search(original)
+        if found_country:
+            code = found_country.group(1).upper()
+            region = {"GB": "UK"}.get(code, code)
     text = original
     dated = None
     found_date = _DATE.search(text)
@@ -256,8 +266,8 @@ def score(left: Parsed, right: Parsed, *, kind: str, left_ids: dict[str, str], r
         return 1.0
     if left.variant != right.variant or left.timeshift != right.timeshift:
         return 0.0
-    if left.region and right.region and left.region != right.region:
-        return 0.0
+    if kind != "movie" and left.region and right.region and left.region != right.region:
+        return 0.0  # a film is one film wherever it's listed; a series or channel of another country is another
     if kind == "series" and _numbers_differ(left_season, right_season):
         return 0.0
     if kind == "series" and _numbers_differ(left_episode, right_episode):

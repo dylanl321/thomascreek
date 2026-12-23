@@ -853,7 +853,7 @@ def _group(rows: list[dict[str, Any]], fresh: list[dict[str, Any]], previous: di
     made: dict[int, list[dict[str, Any]]] = {}
     for i, row in enumerate(picked):
         made.setdefault(find(i), []).append(row)
-    groups = [part for group in made.values() for part in _split_ids(group)]
+    groups = [part for group in made.values() for ids_part in _split_ids(group) for part in _split_apart(ids_part)]
     return _crowded(groups, held), unsure_rows
 
 
@@ -963,6 +963,49 @@ def _numbers_change(left: str, right: str) -> bool:
     return re.findall(r"\d+", left) != re.findall(r"\d+", right)
 
 
+def _split_apart(group: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """One group that names two countries (series) or years too far apart is several titles: a copy without a year or
+    country joined each of them by name, and the rule held only pair by pair (Dec 22 2026, live library: Doctor Who
+    1963/2005/2024, The Wonder Years 1988/2021, The Family KR/TR were each one title). Copies an admin or the model
+    joined stay together through `_glue`. Copies without a year or country go with the biggest part."""
+    if len(group) < 2 or group[0]["kind"] == "live":
+        return [group]
+    parts = [group]
+    if group[0]["kind"] == "series":
+        parts = [p for part in parts for p in _split_by(part, lambda row: row["parsed"].region)]
+    gap = 1 if group[0]["kind"] == "movie" else 2
+    return [p for part in parts for p in _split_years(part, gap)]
+
+
+def _split_by(group: list[dict[str, Any]], key: Any) -> list[list[dict[str, Any]]]:
+    parts: dict[Any, list[dict[str, Any]]] = {}
+    loose: list[dict[str, Any]] = []
+    for row in group:
+        value = key(row)
+        (parts.setdefault(value, []) if value else loose).append(row)
+    if len(parts) < 2:
+        return [group]
+    biggest = max(parts, key=lambda k: len(parts[k]))
+    parts[biggest].extend(loose)
+    return list(parts.values())
+
+
+def _split_years(group: list[dict[str, Any]], gap: int) -> list[list[dict[str, Any]]]:
+    years = sorted({row["parsed"].year for row in group if row["parsed"].year})
+    if len(years) < 2 or years[-1] - years[0] <= gap:
+        return [group]
+    runs: list[list[int]] = [[years[0]]]
+    for year in years[1:]:
+        if year - runs[-1][-1] <= gap:
+            runs[-1].append(year)
+        else:
+            runs.append([year])
+    if len(runs) < 2:
+        return [group]
+    run_of = {year: n for n, run in enumerate(runs) for year in run}
+    return _split_by(group, lambda row: run_of.get(row["parsed"].year, -1) + 1 if row["parsed"].year else None)
+
+
 def _split_ids(group: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """One group whose rows carry two TMDB ids is two titles (a copy without an id joined both by name). Rows without
     an id go with the id whose spelling and year they share, else with the biggest part."""
@@ -989,26 +1032,35 @@ def _crowded(groups: list[list[dict[str, Any]]], held: set[str]) -> list[list[di
     """A provider that lists one name many times is listing different things under it (Nov 19 2026: 79 "WWE
     SmackDown" episodes filed as films became one title, so Play opened any of them). Groups that would land on
     the same title id are counted per provider; past SAME_PROVIDER_MAX copies from one provider, without a TMDB or
-    IMDb id or an admin merge, each of that provider's copies stays its own title."""
-    counts: dict[tuple[str, str], int] = {}
+    IMDb id or an admin merge, each of that provider's copies stays its own title.
+
+    Only copies with the very same name count: one provider's copies of a popular film under a dozen language tags
+    ("AL - Kung Fu Panda 3", "GR - ...", 13 on the live library, Dec 22 2026) are one film, not a crowd."""
+    counts: dict[tuple[str, str, str], int] = {}
     target: list[str] = []
     for group in groups:
         lead = group[0]
         tid = _new_id(lead["kind"], lead) if lead["kind"] != "live" else ""
         target.append(tid)
         for row in group:
-            counts[(tid, row["provider"])] = counts.get((tid, row["provider"]), 0) + 1
+            same = (tid, row["provider"], _same_name(row))
+            counts[same] = counts.get(same, 0) + 1
     out: list[list[dict[str, Any]]] = []
     for tid, group in zip(target, groups, strict=True):
         keep, apart = [], []
         for row in group:
             hard = row["ids"].get("tmdb") or row["ids"].get("imdb")
-            if tid and counts[(tid, row["provider"])] > SAME_PROVIDER_MAX and not hard and row["key"] not in held:
+            crowd = counts[(tid, row["provider"], _same_name(row))]
+            if tid and crowd > SAME_PROVIDER_MAX and not hard and row["key"] not in held:
                 apart.append([{**row, "apart": True}])
             else:
                 keep.append(row)
         out.extend(([keep] if keep else []) + apart)
     return out
+
+
+def _same_name(row: dict[str, Any]) -> str:
+    return " ".join(str(row["name"]).casefold().split())
 
 
 def _glue(groups: list[list[dict[str, Any]]], overrides: dict[str, Any]) -> list[list[dict[str, Any]]]:

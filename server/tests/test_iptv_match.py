@@ -142,3 +142,26 @@ def test_copies_under_different_country_tags_are_one_title(hub):
     observe(hub.db, [_film("thomas-creek", "1", "The Death of Stalin (2017)")] + [
         _film("Strong", str(n), f"{tag} - The Death of Stalin") for n, tag in enumerate(["AL", "GR", "IR", "SC"], 2)])
     assert _titles(hub.db) == [("The Death of Stalin", 2017, 5)]
+
+
+def test_a_copy_without_a_year_never_bridges_two_reboots(hub):
+    observe(hub.db, [
+        {"provider": "Strong", "kind": "series", "stream_id": "1", "name": "EN - Doctor Who (1963) (GB)"},
+        {"provider": "Strong", "kind": "series", "stream_id": "2", "name": "EN - Doctor Who (2005) (GB)"},
+        {"provider": "Strong", "kind": "series", "stream_id": "3", "name": "EN - Doctor Who (2005)"},
+        {"provider": "other", "kind": "series", "stream_id": "4", "name": "Doctor Who"},
+        {"provider": "Strong", "kind": "series", "stream_id": "5", "name": "NF - The Family (2012) (KR)"},
+        {"provider": "Strong", "kind": "series", "stream_id": "6", "name": "EN - The Family (2023) (TR)"},
+        {"provider": "Strong", "kind": "series", "stream_id": "7", "name": "EN - The Office (US)"},
+        {"provider": "other", "kind": "series", "stream_id": "8", "name": "UK | The Office"},
+    ])
+    shows = _titles(hub.db, kind="series")
+    assert [t for t in shows if t[0] == "Doctor Who"] == [("Doctor Who", 1963, 1), ("Doctor Who", 2005, 3)]
+    assert [t for t in shows if t[0] == "The Family"] == [("The Family", 2012, 1), ("The Family", 2023, 1)]
+    assert len([t for t in shows if t[0] == "The Office"]) == 2
+
+
+def test_one_providers_copies_under_many_tags_are_one_film(hub):
+    tags = ["AL", "BG", "DUB", "EX", "GR", "HDR", "IR", "KU", "LA", "PL", "SC", "SE", "SO-IN"]
+    observe(hub.db, [_film("Strong", str(n), f"{tag} - Kung Fu Panda 3 (2016)") for n, tag in enumerate(tags)])
+    assert _titles(hub.db) == [("Kung Fu Panda 3", 2016, 13)]
