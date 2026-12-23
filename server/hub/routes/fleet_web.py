@@ -20,6 +20,7 @@ from ..tvapp import TvAppError
 from ..tvbuilds import builds
 from ..tvfleet import (SHELL_TEMPLATES, FleetError, _last_command, _shot_path, command, kill_list, policy, rollout,
                        set_kill_list, set_policy, shell, shot_path, start_rollout)
+from .admin_ui import Col, Stat, bars, empty, filters, head, section, split, stats, table, tabs
 from .admin_web import _csrf, _form_session, _headers, _home_only, _login_page, _nav, _page, _session
 from .deps import hub
 
@@ -450,36 +451,30 @@ def _meters(r: dict[str, Any]) -> str:
     return f"<div class='tv-meters{stale}'>{''.join(out)}</div>"
 
 
-def _tags(r: dict[str, Any]) -> str:
-    tags = ["apple" if r["apple"] else "android", "off" if r["state"] == "off" else "on"]
+def _group(r: dict[str, Any]) -> str:
+    """One filter group per TV by its state. What is playing has its own strip above the table."""
     if r["state"] in ("bad", "warn"):
-        tags.append("attn")
-    if r["playing"]:
-        tags.append("playing")
-    if r["behind"]:
-        tags.append("update")
-    if r.get("kids"):
-        tags.append("kids")
-    return " ".join(tags)
+        return "attn"
+    return "off" if r["state"] == "off" else "on"
 
 
-FILTERS = (("all", "All"), ("attn", "Needs a look"), ("playing", "Playing"), ("on", "On"), ("off", "Off"),
-           ("android", "Android TV"), ("apple", "Apple TV"), ("kids", "Kids' TVs"))
-# Every screen kind the hub may list here. Wall tablets will join as their own kind and filter (Dec 23 2026).
+GROUPS = (("attn", "Needs a look"), ("on", "Working"), ("off", "Off"))
+# Screens other than TVs (the wall tablets, Dec 23 2026) will join this list as their own kind; the search box
+# already narrows by kind words ("apple", "android", "kids").
 
 LIVE_JS = """<script>
-(()=>{const box=document.getElementById('live');if(!box)return;let f=sessionStorage.getItem('tvf')||'all';
-function apply(){document.querySelectorAll('.tv-filters button').forEach(b=>b.classList.toggle('on',b.dataset.f===f));
-document.querySelectorAll('[data-tags]').forEach(el=>{el.hidden=!(f==='all'||el.dataset.tags.split(' ').includes(f))});
-const shown=document.querySelectorAll('tbody [data-tags]:not([hidden])').length,
-e=document.getElementById('nomatch');if(e)e.hidden=shown>0}
-document.addEventListener('click',ev=>{const b=ev.target.closest('.tv-filters button,[data-pick]');if(!b)return;
-f=b.dataset.f||b.dataset.pick;sessionStorage.setItem('tvf',f);apply()});
-apply();
+(()=>{const box=document.getElementById('live');if(!box)return;
 async function tick(){if(document.hidden||document.activeElement&&document.activeElement.closest('form'))return;
+const bar=box.querySelector('.filters'),on=bar&&bar.querySelector('.fchip.on'),q=bar&&bar.querySelector('input');
+const g=on?on.dataset.group:'',text=q?q.value:'';
 try{const r=await fetch(location.href,{credentials:'same-origin',cache:'no-store'});if(!r.ok)return;
-const d=new DOMParser().parseFromString(await r.text(),'text/html').getElementById('live');
-if(d){box.innerHTML=d.innerHTML;apply()}}catch(e){}}
+const d=new DOMParser().parseFromString(await r.text(),'text/html').getElementById('live');if(!d)return;
+box.innerHTML=d.innerHTML;const nb=box.querySelector('.filters');if(!nb)return;
+const ni=nb.querySelector('input');if(ni)ni.value=text;
+const c=[...nb.querySelectorAll('.fchip')].find(x=>x.dataset.group===g);if(c)c.click();else if(ni)ni.dispatchEvent(new Event('input',{bubbles:true}))
+}catch(e){}}
+document.addEventListener('click',ev=>{const p=ev.target.closest('[data-pick]');if(!p)return;
+const c=[...box.querySelectorAll('.fchip')].find(x=>x.dataset.group===p.dataset.pick);if(c)c.click()});
 setInterval(tick,20000);})();
 </script>"""
 
@@ -494,76 +489,106 @@ def _summary(rows: list[dict[str, Any]]) -> str:
     kinds = " · ".join(x for x in (f"{total - apple} Android" if total - apple else "",
                                    f"{apple} Apple" if apple else "") if x)
     level = "bad" if any(r["state"] == "bad" for r in attn) else "warn" if attn else "ok"
-    return (f"<div class=tv-sum><div><b>{total}</b><span>TVs · {html.escape(kinds or 'none yet')}</span></div>"
-            f"<div><b>{on}</b><span>on now</span></div>"
-            f"<div><b>{playing}</b><span>playing</span></div>"
-            f"<a class={level} href='#tvlist' data-pick=attn><b>{len(attn)}</b><span>need a look</span></a>"
-            f"<a class={'warn' if late else 'ok'} href='#updates'><b>{late}</b><span>update waiting</span></a></div>")
+    return stats([
+        Stat("TVs", total, kinds),
+        Stat("On now", on, f"{total - on} off or asleep" if total - on else "every TV"),
+        Stat("Playing", playing, ", ".join(r["name"] for r in rows if r["playing"])[:60]),
+        Stat("Need a look", len(attn), ", ".join(r["name"] for r in attn)[:60] or "nothing to do", level,
+             "#tvlist" if attn else ""),
+        Stat("Update waiting", late, "Android TVs behind the newest build" if late else "all up to date",
+             "warn" if late else "ok", "#updates"),
+    ]).replace("href='#tvlist'", "href='#tvlist' data-pick=attn", 1)
+
+
+def _tv_cell(r: dict[str, Any]) -> str:
+    e = html.escape
+    where = " · ".join(e(x) for x in (r["room_name"], r["model_name"] or r["platform"]) if x)
+    kid = " <span class=tag>Kids</span>" if r.get("kids") else ""
+    return (f"<a class=name data-ref='tv:{e(r['id'])}' href='/admin/devices/{e(r['id'])}'>{e(r['name'])}</a>{kid}"
+            f"<div class=s>{where}</div>")
+
+
+def _state_cell(r: dict[str, Any]) -> str:
+    return f"{_chip(r['state'], r['label'])}<div class=s>heard {html.escape(r['last_text'])}</div>"
+
+
+def _now_cell(r: dict[str, Any]) -> str:
+    e = html.escape
+    if r["playing"]:
+        n = r["now"] or {}
+        extra = " · ".join(x for x in (n.get("kind"), n.get("left")) if x)
+        return f"<div>{e(r['playing'])}</div>" + (f"<div class=s>{e(extra)}</div>" if extra else "")
+    if r["last_played"]:
+        return f"<span class=tv-last>Last: {e(r['last_played'])}</span>"
+    return "<span class=dim>Nothing playing</span>"
+
+
+def _signals_cell(r: dict[str, Any]) -> str:
+    short = (("app", "App"), ("report", "Report"), ("link", "Home Assistant" if r["apple"] else "Debugging"))
+    return "".join(_sig(k, label, r["signals"][k]) for k, label in short)
+
+
+def _home_cell(r: dict[str, Any]) -> str:
+    home = r["home"]
+    if r["apple"]:
+        return "<span class=dim>Apple TV home</span>"
+    if home["mode"] == "tv_own":
+        return "<span class=dim>TV's own home</span>"
+    tone = "bad" if home["state"] == "bad" else "warn"
+    cls = "" if home["state"] == "ok" else f" style='color:var(--{tone})'"
+    return (f"<div>{'Only picked apps' if home['mode'] == 'only' else 'Thomas Creek home'}</div>"
+            f"<div class=s{cls}>{html.escape(home['line'])}</div>")
+
+
+def _version_cell(r: dict[str, Any]) -> str:
+    version = f"<code>{html.escape(str(r['version'] or '?'))}</code>"
+    return version + (f" <span class='chip warn'>{r['behind']} behind</span>" if r["behind"] else "")
+
+
+TV_COLS = (
+    Col("TV", _tv_cell, sort=lambda r: str(r["name"]).lower()),
+    Col("State", _state_cell, sort=lambda r: tvstate.RANK.get(r["state"], 9)),
+    Col("On screen", _now_cell, sort=lambda r: r["playing"] or ""),
+    Col("Signals", _signals_cell, wide=True),
+    Col("Health", lambda r: _meters(r), sort=lambda r: (r.get("device") or {}).get("temperature") or 0, wide=True),
+    Col("Home screen", _home_cell, wide=True),
+    Col("Version", _version_cell, sort=lambda r: r["behind"], wide=True),
+)
+
+
+def _search_words(r: dict[str, Any]) -> str:
+    return " ".join(str(x) for x in (r["name"], r["room_name"], r["model_name"], r["platform"], r["version"],
+                                     r["playing"], r["label"], "kids" if r.get("kids") else "",
+                                     "apple" if r["apple"] else "android") if x)
 
 
 def _devices_html(h: Hub, claims: dict[str, Any], msg: str | None) -> str:
     csrf = _csrf(claims)
     e = html.escape
     rows = tvstate.rows(h)
-    body = []
-    for r in rows:
-        home = r["home"]
-        if r["apple"]:
-            home_cell = "<span class=dim>Apple TV home</span>"
-        elif home["mode"] == "tv_own":
-            home_cell = "<span class=dim>TV's own home</span>"
-        else:
-            tone = "bad" if home["state"] == "bad" else "warn"
-            cls = "" if home["state"] == "ok" else f" style='color:var(--{tone})'"
-            home_cell = (f"<div>{'Only picked apps' if home['mode'] == 'only' else 'Thomas Creek home'}</div>"
-                         f"<div class=s{cls}>{e(home['line'])}</div>")
-        short = (("app", "App"), ("report", "Report"), ("link", "Home Assistant" if r["apple"] else "Debugging"))
-        sigs = "".join(_sig(k, label, r["signals"][k]) for k, label in short)
-        if r["playing"]:
-            n = r["now"] or {}
-            extra = " · ".join(x for x in (n.get("kind"), n.get("left")) if x)
-            now = f"<div>{e(r['playing'])}</div>" + (f"<div class=s>{e(extra)}</div>" if extra else "")
-        elif r["last_played"]:
-            now = f"<span class=tv-last>Last: {e(r['last_played'])}</span>"
-        else:
-            now = "<span class=dim>Nothing playing</span>"
-        version = e(str(r["version"] or "?"))
-        if r["behind"]:
-            version += f" <span class='chip warn'>{r['behind']} behind</span>"
-        where = " · ".join(e(x) for x in (r["room_name"], r["model_name"] or r["platform"]) if x)
-        kid = " <span class=tag>Kids</span>" if r.get("kids") else ""
-        body.append(
-            f"<tr data-tags='{_tags(r)}'><td><a class=name href='/admin/devices/{e(r['id'])}'>{e(r['name'])}</a>{kid}"
-            f"<div class=s>{where}</div></td>"
-            f"<td>{_chip(r['state'], r['label'])}<div class=s>heard {e(r['last_text'])}</div></td>"
-            f"<td>{now}</td><td class=wide>{sigs}</td><td class=wide>{_meters(r)}</td><td class=wide>{home_cell}</td>"
-            f"<td class=wide><code>{version}</code></td></tr>")
-    head = ("<tr><th>TV</th><th>State</th><th>On screen</th><th class=wide>Signals</th><th class=wide>Health</th>"
-            "<th class=wide>Home screen</th><th class=wide>Version</th></tr>")
-    counts = {k: sum(1 for r in rows if k == "all" or k in _tags(r).split()) for k, _ in FILTERS}
-    chips = "".join(f"<button type=button data-f={k}{' class=on' if k == 'all' else ''}>{label}"
-                    f"<span>{counts[k]}</span></button>"
-                    for k, label in FILTERS if k == "all" or counts[k])
-    table = (f"<div class=tv-filters role=toolbar aria-label='Show'>{chips}</div>"
-             f"<div class='card scroll' style='padding:0'><table class=tvs><thead>{head}</thead>"
-             f"<tbody>{''.join(body)}</tbody></table>"
-             "<p id=nomatch class='pad dim' hidden>No TVs match.</p></div>") if rows else (
-        "<div class='card pad'>No TVs have joined yet. Install Thomas Creek TV on a box, open it once on the home "
-        "Wi-Fi, and approve it on the iPhone.</div>")
+    if rows:
+        counts = {g: sum(1 for r in rows if _group(r) == g) for g, _ in GROUPS}
+        groups = [("", "All", len(rows))] + [(g, label, counts[g]) for g, label in GROUPS if counts[g]]
+        table_html = (filters("tvs", placeholder="Find a TV, room, model or show", groups=groups)
+                      + table(TV_COLS, rows, id="tvs", search=_search_words, group=_group,
+                              row_level=lambda r: r["state"] if r["state"] in ("bad", "warn") else ""))
+    else:
+        table_html = empty("No TVs have joined yet",
+                           "Install Thomas Creek TV on a box, open it once on the home Wi-Fi, and approve it on the "
+                           "iPhone.", action="<a class='btn light' href=/admin/devices/provision>Set up a new box</a>")
     playing = [r for r in rows if r["playing"]]
     now_html = ("<div class=tv-now>" + "".join(_now_card(r) for r in playing) + "</div>") if playing else (
-        "<div class=tv-empty>Nothing is playing on any TV right now.</div>")
-    live = f"""<div id=live>{_summary(rows) if rows else ''}
-<h2>On the TVs now</h2>{now_html}
-<h2 id=tvlist>Every TV</h2>{table}</div>"""
+        empty("Nothing is playing on any TV right now.", compact=True))
+    live = (f"<div id=live>{_summary(rows) if rows else ''}{section('On the TVs now')}{now_html}"
+            f"{section('Every TV', 'Click a heading to sort.', id='tvlist')}{table_html}</div>")
     blocked = "\n".join(kill_list(h)["packages"])
     chosen = policy(h)
+    top = head("TVs", "Every TV in the house, what's on it, and whether it needs anything. A TV counts as off only "
+                      "when its app and its background report are both quiet. The page refreshes by itself.",
+               actions="<a class='btn light' href=/admin/devices/provision>Set up a new box</a>", flash=msg)
     return _tv_page("TVs · Thomas Creek Hub", f"""
 {_nav("/admin/devices", h)}
-<div class=head><div><h1>TVs</h1><p class=lede style='margin-bottom:0'>Every TV in the house, what's on it, and whether
-it needs anything. A TV counts as off only when its app and its background report are both quiet. The page refreshes
-by itself.</p></div><a class='btn light' href=/admin/devices/provision>Set up a new box</a></div>
-{f'<p class=flash>{e(msg)}</p>' if msg else ''}
+{top}
 {live}
 {_updates_html(h, csrf, rows)}
 <details style="margin-top:18px"><summary>Rules for every Android TV: blocked apps and lock-down</summary>
@@ -595,26 +620,23 @@ def _updates_html(h: Hub, csrf: str, rows: list[dict[str, Any]]) -> str:
     for r in android:
         groups.setdefault(str(r["version"] or "Unknown"), []).append(r)
     order = sorted(groups.items(), key=lambda kv: (kv[1][0]["behind"], kv[0] == "Unknown", kv[0]))
-    bar, legend = [], []
-    for version, members in order:
-        cls = "unk" if version == "Unknown" else "old" if members[0]["behind"] else "new"
-        names = ", ".join(m["name"] for m in members)
-        bar.append(f"<i class={cls} style='flex:{len(members)}' title='{e(version)}: {e(names)}'></i>")
-        legend.append(f"<span class={cls}><code>{e(version)}</code> · {e(names)}</span>")
+
+    def level(version: str, members: list[dict[str, Any]]) -> str:
+        return "off" if version == "Unknown" or not newest else "warn" if members[0]["behind"] else "ok"
+
+    parts = [(f"{version} · {', '.join(m['name'] for m in members)}", len(members), level(version, members))
+             for version, members in order]
     behind = [r for r in android if r["behind"]]
     if not android:
         state = "<p class=dim>No Android TVs yet. Apple TVs update themselves from TestFlight.</p>"
     elif not newest:
         state = ("<div class=dim>No TV build is stored on the hub yet, so it can't tell which TVs are behind. "
-                 "Apple TVs update themselves from TestFlight.</div>"
-                 f"<div class=tv-ver>{''.join(bar).replace('class=new', 'class=unk')}</div>"
-                 f"<div class=tv-legend>{''.join(legend).replace('class=new', 'class=unk')}</div>")
+                 f"Apple TVs update themselves from TestFlight.</div>{split(parts)}")
     else:
         line = (f"{len(behind)} of {len(android)} Android TVs are behind." if behind
                 else f"All {len(android)} Android TVs run the newest build.")
-        state = (f"<div class=dim>Newest on the hub: <code>{e(newest or 'none stored')}</code> · {e(line)} "
-                 "Apple TVs update themselves from TestFlight.</div>"
-                 f"<div class=tv-ver>{''.join(bar)}</div><div class=tv-legend>{''.join(legend)}</div>")
+        state = (f"<div class=dim>Newest on the hub: <code>{e(newest)}</code> · {e(line)} "
+                 f"Apple TVs update themselves from TestFlight.</div>{split(parts)}")
     stored = builds(h.tv_app)
     current = rollout(h)["rollout"]
     roll = ""
@@ -639,7 +661,7 @@ def _updates_html(h: Hub, csrf: str, rows: list[dict[str, Any]]) -> str:
                 "<label><input type=checkbox name=then value=all checked> Then the rest, once those are fine</label>"
                 "<label><input type=checkbox name=now value=1> Install now instead of the next quiet moment</label>"
                 "<div><button>Start rollout</button></div></form>")
-    return (f"<h2 id=updates>Updates</h2><div class='card pad'>{state}{roll}"
+    return (f"{section('Updates', id='updates')}<div class='card pad'>{state}{roll}"
             f"<details style='margin-top:10px'{' open' if behind and stored else ''}>"
             "<summary>Roll out a build</summary>"
             f"{form}</details></div>")
@@ -651,15 +673,15 @@ TABS = (("status", "Status"), ("week", "Past week"), ("home", "Home screen"), ("
 
 def _device_html(h: Hub, claims: dict[str, Any], install_id: str, msg: str | None, tab: str | None = None) -> str:
     csrf = _csrf(claims)
-    e = html.escape
     r = tvstate.one(h, install_id)
     if r is None:
-        return _tv_page("TVs", f"{_nav('/admin/devices', h)}<h1>TVs</h1><p>That TV isn't in the house.</p>"
-                               "<p><a href=/admin/devices>All TVs</a></p>")
-    tabs = [t for t in TABS if not (r["apple"] and t[0] == "home")]
-    tab = tab if tab in {t[0] for t in tabs} else "status"
-    base = f"/admin/devices/{e(install_id)}"
-    nav = "".join(f"<a href='{base}?tab={k}'{' class=on' if k == tab else ''}>{label}</a>" for k, label in tabs)
+        return _tv_page("TVs", _nav("/admin/devices", h) + head("TVs", crumbs=[("/admin/devices", "TVs")])
+                        + empty("That TV isn't in the house", "It may have been removed.",
+                                action="<a class='btn light' href=/admin/devices>All TVs</a>"))
+    tabs_list = [t for t in TABS if not (r["apple"] and t[0] == "home")]
+    tab = tab if tab in {t[0] for t in tabs_list} else "status"
+    base = f"/admin/devices/{install_id}"
+    nav = tabs([(f"{base}?tab={k}", label) for k, label in tabs_list], f"{base}?tab={tab}")
     if tab == "home":
         body = _launcher_card(h, csrf, install_id)
     elif tab == "settings":
@@ -670,14 +692,13 @@ def _device_html(h: Hub, claims: dict[str, Any], install_id: str, msg: str | Non
         body = _week_html(h, install_id)
     else:
         body = f"<div id=live>{_status_html(h, install_id, r, csrf)}</div>{LIVE_JS}"
-    sub = " · ".join(e(str(x)) for x in (r["room_name"], r["model_name"] or r["platform"], r["version"]) if x)
+    sub = " · ".join(str(x) for x in (r["room_name"], r["model_name"] or r["platform"], r["version"]) if x)
+    top = head(str(r["name"]), sub, crumbs=[("/admin/devices", "TVs")], actions=_chip(r["state"], r["label"]),
+               flash=msg)
     return _tv_page(f"{r['name']} · TVs", f"""
 {_nav("/admin/devices", h)}
-<div class=dim><a href=/admin/devices>TVs</a> › {e(r['name'])}</div>
-<div class=head style="margin-top:6px"><div><h1>{e(r['name'])}</h1><div class=dim>{sub}</div></div>
-<div>{_chip(r['state'], r['label'])}</div></div>
-{f'<p class=flash>{e(msg)}</p>' if msg else ''}
-<nav class=tabs>{nav}</nav>
+{top}
+{nav}
 {body}
 """)
 
@@ -883,27 +904,22 @@ def _channel_names(h: Hub, keys: set[str]) -> dict[str, str]:
 
 
 def _week_chart(h: Hub, days: list[dict[str, Any]]) -> str:
-    """Seven columns: minutes on screen (light) and playing (dark), worst days marked."""
-    by_day = {d["day"]: d for d in days}
-    from datetime import date, datetime, timedelta
+    """Minutes on screen for each of the last seven days; hover a day for playing time and problems."""
+    from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
+    by_day = {d["day"]: d for d in days}
     today = datetime.now(ZoneInfo(h.config.hub.timezone)).date()
-    keys = [(today - timedelta(days=n)).isoformat() for n in range(6, -1, -1)]
-    peak = max([1] + [int(by_day[k]["on_screen_min"]) for k in keys if k in by_day])
-    cols = []
-    for k in keys:
-        d = by_day.get(k) or {}
-        on, play = int(d.get("on_screen_min") or 0), int(d.get("playing_min") or 0)
-        bad = " bad" if d.get("problems") else ""
-        problems = f", {d['problems']} problems" if bad else ""
-        tip = html.escape(f"{k}: {on} min on screen, {play} min playing{problems}")
-        label = date.fromisoformat(k).strftime("%a")
-        cols.append(f"<div class='d{bad}' title='{tip}'><div class=b><i style='height:{max(2, on * 100 // peak)}%'></i>"
-                    f"<i class=p style='height:{max(2, play * 100 // peak)}%'></i></div><span>{label}</span></div>")
-    return (f"<div class=card><div class=tv-week>{''.join(cols)}</div>"
-            "<div class='tv-legend pad' style='padding-top:0'><span class=on>On screen</span>"
-            "<span class=pl>Playing</span><span class=note>A red day had a crash or a failed play</span></div></div>")
+    points: list[tuple[str, float | None]] = []
+    for n in range(6, -1, -1):
+        day = today - timedelta(days=n)
+        d = by_day.get(day.isoformat())
+        label = day.strftime("%a")
+        if d:
+            label += f" ({d['playing_min']} min playing{', problems' if d.get('problems') else ''})"
+        points.append((label, float(d["on_screen_min"]) if d else None))
+    bad = any(d.get("problems") for d in days)
+    return f"<div class='card pad'>{bars(points, unit='min on screen', every=1, level='warn' if bad else '')}</div>"
 
 
 def _room_form(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:

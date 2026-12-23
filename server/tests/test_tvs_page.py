@@ -46,7 +46,7 @@ def test_a_playing_tv_shows_on_the_list_with_progress_and_a_quiet_one_shows_hist
     _sign_in(home_client, people)
     page = home_client.get("/admin/devices").text
     assert "On the TVs now" in page and "class=tv-card" in page and "width:50%" in page
-    assert "need a look" in page and "data-tags='android on" in page and "id=live" in page
+    assert "Need a look" in page and "data-group='attn'" in page and "id=live" in page
 
     # The app goes quiet for an hour: the title is history, not on screen.
     _patch(hub, TV_ID, state_at=now - 3600, last_seen_at=now - 3600)
@@ -67,7 +67,7 @@ def test_an_apple_tv_shows_its_home_assistant_signal_and_its_friendly_model(hub,
     assert row["apple"] and row["model_name"] == "Apple TV 4K (3rd gen)" and row["control"] == "Apple TV app"
     _sign_in(home_client, people)
     page = home_client.get("/admin/devices").text
-    assert "Apple TV 4K (3rd gen)" in page and "Home Assistant</span>" in page
+    assert "Apple TV 4K (3rd gen)" in page and "Home Assistant</span>" in page and "data-group='on'" in page
     assert "No Android TVs yet" in page  # updates: Apple TVs update from TestFlight
     detail = home_client.get(f"/admin/devices/{APPLE}").text
     assert "Apple TV 4K (3rd gen)" in detail and "Nothing playing" in detail and "?tab=home" not in detail
@@ -100,7 +100,7 @@ def test_updates_say_who_is_behind_and_never_claim_newest_without_a_build(hub, p
     hub.db.kv_set("tvapp.latest", {"versionCode": 642, "versionName": "1.4.1-tc.42"})
     assert tvstate.one(hub, TV_ID)["behind"] == 2
     page = home_client.get("/admin/devices").text
-    assert "1 of 1 Android TVs are behind." in page and "class=old" in page and "2 behind" in page
+    assert "1 of 1 Android TVs are behind." in page and "class='warn'" in page and "2 behind" in page
 
 
 def test_the_screenshot_is_for_signed_in_admins_and_known_tvs_only(hub, people, home_client):
