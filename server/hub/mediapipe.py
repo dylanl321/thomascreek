@@ -153,6 +153,7 @@ class Reads:
     indexers: list[dict[str, Any]] | None = None
     enabled: dict[str, bool] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
+    refused: dict[str, int] = field(default_factory=dict)  # service -> 401/403: it answered, the hub's key was refused
 
 
 # -- one queue row -----------------------------------------------------------------------------------------------
@@ -547,6 +548,14 @@ def issues_for(r: Reads, titles: dict[str, dict[str, Any]], now: float) -> dict[
     issues: dict[str, dict[str, Any]] = {}
     for svc, err in r.errors.items():
         step = DOWN_STEP.get(svc, "file")
+        name = NAMES.get(svc, svc)
+        if svc in r.refused:  # it answered: a restart can't help, saving the key on Connections does
+            it = _issue(issues, f"{svc}-login", step, "warn", f"The hub's key for {name} is refused",
+                        f"{name} answered {r.refused[svc]}, so the hub can't see this step. Save {name}'s login on "
+                        "the admin page (Connections); restarting it won't help.",
+                        evidence=[clean(err, 160)], facts={"service": svc, "http": r.refused[svc]})
+            it["status"] = "unknown"
+            continue
         _issue(issues, f"{svc}-down", step, "bad", f"{NAMES.get(svc, svc)} isn't answering",
                f"The hub couldn't read {NAMES.get(svc, svc)}: {clean(err, 120)}. Titles behind it can't move.",
                evidence=[clean(err, 160)], facts={"service": svc})
@@ -592,8 +601,9 @@ def issues_for(r: Reads, titles: dict[str, dict[str, Any]], now: float) -> dict[
         if sev == "bad" and it["severity"] != "bad":
             it.update(severity="bad", status="stuck")
         _add_title(it, t)
-        if iid == "import-blocked" and t.get("file_msg") and len(it["evidence"]) < 3:
-            it["evidence"].append(f"{t['name']}: {t['file_msg']}")
+        line = t.get("file_msg") if iid == "import-blocked" else t.get("note")
+        if line and len(it["evidence"]) < 3:
+            it["evidence"].append(f"{t['name']}: {clean(line, 120)}")
         if iid in ("seedbox-stalled", "seedbox-errored", "import-blocked"):
             it["facts"].setdefault("downloads", []).extend(
                 {"key": t["key"], "download_ids": t.get("download_ids") or []} for _ in [0])
@@ -672,7 +682,7 @@ def issues_for(r: Reads, titles: dict[str, dict[str, Any]], now: float) -> dict[
 def _service_line(step: str, r: Reads, now: float) -> dict[str, Any]:
     svc, name = SERVICES[step]
     if step == "file":
-        bad = [s for s in ("radarr", "sonarr") if s in r.errors]
+        bad = [s for s in ("radarr", "sonarr") if s in r.errors and s not in r.refused]
         on = [s for s in ("radarr", "sonarr") if r.enabled.get(s)]
         if not on:
             return {"id": "radarr", "name": "Radarr and Sonarr", "status": "off", "detail": "Not set up on the hub"}
@@ -684,6 +694,9 @@ def _service_line(step: str, r: Reads, now: float) -> dict[str, Any]:
                "prowlarr": "Add Prowlarr's key on the admin page to see the search sites"}.get(
             svc, "Not set up on the hub")
         return {"id": svc, "name": name, "status": "unknown", "detail": how}
+    if svc in r.refused:
+        return {"id": svc, "name": name, "status": "unknown",
+                "detail": f"Answering, but the hub's key is refused ({r.refused[svc]}): save it on Connections"}
     if svc in r.errors:
         return {"id": svc, "name": name, "status": "stuck", "detail": clean(r.errors[svc], 120)}
     detail = "Answering"
@@ -720,7 +733,7 @@ def compose(r: Reads, titles: dict[str, dict[str, Any]], issues: dict[str, dict[
             status = "stuck"
         elif slow and status == "ok":
             status = "slow"
-        if svc["status"] == "unknown" and not ts and status == "ok" and sid in ("bring",):
+        if svc["status"] == "unknown" and not ts and status == "ok" and sid in ("bring", "fetch", "find"):
             status = "unknown"
         if sid in ("fetch", "file", "find") and not r.enabled.get("radarr") and not r.enabled.get("sonarr"):
             status = "off"
@@ -782,7 +795,8 @@ def compose(r: Reads, titles: dict[str, dict[str, Any]], issues: dict[str, dict[
                    "leftover_rows": issues.get("queue-stale", {}).get("count", 0)},
         "history": history,
         "sources": [{"id": s, "name": NAMES[s],
-                     "status": "stuck" if s in r.errors else "ok" if r.enabled.get(s) else "unknown",
+                     "status": "unknown" if s in r.refused else "stuck" if s in r.errors else
+                     "ok" if r.enabled.get(s) else "unknown",
                      "error": clean(r.errors[s], 120) if s in r.errors else None} for s in NAMES],
     }
     body["version"] = _version(body)
@@ -844,6 +858,7 @@ class MediaPipe:
         self._task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
         self._posters: dict[str, tuple[bytes, str]] = {}
+        self._files: dict[str, tuple[float, bool]] = {}  # "radarr:<movie id>" -> (read at, has a file)
 
     # storage
     def _db(self) -> Any:
@@ -881,7 +896,7 @@ class MediaPipe:
             return
         db = self._db()
         snap = {s["id"]: {"status": s["status"], "moving": s["counts"]["moving"] + s["counts"]["waiting"],
-                          "stuck": s["counts"]["stuck"] + s["counts"]["slow"]} for s in body["steps"]}
+                          "slow": s["counts"]["slow"], "stuck": s["counts"]["stuck"]} for s in body["steps"]}
         db.execute("INSERT OR REPLACE INTO pipeline_snaps (at, data) VALUES (?,?)", [now, json.dumps(snap)])
         db.execute("DELETE FROM pipeline_snaps WHERE at < ?", [now - KEEP_EVENTS_S])
         db.execute("DELETE FROM pipeline_events WHERE at < ?", [now - KEEP_EVENTS_S])
@@ -911,6 +926,9 @@ class MediaPipe:
             raise
         except Exception as exc:  # noqa: BLE001 - one service down leaves the others on the map
             r.errors[name] = getattr(exc, "reason", None) or str(exc) or type(exc).__name__
+            code = getattr(exc, "status", None)
+            if code in (401, 403):
+                r.refused[name] = int(code)
             return None
 
     async def read(self, now: float, slow: bool) -> Reads:
@@ -975,7 +993,52 @@ class MediaPipe:
                 r.health = prev.health
             if r.plex_recent is None:
                 r.plex_recent = prev.plex_recent
+        await self._fresh_files(r, now)
         return r
+
+    async def _fresh_files(self, r: Reads, now: float) -> None:
+        """A queue row's movie or episode is the copy Radarr/Sonarr kept when it grabbed the download, so its
+        `hasFile` stays false after the title is filed some other way (SeedSync's scan). Ask the library itself for
+        finished rows, cached for SLOW_S, so leftovers are told apart from titles really waiting to be filed."""
+        want: dict[str, tuple[Any, str, dict[str, Any]]] = {}
+        for app, rows, kind, path in (("radarr", r.radarr_queue, "movie", "/api/v3/movie/{}"),
+                                      ("sonarr", r.sonarr_queue, "episode", "/api/v3/episode/{}")):
+            svc = self._svc(app)
+            for rec in rows or []:
+                media = rec.get(kind)
+                done = float(rec.get("sizeleft") or 0) <= 0 or str(rec.get("status") or "").lower() == "completed"
+                if svc is None or not isinstance(media, dict) or media.get("hasFile") or not done:
+                    continue
+                mid = media.get("id") or rec.get(f"{kind}Id")
+                if mid is None:
+                    continue
+                key = f"{app}:{mid}"
+                hit = self._files.get(key)
+                if hit and now - hit[0] < SLOW_S:
+                    media["hasFile"] = hit[1]
+                    continue
+                want.setdefault(key, (svc, path.format(mid), media))
+        if not want:
+            return
+        gate = asyncio.Semaphore(6)
+
+        async def one(key: str, svc: Any, path: str) -> None:
+            async with gate:
+                try:
+                    body = await svc.get_json(path)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - keep the queue's own word for this row
+                    return
+            if isinstance(body, dict):
+                self._files[key] = (now, bool(body.get("hasFile")))
+
+        await asyncio.gather(*(one(k, svc, path) for k, (svc, path, _) in list(want.items())[:150]))
+        for key, (_, _, media) in want.items():
+            if key in self._files:
+                media["hasFile"] = self._files[key][1]
+        if len(self._files) > 4000:
+            self._files = {k: v for k, v in self._files.items() if now - v[0] < SLOW_S}
 
     # the pass
     def _fixer(self) -> Any:
