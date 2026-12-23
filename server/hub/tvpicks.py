@@ -156,10 +156,12 @@ def _name(title: object) -> str:
 
 
 # -- the pool -----------------------------------------------------------------------------------------------------
-def build_pool(library: list[dict[str, Any]], *, today: date) -> list[dict[str, Any]]:
+def build_pool(library: list[dict[str, Any]], *, today: date, depth: int = 1,
+               limit: int = POOL_LIMIT) -> list[dict[str, Any]]:
     """The titles personal rows may draw from: playable, in the house's language, with a picture. Built when the
     feed is published (every few hours) from the profile's already-filtered library, so a kids' pool only holds
-    what the kids' feed may show. Kept small: the best few per genre, per anniversary year and per season."""
+    what the kids' feed may show. Kept small: the best few per genre, per anniversary year and per season.
+    `depth` times as many of each, and a bigger `limit`, make the deeper pool a row's "Show all" reads (rowmore)."""
     from .tvexplore import _foreign, _has_art, _view
 
     usable = [row for row in library
@@ -179,16 +181,17 @@ def build_pool(library: list[dict[str, Any]], *, today: date) -> list[dict[str, 
         for genre in genres_of(row.get("genres")):
             by_genre.setdefault(genre, []).append(row)
     for rows in by_genre.values():
-        take(rows, GENRE_DEPTH)
+        take(rows, GENRE_DEPTH * depth)
     for years in ANNIVERSARIES:
-        take([row for row in usable if row.get("year") == today.year - years and row.get("kind") == "movie"], 24)
+        take([row for row in usable if row.get("year") == today.year - years and row.get("kind") == "movie"],
+             24 * depth)
     named = [(row, f" {_name(row.get('title'))} ", f" {_name(row.get('overview'))} ") for row in usable]
     for season in SEASONS:  # names cleaned once per title, not twice per title per season (40 s on the live hub)
         scored = [(score, row) for row, title, story in named
                   if (score := _season_words(row, title, story, season)) > 0]
         scored.sort(key=lambda pair: -pair[0])
-        take([row for _score, row in scored], 30)
-    return list(chosen.values())[:POOL_LIMIT]
+        take([row for _score, row in scored], 30 * depth)
+    return list(chosen.values())[:limit]
 
 
 def _season_score(card: dict[str, Any], season: str) -> int:
@@ -309,9 +312,16 @@ def _affinity(card: dict[str, Any], weights: dict[str, float]) -> float:
 
 # -- the rows -------------------------------------------------------------------------------------------------------
 def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kids: bool, now: datetime,
-               taken: set[str], prefs: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+               taken: set[str], prefs: dict[str, Any] | None = None, limit: int | None = None,
+               only: str | None = None, like: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """Every personal row, built without the model. `taken` holds titles already in the shared rows; personal
-    rows don't repeat them, or each other."""
+    rows don't repeat them, or each other.
+
+    A row's "Show all" (rowmore) builds `only` that row, `limit` long, from a deeper pool; `like` is the row as
+    Home showed it, so the longer list keeps its subject (the same "Because you watched" title, part of the day,
+    season and anniversary year) even when the clock or the pool moved on."""
+    like = like or {}
+    limit = limit or ROW_LIMIT
     used = set(taken)
     watched_names = {_name(item["title"]) for item in watched}
     watched_keys = {item["key"] for item in watched}
@@ -321,12 +331,14 @@ def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kid
                 and str(card.get("movie_id") or card.get("series_id") or "") not in watched_keys)
 
     def row(row_id: str, title: str, cards: list[dict[str, Any]], reason: str, **extra: Any) -> dict[str, Any] | None:
+        if only and row_id != only:
+            return None
         out = []
         for card in cards:
             if not fresh(card):
                 continue
             out.append(dict(card))
-            if len(out) >= ROW_LIMIT:
+            if len(out) >= limit:
                 break
         if len(out) < ROW_MIN:
             return None
@@ -338,8 +350,8 @@ def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kid
     rows: dict[str, dict[str, Any]] = {}
     weights = taste(watched, now.timestamp(), prefs)
     # The season goes first: in December the Christmas films belong in the holiday row, not "Because you watched".
-    season = season_of(now.date())
-    if season:
+    season = like.get("season") if like.get("season") in SEASONS else season_of(now.date())
+    if season and only in (None, "season"):
         ranked = sorted((card for card in pool if _season_score(card, season) > 0),
                         key=lambda card: (-_season_score(card, season), not card.get("backdrop_url"),
                                           -(card.get("year") or 0)))
@@ -347,7 +359,8 @@ def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kid
         if built:
             rows["season"] = built
     # Because you watched: the newest title with genres that has enough company in the pool.
-    for item in watched[:5]:
+    source = like.get("source_title")
+    for item in ([w for w in watched if w["title"] == source] or watched[:5]) if only in (None, "because") else []:
         mine = set(item["genres"]) - {"kids", "family"} or set(item["genres"])
         if not mine:
             continue
@@ -359,7 +372,7 @@ def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kid
         if built:
             rows["because"] = built
             break
-    if weights:
+    if weights and only in (None, "picks"):
         ranked = sorted((card for card in pool if _affinity(card, weights) > 0),
                         key=lambda card: (-_affinity(card, weights), not card.get("backdrop_url"),
                                           -(card.get("year") or 0)))
@@ -368,25 +381,30 @@ def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kid
                     f"Lots of {_listing(top)} in what you watch" if top else "From what you watch")
         if built:
             rows["picks"] = built
-    moment = moment_of(now)
+    part = like.get("part")
+    moment = part if isinstance(part, str) and part in MOMENTS["adult"] else moment_of(now)
     title, leans, films = MOMENTS["kids" if kids else "adult"][moment]
-    ranked = sorted((card for card in pool if set(leans) & set(genres_of(card.get("genres")))
-                     and (not films or card.get("kind") == "movie")),
-                    key=lambda card: (-(_affinity(card, weights) + 2 * len(set(leans) & set(genres_of(card.get("genres"))))),
-                                      not card.get("backdrop_url"), -(card.get("year") or 0)))
-    built = row("moment", title, ranked, _moment_reason(moment, kids), part=moment)
-    if built:
-        rows["moment"] = built
-    if not kids:
-        built = _anniversary(pool, now, weights, row)
+    if only in (None, "moment"):
+        ranked = sorted((card for card in pool if set(leans) & set(genres_of(card.get("genres")))
+                         and (not films or card.get("kind") == "movie")),
+                        key=lambda card: (-(_affinity(card, weights)
+                                            + 2 * len(set(leans) & set(genres_of(card.get("genres"))))),
+                                          not card.get("backdrop_url"), -(card.get("year") or 0)))
+        built = row("moment", title, ranked, _moment_reason(moment, kids), part=moment)
+        if built:
+            rows["moment"] = built
+    if not kids and only in (None, "anniversary"):
+        built = _anniversary(pool, now, weights, row, like.get("years"))
         if built:
             rows["anniversary"] = built
     return rows
 
 
-def _anniversary(pool, now: datetime, weights, row) -> dict[str, Any] | None:
+def _anniversary(pool, now: datetime, weights, row, years_shown: object = None) -> dict[str, Any] | None:
     week = now.isocalendar()[1]
     order = ANNIVERSARIES[week % len(ANNIVERSARIES):] + ANNIVERSARIES[:week % len(ANNIVERSARIES)]
+    if years_shown in ANNIVERSARIES:
+        order = (years_shown,)
     for years in order:
         year = now.year - years
         cards = sorted((card for card in pool if card.get("year") == year and card.get("kind") == "movie"),
@@ -664,15 +682,17 @@ def clean_answer(data: Any, sit: dict[str, Any]) -> dict[str, Any] | None:
 
 # -- the feed -------------------------------------------------------------------------------------------------------
 def personal_feed(h: Any, profile: str, who: str | None, *, fallback_history: bool = True) -> dict[str, Any]:
-    """The shared feed for this profile with this person's (or TV's) rows and hero added. Never raises."""
+    """The shared feed for this profile with this person's (or TV's) rows and hero added, each row whose "Show
+    all" lists more than the row marked `more` (rowmore). Never raises."""
+    from .rowmore import mark
     from .tvexplore import feed
 
     base = feed(h, profile)
     try:
-        return _personal(h, base, profile, who, fallback_history=fallback_history)
+        return mark(_personal(h, base, profile, who, fallback_history=fallback_history))
     except Exception as exc:  # noqa: BLE001 - a personal row must never cost the whole page
         log.warning("personal rows failed: %s", type(exc).__name__)
-        return base
+        return mark(base)
 
 
 def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fallback_history: bool) -> dict[str, Any]:

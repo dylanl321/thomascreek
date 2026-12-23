@@ -181,7 +181,7 @@ def test_no_tmdb_key_uses_the_library(hub, people):
     # Nothing new to say about it, so the hero says only that it's the house's (hub/tvhero.py).
     assert body == {"hero": {**card, "reason": "From your library"}, "curated_by": "rules",
                     "rows": [{"id": "library", "title": "Recently added", "reason": BASE_REASONS["library"],
-                              "items": [card]}]}
+                              "items": [card], "more": True}]}
     hub.db.kv_set("tv.explore", {})
     hub.tv_catalog.ingest()
     assert dylan.client.get("/v1/tv/explore", headers=dylan.h).json() == {"hero": None, "rows": [],

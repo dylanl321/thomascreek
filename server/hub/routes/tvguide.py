@@ -16,7 +16,7 @@ import threading
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -238,6 +238,42 @@ async def explore(profile: str | None = None, person: str | None = None, c: Call
     body = tvpicks.personal_feed(h, "kids" if kids else "adult", who)
     body = askrows.attach(h, body, who, kids=kids)  # rows this viewer made by asking (askrows.py)
     return _polished(_narrow(h, c, body, person, kids=True) if kids else body)
+
+
+@router.get("/row")
+async def row_more(row_id: str = Query(alias="id", min_length=1, max_length=120), offset: int = Query(0, ge=0, le=5000),
+                   limit: int = Query(40, ge=1, le=100), profile: str | None = None, person: str | None = None,
+                   c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """"Show all" of a Home row marked `more`: the row's long list a page at a time (rowmore.py), starting with
+    the titles the row showed. {id, title, reason, items, offset, total, next}; `next` is null on the last page.
+    The same person and kids rule as /explore: a child only ever gets titles their level allows."""
+    from .. import rowmore
+
+    kids = _media(h, c)
+    if profile == "kids" or tvexplore._profile(h, c.subject) == "kids":
+        kids = True
+    subject = c.subject
+    if getattr(subject, "tv", False):
+        found = next((p for p in household(h.db) if p["id"] == person), None) if person else None
+        if found is not None and found.get("role") == "child":
+            kids = True
+        who = who_key(person=(found or {}).get("id") or subject.person_id, tv=subject.tv_id)
+    else:
+        watching, narrowed = watcher(h, c, person)
+        kids = kids or narrowed
+        who = who_key(person=watching)
+        person = watching
+    def allowed(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # Narrowed before paging, so every page is full and `total` counts only what this child may see.
+        return list(_narrow(h, c, {"items": items}, person, kids=True)["items"]) if kids else items
+
+    await asyncio.to_thread(tvpicks.warm_rows, h)
+    try:
+        body = await asyncio.to_thread(rowmore.page, h, "kids" if kids else "adult", who, row_id,
+                                       offset=offset, limit=limit, narrow=allowed)
+    except rowmore.RowGone:
+        raise error(404, "row_gone", "This row has changed. Go back to Home to see the new one.") from None
+    return _polished(body)
 
 
 @router.get("/watchers")
