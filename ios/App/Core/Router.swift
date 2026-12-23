@@ -115,6 +115,8 @@ final class Router {
     /// Switch tab (and optionally open a screen there). While following a link in place, the screen
     /// opens on top of the current one instead, so Back returns to where the person tapped.
     func show(_ t: AppTab, _ d: Destination? = nil) {
+        // The Now layout has no Systems tab: House upkeep opens on Now instead.
+        if t == .systems, NowLayout.on { stack(.home, [.systems] + (d.map { [$0] } ?? [])); return }
         if inPlace, let d { go(d); return }
         tab = t
         if let d { paths[t] = [d] }
@@ -128,6 +130,11 @@ final class Router {
     }
 
     private var inPlace = false
+
+    /// Screens under Systems: on the Systems tab, or on Now under House upkeep in the Now layout.
+    private func openSystems(_ ds: [Destination]) {
+        if NowLayout.on { stack(.home, [.systems] + ds) } else { paths[.systems] = ds; tab = .systems }
+    }
 
     /// Follow a reference the person tapped (a temperature, a device, a person…): open it on top of
     /// this screen. Skips it when that exact screen is already on top.
@@ -255,9 +262,9 @@ final class Router {
         case "nas":
             guard role == .admin else { show(.home); break }
             switch parts.count > 1 ? parts[1] : "" {
-            case "app" where parts.count > 2: paths[.systems] = [.storage, .nasApp(parts[2])]; tab = .systems
-            case "updates": paths[.systems] = [.storage, .nasUpdates]; tab = .systems
-            case "apps": paths[.systems] = [.storage, .nasApps(nil)]; tab = .systems
+            case "app" where parts.count > 2: openSystems([.storage, .nasApp(parts[2])])
+            case "updates": openSystems([.storage, .nasUpdates])
+            case "apps": openSystems([.storage, .nasApps(nil)])
             default: show(.systems, .storage)
             }
         case "people", "devices": show(role == .admin ? .systems : .home, role == .admin ? .people : nil); if role != .admin { showProfile = true }

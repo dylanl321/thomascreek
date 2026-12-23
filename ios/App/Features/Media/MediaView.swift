@@ -73,7 +73,7 @@ struct MediaView: View {
             .screen()
         }
         .background(Backdrop())
-        .navigationTitle("Media")
+        .navigationTitle(NowLayout.on ? "Watch" : "Media")
         .topBar()
         .task { while !Task.isCancelled { await loadRequests(); try? await Task.sleep(for: .seconds(20)) } }
         .refreshable { await store.loadHome(); await loadRequests() }

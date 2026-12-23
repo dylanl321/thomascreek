@@ -60,4 +60,6 @@ enum SettingKey {
     static let liveActivityAuto = "live_activity.auto"
     /// How often Kiki and Bri come out: off, rarely, sometimes, often (an app-only key the hub stores as is).
     static let cats = "app.cats"
+    /// The "Now" layout (Now, Places, Watch, Family; Systems as House upkeep). An app-only key, off by default.
+    static let nowLayout = "app.layout.now"
 }
