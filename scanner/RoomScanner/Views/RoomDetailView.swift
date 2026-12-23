@@ -1,3 +1,4 @@
+import RoomPlan
 import SwiftUI
 
 struct RoomDetailView: View {
@@ -11,6 +12,8 @@ struct RoomDetailView: View {
     @State private var confirmingDelete = false
     @State private var renaming = false
     @State private var sizeText: String?
+    /// Which storey the preview shows when the scan spans more than one (-1: all of them).
+    @State private var storey = -1
 
     init(scan: ScanSummary) { initial = scan }
 
@@ -21,7 +24,8 @@ struct RoomDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 ZStack {
                     if let loaded {
-                        DollhouseView(rooms: loaded.rooms, colors: loaded.colors?.byIdentifier ?? [:])
+                        DollhouseView(rooms: previewRooms(loaded), colors: loaded.colors?.byIdentifier ?? [:])
+                            .id(storey)   // rebuild the scene when the storey changes
                     } else if let loadError {
                         Text(loadError).foregroundStyle(.secondary).padding()
                     } else {
@@ -32,6 +36,16 @@ struct RoomDetailView: View {
                 .frame(maxWidth: .infinity)
                 .background(Color(red: 0.93, green: 0.95, blue: 0.98))
                 .clipShape(RoundedRectangle(cornerRadius: 20))
+
+                if let loaded, DollhouseScene.storeys(loaded.rooms).count > 1 {
+                    Picker("Floor", selection: $storey) {
+                        Text("All").tag(-1)
+                        ForEach(DollhouseScene.storeys(loaded.rooms).indices, id: \.self) { i in
+                            Text(Self.storeyName(i)).tag(i)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
 
                 if !scan.description.isEmpty {
                     Text("“\(scan.description)”").font(.title3)
@@ -108,11 +122,23 @@ struct RoomDetailView: View {
         .sheet(isPresented: $renaming) { RenameScanView(scan: scan).environmentObject(library) }
         .task {
             let current = scan
-            do { loaded = try LoadedScan.load(current) } catch { loadError = "Couldn't open this scan: \(error.localizedDescription)" }
+            // Decoding RoomPlan JSON for several rooms takes a moment; keep it off the main thread.
+            do { loaded = try await Task.detached(priority: .userInitiated) { try LoadedScan.load(current) }.value }
+            catch { loadError = "Couldn't open this scan: \(error.localizedDescription)" }
             let lib = library
             let bytes = await Task.detached { lib.size(of: current) }.value
             sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         }
+    }
+
+    private func previewRooms(_ loaded: LoadedScan) -> [CapturedRoom] {
+        let groups = DollhouseScene.storeys(loaded.rooms)
+        guard storey >= 0, storey < groups.count else { return loaded.rooms }
+        return groups[storey].map { loaded.rooms[$0] }
+    }
+
+    static func storeyName(_ index: Int) -> String {
+        ["Ground", "Upstairs", "Top"].indices.contains(index) ? ["Ground", "Upstairs", "Top"][index] : "Floor \(index + 1)"
     }
 
     /// "washerDryer" -> "Washer dryer"; walls and floors keep their kind.
