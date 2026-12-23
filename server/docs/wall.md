@@ -143,6 +143,7 @@ Apple TV"). `params.player` is that TV's media player in Home Assistant (or the 
 calls it ("Projector"); without `player` it is the only TV in the tablet's room. Only sent to app 0.4.0 and newer. What is
 offered is that TV's own Home for whoever it plays for (its Continue watching, its rows, a child's level when the TV is a
 kids' one or a child is picked on it), and never the provider's grown-up section. Which TV comes from the tile, never the call.
+`params.style: "now"` shows only what is on and its buttons (sent back as `style`), for a page that is up while something plays.
 
 - An item is `{id, title, line?, poster_url?, progress?, play?}`: `id` opens its page; `play` (an episode in Continue
   watching) starts at once.

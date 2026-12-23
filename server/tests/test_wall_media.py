@@ -225,6 +225,18 @@ def test_only_a_wall_app_that_draws_it_gets_the_page(hub, tablet):
     assert tile["title"] == "Watch on the projector" and tile["media"]["now"]["state"] == "off"
 
 
+def test_a_view_for_what_is_on_has_its_buttons_and_nothing_to_pick(hub, tablet):
+    screen = {"layout": [{"tile": "media", "x": 0, "y": 0, "w": 12, "h": 4,
+                          "params": {"player": "Theater Box", "name": "Projector", "style": "now"}}]}
+    hub.wall.save_screen("theater", screen)
+    hub.home.states[EID]["state"] = "on"
+    _plays(hub, title="Ice", kind="movie", movie_id="vod:plex:72")
+    tablet.client.get("/v1/wall/screen?app=0.4.0", headers=tablet.h)
+    tile = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["media@0,0"]
+    assert tile["style"] == "now" and tile["media"]["items"] == []
+    assert tile["media"]["now"]["title"] == "Ice" and tile["media"]["now"]["buttons"]
+
+
 def test_practice_mode_starts_nothing(hub, tablet):
     hub.config.hub.dry_run = True
     r = _play(tablet, FILM)
