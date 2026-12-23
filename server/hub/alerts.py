@@ -387,7 +387,7 @@ class Alerts:
             )
 
         results = await asyncio.gather(*(one(p, pr) for p, pr in people), return_exceptions=True)
-        for (p, _), r in zip(people, results):
+        for (p, _), r in zip(people, results, strict=True):
             if isinstance(r, BaseException):
                 log.warning("alert to %s failed: %s", p.get("id"), r)
         n = len(people)

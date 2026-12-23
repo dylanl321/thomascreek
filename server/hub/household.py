@@ -581,7 +581,7 @@ class Household:
                       topic_suffix=".push-type.liveactivity", priority=10) for _, tok in targets),
             return_exceptions=True)
         sent = 0
-        for (d, _), res in zip(targets, results):
+        for (d, _), res in zip(targets, results, strict=True):
             if isinstance(res, BaseException):
                 continue
             if res.ok:

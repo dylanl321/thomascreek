@@ -19,7 +19,8 @@ def apns(hub, people):
     hub.config.apns.team_id = "T"
     hub.frigate._info = {"140_frontdoor": {"enabled": True}, "140_driveway": {"enabled": True}}
     for i, name in enumerate(("Dylan", "Avery", "Theo")):
-        hub.db.update("devices", "id", people["phones"][name].device_id, {"apns_token": f"tok{i}", "apns_env": "sandbox"})
+        hub.db.update("devices", "id", people["phones"][name].device_id,
+                      {"apns_token": f"tok{i}", "apns_env": "sandbox"})
     for p in ("dylan", "avery", "theo"):
         hub.alerts.set_prefs(people[p]["id"], {"on": True})
     box: dict = {"sent": [], "delay": 0.0}
@@ -32,6 +33,9 @@ def apns(hub, people):
 
     hub.apns.send = fake_send  # type: ignore[method-assign]
     return box
+
+
+LEAK = {"device_class": "moisture", "friendly_name": "Laundry leak"}
 
 
 def _auth(phone):
@@ -136,13 +140,13 @@ async def test_a_leak_that_dries_is_updated_never_removed(hub, people, apns):
         "attributes": {"device_class": "moisture", "friendly_name": "Laundry leak"}}
     hub.alerts.__dict__.pop("_scanned", None)
     n = await hub.alerts.on_state("binary_sensor.laundry_leak", {"state": "off"},
-                                  {"state": "on", "attributes": {"device_class": "moisture", "friendly_name": "Laundry leak"}})
+                                  {"state": "on", "attributes": LEAK})
     assert n == 2  # children's hazard alerts start off
     first = [s for s in apns["sent"] if s[2].get("push_type", "alert") == "alert"]
     assert first[0][2]["collapse_id"] == "hazard:binary_sensor.laundry_leak"
     apns["sent"].clear()
     await hub.alerts.on_state("binary_sensor.laundry_leak", {"state": "on"},
-                              {"state": "off", "attributes": {"device_class": "moisture", "friendly_name": "Laundry leak"}})
+                              {"state": "off", "attributes": LEAK})
     assert not any(s[2].get("push_type") == "background" for s in apns["sent"])  # nothing taken away
     quiet = [s for s in apns["sent"] if s[2].get("push_type", "alert") == "alert"]
     assert len(quiet) == 2 and all("sound" not in s[1]["aps"] for s in quiet)

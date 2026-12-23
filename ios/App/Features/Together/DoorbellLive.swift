@@ -40,6 +40,13 @@ final class DoorbellLive {
     }
 
     /// A ring older than three minutes is over, even if the hub's push to end it never came.
+    /// The ring was answered (the hub's clear): end every doorbell card now.
+    func endAll() async {
+        for a in Activity<DoorbellAttributes>.activities {
+            await a.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
     func tidy() async {
         for a in Activity<DoorbellAttributes>.activities where -a.content.state.at.timeIntervalSinceNow > Self.ringSeconds {
             await a.end(nil, dismissalPolicy: .immediate)

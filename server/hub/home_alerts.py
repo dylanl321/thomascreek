@@ -182,8 +182,8 @@ class HomeAlerts:
             if now - float(row.get("at") or 0) > float(row.get("ttl_s") or TTL.get(kind, 90)):
                 continue
             ended.append(str(row["id"]))
-            self.hub.bus.publish({"type": "home_alert_end",
-                                  "data": {"id": row["id"], "kind": kind, "camera": row.get("camera"), "reason": reason}})
+            data = {"id": row["id"], "kind": kind, "camera": row.get("camera"), "reason": reason}
+            self.hub.bus.publish({"type": "home_alert_end", "data": data})
         return ended
 
     def get(self, alert_id: str) -> dict[str, Any] | None:

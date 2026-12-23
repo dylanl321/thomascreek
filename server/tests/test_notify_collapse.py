@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import time
 
-T = time.time()  # event start times near now: an event heard long after it started is never pushed
-
 import httpx
 import pytest
 import respx
@@ -15,6 +13,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from hub.adapters.cameras import mqtt_to_event, parse_frigate_mqtt
 from hub.push import APNs, PushResult, collapse_identifier
+
+T = time.time()  # event start times near now: an event heard long after it started is never pushed
 
 
 def test_collapse_identifier_fits_the_header():
