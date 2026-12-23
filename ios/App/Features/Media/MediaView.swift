@@ -20,6 +20,8 @@ struct MediaView: View {
                 .padding(.top, 8)
                 SectionTile(symbol: "play.tv.fill", title: "TV",
                             detail: "For you, the guide, shows and movies. Play here or on a TV") { router.go(.tvGuide) }
+                SectionTile(symbol: "sportscourt.fill", title: "My teams",
+                            detail: "Follow teams, get an alert as their game starts, put it on a TV") { router.go(.myTeams) }
                 if !(store.home?.devices(kind: .media) ?? []).isEmpty {
                     SectionTile(symbol: "tv.badge.wifi", title: "Watch on a TV", detail: "YouTube, Netflix, Plex and more, on any TV") {
                         watchAnywhere = true

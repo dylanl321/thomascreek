@@ -28,6 +28,9 @@ final class BodyTests: XCTestCase {
         "tv_phone_segments": { try self.decoder.decode(PlaySegments.self, from: $0) },
         "tree": { try self.decoder.decode(TreeLights.self, from: $0) },
         "dinner": { try self.decoder.decode(DinnerCall.self, from: $0) },
+        "sport_teams": { try self.decoder.decode(SportLeagues.self, from: $0) },
+        "sport_teams_league": { try self.decoder.decode(SportTeamList.self, from: $0) },
+        "sport_mine": { try self.decoder.decode(MySport.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {
