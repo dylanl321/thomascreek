@@ -135,6 +135,11 @@ class ActionRunner:
             return self._plan_network(s, action, target_id, params)
         if action == "announce":
             return self._plan_announce(s, params)
+        if action == "grownup.call":
+            if not s.wall:
+                raise ActionError(403, "forbidden", "That is for the tablet on a wall")
+            return Plan(action, Target(), {}, self.hub.policy.decide(s, action, Target(), {}),
+                        custom={"grownup_call": True}, label="Call a grown-up")
         if action.startswith("printer."):
             return self._plan_printer(s, action, target_id, params)
         if action == "system.app_restart":
@@ -1029,6 +1034,8 @@ class ActionRunner:
         return f"Told {plan.label} to play {command.get('name') or command.get('title') or 'that'}"
 
     async def _run_custom(self, s: Subject, plan: Plan) -> str:
+        if plan.action == "grownup.call":
+            return await self.hub.wall_kids.call(s)
         if isinstance(plan.custom, dict) and plan.custom.get("tv_command"):
             return self._deliver_tv(plan, s)
         if plan.action.startswith("printer."):

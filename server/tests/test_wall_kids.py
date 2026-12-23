@@ -1,0 +1,318 @@
+"""The kids' version of the wall tablet: one in a child's own room acts with that child's limits, follows the child's
+bedtime and never reaches the rest of the house (hub/wallkids.py)."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+
+import pytest
+
+from hub import wallkids
+from hub.wallscreens import STARTERS, is_kids
+
+from .test_wall_screens import _tablet
+from .test_wall_web import _no_fully, _sign_in
+
+FULL = {"doors", "cameras", "steam", "energy", "open_things", "activity", "systems", "thermostats", "lights_on",
+        "ovens"}
+
+
+def _at(hub, monkeypatch, text):
+    monkeypatch.setattr(hub.policy, "now", lambda: datetime.fromisoformat(text).replace(tzinfo=hub.policy.tz))
+    hub.housemode._cache = None
+
+
+@pytest.fixture(autouse=True)
+def noon(hub, monkeypatch):
+    _at(hub, monkeypatch, "2026-12-09T16:00:00")
+    monkeypatch.setattr(hub.housemode, "school_day", lambda d: (d.weekday() < 5, "School day"))
+
+
+@pytest.fixture
+def theo(hub, home_client, people):
+    """The tablet in the child's own room (`areas` of the child names it)."""
+    hub.config.hub.dry_run = False
+    hub.household.set_bedtime(people["theo"]["id"], time_="20:30", wake="07:00", enabled=True)
+    return _tablet(hub, home_client, "Bedroom Wall Tablet", "android-wall", area="theo_room")
+
+
+def _get(ph, path="/v1/wall/screen", code=200):
+    r = ph.client.get(path, headers=ph.h)
+    assert r.status_code == code, r.text
+    return r.json()
+
+
+def _tiles(body):
+    s = body["screen"]
+    return {t["tile"] for part in [s["layout"], (s.get("idle") or {}).get("layout") or [],
+                                   *(p["layout"] for p in s.get("pages") or [])] for t in part}
+
+
+def _light(hub, name, area="theo_room", state="off", **attrs):
+    eid = f"light.{name}"
+    hub.home.states[eid] = {"entity_id": eid, "state": state, "attributes": {
+        "friendly_name": name.replace("_", " ").title(), "supported_color_modes": ["brightness"], **attrs}}
+    hub.home.entity_area[eid] = area
+    return eid
+
+
+# ---------------------------------------------------------------- rights
+
+def test_a_tablet_in_a_childs_room_has_the_childs_limits(theo, hub, people):
+    s = hub.subject_for(hub.db.device(theo.device_id), True)
+    assert s.role == "child" and s.person_id == people["theo"]["id"] and s.areas == ["theo_room"] and not s.shared_areas
+    for cap in ("doors", "cameras", "lights.all", "climate.all", "media.all", "systems", "appliances"):
+        assert not hub.policy.has(s, cap), cap
+    mine, kitchen = _light(hub, "desk_lamp"), _light(hub, "kitchen_main", area="kitchen")
+    assert hub.actions.plan(s, "light.set", mine, {"on": True}).decision.allowed
+    assert not hub.actions.plan(s, "light.set", kitchen, {"on": True}).decision.allowed
+    assert theo.client.post("/v1/wall/steam", headers=theo.h, json={"on": True}).status_code == 403
+    assert theo.client.get("/v1/cameras", headers=theo.h).status_code == 403
+
+
+def test_a_shared_room_keeps_full_control(theo, hub, home_client):
+    kitchen = _tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall")
+    s = hub.subject_for(hub.db.device(kitchen.device_id), True)
+    assert s.role == "tablet" and hub.policy.has(s, "doors") and hub.policy.has(s, "cameras")
+    assert not is_kids(hub.wall.pick(s, kitchen.device_id))
+
+
+def test_what_a_parent_granted_the_child_elsewhere_stays_off_the_wall(theo, hub, people):
+    hub.db.update("people", "id", people["theo"]["id"], {"grants": json.dumps([{"capability": "lights.all"}])})
+    assert not hub.policy.has(hub.subject_for(hub.db.device(theo.device_id), True), "lights.all")
+
+
+def test_a_room_called_after_a_child_is_theirs_and_a_choice_wins(hub, home_client, people):
+    kids = hub.wall_kids
+    robin = hub.db.add_person("Robin", "child", ui_style="little")
+    assert [k["id"] for k in kids.kids_in(["robins"])] == [robin["id"]]
+    assert kids.kids_in(["robinson_office"]) is None and kids.kids_in(["kitchen"]) is None
+    kids.choose("robins", wallkids.EVERYONE)
+    assert kids.kids_in(["robins"]) is None
+    kids.choose("Play Room", people["theo"]["id"])
+    assert [k["name"] for k in kids.kids_in(["play_room"])] == ["Theo"]
+    with pytest.raises(ValueError):
+        kids.choose("kitchen", people["dylan"]["id"])
+    # The child chosen for a room is gone: it stays a kids' room and opens nothing up.
+    hub.db.update("people", "id", people["theo"]["id"], {"role": "guest"})
+    ph = _tablet(hub, home_client, "Play Tablet", "android-wall", area="play_room")
+    s = hub.subject_for(hub.db.device(ph.device_id), True)
+    assert s.role == "child" and s.person_id is None
+    assert _get(ph)["screen"]["id"] == "kid_day" and _get(ph, "/v1/wall/data")["tiles"]
+    kids.choose("robins", None)
+    assert kids.choice("robins") is None and kids.kids_in(["robins"])
+
+
+def test_the_tablet_never_says_the_child_is_home(theo, hub, monkeypatch):
+    seen = []
+    monkeypatch.setattr(hub.household.wifi, "saw_at_home", lambda *a, **k: seen.append(a))
+    _get(theo)
+    assert not seen
+
+
+# ---------------------------------------------------------------- screens
+
+def test_every_kids_screen_holds_only_what_a_child_may_see():
+    kids = {k: v for k, v in STARTERS.items() if is_kids(v)}
+    assert set(kids) == {"kid_day", "little_day", "kid_morning", "kid_bedtime", "kid_night"}
+    for sid, sc in kids.items():
+        assert not _tiles({"screen": sc}) & FULL, sid
+
+
+@pytest.mark.parametrize("when,want", [
+    ("2026-12-09T07:10:00", "kid_morning"), ("2026-12-09T09:00:00", "kid_day"), ("2026-12-12T07:10:00", "kid_day"),
+    ("2026-12-09T20:05:00", "kid_bedtime"), ("2026-12-09T20:30:00", "kid_night"), ("2026-12-09T06:59:00", "kid_night")])
+def test_the_screen_follows_the_childs_own_day(theo, hub, monkeypatch, when, want):
+    monkeypatch.setattr(hub.housemode, "wall_for", lambda *a, **k: pytest.fail("the house's moments are not for here"))
+    _at(hub, monkeypatch, when)
+    b = _get(theo)
+    assert b["screen"]["id"] == want and not {"moment", "home_screen", "kids"} & set(b["screen"]) and "picked" not in b
+    assert not _tiles(b) & FULL
+    tiles = _get(theo, "/v1/wall/data")["tiles"]
+    assert tiles and not any("couldn't read" in str(t.get("line")) for t in tiles.values()), tiles
+    if want == "kid_night":
+        assert b["screen"]["night"] == {"from": "20:30", "to": "07:00", "brightness": 0.04}
+        # Asking for the day's screen by name doesn't get around bedtime.
+        assert _get(theo, "/v1/wall/screen?id=kid_day")["screen"]["id"] == "kid_night"
+
+
+def test_more_time_from_a_parent_keeps_the_evening_screen(theo, hub, people, monkeypatch):
+    now = datetime.now(hub.policy.tz)
+    monkeypatch.setattr(hub.policy, "now", lambda: now)
+    m = now.hour * 60 + now.minute
+    before = (m - 5) % 1440
+    hub.household.set_bedtime(people["theo"]["id"], time_=f"{before // 60:02d}:{before % 60:02d}",
+                              wake=f"{(m + 60) % 1440 // 60:02d}:{(m + 60) % 60:02d}", enabled=True)
+    hub.household.extend_bedtime(people["theo"]["id"], 15)
+    assert _get(theo)["screen"]["id"] == "kid_bedtime"
+
+
+def test_a_little_one_gets_larger_words(theo, hub, people):
+    big = _get(theo)["theme"]["type"]["scale"]
+    hub.db.update("people", "id", people["theo"]["id"], {"ui_style": "little"})
+    b = _get(theo)
+    assert b["screen"]["id"] == "little_day" and b["theme"]["type"]["scale"] > big
+
+
+def test_no_shared_room_is_offered_a_kids_screen(theo, hub, home_client, monkeypatch):
+    kitchen = _tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall")
+    hub.wall.save_screen("kid_day", {"layout": [{"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}]})
+    offered = []
+    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: offered.extend(screens))
+    _get(kitchen)
+    assert offered and not [x["id"] for x in offered if x["id"].startswith(("kid_", "little_"))]
+    # The saved day screen still shows in the child's room.
+    assert {t["tile"] for t in _get(theo)["screen"]["layout"]} == {"clock"}
+
+
+def test_a_changed_moment_reaches_the_tablet_once(theo, hub, monkeypatch):
+    told = []
+    monkeypatch.setattr(hub.bus, "publish", lambda ev, **k: told.append(ev["type"]))
+    hub.wall_kids.tick()
+    hub.wall_kids.tick()
+    assert "wall_screen" not in told
+    _at(hub, monkeypatch, "2026-12-09T20:30:00")
+    hub.wall_kids.tick()
+    hub.wall_kids.tick()
+    assert told.count("wall_screen") == 1
+
+
+# ---------------------------------------------------------------- tiles
+
+def _tile(ph, kind):
+    return next(v for k, v in _get(ph, "/v1/wall/data")["tiles"].items() if k.startswith(kind + "@"))
+
+
+def test_the_child_ticks_their_own_list_and_nobody_elses(theo, hub, people, monkeypatch):
+    robin = hub.db.add_person("Robin", "child")
+    hub.smart.chores = {k: {"items": [{"id": f"c-{n}", "title": f"{n} chore", "done": False, "waiting": False}]}
+                        for k, n in ((people["theo"]["id"], "mine"), (robin["id"], "theirs"))}
+    assert [i["title"] for i in _tile(theo, "chores")["items"]] == ["mine chore"]
+    _at(hub, monkeypatch, "2026-12-09T07:10:00")
+    steps = _tile(theo, "chores")
+    assert steps["title"] == "Theo" and len(steps["items"]) == 5
+
+    def tick(**body):
+        return theo.client.post("/v1/wall/tick", headers=theo.h, json=body).status_code
+
+    first = steps["items"][0]
+    assert tick(**{k: first[k] for k in ("kind", "id", "person", "list")}, done=True) == 200
+    assert _tile(theo, "chores")["line"] == "4 to go"
+    assert tick(kind="step", id="Teeth", person=robin["id"], list="get_ready") == 404
+    assert tick(kind="chore", id="c-theirs", person=robin["id"]) == 404
+    assert tick(kind="shopping", id="abc") == 403
+    phone = people["phones"]["Theo"]
+    assert phone.client.post("/v1/wall/tick", headers=phone.h, json={
+        "kind": "step", "id": "Teeth", "person": people["theo"]["id"]}).status_code == 403
+
+
+def test_my_lights_are_one_tap_each_and_stay_in_the_room(theo, hub, monkeypatch):
+    _light(hub, "overhead", state="on", brightness=255)
+    lamp = _light(hub, "bed_lamp")
+    _light(hub, "kitchen_main", area="kitchen")
+    card = _tile(theo, "my_lights")["card"]
+    assert card["big"] == "On" and [b["title"] for b in card["buttons"]] == ["💡 On", "🌙 Night", "Off"]
+    assert not any("confirm" in b for b in card["buttons"])
+    night = {x["target"]: x["params"] for x in card["buttons"][1]["params"]["steps"]}
+    assert night.pop(lamp) == {"on": True, "brightness": 5} and "light.overhead" in night
+    assert all(p == {"on": False} for p in night.values()) and "light.kitchen_main" not in night
+    done = []
+
+    async def call(dom, svc, data, **k):
+        done.append((svc, data["entity_id"]))
+        return True
+
+    monkeypatch.setattr(hub.actions, "_call", call)
+    r = theo.client.post("/v1/actions", headers=theo.h, json={k: card["buttons"][1][k] for k in ("action", "target",
+                                                                                              "params")})
+    assert r.status_code == 200 and {x[0] for x in done} == {"turn_off", "turn_on"}, r.text
+
+
+def test_the_night_screen_says_when_to_get_up(theo, hub, monkeypatch):
+    _at(hub, monkeypatch, "2026-12-09T05:50:00")
+    card = _tile(theo, "sleep")["card"]
+    assert card["icon"] == "🌙" and "7" in card["sub"]
+
+
+@pytest.mark.parametrize("temp,cond,rain,want", [
+    (20, "Clear", 0, "gloves"), (40, "Cloudy", 0, "Warm coat"), (55, "Rain", 0, "Jacket"), (80, "Sunny", 70, "Short")])
+def test_what_to_wear(hub, temp, cond, rain, want):
+    hub.smart.weather.data = {"temp": temp, "condition": cond, "rain_chance": rain, "high": temp + 5}
+    card = hub.wall_tiles.cards.wear(None, {})["card"]
+    assert want in card["big"] and ("umbrella" in card["sub"]) == (cond == "Rain" or rain >= 50)
+
+
+def test_my_day_leaves_out_what_is_for_somebody_else(theo, hub):
+    hub.home.calendar = [{"title": "Swimming", "who": "Theo", "start": "2026-12-09T17:00:00-05:00"},
+                         {"title": "Wrap the presents", "who": "Avery", "all_day": True},
+                         {"title": "Dentist", "who": "Theo", "start": "2026-12-09T09:00:00-05:00"}]
+    names = [r["name"] for r in _tile(theo, "my_day")["card"]["rows"]]
+    assert "Swimming" in names and "Bedtime" in names and "School tomorrow" in names
+    assert "Wrap the presents" not in names and "Dentist" not in names
+
+
+def test_calling_a_grown_up_reaches_them_once(theo, hub, people, monkeypatch):
+    sent = []
+
+    async def send(**k):
+        sent.append(k)
+        return ["n1"]
+
+    monkeypatch.setattr(hub.notify, "send", send)
+    call = _tile(theo, "call_grownup")["card"]["buttons"][0]
+    body = {k: call[k] for k in ("action", "target", "params")}
+    for _ in range(2):
+        assert theo.client.post("/v1/actions", headers=theo.h, json=body).status_code == 200
+    assert len(sent) == 1 and sent[0]["title"].startswith("Theo") and sent[0]["roles"] == ("admin", "adult")
+    assert _tile(theo, "call_grownup")["card"]["big"] == "You asked"
+    phone = people["phones"]["Theo"]
+    assert phone.client.post("/v1/actions", headers=phone.h, json=body).status_code == 403
+
+
+@pytest.mark.parametrize("when", ["2026-12-09T20:10:00", "2026-12-10T02:00:00"])
+def test_a_call_at_bedtime_or_in_the_night_still_buzzes_the_phones(theo, hub, people, monkeypatch, when):
+    _at(hub, monkeypatch, when)
+    buzzed = []
+
+    async def push(person_id, title, body, **k):
+        buzzed.append((person_id, k.get("interruption")))
+
+    monkeypatch.setattr(hub.notify, "_push_person", push)
+    r = theo.client.post("/v1/actions", headers=theo.h, json={"action": "grownup.call", "params": {}})
+    assert r.status_code == 200 and sorted(buzzed) == sorted(
+        [(people["dylan"]["id"], "time-sensitive"), (people["avery"]["id"], "time-sensitive")])
+
+
+def test_a_call_nobody_got_says_so_and_can_be_tried_again(theo, hub, monkeypatch):
+    async def send(**k):
+        return []
+
+    monkeypatch.setattr(hub.notify, "send", send)
+    r = theo.client.post("/v1/actions", headers=theo.h, json={"action": "grownup.call", "params": {}})
+    assert "Go and find" in r.json()["message"]
+    assert _tile(theo, "call_grownup")["card"]["buttons"]
+
+
+# ---------------------------------------------------------------- the page
+
+def test_the_page_says_whose_tablet_it_is_and_changes_it(theo, hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    csrf = _sign_in(people, home_client)
+    page = home_client.get("/admin/wall").text
+    assert "Kids' version for Theo" in page and "Who it is for" in page
+
+    def who(value):
+        r = home_client.post("/admin/wall/who", follow_redirects=False,
+                             data={"csrf": csrf, "device": theo.device_id, "who": value})
+        assert r.status_code == 303
+        return r.headers["location"]
+
+    assert "everyone" in who("everyone")
+    s = hub.subject_for(hub.db.device(theo.device_id), True)
+    assert s.role == "tablet" and hub.policy.has(s, "doors")
+    assert "full control" in re.sub(r"\s+", " ", home_client.get("/admin/wall").text)
+    who("")
+    assert hub.subject_for(hub.db.device(theo.device_id), True).role == "child"
+    assert "one%20of%20the%20children" in who("nobody")
