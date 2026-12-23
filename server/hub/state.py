@@ -84,6 +84,9 @@ class Hub:
         from .needsyou import NeedsYou
 
         self.needs_you = NeedsYou(self)
+        from .itoutlook import ITOutlook
+
+        self.it_outlook = ITOutlook(self)
         from .downloadwatch import DownloadWatch
 
         self.download_watch = DownloadWatch(self)
@@ -492,6 +495,7 @@ class Hub:
 
         _wire_selffix(self)  # the screen editor's "fix" step, once hub/editor.py is there
         self.needs_you.start()
+        self.it_outlook.start()
         self.download_watch.start()
         self.mediapipe.start()
         self.media_fix.start()
@@ -859,6 +863,7 @@ class Hub:
             self._frigate.cancel()
         await self.frigate_watch.stop()
         await self.needs_you.stop()
+        await self.it_outlook.stop()
         await self.download_watch.stop()
         await self.mediapipe.stop()
         await self.media_fix.stop()
