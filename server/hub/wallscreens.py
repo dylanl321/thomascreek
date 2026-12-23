@@ -71,7 +71,7 @@ NARROWED: dict[str, tuple[str, str]] = {"doors": ("doors", "look"), "cameras": (
 VIEWERS = ("admin", "adult", "child", "tablet")
 # Tiles a child-like caller never gets, whatever the screen says (rule 9: kids first).
 CHILD_HIDDEN = ("doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on",
-                "ovens")
+                "ovens", "radar", "batteries")
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 MAX_PAGES = 8                   # besides the first

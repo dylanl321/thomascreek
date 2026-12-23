@@ -27,6 +27,7 @@ from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
 from .wallcameras import WallCameras
+from .wallradar import WallRadar
 from .walltiles import WallTiles
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
@@ -246,6 +247,7 @@ class Hub:
         from .forecast import AlertWatch, Forecasts
 
         self.forecasts = Forecasts(self, data / "radar")
+        self.wall_radar = WallRadar(self, data / "radar")  # radar pictures for the wall (hub/wallradar.py)
         self.wx_watch = AlertWatch(self.forecasts)
         self.settings = PersonSettings(self)
         self.assistant = Assistant(self)

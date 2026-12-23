@@ -23,12 +23,14 @@ PATH = "/admin/wall"
 
 # Tiles in the order a person looks for them; anything not named here is listed under More.
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Time and weather", ("clock", "weather", "hourly", "forecast", "sun")),
+    ("Time and weather", ("clock", "weather", "outside", "radar", "rain", "hourly", "forecast", "warnings",
+                          "wear", "sun", "moon", "outlook")),
     ("Family", ("today", "calendar", "chores", "countdown", "days_until", "trips", "bedtimes", "people", "games",
-                "note", "photo")),
-    ("Kitchen", ("dinner", "meals", "shopping", "ovens", "appliances", "bins")),
-    ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "lights_on",
-                   "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy", "printer")),
+                "note", "photo", "question")),
+    ("Kitchen", ("dinner", "meals", "shopping", "ovens", "appliances", "fridge", "bins")),
+    ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "room_temps",
+                   "lights_on", "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy", "batteries",
+                   "printer")),
     ("Fun and more", ("now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),
@@ -47,6 +49,7 @@ TILE_OPTIONS: dict[str, tuple[Option, ...]] = {
     "cameras": (("style", "Looks like", "select",
                  {"grid": "All in a grid", "one_big": "One big, the rest small", "single": "One camera"}),
                 ("cameras", "Which cameras", "cameras", None)),
+    "radar": (("view", "Starts with", "select", {"near": "Around home", "region": "The whole region"}),),
     "hourly": (("step", "Every", "select", {"1": "Hour", "2": "Two hours"}),),
     "shopping": (("list", "Only this list", "text", None),),
     "days_until": (("title", "What it is", "text", None), ("date", "The day (empty: next holiday)", "date", None),

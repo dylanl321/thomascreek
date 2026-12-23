@@ -9,6 +9,7 @@ of tile is a function here and a line in CARDS: no app build (docs/wall.md, "Car
     rows [{icon, name, value, sub, tone, at, progress, done, tick, buttons}]
     buttons [{title, action, target, params}]      a hub action, sent to POST /v1/actions as it stands
     images [path], every_s       pictures, one at a time
+    loop {ms, hold_ms, views [{name, frames [path]}]}      pictures played as a film; a tap shows the next view
 
 `tone` is ok, warn, alert or accent. `at` (ISO) counts down on the tablet. `hide: true` means there is nothing worth
 showing, so the tile takes no room (the alerts on a screensaver). `tick` goes back to POST /v1/wall/tick.
@@ -18,25 +19,38 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import re
 import time
 from datetime import date, datetime, timedelta
+from statistics import median
 from typing import Any, Awaitable, Callable
 
 from . import kept, kidbedtime
 from .home import iso
 from .policy import Subject
 from .smart import clock
+from .wallweather import WeatherCards
 
 log = logging.getLogger("hub.wallcards")
 
 WAIT_S = 4.0            # a slow service gets this long; the card then says so and the kept answer shows next time
 MAX_ROWS = 12
+LOW_BATTERY = 20        # percent
+BATTERY_WORD = re.compile(r"\s*battery(\s+(level|percentage))?\s*$", re.I)
 ALERT_LEVELS = ("warning", "watch")
 
 # id: (name on the Wall tablets page, what it shows, default width, default height on the 12 x 8 grid)
 CARDS: dict[str, tuple[str, str, int, int]] = {
     "hourly": ("Next hours", "The weather for the next hours", 6, 2),
     "forecast": ("Next days", "Highs, lows and rain for the week", 6, 2),
+    "radar": ("Radar", "Rain and snow around the house, moving; a tap zooms out", 7, 6),
+    "rain": ("Rain soon", "The next two hours, a quarter of an hour at a time", 4, 2),
+    "outside": ("Outside now", "Temperature, wind and humidity", 5, 2),
+    "wear": ("What to wear", "Coat, boots or T-shirt, from today's weather", 5, 2),
+    "warnings": ("Weather warnings", "Official warnings and watches for the house", 7, 1),
+    "outlook": ("Weeks ahead", "Warmer, colder, wetter or drier than usual, up to three months", 4, 4),
+    "moon": ("Moon", "Tonight's moon and the next full one", 3, 2),
     "sun": ("Sun and air", "Sunrise, sunset, UV and air quality", 3, 2),
     "calendar": ("This week", "What's on the family calendar", 4, 4),
     "meals": ("Meals this week", "The meal plan", 4, 3),
@@ -57,6 +71,10 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "activity": ("Today at home", "Doorbell, packages, doors and weather today", 4, 3),
     "systems": ("Internet and systems", "Anything the house runs on that isn't answering", 3, 2),
     "note": ("Note", "Your own words", 3, 2),
+    "room_temps": ("Room by room", "Temperature and humidity where there is a sensor", 4, 3),
+    "fridge": ("Fridge and freezer", "How cold they are, and a door left open", 3, 2),
+    "batteries": ("Low batteries", "Locks and sensors that need a new battery soon", 4, 2),
+    "question": ("Question of the day", "Something to talk about at the table", 6, 2),
     "photo": ("Photo frame", "Your photos, one after another", 4, 3),
 }
 
@@ -68,6 +86,30 @@ ICONS = (
 APPLIANCE_ICONS = {"oven": "🍳", "fridge": "🧊", "dishwasher": "🍽️", "microwave": "🍲", "washer": "🧺", "dryer": "🌀",
                    "vacuum": "🧹"}
 ALERT_ICONS = {"doorbell": "🔔", "package": "📦", "doors": "🚪", "weather": "🌩️", "house": "🏠"}
+
+# One a day, in order: no answer is wrong, and a five-year-old can join in.
+QUESTIONS = (
+    "What made you laugh today?", "If our house had a secret room, what would be in it?",
+    "What is the kindest thing someone did for you this week?", "Which animal would make the best teacher?",
+    "What would you do with an extra hour every day?", "What smell makes you think of home?",
+    "If you could be invisible for one day, where would you go?", "What are you looking forward to?",
+    "Which superpower would be the most annoying to have?", "What did you learn today that you didn't know yesterday?",
+    "If we opened a restaurant, what would be on the menu?", "What is your favorite place in the house, and why?",
+    "Who would play you in a movie about our family?", "What is something you are proud of?",
+    "Would you rather live in a treehouse or on a boat?", "What was the best part of today?",
+    "If the cats could talk, what would they say about us?", "What new holiday should we invent?",
+    "What is the best present you ever gave someone?", "Which food could you eat every single day?",
+    "What would you ask someone from the year 2126?", "What is a rule you would change for one day?",
+    "What was hard today, and what helped?", "If you could learn anything overnight, what would it be?",
+    "Where should our next trip go?", "What sound do you like most?", "What is the bravest thing you have done?",
+    "Which toy or thing would you save for your own children?", "What would you name a new planet?",
+    "Who should we call or write to this week?", "What does a perfect Saturday look like?",
+    "What is something small that makes a day better?", "If you were a weather, which one were you today?",
+    "What game should we play this weekend?", "What do you hope never changes?",
+    "What is the strangest dream you remember?", "Which book or show would you step into?",
+    "What would you build with a thousand cardboard boxes?", "Who did you help today?",
+    "What are three good things about the person next to you?", "What would you put in a time capsule?",
+)
 
 
 def icon(symbol: Any) -> str | None:
@@ -138,7 +180,7 @@ class Unread(Exception):
     """A service behind a card didn't answer: its words are the card's line."""
 
 
-class WallCards:
+class WallCards(WeatherCards):
     def __init__(self, hub: Any):
         self.hub = hub
 
@@ -402,6 +444,58 @@ class WallCards:
     @staticmethod
     def _warmer(eid: str, title: str, params: dict[str, float]) -> dict[str, Any]:
         return {"title": title, "action": "climate.set", "target": eid, "params": params}
+
+    def _sensors(self, kind: str) -> list[tuple[str, float, str | None]]:
+        """(name, number, room) of every sensor of this kind that is answering."""
+        out = []
+        for eid, st in self.hub.home.states.items():
+            a = st.get("attributes") or {}
+            if not eid.startswith("sensor.") or a.get("device_class") != kind:
+                continue
+            try:
+                v = float(st.get("state"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(v):
+                out.append((str(a.get("friendly_name") or eid).strip(), v, self.hub.home.entity_area.get(eid)))
+        return out
+
+    def room_temps(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        """One line a room: its sensors' middle reading, so one in the sun or in a freezer doesn't set the number."""
+        areas = self.hub.home.areas
+        temps: dict[str, list[float]] = {}
+        damp: dict[str, list[float]] = {}
+        for kind, into, low, high in (("temperature", temps, 40, 100), ("humidity", damp, 5, 100)):
+            for _, v, area in self._sensors(kind):
+                if area is not None and area in areas and low <= v <= high:
+                    into.setdefault(area, []).append(v)
+        rows = [{"name": areas[r].get("name") or r, "value": _deg(median(v)),
+                 "sub": f"Humidity {round(median(damp[r]))}%" if r in damp else None} for r, v in temps.items()]
+        rows.sort(key=lambda r: str(r["name"]))
+        return {"line": None if rows else "No room has a temperature sensor", "card": {"rows": rows[:MAX_ROWS]}}
+
+    def fridge(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        rows = []
+        for a in self.hub.home.appliances():
+            if a["type"] != "fridge" or not a["available"]:
+                continue
+            for p in a["parts"]:
+                if p["value"] != "Not connected":
+                    rows.append({"icon": "🧊", "name": p["name"], "value": p["value"], "tone": None})
+            if a["door_open"]:
+                rows.insert(0, {"icon": "🚪", "name": f"{a['name']} door is open", "value": None, "tone": "warn"})
+        return {"line": None if rows else "The fridge isn't answering", "card": {"rows": rows[:MAX_ROWS]}}
+
+    def batteries(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        # A phone's or a tablet's own charge is its owner's business; only what is in a room of the house counts.
+        low = sorted((v, name, area) for name, v, area in self._sensors("battery") if area and v <= LOW_BATTERY)
+        rows = [{"icon": "🪫", "name": BATTERY_WORD.sub("", name).strip() or name, "value": f"{round(v)}%",
+                 "sub": (self.hub.home.areas.get(area or "") or {}).get("name"), "tone": "alert" if v <= 10 else "warn"}
+                for v, name, area in low]
+        return {"line": None if rows else "Every battery is fine", "card": {"rows": rows[:MAX_ROWS]}}
+
+    def question(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return {"card": {"text": QUESTIONS[self._now().date().toordinal() % len(QUESTIONS)]}}
 
     def lights_on(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         home = self.hub.home
