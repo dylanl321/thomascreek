@@ -73,10 +73,11 @@ SYSTEM = (
     "word that is already in the name; don't invent what a device is: when unsure, give the mechanical clean-up. "
     "`why` is a few plain words saying what changed. Answer JSON only."
 )
-SCHEMA = {"type": "object", "properties": {"names": {"type": "array", "items": {
-    "type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"},
-                                     "why": {"type": "string"}},
-    "required": ["id", "name"]}}}, "required": ["names"]}
+# Strict structured output: every object closes its properties and lists them all as required.
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["names"], "properties": {
+    "names": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["id", "name", "why"],
+        "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "why": {"type": "string"}}}}}}
 
 
 def _is_code(tok: str, model: str | None = None) -> bool:
@@ -150,6 +151,22 @@ def needs_tidy(name: str | None, *, manufacturer: str | None = None, model: str 
     if any(low[i] == low[i + 1] for i in range(len(low) - 1)):
         return True
     return any(w.isupper() and len(w) > 4 and w.isalpha() for w in words)
+
+
+def rules_why(name: str, *, model: str | None = None) -> str:
+    """What the rules changed, in a few words."""
+    raw = (name or "").strip()
+    words = raw.split()
+    if not raw:
+        return "It had no name"
+    if any(_is_code(w, model) for w in re.split(r"[\s_]+", raw)):
+        return "Model number taken out"
+    low = [w.lower() for w in words]
+    if any(low[i] == low[i + 1] for i in range(len(low) - 1)):
+        return "Repeated word taken out"
+    if "_" in raw or ("." in raw and " " not in raw):
+        return "Underscores taken out"
+    return "Capitals evened out"
 
 
 def acceptable(name: str, current: str) -> bool:
@@ -249,7 +266,7 @@ class DeviceNames:
         if todo:
             words = await self._suggest(todo) if use_ai else {}
             for k, f in todo.items():
-                name, why, source = f["cleaned"], "Model number taken out", "rules"
+                name, why, source = f["cleaned"], rules_why(f["current"], model=f["model"]), "rules"
                 got = words.get(k)
                 if got and acceptable(got[0], f["current"]) and has_word(got[0]):
                     name, why, source = " ".join(got[0].split()), got[1] or why, "ai"
