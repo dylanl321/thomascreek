@@ -42,6 +42,8 @@ QUALITY = 70
 SHARE_S = 0.8
 INFO_AGE_S = 60
 WAIT_S = 4.0
+SMALL = "_sub"                  # go2rtc's name for a camera's small stream: the camera's own name and this
+SMALL_WAIT_S = 2.5
 RECENT = 8
 
 WORDS = {"person": "Someone", "package": "Package", "car": "Car", "animal": "Animal"}
@@ -188,6 +190,16 @@ class WallCameras:
                            "thumb_url": it["thumb_url"], "clip_url": it["clip_url"] if it["end"] else None})
         return {**self._row(c, time.time()), "every_s": OPEN_EVERY_S,
                 "live_url": f"/v1/wall/cameras/{cam}/stream" if live else None, "recent": recent}
+
+    async def playlist(self, cam: str) -> str | None:
+        """Live video for a wall: the camera's small stream when go2rtc has one (a wall is 1280x800, most cameras send
+        4K), else the full one. A small stream that doesn't answer never keeps the full one waiting long."""
+        try:
+            small = await asyncio.wait_for(self.hub.frigate.hls_playlist(cam + SMALL), SMALL_WAIT_S)
+        except TimeoutError:
+            log.info("wall camera %s: the small stream didn't answer", cam)
+            small = None
+        return small or await self.hub.frigate.hls_playlist(cam)
 
     def _clock(self, ts: Any) -> str:
         if not isinstance(ts, (int, float)):
