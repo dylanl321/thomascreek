@@ -13,6 +13,7 @@ import logging
 import re
 import threading
 import time
+from functools import partial
 from typing import Any
 
 log = logging.getLogger("hub.tvask")
@@ -20,8 +21,9 @@ log = logging.getLogger("hub.tvask")
 JOB = "tv_ask"
 LIMIT = 12
 CANDIDATES = 60
-# The cheap model answers in 2 to 4 s; past this the plain answer stands in, so Ask never keeps a phone waiting.
-MODEL_TIMEOUT_S = 4.5
+# The cheap model answers in 2 to 7 s (Dec 23 2026 live: 3.7 to 7.0 s for sixty candidates); past this the plain
+# answer stands in. Screens show the plain answer at once and swap in this one, so waiting longer costs nothing seen.
+MODEL_TIMEOUT_S = 7.5
 # Fewer than this from the model and the best plain matches fill the row.
 FILL_TO = 6
 
@@ -85,15 +87,30 @@ _building: set[Any] = set()
 _build_lock = threading.Lock()
 
 
-def _cards_cached(h: Any, kids: bool) -> list[dict[str, Any]]:
+def _cards_cached(h: Any, kids: bool, *, cold: bool = False) -> list[dict[str, Any]]:
     """The cards, built once and kept. When they are old or the catalog changed, this ask still answers from the kept
-    ones and a worker builds the new set behind it (Dec 12 2026: a cold build took 4.6 s of an 8.2 s ask)."""
+    ones and a worker builds the new set behind it (Dec 12 2026: a cold build took 4.6 s of an 8.2 s ask).
+
+    `cold`: the snapshot isn't parsed yet after a start. The cards are built from catalog.db's rows instead, without
+    the folded catalog's clean names, and the first ask after the parse builds the full set behind it (Dec 23 2026
+    live: the first asks after a deploy waited 61 s for the parse)."""
     from .tvexplore import _allowed
 
-    catalog = getattr(h, "tv_catalog", None)
-    doc = catalog.load() if catalog is not None else None
     key = (kids, frozenset(_allowed(h)) if kids else None)
     memo = h.__dict__.setdefault("_tvask_cards", {})
+    if cold:
+        with _cold_lock:  # the plain and the full ask arrive together: one build, the other waits for it
+            hit = memo.get(key)
+            if hit:
+                return hit[2]
+            doc = _index_doc(h)
+            if doc is None:
+                return []
+            cards = _cards(h, kids, doc=doc, canonical=False)
+            memo[key] = (None, time.monotonic(), cards)  # no snapshot: the next warm ask builds the full set
+            return cards
+    catalog = getattr(h, "tv_catalog", None)
+    doc = catalog.load() if catalog is not None else None
     hit = memo.get(key)
     if hit and hit[0] is doc and time.monotonic() - hit[1] < CARDS_TTL_S:
         return hit[2]
@@ -107,6 +124,27 @@ def _cards_cached(h: Any, kids: bool) -> list[dict[str, Any]]:
     cards = _cards(h, kids)
     memo[key] = (doc, time.monotonic(), cards)
     return cards
+
+
+_cold_lock = threading.Lock()
+
+
+def index_ready(h: Any) -> bool:
+    """catalog.db matches the snapshot, so a cold ask can answer from it."""
+    catalog = getattr(h, "tv_catalog", None)
+    try:
+        return bool(catalog is not None and hasattr(catalog, "index") and catalog.index_ready())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _index_doc(h: Any) -> dict[str, Any] | None:
+    index = getattr(getattr(h, "tv_catalog", None), "index", None)
+    try:
+        return {"movies": index.rows("movies"), "series": index.rows("series")}  # type: ignore[union-attr]
+    except Exception:  # noqa: BLE001  (sqlite3.Error, no index): the caller says the library is still loading
+        log.info("tv ask: catalog.db rows not readable for a cold ask", exc_info=True)
+        return None
 
 
 def _build(h: Any, key: Any, kids: bool, doc: Any) -> None:
@@ -129,10 +167,12 @@ def warm(h: Any) -> None:
 _NOT_WATCHING = re.compile(r"\b(podcast|soundtrack|audiobook)\b", re.I)
 
 
-def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
+def _cards(h: Any, kids: bool, *, doc: dict[str, Any] | None = None,
+           canonical: bool = True) -> list[dict[str, Any]]:
     from .tvexplore import _has_art, _library, _view
 
-    rows = [row for row in _library(h, kids)
+    art_notes = getattr(h, "artwork", None)
+    rows = [row for row in _library(h, kids, doc=doc, canonical=canonical)
             if not row.get("match_only") and (row.get("availability") or "play") == "play" and row.get("title")
             and not _NOT_WATCHING.search(str(row["title"]))]
     # Of two copies of one title the one with a known picture is kept, and a copy with none borrows the picture of
@@ -161,6 +201,7 @@ def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
             _picture(h, card)
         if row.get("category"):
             card["_category"] = str(row["category"])  # for genre matching only; taken off before it is sent
+        _known(art_notes, card, row)
         card["_title"] = str(card.get("title") or "").casefold()
         card["_genre"] = " ".join([*(str(g) for g in card.get("genres") or []), card.get("_category") or ""]).casefold()
         if row.get("duration_s"):
@@ -171,6 +212,34 @@ def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
         keys.add(key)
         out.append(card)
     return out
+
+
+def _known(art: Any, card: dict[str, Any], row: dict[str, Any]) -> None:
+    """What TMDB says of the title, kept by the art service when it found the title's picture or by `learn`: its
+    genres when the provider gave none, and how well known it is (`_pop`), which orders stand-ins (Dec 23 2026 live
+    ask: "funny 90s films" came back alphabetical, digits first, with a football documentary)."""
+    ident = card.get("movie_id") or card.get("series_id")
+    note = art.note(str(ident)) if art is not None and ident and hasattr(art, "note") else {}
+    if not card.get("genres") and note.get("tmdb_genres"):
+        card["genres"] = _genre_names(note["tmdb_genres"])
+    card["_pop"] = _fame(note, row.get("rating"))
+
+
+def _genre_names(ids: Any) -> list[str]:
+    from .tvpicks import TMDB_GENRES
+
+    names = [TMDB_GENRES[i] for i in ids or [] if isinstance(i, int) and i in TMDB_GENRES]
+    return list(dict.fromkeys(names))[:3]
+
+
+def _fame(note: dict[str, Any], rating: Any) -> float:
+    """TMDB's popularity when known (1 to thousands), else the provider's score out of 10 as a fraction under 1."""
+    from .catalogdb import score
+
+    pop = note.get("tmdb_pop")
+    if isinstance(pop, (int, float)) and pop > 0:
+        return float(pop) + float(note.get("tmdb_vote") or 0) / 10
+    return score(rating) / 10
 
 
 def _picture(h: Any, card: dict[str, Any]) -> None:
@@ -320,19 +389,27 @@ def loose_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     if not (rule.get("years") or rule.get("max_s")) or plain_words or not any(w in MOODS for w in words):
         return []
     loose = [card for card in cards if fits(card, rule) and not (card.get("_genre") or "").strip()]
-    # The house's language, a known picture and a TMDB match or rating first; then one title per year in turn, so a
-    # decade isn't twelve films from 1999 in alphabetical order (Dec 23 2026 live probe).
-    loose.sort(key=lambda c: (other_language(c), not c.get("_art", True), not (c.get("tmdb_id") or c.get("rating")),
-                              str(c.get("title")).casefold()))
-    by_year: dict[Any, list[dict[str, Any]]] = {}
-    for card in loose:
-        by_year.setdefault(card.get("year"), []).append(card)
+    # The house's language, a known picture, then the best known first (TMDB popularity, else the provider's score),
+    # never the alphabet; at most three a year, so a decade isn't all 1999 (Dec 23 2026 live asks).
+    loose.sort(key=_stand_in_order)
     spread: list[dict[str, Any]] = []
-    while len(spread) < LIMIT and any(by_year.values()):
-        for year in sorted(by_year, key=lambda y: -(y or 0)):
-            if by_year[year] and len(spread) < LIMIT:
-                spread.append(by_year[year].pop(0))
-    return _tidy(spread)
+    per_year: dict[Any, int] = {}
+    for card in loose:
+        if per_year.get(card.get("year"), 0) >= PER_YEAR:
+            continue
+        per_year[card.get("year")] = per_year.get(card.get("year"), 0) + 1
+        spread.append(card)
+        if len(spread) >= LIMIT * 2:
+            break
+    return _tidy(spread)[:LIMIT]
+
+
+PER_YEAR = 3
+
+
+def _stand_in_order(card: dict[str, Any]) -> tuple[Any, ...]:
+    return (other_language(card), not card.get("_art", True), -float(card.get("_pop") or 0),
+            str(card.get("title")).casefold())
 
 
 _AUDIO_TAG = re.compile(r"[\(\[]\s*[A-Za-z]{2,3}\s+(?:audio|dub|dubbed|sub|subs)\s*[\)\]]", re.I)
@@ -372,7 +449,7 @@ def _tidy(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [c for c in out if not other_language(c)] + [c for c in out if other_language(c)]
 
 
-PRIVATE = ("_category", "_title", "_genre", "_art")
+PRIVATE = ("_category", "_title", "_genre", "_art", "_pop")
 
 
 def _stem(word: str) -> str:
@@ -509,10 +586,80 @@ def _brain_ready(h: Any, kids: bool) -> bool:
 
 async def ask(h: Any, text: str, *, kids: bool, who: str | None,
               timing: dict[str, int] | None = None, plain: bool = False,
-              timeout_s: float | None = None) -> dict[str, Any]:
-    answer = await _ask(h, text, kids=kids, who=who, timing=timing, plain=plain, timeout_s=timeout_s)
-    _warm(h, answer.get("items") or [])
+              timeout_s: float | None = None, cold: bool = False) -> dict[str, Any]:
+    """`cold`: the snapshot isn't parsed yet after a start; answer from catalog.db (see `_cards_cached`)."""
+    answer = await _ask(h, text, kids=kids, who=who, timing=timing, plain=plain, timeout_s=timeout_s, cold=cold)
+    if not cold:  # fetching a picture reads the snapshot; after a start that would wait for its parse
+        _warm(h, answer.get("items") or [])
     return answer
+
+
+LOADING_REPLY = "The library is still loading after a restart. Ask again in a minute."
+
+
+def loading(text: str) -> dict[str, Any]:
+    """The answer while neither the snapshot nor catalog.db is ready after a start: said, not waited for."""
+    return {"reply": LOADING_REPLY, "items": [], "by": "rules", "title": row_title(text), "pending": False,
+            "loading": True}
+
+
+LEARN_EACH = 48  # titles looked up on TMDB after one ask that found no genres
+LEARN_AT_ONCE = 4
+
+
+def learn(h: Any, cards: list[dict[str, Any]], rule: dict[str, Any]) -> None:
+    """Look up on TMDB, in the background, the genres of the best-known titles inside the limits that carry none,
+    so the next "funny 90s films" finds comedies by genre instead of standing in genre-less titles. One run at a
+    time; a title looked up once (found or not) isn't looked up again for a week (the art service keeps it)."""
+    art = getattr(h, "artwork", None)
+    if art is None or not hasattr(art, "facts") or h.__dict__.get("_tvask_learning"):
+        return
+    todo = []
+    for card in sorted((c for c in cards if fits(c, rule) and not (c.get("_genre") or "").strip()),
+                       key=_stand_in_order):
+        ident = card.get("movie_id") or card.get("series_id")
+        if not ident or ":plex:" in str(ident) or art.note(str(ident)).get("tmdb_at"):
+            continue
+        todo.append((str(ident), card))
+        if len(todo) >= LEARN_EACH:
+            break
+    if not todo:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    h.__dict__["_tvask_learning"] = loop.create_task(_learn(h, art, todo))
+
+
+async def _learn(h: Any, art: Any, todo: list[tuple[str, dict[str, Any]]]) -> None:
+    from .tvnames import polish
+
+    gate = asyncio.Semaphore(LEARN_AT_ONCE)
+
+    async def one(key: str, card: dict[str, Any]) -> None:
+        async with gate:
+            try:
+                if not art.note(key).get("title"):
+                    name, year = polish(str(card.get("title") or ""))
+                    art.remember(key, title=name, year=card.get("year") or year,
+                                 kind="movie" if card.get("kind") == "movie" else "tv")
+                note = await art.facts(key)
+            except Exception:  # noqa: BLE001  one title not learned; the rest go on
+                log.debug("tv ask: learning a title's genres failed", exc_info=True)
+                return
+            names = _genre_names(note.get("tmdb_genres"))
+            if names and not card.get("genres"):
+                # The kept card itself, so the next ask matches it by genre before the cards are built again.
+                card["genres"] = names
+                card["_genre"] = " ".join([*names, card.get("_category") or ""]).casefold()
+            card["_pop"] = _fame(note, card.get("rating"))
+
+    try:
+        await asyncio.gather(*(one(key, card) for key, card in todo))
+        log.info("tv ask: looked up %d titles' genres", len(todo))
+    finally:
+        h.__dict__.pop("_tvask_learning", None)
 
 
 def _warm(h: Any, items: list[dict[str, Any]]) -> None:
@@ -528,7 +675,7 @@ def _warm(h: Any, items: list[dict[str, Any]]) -> None:
 
 async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
                timing: dict[str, int] | None = None, plain: bool = False,
-               timeout_s: float | None = None) -> dict[str, Any]:
+               timeout_s: float | None = None, cold: bool = False) -> dict[str, Any]:
     """{reply, items, by: ai|rules, title, pending}. Never raises for a model problem; the plain answer stands in.
 
     `plain` answers from the rules alone, at once (a screen shows these while it asks again without `plain`);
@@ -538,7 +685,10 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
     timing = timing if timing is not None else {}
     text = " ".join(text.split())[:300]
     t0 = time.monotonic()
-    cards = await asyncio.to_thread(_cards_cached, h, kids)
+    build = partial(_cards_cached, h, kids, cold=True) if cold else partial(_cards_cached, h, kids)
+    cards = await asyncio.to_thread(build)
+    if not cards and cold:
+        return loading(text)
     timing["cards"] = round((time.monotonic() - t0) * 1000)
     t0 = time.monotonic()
     found = await asyncio.to_thread(plain_match, cards, text)
@@ -546,6 +696,8 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
     if not found:
         found = await asyncio.to_thread(loose_match, cards, text)
         loose = bool(found)
+        if loose:
+            learn(h, cards, limits(text))
     timing["match"] = round((time.monotonic() - t0) * 1000)
     ready = _brain_ready(h, kids) and bool(cards)
     rule = limits(text)
@@ -563,8 +715,7 @@ async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
             # The limits already narrow the library (a decade, films only): offer the titles inside them, not a
             # spread by genre, which kept only eight of the house's many genre-less titles (Dec 23 2026 live ask).
             inside = [c for c in cards if fits(c, rule) and c not in found]
-            inside.sort(key=lambda c: (not c.get("_art", True), -(c.get("rating") and 1 or 0),
-                                       str(c.get("title")).casefold()))
+            inside.sort(key=_stand_in_order)
             pool = (found + inside)[:CANDIDATES]
         else:
             pool = _candidates(cards, found)

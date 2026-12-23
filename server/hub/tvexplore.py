@@ -555,11 +555,14 @@ def ready_items(h: Any, profile: str) -> list[dict[str, Any]]:
     return items
 
 
-def _library(h: Any, kids: bool) -> list[dict[str, Any]]:
+def _library(h: Any, kids: bool, *, doc: dict[str, Any] | None = None, canonical: bool = True) -> list[dict[str, Any]]:
+    """`doc` stands in for the parsed snapshot (Ask reads catalog.db's rows before the first parse after a start);
+    `canonical` off leaves out the folded catalog's clean names, which wait for its first index after a start."""
     allowed = _allowed(h)
     items = []
     catalog = getattr(h, "tv_catalog", None)
-    doc = catalog.load() if catalog is not None else {}
+    if doc is None:
+        doc = catalog.load() if catalog is not None else {}
     for kind, bucket in (("movie", "movies"), ("series", "series")):
         for row in doc.get(bucket) or []:
             if not isinstance(row, dict) or not row.get("id") or not row.get("name"):
@@ -581,7 +584,7 @@ def _library(h: Any, kids: bool) -> list[dict[str, Any]]:
         if kids and row.get("rating") not in allowed and not row.get("kids"):
             continue
         items.append(row)
-    if not kids:
+    if not kids and canonical:
         seen = {item.get("movie_id") or item.get("series_id") for item in items}
         for row in _canonical_rows(h):
             if (row.get("movie_id") or row.get("series_id")) in seen:

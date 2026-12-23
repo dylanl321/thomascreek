@@ -244,6 +244,22 @@ class Reader:
             held = memo[kind] = (stamp, names)
         return list(held[1])
 
+    def rows(self, kind: str) -> list[dict[str, Any]]:
+        """Every row of `movies` or `series` as the snapshot holds it, in the provider's order. For an answer
+        before the snapshot's first parse after a start (Ask, Dec 23 2026: it waited 60 s for that parse)."""
+        conn = self._conn()
+        if conn is None:
+            raise sqlite3.OperationalError("no catalog index")
+        out = []
+        for (text,) in conn.execute("SELECT row FROM titles WHERE kind=? ORDER BY ord", [kind]):
+            try:
+                row = json.loads(text)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(row, dict):
+                out.append(row)
+        return out
+
     def categories(self) -> set[str]:
         """Every film and series category name (lower-cased) in the index, once per index build."""
         conn = self._conn()
