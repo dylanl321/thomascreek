@@ -56,7 +56,7 @@ def test_storage_item_when_nearly_full_soon():
 
 def test_storage_before_forecast_says_when_it_starts():
     items, words = it.storage_items({"HDDs": grow(81.6e12, 0, 0)}, NOW, TZ)
-    assert items == [] and words == ["HDDs 73% full (forecast from in 7 days)"]
+    assert items == [] and words == ["HDDs 73% full (forecast starts in 7 days)"]
 
 
 POOLS = [{"name": "HDDs", "topology": {"data": [{"type": "RAIDZ1", "children": [

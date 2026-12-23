@@ -142,7 +142,7 @@ def storage_items(samples: dict[str, list[list[float]]], now: float,
         pct = round(f["used_pct"])
         if not f["ready"]:
             start = rows[0][0] + MIN_SPAN_DAYS * 86400 if rows else now
-            words.append(f"{name} {pct}% full (forecast from {_when(max(1, round((start - now) / 86400)), now, tz)})")
+            words.append(f"{name} {pct}% full (forecast starts {_when(max(1, round((start - now) / 86400)), now, tz)})")
             level = "bad" if pct >= 95 else ("warn" if pct >= 90 else None)
             if level:
                 items.append({"key": f"itoutlook:pool:{name}", "level": level, "title": f"{name} is {pct}% full",
