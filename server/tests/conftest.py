@@ -172,6 +172,24 @@ def people(hub, home_client):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_adb():
+    """Tests never run the real `adb`. On a Mac with adb installed (the pre-merge check), a test TV's made-up home
+    address made `adb connect` wait on the LAN and the suite hung at 5% (Dec 22 2026). A test that needs adb answers
+    sets its own runner, as before; everything else sees adb fail at once, as on a machine without it."""
+    from hub.tvapp_common import Adb, AdbResult
+
+    async def _absent(self, args, _timeout):
+        return AdbResult(127, "adb is not run in tests")
+
+    # Its own MonkeyPatch, not the shared fixture: requesting `monkeypatch` here would make a test's own patches
+    # (a fake brain, say) outlive the app's shutdown.
+    patch = pytest.MonkeyPatch()
+    patch.setattr(Adb, "_exec", _absent)
+    yield
+    patch.undo()
+
+
+@pytest.fixture(autouse=True)
 def _fold_index_rebuilds_at_once():
     """The live hub rebuilds the folded-title index at most every few minutes; tests check each rebuild. (Not
     through `monkeypatch`: an autouse request would make its undo run after other fixtures' teardown.)"""
