@@ -10,19 +10,12 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from . import admin_ui as ui
 from .admin_health import ago
 
 e = html.escape
 
 STYLE = """<style>
-.pl-tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:16px 0 18px}
-.pl-tabs a{padding:9px 14px;color:var(--dim);text-decoration:none;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}
-.pl-tabs a:hover{color:var(--fg)}.pl-tabs a.on{color:var(--acc);border-bottom-color:var(--acc)}
-.pl-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 18px}
-.pl-tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
-.pl-tile b{display:block;font-size:24px;line-height:1.15;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
-.pl-tile span{color:var(--dim);font-size:12.5px}.pl-tile.bad b{color:var(--bad)}.pl-tile.warn b{color:var(--warn)}
-.pl-tile small{display:block;color:var(--faint);font-size:12px;margin-top:2px}
 .pl-att{list-style:none;margin:0 0 18px;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}
 .pl-att li{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-top:1px solid var(--line)}
 .pl-att li:first-child{border-top:0}.pl-att li a{margin-left:auto;white-space:nowrap}
@@ -32,7 +25,8 @@ STYLE = """<style>
 .pl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin:0 0 18px}
 .pl-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
 .pl-card header{display:flex;align-items:center;gap:12px}
-.pl-card h3{margin:0;font-size:16px}.pl-card header .s{display:block}
+.pl-card h3{margin:0;font-size:16px;text-transform:none;letter-spacing:0;color:var(--fg)}
+.pl-sub{font-size:12px;color:var(--dim)}.pl-card header .s{display:block}
 .pl-grade{margin-left:auto;width:42px;height:42px;border-radius:10px;display:grid;place-items:center;font:700 20px/1 system-ui;
 background:var(--off-soft);color:var(--off)}
 .pl-grade.A,.pl-grade.B{background:var(--ok-soft);color:var(--ok)}.pl-grade.C,.pl-grade.D{background:var(--warn-soft);color:var(--warn)}
@@ -46,6 +40,7 @@ background:var(--off-soft);color:var(--off)}
 .pl-bar{height:7px;border-radius:99px;background:var(--off-soft);overflow:hidden}
 .pl-bar i{display:block;height:100%;background:var(--acc);border-radius:99px}
 .pl-bar.warn i{background:var(--warn)}.pl-bar.bad i{background:var(--bad)}
+.pl-meters{display:flex;flex-direction:column;gap:6px}
 .pl-num{font-variant-numeric:tabular-nums;color:var(--dim);text-align:right}
 .pl-counts{display:flex;gap:16px}.pl-counts b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
 .pl-counts span{font-size:12px;color:var(--dim)}
@@ -58,7 +53,10 @@ background:var(--off-soft);color:var(--off)}
 .pl-legend span{display:inline-flex;align-items:center;gap:6px}.pl-legend i{width:11px;height:11px;border-radius:3px;display:inline-block}
 .pl-funnel{display:grid;grid-template-columns:120px 1fr 92px;gap:6px 12px;align-items:center;font-size:13px}
 .pl-funnel .pl-bar{height:16px;border-radius:5px}.pl-funnel .pl-bar i{border-radius:5px}
-.pl-funnel .s{grid-column:2/4;margin:-4px 0 4px}
+.pl-funnel .pl-note{grid-column:2/4;margin:-4px 0 4px}
+.pl-grid.wide{grid-template-columns:repeat(auto-fill,minmax(440px,1fr))}
+.pl-h{margin:16px 0 4px;font-size:14.5px}.pl-h b{margin-right:6px}
+.pl-meters .meter{padding:1px 0;gap:3px}
 .pl-filter{display:flex;gap:8px;align-items:center;margin:0 0 12px}.pl-filter input{max-width:320px}
 @media (max-width:700px){.pl-funnel{grid-template-columns:90px 1fr 70px}}
 </style>"""
@@ -122,25 +120,21 @@ def tiles(view: dict[str, Any]) -> str:
     down = t["providers"] - t["answering"]
     bad_logins = t["logins"] - t["logins_ok"]
     nxt = t.get("next_expiry")
-    if nxt:
-        days = nxt["days"]
-        exp = (f"<div class='pl-tile{' warn' if days <= 14 else ''}'><b>{days} {'day' if days == 1 else 'days'}</b>"
-               f"<span>until a login runs out</span><small>{e(nxt['provider'])} {e(nxt['login'].lower())}, "
-               f"{e(str(nxt['day']))}</small></div>")
-    else:
-        exp = "<div class=pl-tile><b>–</b><span>until a login runs out</span><small>no end date given</small></div>"
     items = [
-        f"<div class='pl-tile{' bad' if down else ''}'><b>{t['answering']} of {t['providers']}</b>"
-        f"<span>providers answering</span></div>",
-        f"<div class='pl-tile{' bad' if bad_logins else ''}'><b>{t['logins_ok']} of {t['logins']}</b>"
-        f"<span>logins working</span></div>",
-        f"<div class=pl-tile><b>{t['playing']} of {t['slots']}</b><span>streams playing now</span>"
-        f"<small>{max(0, t['slots'] - t['playing'])} free</small></div>",
-        f"<div class=pl-tile><b>{_n(cards['channels'])}</b><span>channels in the guide</span>"
-        f"<small>{_n(cards['films'])} films · {_n(cards['series'])} series</small></div>",
-        exp,
+        ui.Stat("Providers answering", f"{t['answering']} of {t['providers']}", level="bad" if down else "ok",
+                href="/admin/playlists?tab=providers"),
+        ui.Stat("Logins working", f"{t['logins_ok']} of {t['logins']}", level="bad" if bad_logins else "ok",
+                href="/admin/playlists?tab=providers"),
+        ui.Stat("Streams playing now", f"{t['playing']} of {t['slots']}", sub=f"{max(0, t['slots'] - t['playing'])} free",
+                level="warn" if t["slots"] and t["playing"] >= t["slots"] else ""),
+        ui.Stat("Channels in the guide", int(cards["channels"]),
+                sub=f"{_n(cards['films'])} films · {_n(cards['series'])} series", href="/admin/playlists?tab=coverage"),
+        (ui.Stat("Until a login runs out", f"{nxt['days']} {'day' if nxt['days'] == 1 else 'days'}",
+                 sub=f"{nxt['provider']} {nxt['login'].lower()}, {nxt['day']}",
+                 level="warn" if nxt["days"] <= 14 else "")
+         if nxt else ui.Stat("Until a login runs out", "–", sub="no end date given")),
     ]
-    return f"<div class=pl-tiles>{''.join(items)}</div>"
+    return ui.stats(items)
 
 
 def attention(view: dict[str, Any]) -> str:
@@ -151,7 +145,7 @@ def attention(view: dict[str, Any]) -> str:
     rows = "".join(f"<li><span class='pl-dot {_level(a['level'])}' aria-hidden=true></span><div>{e(a['text'])}</div>"
                    f"<a class='btn light small' href='/admin/playlists?tab=providers#iptv-{e(a['provider'])}'>Open</a></li>"
                    for a in items)
-    return f"<h2>Needs attention</h2><ul class=pl-att>{rows}</ul>"
+    return f"{ui.section('Needs attention', f'{len(items)} to look at')}<ul class=pl-att>{rows}</ul>"
 
 
 def _slots(p: dict[str, Any]) -> str:
@@ -174,7 +168,7 @@ def _slots(p: dict[str, Any]) -> str:
         words.append(bit)
     return (f"<div><div class=pl-k><span>Streams</span><span>{p['slots_used']} of {p['slots']} in use</span></div>"
             f"<div class=pl-slots role=img aria-label='{p['slots_used']} of {p['slots']} streams in use'>{''.join(cells)}</div>"
-            f"<div class=s style='margin-top:5px'>{e(' · '.join(words)) or 'No logins yet'}</div></div>")
+            f"<div class=pl-sub style='margin-top:5px'>{e(' · '.join(words)) or 'No logins yet'}</div></div>")
 
 
 def _addresses(p: dict[str, Any]) -> str:
@@ -187,7 +181,7 @@ def _addresses(p: dict[str, Any]) -> str:
         role = "main" if a["main"] else "backup"
         use = ", in use" if a["in_use"] and len(p["addresses"]) > 1 else ""
         spans.append(f"<span><span class='pl-dot {dot}' style='margin:0'></span>{e(a['host'] or role)} "
-                     f"<span class=s>{role}, {word}{use}</span></span>")
+                     f"<span class=pl-sub>{role}, {word}{use}</span></span>")
     return f"<div class=pl-addr>{''.join(spans)}</div>"
 
 
@@ -197,7 +191,7 @@ def provider_card(p: dict[str, Any]) -> str:
     why = p.get("grade_why") or (f"score {p['score']}" if p.get("score") is not None else "")
     tag = " <span class=tag>Main</span>" if p["main"] else ""
     read = ("<span class='chip warn'>reading now</span>" if p["read_state"] == "reading"
-            else f"<span class=s>read {ago(p.get('read_at'))}</span>")
+            else f"<span class=pl-sub>read {ago(p.get('read_at'))}</span>")
     if p["read_problem"]:
         read = "<span class='chip bad'>last read failed</span>"
     if not p["answering"]:
@@ -206,7 +200,7 @@ def provider_card(p: dict[str, Any]) -> str:
     start = f"{p['median_start_ms'] / 1000:.1f} s median start" if p.get("median_start_ms") is not None else ""
     bars = [("Guide id", cov["guide"]), ("Programmes now", cov["programmes"]), ("Films with TMDB", cov["films_tmdb"]),
             ("Series with TMDB", cov["series_tmdb"])]
-    rows = "".join(f"<span>{word}</span>{bar(r, warn_below=0.5)}<span class=pl-num>{pct(r)}</span>"
+    rows = "".join(ui.meter(r, 1, label=word, level="warn" if r < 0.5 else "ok", words=pct(r))
                    for word, r in bars if r is not None)
     plays = f"{p['plays']} plays in 7 days" if p["plays"] else "no stream tests in 7 days"
     return f"""<article class=pl-card id='card-{e(p['id'])}'>
@@ -215,7 +209,7 @@ def provider_card(p: dict[str, Any]) -> str:
 <div class=pl-counts><div><b>{_n(c['channels'])}</b><span>channels</span></div><div><b>{_n(c['films'])}</b><span>films</span></div>
 <div><b>{_n(c['series'])}</b><span>series</span></div></div>
 {_slots(p)}
-{f"<div class=pl-bars>{rows}</div>" if rows else "<div class=s>No playlist counts yet.</div>"}
+{f"<div class=pl-meters>{rows}</div>" if rows else "<div class=pl-sub>No playlist counts yet.</div>"}
 <div><div class=pl-k><span>Grade, last {len(p['trend'])} days</span><span>{e(start or plays)}</span></div>{spark(p['trend'])}</div>
 {_addresses(p)}
 </article>"""
@@ -223,14 +217,18 @@ def provider_card(p: dict[str, Any]) -> str:
 
 def playing(view: dict[str, Any]) -> str:
     rows = view["playing"]
+    head = ui.section("Playing now", "who holds which provider's login")
     if not rows:
-        return "<h2>Playing now</h2><div class=card style='padding:14px 16px'><span class=dim>Nobody is watching an IPTV stream.</span></div>"
+        return head + ui.empty("Nobody is watching an IPTV stream", compact=True)
     kind = {"tv": "TV", "phone": "Phone", "hub": "Hub"}
-    trs = "".join(f"<tr><td><b>{e(r['who'])}</b> <span class=s>{kind.get(r['kind'], '')}</span></td>"
-                  f"<td>{e(str(r['provider']))}</td><td>{e(r['login'])}</td><td class=s>since {ago(r.get('since'))}</td></tr>"
-                  for r in rows)
-    return ("<h2>Playing now</h2><div class=card style='overflow-x:auto'><table class=tvs><thead><tr><th>Who</th>"
-            f"<th>Provider</th><th>Login</th><th>Started</th></tr></thead><tbody>{trs}</tbody></table></div>")
+    cols = [
+        ui.Col("Who", lambda r: f"<b data-ref='{e(r['ref'])}'>{e(r['who'])}</b> <span class=pl-sub>{kind.get(r['kind'], '')}</span>",
+               sort="who", wide=True),
+        ui.Col("Provider", "provider", sort="provider"),
+        ui.Col("Login", lambda r: f"<span data-ref='{e(r['login_ref'])}'>{e(r['login'])}</span>", sort="login"),
+        ui.Col("Started", lambda r: f"<span class=pl-sub>{ago(r.get('since'))}</span>", sort=lambda r: -(r.get("since") or 0)),
+    ]
+    return head + ui.table(cols, rows, id="plplaying")
 
 
 def overlap(report: dict[str, Any], names: dict[str, str], order: list[str]) -> str:
@@ -261,8 +259,8 @@ def overlap(report: dict[str, Any], names: dict[str, str], order: list[str]) -> 
             share = count * 100 / total
             segs.append(f"<i style='width:{share:.2f}%;background:{fill}' title='{e(label)}: {count:,}'></i>")
             legend.append(f"<span><i style='background:{fill}'></i>{e(label)} <b>{count:,}</b> "
-                          f"<span class=s>({round(share)}%)</span></span>")
-        out.append(f"<h3>{word} <span class=dim style='font-weight:400'>{total:,} different, matched {by}</span></h3>"
+                          f"<span class=pl-sub>({round(share)}%)</span></span>")
+        out.append(f"<div class=pl-h><b>{word}</b> <span class=dim>{total:,} different, matched {by}</span></div>"
                    f"<div class=pl-stack role=img aria-label='{e(word)} by who carries them'>{''.join(segs)}</div>"
                    f"<div class=pl-legend>{''.join(legend)}</div>")
     return "".join(out) or "<p class=dim>Nothing to compare until two providers have been read.</p>"
@@ -283,10 +281,10 @@ def funnel(view: list[dict[str, Any]], names: dict[str, str]) -> str:
             for key, word in FUNNEL:
                 value = int(k[key] or 0)
                 lines.append(f"<span>{word}</span>{bar(value / top)}<span class=pl-num>{value:,}</span>"
-                             f"<span class=s>{e(k[key + '_note'])}</span>")
+                             f"<span class='pl-sub pl-note'>{e(k[key + '_note'])}</span>")
             blocks.append(f"<div class=card style='padding:12px 14px'><div class=pl-k><b style='color:var(--fg)'>"
                           f"{e(k['word'])}</b></div><div class=pl-funnel>{''.join(lines)}</div></div>")
         tag = " <span class=tag>Main</span>" if p["main"] else ""
-        out.append(f"<h3>{e(names.get(p['id'], p['id']))}{tag} <span class=dim style='font-weight:400'>read "
-                   f"{ago(p.get('fetched_at'))}</span></h3><div class=pl-grid>{''.join(blocks)}</div>")
+        out.append(f"<div class=pl-h><b>{e(names.get(p['id'], p['id']))}</b>{tag} <span class=dim>read "
+                   f"{ago(p.get('fetched_at'))}</span></div><div class='pl-grid wide'>{''.join(blocks)}</div>")
     return "".join(out)

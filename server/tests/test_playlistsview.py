@@ -53,9 +53,11 @@ def test_health_counts_slots_expiry_and_what_needs_someone(hub, monkeypatch):
     assert "login 2 has expired" in texts and "runs out in" in texts and "refused the login" in texts
     assert view["attention"][0]["level"] == "bad"
     assert view["totals"]["next_expiry"]["login"] == "Login 1"
-    assert view["playing"] == [{"who": "A phone", "kind": "phone", "provider": "Main TV", "login": "Login 1",
-                                "since": view["playing"][0]["since"]}]
-    assert abs(view["playing"][0]["since"] - now) < 2
+    row = view["playing"][0]
+    assert len(view["playing"]) == 1 and row["who"] == "A phone" and row["kind"] == "phone"
+    assert row["provider"] == "Main TV" and row["login"] == "Login 1" and row["login_ref"] == "login:thomas-creek/main"
+    assert view["level"] == "bad" and view["plays_trend"][-1] == 4
+    assert abs(row["since"] - now) < 2
     flat = repr(view)
     for secret in ("pw-main", "pw-two", "secret1", "user1", "password=", "u1", "u2"):
         assert secret not in flat, secret

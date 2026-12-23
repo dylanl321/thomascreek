@@ -998,7 +998,11 @@ def _iptv_section_html(h: Hub, csrf: str) -> str:
     """The IPTV providers editor (providers, their addresses and logins, then the M3U and guide fields), drawn on
     the Playlists page since Dec 23 2026. The Lists and guide card is on that page's Health view."""
     sec = next(s for s in SECTIONS if s.get("iptv"))
-    return _iptv_providers_html(h, csrf) + "".join(_field_html(h, csrf, *f) for f in sec["fields"])
+    # The M3U and guide links are only for a provider that gave links instead of a login: not "Missing" otherwise.
+    links = "".join(_field_html(h, csrf, *f) for f in sec["fields"]).replace(
+        "<span class=pill-miss>Missing</span>", "<span class=dim>Not used</span>")
+    return (_iptv_providers_html(h, csrf) + "<div class=row style='border:0;padding-top:14px'><div class=dim>"
+            "Only if a provider gave you links instead of a username and password:</div></div>" + links)
 
 
 def _sections_html(h: Hub, csrf: str, area: str | None = None) -> str:

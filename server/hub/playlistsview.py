@@ -196,9 +196,12 @@ def health(h: Any, now: float | None = None) -> dict[str, Any]:
         elif kind == "phone":
             device = h.db.one("SELECT name FROM devices WHERE id=?", [who[len("phone:"):]])
             name = str((device or {}).get("name") or "A phone")
-        playing.append({"who": str(name), "kind": kind, "provider": names.get(str(s.get("provider")), s.get("provider")),
-                        "login": labels.get((str(s.get("provider")), str(s.get("login"))), "a login"),
-                        "since": _epoch(s.get("since"))})
+        pid, lid = str(s.get("provider")), str(s.get("login"))
+        # `ref`s follow hub/links.py (the shared "what is this linked to" card): ids only, never a login name.
+        playing.append({"who": str(name), "kind": kind, "provider": names.get(pid, pid),
+                        "login": labels.get((pid, lid), "a login"), "since": _epoch(s.get("since")),
+                        "ref": f"{kind}:{who.split(':', 1)[1] if kind == 'phone' else who}",
+                        "login_ref": f"login:{pid}/{lid}"})
     playing.sort(key=lambda r: ({"tv": 0, "phone": 1}.get(r["kind"], 2), r["who"]))
 
     expiring = [(lg["days_left"], r["name"], lg["label"], lg["expires"]) for r in rows for lg in r["logins"]
@@ -209,6 +212,12 @@ def health(h: Any, now: float | None = None) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - no folded index yet
         cards = {"live": 0, "movie": 0, "series": 0}
     all_logins = [lg for r in rows for lg in r["logins"]]
+    plays = [0] * TREND_DAYS
+    for prow in hist.values():
+        for r in prow if isinstance(prow, list) else []:
+            back = int((now - float(r.get("at") or 0)) // DAY_S)
+            if 0 <= back < TREND_DAYS:
+                plays[TREND_DAYS - 1 - back] += 1
     order = {"bad": 0, "warn": 1, "info": 2}
     attention.sort(key=lambda a: order.get(a["level"], 3))
     return {
@@ -222,7 +231,9 @@ def health(h: Any, now: float | None = None) -> dict[str, Any]:
                             if soonest else None),
             "report_at": (report or {}).get("built_at"),
         },
-        "attention": attention, "providers": rows, "playing": playing, "reading": busy,
+        "attention": attention, "providers": rows, "playing": playing, "reading": busy, "plays_trend": plays,
+        "level": ("bad" if any(a["level"] == "bad" for a in attention)
+                  else "warn" if any(a["level"] == "warn" for a in attention) else "ok") if rows else None,
     }
 
 

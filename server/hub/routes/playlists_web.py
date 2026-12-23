@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from .. import iptvplay, pipeline, playlistsview, provgrade, streamtest, titlelab
 from ..state import Hub
 from .admin_health import ago
-from . import iptvread_html, playlists_health as draw
+from . import admin_ui as ui, iptvread_html, playlists_health as draw
 from .admin_web import (_csrf, _form_session, _headers, _home_only, _iptv_section_html, _login_page, _nav, _page, _session)
 from .deps import hub
 
@@ -162,8 +162,8 @@ document.querySelectorAll('#plnames details').forEach(function(d){if(t)d.open=!!
 n.textContent=t?shown+' rows':''})})()</script>"""
 
 
-def _empty(text: str = _WAIT) -> str:
-    return f"<div class=card style='padding:18px 16px'><p class=dim style='margin:0'>{text}</p></div>"
+def _empty(text: str = _WAIT, title: str = "No playlist counts yet") -> str:
+    return ui.empty(title, text)
 
 
 def _body(h: Hub, building: bool) -> str:
@@ -188,11 +188,19 @@ where the name used to match copies together isn't the name on the card.</p>{_cl
 def _health_html(h: Hub, csrf: str) -> str:
     view = playlistsview.health(h)
     if not view["providers"]:
-        return _empty("No IPTV provider yet. Add one under Providers and logins: its name, address and a login.")
+        return _empty("Add one under Providers and logins: its name, its address and a login.", "No IPTV provider yet")
     card = iptvread_html.card(h, csrf)
     cards = "".join(draw.provider_card(p) for p in view["providers"])
-    return (f"{draw.tiles(view)}{draw.attention(view)}<h2>Providers</h2><div class=pl-grid>{cards}</div>"
-            f"{draw.playing(view)}<h2>Lists and guide</h2><div class=card>{card}</div>")
+    return (f"{draw.tiles(view)}{draw.attention(view)}"
+            f"{ui.section('Providers', 'grade, streams, coverage and addresses for each')}<div class=pl-grid>{cards}</div>"
+            f"{draw.playing(view)}{ui.section('Lists and guide', 'read every provider again now')}"
+            f"<div class=card>{card}</div>")
+
+
+def _level(h: Hub) -> str | None:
+    """The chip next to the page title: the same answer as the menu badge."""
+    got = playlistsview.badge(h)
+    return got[1] if got else ("ok" if iptvplay.providers(h) else None)
 
 
 def _coverage_html(h: Hub) -> str:
@@ -223,16 +231,16 @@ TABS = (("health", "Health"), ("providers", "Providers and logins"), ("coverage"
 OLD_TABS = {"overview": "names", "pipeline": "coverage", "test": "find"}
 
 
-def _tabs(active: str, q: str = "") -> str:
+def _href(tab: str, q: str = "") -> str:
     from urllib.parse import quote
 
-    out = []
-    for tab, word in TABS:
-        href = "/admin/playlists" + ("" if tab == "health" else f"?tab={tab}"
-                                     + (f"&q={quote(q)}" if q and tab == "find" else ""))
-        on = " aria-current=page class=on" if tab == active else ""
-        out.append(f"<a href='{href}'{on}>{word}</a>")
-    return f"<nav class=pl-tabs aria-label='Playlists views'>{''.join(out)}</nav>"
+    if tab == "health":
+        return "/admin/playlists"
+    return f"/admin/playlists?tab={tab}" + (f"&q={quote(q)}" if q and tab == "find" else "")
+
+
+def _tabs(active: str, q: str = "") -> str:
+    return ui.tabs([(_href(tab, q), word) for tab, word in TABS], _href(active, q))
 
 
 def _copy_cells(kind: str, copies: list[dict[str, Any]]) -> list[str]:
@@ -305,8 +313,8 @@ def _test_html(h: Hub, item_id: str) -> str:
     got = streamtest.last(h, item_id) if item_id else None
     running = streamtest.running() == item_id and bool(item_id)
     if not item_id:
-        return ("<div class=card style='padding:16px'><p class=dim style='margin:0'>Find a title under One title "
-                "everywhere and press Test on every provider. The hub plays each provider's copy for 10 seconds "
+        return ("<div class=card style='padding:16px'><p class=dim style='margin:0'>Find a title above and press Test "
+                "on every provider. The hub plays each provider's copy for 10 seconds "
                 "(15 for a channel) on a free login, one at a time, and measures it. A login someone is using is "
                 "never taken.</p></div>")
     if not got:
@@ -365,7 +373,7 @@ def _grades_html(h: Hub, csrf: str) -> str:
             f"that several providers carry ({provgrade.SAMPLE_LIVE} channels, {provgrade.SAMPLE_FILMS} films). A "
             f"login in use is never taken.{' A sample check is running now.' if busy else ''}</div>"
             f"<form method=post action=/admin/playlists/sample class=inline><input type=hidden name=csrf value={csrf}>"
-            f"<button{off}>Run a sample check now</button></form></div>")
+            f"<button{off} style='white-space:nowrap'>Run a sample check now</button></form></div>")
     rows = []
     hist = h.db.kv_get(streamtest.KV_HISTORY) or {}
     hist = hist if isinstance(hist, dict) else {}
@@ -441,7 +449,6 @@ async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
     tab = tab if tab in dict(TABS) else "health"
     q = (request.query_params.get("q") or "").strip()[:80]
     m = request.query_params.get("m")
-    flash = f"<div class=flash>{html.escape(m)}</div>" if m else ""
     csrf = _csrf(claims)
     if tab == "find":
         import json
@@ -468,8 +475,9 @@ async def playlists_page(request: Request, h: Hub = Depends(hub)) -> Response:
         body = await asyncio.to_thread(_body, h, building)
     else:
         body = await asyncio.to_thread(_health_html, h, csrf)
+    level = await asyncio.to_thread(_level, h)
     return HTMLResponse(_page("Playlists", f"""
 {_nav("/admin/playlists", h)}{draw.STYLE}
-<div class=head><div><h1>Playlists</h1><p class=lede>Every IPTV provider: is it working, who is watching, what it
-carries, and how the hub cleans and matches it.</p></div></div>
-{flash}{_tabs(tab, q)}{body}"""), headers=_headers())
+{ui.head("Playlists", "Every IPTV provider: is it working, who is watching, what it carries, and how the hub "
+         "cleans and matches it.", flash=m, level=level)}
+{_tabs(tab, q)}{body}"""), headers=_headers())
