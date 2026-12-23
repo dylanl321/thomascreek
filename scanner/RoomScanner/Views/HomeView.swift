@@ -122,7 +122,7 @@ struct IntroView: View {
         ("figure.walk", "Walk the room slowly",
          "Lights on. Point at every wall, corner, door and window, and tilt down so it sees the floor. Photos are taken on their own."),
         ("mappin.and.ellipse", "Mark spots, then Next room or Done",
-         "Open plan? Stand in each part and tap Mark area. Scan reaching into a hall? Stand there and tap Not this room. Next room keeps going in the same scan so rooms line up."),
+         "Open plan? Stand in each part and tap Mark, then This room is. In a doorway, Mark › Door to says where it goes. Next room keeps the same scan so rooms line up; going up or down stairs starts a new room on its own."),
     ]
 
     var body: some View {
@@ -203,7 +203,7 @@ struct AboutView: View {
                     tip("lightbulb", "Turn the lights on and open the blinds. RoomPlan struggles in the dark.")
                     tip("figure.walk", "Walk slowly along the walls and point at every corner, door and window.")
                     tip("arrow.down.to.line", "Tilt down now and then so it sees the floor and the furniture legs.")
-                    tip("mappin.and.ellipse", "Open plan? Stand in each part and tap Mark area. Scan leaking through a doorway? Stand there and tap Not this room.")
+                    tip("mappin.and.ellipse", "Open plan? Stand in each part and tap Mark › This room is. In a doorway, Mark › Door to says where it goes.")
                     tip("arrow.right.square", "Next room keeps the same session, so connected rooms line up on their own.")
                 }
                 Section("Your scans") {

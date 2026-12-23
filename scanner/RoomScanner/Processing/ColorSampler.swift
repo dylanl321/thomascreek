@@ -39,6 +39,18 @@ enum ColorSampler {
         }
     }
 
+    /// Each room from its own photos (a 10-room walk used to test every point against every photo of the house),
+    /// falling back to all photos for a room with too few of its own.
+    static func sample(rooms: [CapturedRoom], captured: [CapturedPhoto]) -> [RoomColors] {
+        let occluders = rooms.flatMap(occluders(for:))
+        let all = captured.map(\.sample)
+        return rooms.enumerated().map { index, room in
+            let own = captured.filter { $0.record.roomIndex == index }.map(\.sample)
+            let photos = own.count >= 6 ? own : all
+            return RoomColors(roomIndex: index, entries: targets(for: room).map { color(for: $0, photos: photos, occluders: occluders) })
+        }
+    }
+
     static func roomCenter(_ room: CapturedRoom) -> simd_float3 {
         let surfaces = room.floors.isEmpty ? room.walls : room.floors
         guard !surfaces.isEmpty else { return .zero }

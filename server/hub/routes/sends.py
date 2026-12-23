@@ -227,6 +227,11 @@ async def create(body: SendBody, c: Caller = Depends(caller), h: Hub = Depends(h
         h.db.log("sends.add", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=p["id"],
                  params={"title": title, "kind": kind, "scope": scope, "count": count})
     out: dict[str, Any] = {"ids": made, "title": title}
+    # Nobody's iPad to copy to yet: say so now rather than wait quietly (live check, Dec 23 2026).
+    no_ipad = [_first(p["name"]) for p in people if p is not None
+               and not any(d["status"] == "active" and d.get("kind") != "test" for d in h.db.devices(p["id"]))]
+    if no_ipad:
+        out["no_ipad"] = no_ipad
     if body.kind == "request":
         out["request"] = asked
     return out

@@ -43,8 +43,17 @@ struct CapturedPhoto {
 /// enough, up to `maxPerRoom` per room. Polls `currentFrame` so RoomPlan keeps its own delegate.
 final class PhotoCapturer {
     let directory: URL
-    let maxPerRoom = 40
-    let interval: TimeInterval = 1.5
+    /// A big room or open plan takes minutes; 40 ran out before the last walls. Samples are 1/8 size, so 90 is
+    /// about 15 MB of memory per room.
+    let maxPerRoom = 90
+    /// Slower when the phone runs hot (LiDAR + RoomPlan + JPEG encoding on a long walk), none when it's critical.
+    var interval: TimeInterval {
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious: 3.0
+        case .critical: .infinity
+        default: 1.5
+        }
+    }
 
     private var timer: Timer?
     private weak var session: ARSession?
@@ -165,8 +174,8 @@ final class PhotoCapturer {
         guard let jpeg = context.jpegRepresentation(of: image, colorSpace: srgb, options: [quality: 0.8]) else { return nil }
         do { try jpeg.write(to: directory.appendingPathComponent(name)) } catch { return nil }
 
-        // Quarter-size sRGB copy for color sampling.
-        let scale: CGFloat = 0.25
+        // Eighth-size sRGB copy for color sampling (5x5 medians don't need more; full frames stay on disk).
+        let scale: CGFloat = 0.125
         let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let w = Int(resolution.width * scale), h = Int(resolution.height * scale)
         guard w > 8, h > 8,

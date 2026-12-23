@@ -226,6 +226,7 @@ struct DestinationView: View {
         case .vpnPool: VPNPoolView()
         case .houseBrain: HouseBrainView()
         case .upkeep: UpkeepView()
+        case .deviceNames: DeviceNamesView()
         case .brainRun(let id): BrainRunView(id: id)
         case .hubWeb: HubWebPageView()
         case .youtube: YouTubeManageView()

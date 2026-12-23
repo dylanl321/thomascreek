@@ -332,6 +332,11 @@ async def run_action(h: "Hub", item: dict[str, Any], action_id: str, by: str) ->
 
 
 # -- what belongs where ---------------------------------------------------------------------------------------------
+def is_note(job: dict[str, Any]) -> bool:
+    """A source's summary line ("info", or a key ending ":line"), shown over its group, never a chore or a count."""
+    return job.get("level") == "info" or str(job.get("key") or "").endswith(":line")
+
+
 def is_upkeep(item: dict[str, Any]) -> bool:
     """A chore for the House upkeep list rather than a problem for Home and the push."""
     k = item.get("kind")
@@ -520,8 +525,10 @@ class SelfFix:
         fixing = [{"key": k, "title": a.title, "label": ACTIONS[a.action].label if a.action in ACTIONS else a.action,
                    "since": a.at} for k, a in self.attempts.items() if k in held]
         fixed = [r for r in recent(self.hub, since=now - FIXED_SHOWN_S, limit=40)]
-        jobs = [j for j in self.jobs(found, now) if j["key"] != "itoutlook:line"]
-        return {"jobs": jobs, "fixing": fixing, "fixed": fixed,
+        every = self.jobs(found, now)
+        jobs = [j for j in every if not is_note(j)]
+        notes = [{"group": j["group"], "text": j["title"]} for j in every if is_note(j)]
+        return {"jobs": jobs, "notes": notes, "fixing": fixing, "fixed": fixed,
                 "fixed_by_itself": sum(1 for r in fixed if r["ok"] and r["by"] == "hub"),
                 "next_reminder": next_sunday(self.hub, now).isoformat(),
                 "summary": summary_line(len(jobs), fixed)}
@@ -539,8 +546,8 @@ class SelfFix:
             return False
         self.hub.db.kv_set(KV_SUNDAY, week)
         all_jobs = self.jobs(found, now)
-        extra = next((j["title"] for j in all_jobs if j["key"] == "itoutlook:line"), None)
-        jobs = [j for j in all_jobs if j["key"] != "itoutlook:line"]
+        extra = " ".join(j["title"].rstrip(".") + "." for j in all_jobs if is_note(j)) or None
+        jobs = [j for j in all_jobs if not is_note(j)]
         fixed = [r for r in recent(self.hub, since=now - 7 * 86400, limit=100) if r["ok"] and r["by"] == "hub"]
         if not jobs and not extra:
             return False

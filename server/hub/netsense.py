@@ -44,6 +44,8 @@ ASK = aiusage.register("network_ask", "Questions about the kids online",
 PERIODS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400}
 FRESH_S = 600          # a picture younger than this is served as is
 KEEP_S = 3600          # older than FRESH_S but younger than this: served, refreshed behind
+WARM_S = 480           # the keep-warm loop re-reads this often (Firewalla takes 3-4 s, so nobody waits for it)
+WARM_LOOKED_S = 6 * 3600  # 1h and 7d are kept warm only this long after someone last opened them
 DAILY_KV = "netsense.daily"
 DAILY_KEEP = 15
 SUMMARY_KV = "netsense.summary"
@@ -220,9 +222,20 @@ class Sense:
         self.pictures: dict[str, Picture] = {}
         self._reading: dict[str, asyncio.Task[Picture]] = {}
         self._asks: dict[str, list[float]] = {}
+        self._looked: dict[str, float] = {}
+        self._warm: asyncio.Task[None] | None = None
         self.last_error: str | None = None
 
+    def kids(self) -> set[str]:
+        """The children's device addresses right now (no network)."""
+        return kid_macs({p["id"]: p for p in self.hub.db.people()}, _owners(self.hub))
+
     async def picture(self, period: str) -> Picture:
+        """The period's picture. With no child's device known, an empty one at once: Firewalla isn't asked."""
+        self._looked[period] = time.time()
+        if not self.kids():
+            now = time.time()
+            return Picture(period=period, start=now - PERIODS[period], end=now, at=now)
         pic = self.pictures.get(period)
         age = time.time() - pic.at if pic else None
         if pic is not None and age is not None and age < FRESH_S:
@@ -248,6 +261,48 @@ class Sense:
             except Exception:  # noqa: BLE001 - history is a nicety
                 log.exception("netsense: daily history not saved")
         return pic
+
+    # -- keep warm ------------------------------------------------------------
+    def start(self) -> None:
+        """Read the last day every few minutes while the kids have devices, so opening the page never waits on
+        Firewalla and the daily history fills even on days nobody looks. The last hour and week are kept warm only
+        for a while after someone opened them."""
+        hub_fw = getattr(self.hub, "firewalla", None)
+        if self._warm is None and hub_fw is not None and hub_fw.enabled:
+            self._warm = asyncio.create_task(self._warm_loop())
+
+    async def stop(self) -> None:
+        if self._warm is not None:
+            self._warm.cancel()
+            try:
+                await self._warm
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._warm = None
+
+    async def warm_once(self) -> list[str]:
+        """One pass of the loop: which periods it read."""
+        if not self.kids():
+            return []
+        now = time.time()
+        due = ["24h"] + [p for p in ("1h", "7d") if now - self._looked.get(p, 0) < WARM_LOOKED_S]
+        done = []
+        for period in due:
+            pic = self.pictures.get(period)
+            if pic is not None and now - pic.at < WARM_S - 30:
+                continue
+            try:
+                await self._read(period)
+                done.append(period)
+            except Exception as exc:  # noqa: BLE001 - the next pass tries again
+                log.info("netsense: warm read of %s failed (%s)", period, type(exc).__name__)
+        return done
+
+    async def _warm_loop(self) -> None:
+        await asyncio.sleep(20)  # let the hub finish starting
+        while True:
+            await self.warm_once()
+            await asyncio.sleep(WARM_S)
 
     def may_ask(self, person_id: str) -> bool:
         now = time.time()

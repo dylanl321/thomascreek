@@ -516,7 +516,13 @@ struct AddToIPadView: View {
             case "already": "Already on its way. It copies over when the download finishes"
             default: "It downloads by itself"
             }
-            store.show("Sending to \(names)", note)
+            if let missing = res.noIpad, !missing.isEmpty {
+                // Nothing to copy to yet: say how to fix it instead of a cheerful "it downloads by itself".
+                store.show("\(missing.joined(separator: " and ")) has no iPad joined yet",
+                           "Open Thomas Creek on their iPad and pick them. It copies over then")
+            } else {
+                store.show("Sending to \(names)", note)
+            }
             dismiss()
         } catch { store.show(error.localizedDescription, isError: true) }
     }
@@ -524,7 +530,7 @@ struct AddToIPadView: View {
 
 /// The hub's answer to a send: for something not on Plex yet, whether it asked for it ("requested"), found it already
 /// on its way ("already") or on Plex after all ("on_plex").
-struct SendResult: Codable { var ids: [String]?; var title: String?; var request: String? }
+struct SendResult: Codable { var ids: [String]?; var title: String?; var request: String?; var noIpad: [String]? }
 
 // MARK: - Picking a movie, show or YouTube channel
 

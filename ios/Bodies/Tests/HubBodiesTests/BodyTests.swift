@@ -47,6 +47,7 @@ final class BodyTests: XCTestCase {
         "network_activity": { try self.decoder.decode(NetworkActivity.self, from: $0) },
         "pipeline_map": { try self.decoder.decode(PipelineMap.self, from: $0) },
         "pipeline_title": { try self.decoder.decode(PipelineTitle.self, from: $0) },
+        "devices_tidy": { try self.decoder.decode(DeviceTidyPage.self, from: $0) },
     ]
 
     private func fixtures() throws -> [URL] {

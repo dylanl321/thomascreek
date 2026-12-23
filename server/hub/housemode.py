@@ -509,7 +509,8 @@ class HouseMode:
 
     def history(self) -> list[dict[str, Any]]:
         hist = self.hub.db.kv_get(HISTORY_KV)
-        return [{"at": _iso(h["at"]), "id": h["id"], "name": MODES.get(h["id"], {}).get("name", h["id"]),
+        tz = self.hub.policy.tz
+        return [{"at": _iso(h["at"], tz), "id": h["id"], "name": MODES.get(h["id"], {}).get("name", h["id"]),
                  "why": h.get("why"), "source": h.get("source")}
                 for h in reversed(hist if isinstance(hist, list) else [])][:30]
 
@@ -520,7 +521,7 @@ class HouseMode:
         spec = MODES[mode]
         out: dict[str, Any] = {"id": mode, "name": spec["name"], "symbol": spec["symbol"], "why": why[:90],
                                "source": source, "by": by, "manual_mode": manual,
-                               "until": _iso(until) if until else None, "next": None,
+                               "until": _iso(until, n.tzinfo) if until else None, "next": None,
                                "effects": spec["effects"]}
         if nxt and source == "auto" and mode not in ("away", "guests"):
             out["next"] = self._next(n, mode)
@@ -708,10 +709,11 @@ class HouseMode:
             self._asking = None
 
 
-def _iso(ts: float | None) -> str | None:
+def _iso(ts: float | None, tz: Any = None) -> str | None:
+    """In the house's own time zone, like `next.at` (the hub's container runs on UTC)."""
     if ts is None:
         return None
-    return datetime.fromtimestamp(float(ts)).astimezone().isoformat(timespec="minutes")
+    return datetime.fromtimestamp(float(ts), tz).isoformat(timespec="minutes")
 
 
 def _mins(ts: float, n: datetime) -> int:

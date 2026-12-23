@@ -94,6 +94,14 @@ def test_a_package_takes_the_lock_screen_from_now_playing(hub, home_client, peop
     asyncio.run(lockscreen.sync(hub))
     assert apns.sent == []
 
+    # The package moment passes: the House moment card ends and Now playing comes back for the same show.
+    home_client.post("/v1/devices/live-activity", headers=dylan.h,
+                     json={"lock_activity_token": "ff11", "activity_id": "m1"})
+    apns.sent.clear()
+    hub.db.execute("DELETE FROM alert_log WHERE kind='package'")
+    asyncio.run(lockscreen.sync(hub))
+    assert sorted(_events(apns)) == [("aa11", "start"), ("ff11", "end")]
+
 
 def test_a_leak_replaces_the_card_in_place_and_lights_it_up(hub, home_client, people, monkeypatch):
     monkeypatch.setattr(lockscreen, "kick", lambda h: None)
@@ -145,7 +153,24 @@ def test_the_doorbell_ends_the_card_and_it_comes_back_after(hub, home_client, pe
     assert _events(apns) == [("ee11", "start")]
 
 
-def test_switched_off_means_no_card_but_the_pick_still_holds(hub, home_client, people, monkeypatch):
+def test_now_playing_stays_on_a_phone_without_the_new_card(hub, home_client, people, monkeypatch):
+    """Dec 23: before the app build with the House moment card, a package or a weather watch took Now playing away
+    and nothing came in its place."""
+    monkeypatch.setattr(nowplaying_live, "kick", lambda h: None)
+    monkeypatch.setattr(lockscreen, "kick", lambda h: None)
+    _, tv_headers = _tv(hub, home_client)
+    apns = FakeApns()
+    hub.apns = apns  # type: ignore[assignment]
+    dylan = people["phones"]["Dylan"]
+    home_client.post("/v1/devices/live-activity", headers=dylan.h, json={"now_playing_start_token": "aa11"})
+    hub.alerts.record("package", "A package at the front door", "Front door", [people["dylan"]])
+    _playing(home_client, tv_headers, "Bluey", people["dylan"]["id"])
+    asyncio.run(lockscreen.sync(hub))
+    assert _events(apns) == [("aa11", "start")]
+    assert lockscreen.owner(hub, people["dylan"]["id"])["kind"] == "now_playing"
+
+
+def test_switched_off_means_no_card(hub, home_client, people, monkeypatch):
     monkeypatch.setattr(lockscreen, "kick", lambda h: None)
     apns = FakeApns()
     hub.apns = apns  # type: ignore[assignment]

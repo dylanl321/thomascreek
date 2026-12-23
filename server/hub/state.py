@@ -25,6 +25,7 @@ from .settings import PersonSettings
 from .smart import Smart
 from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
+from .wallscreens import WallScreens
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
 from .adapters.trips import Trek
@@ -40,7 +41,7 @@ from .events import EventBus
 from .home import HomeModel
 from .household import Household
 from .notify import Notifier
-from .policy import Policy, Subject
+from .policy import WALL_PLATFORM, Policy, Subject
 from .push import APNs
 from .onepassword import OnePasswordSync
 from .kitchen import Kitchen
@@ -112,12 +113,18 @@ class Hub:
         self.trek = Trek(config.trek, vault)
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
+        self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
         self.onepassword = OnePasswordSync(config.onepassword, vault)
         self.vpn = Vpn(config.vpn, vault, db)
         self.pia = Pia(config.vpn.pia, vault)
         self.home = HomeModel(self)
+        from .devnames import DeviceNames
+        from .devsweep import DeviceSweep
+
+        self.devsweep = DeviceSweep(self)  # devices dead 3+ days hidden, one fix per cause (hub/devsweep.py)
+        self.devnames = DeviceNames(self)  # plain names a grown-up approves (hub/devnames.py)
         self.app_update = AppUpdates(config.app_update, vault,
                                      Path(db._path).parent / "app_update.json" if db._path != ":memory:" else None)
         self.app_update.on_change = self._app_update_changed
@@ -207,6 +214,10 @@ class Hub:
         from .features import Features
         self.features = Features(self)
         self.smart = Smart(self)
+        from .editor import Editor
+
+        # One editor for every screen (editor.py): cards, notices and TV rows pass through it.
+        self.editor = Editor(self)
         from .remotes import RemoteSetup
 
         self.remotes = RemoteSetup(self)
@@ -381,6 +392,7 @@ class Hub:
             shared_areas=person.get("shared_areas") or [], grants=person.get("grants") or [],
             denies=person.get("denies") or [], tv_device=person.get("tv_device"), at_home=at_home,
             device_id=device["id"], name=f"{person['name']}'s {device.get('model') or 'device'}",
+            wall=person["role"] == "tablet" and at_home and device.get("platform") == WALL_PLATFORM,
         )
 
     def subject_for_person(self, person: dict[str, Any], at_home: bool = True, device_id: str | None = None) -> Subject:
@@ -457,6 +469,7 @@ class Hub:
             log.error("VPN did not come up: %s", exc)
         self.ha_ws.start()
         self.home.start()
+        self.devsweep.start()
         self.timers.start()
         self.youtube.start()
         self.ambient.scenes.start()
@@ -472,6 +485,9 @@ class Hub:
         self.brain.start()
         self.digests.start()
         self.routines.start()
+        from . import netsense
+
+        netsense.sense(self).start()  # the kids' network picture kept warm (hub/netsense.py)
         from .recentlog import install
 
         install()
@@ -835,6 +851,7 @@ class Hub:
         await self.keep_young.stop()
         await self.ha_ws.stop()
         await self.home.stop()
+        await self.devsweep.stop()
         await self.timers.stop()
         await self.youtube.stop()
         await self.ambient.scenes.stop()
@@ -843,7 +860,9 @@ class Hub:
         await self.kitchen.stop()
         await self.workshop.stop()
         await self.smart.stop()
-        await self.housemode.stop()
+        stop = getattr(self.housemode, "stop", None)  # tests swap in a fake house mode without one
+        if stop is not None:
+            await stop()
         await self.forecasts.close()
         await self.alerts.stop()
         await self.household.stop()
@@ -851,6 +870,9 @@ class Hub:
         await self.brain.stop()
         await self.digests.stop()
         await self.routines.stop()
+        from . import netsense
+
+        await netsense.sense(self).stop()
         await self.keychecks.stop()
         if getattr(self, "iptv_addresses", None):
             await self.iptv_addresses.stop()

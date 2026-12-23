@@ -227,6 +227,8 @@ struct HomeSnapshot: Codable, Hashable {
     var features: [String: Feature]?
     /// Which mode the house is in and why (hub housemode.py). Nil from an older hub and for a guest.
     var houseMode: HouseModeNow?
+    /// What the hub's editor held back for this person and why (expired, merged, fixed itself…). Omitted when nothing was.
+    var handled: Handled?
 
     /// The hub's word on one feature: `hidden` means leave its tile out; `detail` is the tile's line.
     struct Feature: Codable, Hashable {
@@ -313,6 +315,12 @@ struct HouseModeNow: Codable, Hashable {
         if out.id != old?.id { out.suggest = suggest } else { out.suggest = suggest ?? old?.suggest }
         return out
     }
+}
+/// `/v1/home` and `/v1/smart` `handled`: cards the editor held back. `by` is expire, merge, fix, devices, mode, learn or place.
+struct Handled: Codable, Hashable {
+    var count: Int
+    var items: [Item]?
+    struct Item: Codable, Hashable, Identifiable { var id: String; var rule: String?; var title: String; var by: String?; var reason: String? }
 }
 struct HouseModeReply: Codable, Hashable { var ok: Bool?; var message: String?; var houseMode: HouseModeNow? }
 struct Floor: Codable, Hashable, Identifiable { var id: String; var name: String; var roomIds: [String] }
@@ -1414,6 +1422,8 @@ struct AISummary: Codable, Hashable {
 /// Chores off the Home screen, what the hub is fixing now, and what it fixed by itself this week. Admins only.
 struct UpkeepBody: Codable, Hashable {
     var jobs: [UpkeepJob]
+    /// One summary line per source, shown over its group ("Storage is fine until May."). Newer hubs only.
+    var notes: [UpkeepNote]?
     var fixing: [UpkeepFixing]
     var fixed: [FixRecord]
     var fixedByItself: Int
@@ -1437,6 +1447,11 @@ struct UpkeepJob: Codable, Hashable, Identifiable {
     /// "Why is this broken?" on the hub web page, when it has one.
     var whyRef: String?
     var id: String { key }
+}
+
+struct UpkeepNote: Codable, Hashable {
+    var group: String
+    var text: String
 }
 
 struct UpkeepFixing: Codable, Hashable, Identifiable {
