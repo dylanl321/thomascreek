@@ -44,25 +44,40 @@ def settings_html(h: Hub, csrf: str) -> str:
     value = f"{cap:.0f}" if cap else f"{sug['usd']:.0f}"
     remove = (f"<form method=post action=/admin/ai/cap style='margin:0'><input type=hidden name=csrf value={csrf}>"
               "<input type=hidden name=usd value=0><button class=ghost2>Remove limit</button></form>" if cap else "")
-    rows = []
-    area = None
+    has_key = h.vault.has(h.config.brain.key_secret)
+    groups: dict[str, list[dict[str, Any]]] = {}
     for f in sorted(s["features"], key=lambda x: (x["area_title"], -x["cost_usd"], x["title"])):
-        if f["area_title"] != area:
-            area = f["area_title"]
-            rows.append(f"<div class=row><div class=dim style='font-weight:600'>{e(area)}</div></div>")
-        if f.get("unregistered"):
-            switch = "<span class=dim>counted</span>"
-        else:
-            switch = (f"<form method=post action=/admin/ai/feature style='margin:0'><input type=hidden name=csrf "
-                      f"value={csrf}><input type=hidden name=id value='{e(f['id'])}'>"
-                      f"<input type=hidden name=on value={'0' if f['on'] else '1'}>"
-                      f"<button class=ghost2>{'Turn off' if f['on'] else 'Turn on'}</button></form>")
-        state = "" if f["on"] else " <span class=pill-warn>Off</span>"
-        rows.append(f"<div class=row><div>{e(f['title'])}{state}<div class=dim>{e(f['about'])}</div></div>"
-                    f"<div style='display:flex;gap:10px;align-items:center;white-space:nowrap'>"
-                    f"<span class=dim>${f['cost_usd']:.2f} · {f['runs']} runs · {_when(f['last_run'])}</span>"
-                    f"{switch}</div></div>")
-    return f"""<h2 style="display:flex;justify-content:space-between;align-items:center">AI spending {head}</h2>
+        groups.setdefault(f["area_title"], []).append(f)
+    rows = []
+    for area, feats in groups.items():
+        body = []
+        for f in feats:
+            if f.get("unregistered"):
+                switch = "<span class=dim>counted</span>"
+            else:
+                switch = (f"<form method=post action=/admin/ai/feature style='margin:0'><input type=hidden name=csrf "
+                          f"value={csrf}><input type=hidden name=id value='{e(f['id'])}'>"
+                          f"<input type=hidden name=on value={'0' if f['on'] else '1'}>"
+                          f"<button class=ghost2>{'Turn off' if f['on'] else 'Turn on'}</button></form>")
+            state = (" <span class=pill-warn>Off</span>" if not f["on"]
+                     else " <span class=pill-warn>Waiting for the key</span>" if not has_key else "")
+            body.append(f"<div class=row><div>{e(f['title'])}{state}<div class=dim>{e(f['about'])}</div></div>"
+                        f"<div style='display:flex;gap:10px;align-items:center;white-space:nowrap'>"
+                        f"<span class=dim>${f['cost_usd']:.2f} · {f['runs']} runs · {_when(f['last_run'])}</span>"
+                        f"{switch}</div></div>")
+        off = sum(1 for f in feats if not f["on"])
+        cost = sum(f["cost_usd"] for f in feats)
+        bits = [f"{len(feats)} feature{'s' if len(feats) != 1 else ''}", f"${cost:.2f} this month"]
+        if off:
+            bits.append(f"{off} off")
+        rows.append(f"<details class=key><summary><span>{e(area)}</span><span class=dim>{e(' · '.join(bits))}</span>"
+                    f"</summary><div class=kbody>{''.join(body)}</div></details>")
+    banner = ("" if has_key else
+              "<div class='card' style='margin:0 0 14px;border-left:4px solid var(--warn)'><div class='row warn'>"
+              "<div><span class=dot></span><b>AI is off: there is no Claude API key.</b><div class=dim>Every feature "
+              "below runs its plain fallback until a key is added. Nothing is spent.</div></div>"
+              "<a class='btn small' href='/admin/connections#c-ai'>Add the key</a></div></div>")
+    return f"""{banner}<h2 style="display:flex;justify-content:space-between;align-items:center">AI spending {head}</h2>
 <div class=card><div class=row><div>{e(line)}
 <div class=dim>Suggested limit: ${sug['usd']:.0f} a month. {e(sug['why'])}</div></div></div>
 <div class=row><form method=post action=/admin/ai/cap style="display:flex;gap:8px;align-items:center;margin:0">
@@ -70,7 +85,9 @@ def settings_html(h: Hub, csrf: str) -> str:
 <input name=usd inputmode=decimal value="{e(value)}" style="width:90px">
 <button class=ghost2>Save limit</button></form>
 {remove}
-</div>{''.join(rows)}</div>"""
+</div></div>
+<h2>Features <span class=dim style="font-weight:400;font-size:14px">by area: open one to switch it on or off</span></h2>
+<div class=card>{''.join(rows)}</div>"""
 
 
 def why_body(h: Hub, d: dict[str, Any], csrf: str, flash: str | None) -> str:

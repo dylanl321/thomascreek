@@ -66,3 +66,20 @@ def test_other_pages_show_their_keys_state_and_link_to_connections(hub, people, 
         page = home_client.get(path).text
         assert f"href='/admin/connections#c-{card}'>Edit on Connections" in page, path
         assert "form=saveall" not in page, path
+
+
+def test_the_ai_page_says_ai_is_off_without_a_key_and_folds_features(hub, people, home_client):
+    _sign_in(home_client, people)
+    page = home_client.get("/admin/ai").text
+    assert "AI is off: there is no Claude API key." in page and "href='/admin/connections#c-ai'>Add the key" in page
+    assert "Waiting for the key" in page and "<details class=key><summary><span>Watching</span>" in page
+    hub.vault.set(hub.config.brain.key_secret, "sk-ant-" + "x" * 30)
+    page = home_client.get("/admin/ai").text
+    assert "AI is off" not in page and "Waiting for the key" not in page
+
+
+def test_metrics_window_buttons_read_naturally(hub, people, home_client):
+    _sign_in(home_client, people)
+    page = home_client.get("/admin/metrics?days=1").text
+    assert ">Today</a>" in page and "1 days" not in page and "Problems · today" in page
+    assert "no AI answer yet" not in page
