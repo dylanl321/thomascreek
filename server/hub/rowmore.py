@@ -126,10 +126,13 @@ def _deep(h: Any, profile: str, who: str | None, row_id: str, shown: dict[str, A
 
 def _personal(h: Any, profile: str, who: str | None, row_id: str, shown: dict[str, Any]) -> list[dict[str, Any]]:
     from .tvpicks import plain_rows, seen
-    from .upnext import _history
+    from .upnext import GROUP_PREFIX, _history
 
     pool = _pool(h, profile)
-    history = (_history(h, who) if who else {}) or _history(h, profile)
+    history = _history(h, who) if who else {}
+    if not history and not (who or "").startswith(GROUP_PREFIX):
+        # People watching together read only what they watched together (hub/together.py), never the profile's.
+        history = _history(h, profile)
     watched = seen(h, history, pool)
     built = plain_rows(pool, watched, kids=profile == "kids", now=h.policy.now(), taken=set(), limit=DEEP_MAX,
                        only=row_id, like=shown)
