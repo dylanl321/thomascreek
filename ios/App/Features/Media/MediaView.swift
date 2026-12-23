@@ -9,9 +9,17 @@ struct MediaView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if NowLayout.on { NowAskBar() }
                 if let np = store.home?.nowPlaying, !np.isEmpty {
                     SectionHeader("Now playing", live: true)
                     ForEach(np) { HouseNowPlayingCard(item: $0) }
+                }
+                if NowLayout.on {
+                    // Layout A's Watch tab (#202): something to watch with no extra tap, the same home the TVs show,
+                    // played on a TV from here (watching on this phone hands over to TCTV). Every older tile follows.
+                    WatchShortcuts()
+                    TVForYouRows(profile: nil) { router.playRequest = $0 }
+                    SectionHeader("Everything else").padding(.top, 8)
                 }
                 HStack(spacing: 10) {
                     SectionTile(symbol: "play.rectangle.fill", title: "Watch", detail: "Search the library") { router.go(.watch) }
@@ -453,5 +461,34 @@ struct PipelineView: View {
                 if upcoming, i.hasFile == true { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Theme.accent) }
             }
         }
+    }
+}
+
+/// Four ways into watching, in one row: the guide, your teams, requests and the kids' iPads.
+struct WatchShortcuts: View {
+    @Environment(HomeStore.self) private var store
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        HStack(spacing: 8) {
+            shortcut("Guide", "list.bullet.rectangle") { router.go(.tvGuide) }
+            shortcut("My teams", "sportscourt.fill") { router.go(.myTeams) }
+            shortcut("Requests", "tray.and.arrow.down.fill") { router.go(.requests) }
+            if store.me?.role == .admin || store.me?.role == .adult {
+                shortcut("Kids' iPads", "ipad.and.arrow.forward") { router.go(.kidsIPads) }
+            }
+        }
+    }
+
+    private func shortcut(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.title3).foregroundStyle(Theme.accent)
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Theme.fg).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
