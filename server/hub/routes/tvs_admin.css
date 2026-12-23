@@ -1,0 +1,43 @@
+/* The TVs pages (/admin/devices): a summary strip, what is on the TVs now, one row per TV, updates, and per-TV
+   health charts. Built on the suite's colours (admin_suite.css); every class here starts with tv- so nothing clashes. */
+.tv-now{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.tv-card{position:relative;overflow:hidden;border-radius:14px;padding:14px 16px 16px;color:#eef4f1;text-decoration:none;display:flex;flex-direction:column;gap:4px;min-height:118px;
+background:radial-gradient(120% 140% at 100% 0%,#2c5f5a 0%,#173533 45%,#0d1b1a 100%);box-shadow:0 1px 0 rgb(255 255 255 / 6%) inset}
+.tv-card:hover{outline:2px solid var(--acc);outline-offset:1px}
+.tv-card .k{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:#9fc4bd;display:flex;gap:8px;align-items:center}
+.tv-card .k i{width:7px;height:7px;border-radius:50%;background:#5ee39b;box-shadow:0 0 0 3px rgb(94 227 155 / 22%)}
+.tv-card .t{font:600 17px/1.25 -apple-system,system-ui,sans-serif;margin-top:4px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tv-card .s{color:#b6cbc6;font-size:12.5px;margin-top:auto}
+.tv-prog{height:4px;border-radius:4px;background:rgb(255 255 255 / 16%);overflow:hidden;margin-top:6px}
+.tv-prog i{display:block;height:100%;background:#7fe0c9;border-radius:4px}
+.tv-meters{display:flex;gap:12px;align-items:center;font-size:12px;color:var(--dim);white-space:nowrap}
+.tv-meters em{font-style:normal;color:var(--fg);font-variant-numeric:tabular-nums}
+.tv-meters .hot em{color:var(--bad)}
+.tv-wifi{display:inline-flex;gap:1.5px;align-items:flex-end;height:11px;vertical-align:-1px;margin-right:3px}
+.tv-wifi i{width:3px;background:var(--line);border-radius:1px}.tv-wifi i.on{background:var(--acc)}
+.tv-wifi i:nth-child(1){height:3px}.tv-wifi i:nth-child(2){height:5px}.tv-wifi i:nth-child(3){height:8px}.tv-wifi i:nth-child(4){height:11px}
+.tv-last{color:var(--faint);font-size:12.5px}
+.tv-hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px;margin:14px 0 4px;align-items:start}
+.tv-hero .tv-card{min-height:132px}
+.tv-hero .tv-card.idle{background:var(--card);color:var(--fg);border:1px solid var(--line);box-shadow:none}
+.tv-hero .tv-card.idle .k{color:var(--dim)}.tv-hero .tv-card.idle .k i{background:var(--off);box-shadow:none}.tv-hero .tv-card.idle .s{color:var(--dim)}
+.tv-facts{margin:0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px;display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:13px;align-content:start}
+.tv-facts dt{color:var(--dim)}.tv-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.tv-charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.tv-chart{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px 10px}
+.tv-chart .top{display:flex;justify-content:space-between;align-items:baseline}
+.tv-chart .top span{color:var(--dim);font-size:12.5px}.tv-chart .top b{font:600 20px/1.2 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.tv-chart svg{display:block;width:100%;height:56px;margin-top:6px;overflow:visible}
+.tv-chart .line{fill:none;stroke:var(--acc);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.tv-chart .area{fill:var(--acc-soft);opacity:.9}.tv-chart .limit{stroke:var(--bad);stroke-dasharray:3 3;stroke-width:1;vector-effect:non-scaling-stroke;opacity:.7}
+.tv-chart.warn .line{stroke:var(--warn)}.tv-chart.warn .area{fill:var(--warn-soft)}
+.tv-chart.bad .line{stroke:var(--bad)}.tv-chart.bad .area{fill:var(--bad-soft)}
+.tv-chart .foot{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;margin-top:4px;font-variant-numeric:tabular-nums}
+.tv-shot{display:block;max-width:100%;border-radius:10px;border:1px solid var(--line);background:#000}
+.tv-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tv-form input:not([type=hidden]){font:inherit;padding:6px 9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);min-width:200px}
+.tv-stamp{color:var(--faint);font-size:12px;margin-left:auto}
+@media (max-width:820px){.tv-hero{grid-template-columns:1fr}}
+table.tvs code{white-space:nowrap}.tv-dim{opacity:.45}
+.tv-names{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.tv-names form{margin:0!important}
+.tv-hero .tv-card.idle.open .k i{background:var(--ok)}
