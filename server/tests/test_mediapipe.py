@@ -9,6 +9,7 @@ TorrentLeech's active torrent limit (Dec 20), SeedSync copying one file at a tim
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from hub import mediapipe
@@ -224,3 +225,65 @@ def test_routes_are_admin_only_and_answer_at_both_addresses(hub, people, monkeyp
     r = dylan.client.get("/v1/pipeline/titles?status=slow", headers=dylan.h)
     assert {t["key"] for t in r.json()["titles"]} == {"radarr:3455", "radarr:3061", "sonarr:308", "sonarr:354"}
     assert "snapshots" in dylan.client.get("/v1/pipeline/history?hours=24", headers=dylan.h).json()
+
+
+def test_a_refused_key_is_a_login_issue_not_a_service_down():
+    """Live Dec 23: SeedSync answered 401 (no login saved on the hub yet). That is not "isn't answering", and a
+    restart can't fix it: the step can't be seen until the key is saved on Connections."""
+    reads = Reads(radarr_queue=[healthy(1, "A")], enabled={"radarr": True, "seedsync": True},
+                  errors={"seedsync": "SeedSync answered 401"}, refused={"seedsync": 401})
+    titles, _ = build(reads, {}, NOW)
+    issues = issues_for(reads, titles, NOW)
+    assert "seedsync-down" not in issues
+    login = issues["seedsync-login"]
+    assert login["status"] == "unknown" and login["facts"] == {"service": "seedsync", "http": 401}
+    assert "Connections" in login["why"]
+    body = mediapipe.compose(reads, titles, issues, NOW, {}, [])
+    by = {s["id"]: s for s in body["steps"]}
+    assert by["bring"]["status"] == "unknown" and by["bring"]["service"]["status"] == "unknown"
+    assert body["status"] != "stuck"
+    assert next(s for s in body["sources"] if s["id"] == "seedsync")["status"] == "unknown"
+    assert all(f["id"] != "service_restart" for f in next(i for i in body["issues"]
+                                                          if i["id"] == "seedsync-login")["fixes"])
+
+
+class _Arr:
+    """Radarr that answers /api/v3/movie/<id> from a set of filed ids."""
+    enabled = True
+
+    def __init__(self, filed: set[int]):
+        self.filed, self.calls = filed, 0
+
+    async def get_json(self, path: str, params: Any = None) -> Any:
+        self.calls += 1
+        mid = int(path.rsplit("/", 1)[1])
+        return {"id": mid, "hasFile": mid in self.filed}
+
+
+def test_leftover_rows_are_found_even_when_the_queue_copy_of_the_film_says_no_file(hub, monkeypatch):
+    """Live Dec 23: Radarr's queue carries the movie as it was at grab time, so hasFile stayed false for 43 films
+    already filed. The map read them as "filing it"; the library's own answer makes them leftovers."""
+    mp = hub.mediapipe
+    rows = [stale_row(i) for i in range(5)] + [new_york_minute()]
+    for row in rows:
+        row["movie"] = dict(row["movie"], hasFile=False)
+    arr = _Arr({3000 + i for i in range(5)})
+    monkeypatch.setattr(mp, "_svc", lambda name: arr if name == "radarr" else None)
+    reads = Reads(radarr_queue=rows, enabled={"radarr": True})
+    asyncio.run(mp._fresh_files(reads, NOW))
+    titles, _ = build(reads, {}, NOW)
+    issues = issues_for(reads, titles, NOW)
+    assert issues["queue-stale"]["count"] == 5
+    assert titles["radarr:1695"]["step"] == "file" and titles["radarr:1695"]["status"] != "done"
+    calls = arr.calls
+    asyncio.run(mp._fresh_files(Reads(radarr_queue=[dict(r, movie=dict(r["movie"], hasFile=False)) for r in rows]),
+                                NOW + 60))
+    assert arr.calls == calls  # cached for SLOW_S
+
+
+def test_title_issues_carry_evidence_lines():
+    reads = Reads(radarr_queue=[crawling(3061, "Cliff Booth", 8.5e9, "29.08:04:19", 8.5e9)],
+                  enabled={"radarr": True})
+    titles, _ = build(reads, {}, NOW)
+    issues = issues_for(reads, titles, NOW)
+    assert issues["seedbox-stalled"]["evidence"] and issues["seedbox-stalled"]["evidence"][0].startswith("Cliff Booth")

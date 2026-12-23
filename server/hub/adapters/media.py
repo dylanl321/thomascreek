@@ -274,7 +274,7 @@ class Jellyseerr(Adapter):
         return {"X-Api-Key": key} if key else {}
 
     async def search(self, q: str) -> list[dict[str, Any]]:
-        data = await self.get_json("/api/v1/search", params={"query": q, "page": 1})
+        data = await self.get_json(_search_path(q))
         out = []
         for r in data.get("results", []):
             if r.get("mediaType") not in ("movie", "tv"):
@@ -372,7 +372,7 @@ class Jellyseerr(Adapter):
         return await self.post_json(f"/api/v1/request/{int(request_id)}/retry", {})
 
     async def search_raw(self, q: str) -> list[dict[str, Any]]:
-        data = await self.get_json("/api/v1/search", params={"query": q, "page": 1})
+        data = await self.get_json(_search_path(q))
         return [r for r in data.get("results", []) if r.get("mediaType") in ("movie", "tv")]
 
     async def trending(self) -> list[dict[str, Any]]:
@@ -516,3 +516,11 @@ class Arr(Adapter):
             out.append({"kind": "episode" if self.name == "sonarr" else "movie", "title": title, "detail": detail,
                         "at": rec.get("date"), "source": self.name})
         return out
+
+
+def _search_path(q: str) -> str:
+    """Jellyseerr's search wants spaces as %20: with httpx's usual "+" it rejects "Peppa Pig" and every other
+    two-word title (live, Dec 23 2026: one-word titles found, two-word ones nothing)."""
+    from urllib.parse import quote
+
+    return f"/api/v1/search?query={quote(q, safe='')}&page=1"

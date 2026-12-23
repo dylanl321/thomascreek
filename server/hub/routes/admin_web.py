@@ -76,7 +76,8 @@ DESCRIPTIONS = {
     "seedbox.url": "Seedbox qBittorrent web address",
     "seedbox.username": "Seedbox qBittorrent user name",
     "seedbox.password": "Seedbox qBittorrent password",
-    "seedsync.password": "SeedSync login password (only behind a login)",
+    "seedsync.username": "SeedSync login user name (only when it sits behind a login)",
+    "seedsync.password": "SeedSync login password (only when it sits behind a login)",
     "truenas.api_key": "TrueNAS API key",
     "mealie.token": "Mealie API token",
     "homebox.password": "Homebox password",
@@ -569,6 +570,9 @@ SECTIONS: list[dict[str, Any]] = [
          "The address of the seedbox's qBittorrent web page (on Ultra.cc: the qBittorrent link on your dashboard)."),
         ("seedbox.username", "Seedbox qBittorrent user name", "text", "The user name for that page."),
         ("seedbox.password", "Seedbox qBittorrent password", "text", "The password for that page."),
+        ("seedsync.username", "SeedSync user name", "text",
+         "The user name you type to open SeedSync's page on the NAS. Leave empty if it opens without one."),
+        ("seedsync.password", "SeedSync password", "text", "The password for that page."),
     ]},
     {"title": "NAS (storage and apps)", "service": "truenas", "fields": [
         ("truenas.api_key", "TrueNAS API key", "text", "TrueNAS: user menu (top right), API Keys, Add."),
@@ -1225,7 +1229,19 @@ every area below opens on its own.</span></div>
 <button class=light>Check every service now</button></form></div>
 {needs}
 <h2>Areas</h2><div class=tiles>{_tiles(h)}</div>
+{_scans_html(h)}
 """)
+
+
+def _scans_html(h: Hub) -> str:
+    """Room Scanner uploads (hub/scans.py): a small list with each plan. Never costs the page."""
+    try:
+        from .. import scans
+
+        return scans.admin_html(h)
+    except Exception as exc:  # noqa: BLE001
+        log.info("admin page: room scans not shown: %s", type(exc).__name__)
+        return ""
 
 
 AREA_TEXT = {

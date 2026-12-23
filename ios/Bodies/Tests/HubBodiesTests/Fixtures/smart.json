@@ -75,7 +75,7 @@
    "ref": "thomascreek://systems",
    "rule": "needs_you",
    "symbol": "exclamationmark.triangle.fill",
-   "tint": "bad",
+   "tint": "warn",
    "title": "2 things need you, 1 broken",
    "why": "Things on the hub's admin page that need someone. Each new one is also pushed to admins once."
   },
@@ -139,6 +139,7 @@
   "cards_shown": 3,
   "generated_at": null,
   "home": "adult",
+  "mode": "home_day",
   "sections": [
    {
     "id": "rightnow",

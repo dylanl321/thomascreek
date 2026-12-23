@@ -161,6 +161,12 @@ async def require_confirm(request: Request, h: Hub, c: Caller, tier: str) -> Non
     """
     if tier not in ("secure", "admin"):
         return
+    if tier == "secure" and c.subject.wall:
+        # Our wall tablet app at home has no Face ID. Dylan chose full control on the wall tablets (Dec 23 2026):
+        # unlocking a door or opening the garage there needs no confirmation. Admin-tier steps still refuse it.
+        h.db.log("wall.secure", "allowed", person_id=c.subject.person_id, device_id=c.device["id"],
+                 detail=request.url.path, source="hub")
+        return
     secure_key = c.device.get("secure_public_key")
     if not secure_key:
         raise error(403, "forbidden", "This device can't confirm with Face ID", ask_parent=False)

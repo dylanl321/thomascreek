@@ -4,6 +4,7 @@ runs only with the token from its own preview, for exactly the list shown."""
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 from typing import Any
@@ -23,15 +24,19 @@ class FakeArr:
         self.rows: list[dict[str, Any]] = []
         self.history: list[dict[str, Any]] = []
         self.releases: list[dict[str, Any]] = []
+        self.on_disk: set[int] = set()
         self.calls: list[tuple[str, str, Any]] = []
 
     async def get_json(self, path: str, params: dict[str, Any] | None = None, **kw: Any) -> Any:
         if path == "/api/v3/queue":
-            return {"records": list(self.rows)}
+            return {"records": copy.deepcopy(self.rows)}  # fresh JSON each time, as the real API answers
         if path == "/api/v3/history":
             return {"records": self.history}
         if path.startswith("/api/v3/movie/"):
-            return {"title": "Wicker", "year": 2026}
+            i = int(path.rsplit("/", 1)[-1])
+            return {"title": "Wicker", "year": 2026, "hasFile": i in self.on_disk}
+        if path == "/api/v3/movie":
+            return [{"id": i, "hasFile": True} for i in self.on_disk]
         if path == "/api/v3/manualimport":
             return []
         return {}
@@ -367,3 +372,45 @@ async def test_seedsync_settings_are_sent_encoded_twice(hub):
     assert p["preview"]["items"][0]["detail"] == "1 → 4"
     await ss.set_config("lftp", "remote_path", "/a b")
     assert got[-1] == "/server/config/set/lftp/remote_path/%252Fa%2520b"
+
+
+async def test_an_app_that_refuses_the_hubs_key_is_up_and_never_restarted(hub, monkeypatch):
+    from hub.adapters.base import ServiceError, Unreachable
+
+    hub.truenas.cfg.enabled, hub.truenas.cfg.url = True, "wss://nas.invalid"
+    p, s = hub.prowlarr, hub.seedsync
+    p.cfg.enabled, p.cfg.url = True, "http://prowlarr.invalid"
+    s.cfg.enabled, s.cfg.url = True, "http://seedsync.invalid"
+
+    async def refused() -> None:
+        raise ServiceError("Indexers (Prowlarr) refused the hub's credential", 401)
+
+    async def gone() -> None:
+        raise Unreachable("cannot reach SeedSync")
+
+    monkeypatch.setattr(p, "ping", refused)
+    monkeypatch.setattr(s, "ping", gone)
+    out = await mediafix.run(hub, "service_restart", dry_run=True)
+    assert out["preview"]["count"] == 1 and "SeedSync" in out["preview"]["summary"]
+    assert "Prowlarr" not in out["preview"]["summary"]
+
+
+def test_seedsync_behind_a_login_uses_the_saved_user_and_password(hub):
+    s = hub.seedsync
+    assert s.auth_headers() == {}
+    hub.vault.set("seedsync.username", "dylan")
+    hub.vault.set("seedsync.password", "pw-very-secret")
+    import base64
+
+    assert s.auth_headers()["Authorization"] == "Basic " + base64.b64encode(b"dylan:pw-very-secret").decode()
+
+
+async def test_rows_whose_film_was_imported_after_the_grab_count_as_leftovers(hub, chain):
+    """Radarr's queue keeps the film as it was at grab time (hasFile false); the library knows better."""
+    r = chain["radarr"]
+    r.rows = [{**row, "movie": {"title": row["movie"]["title"], "hasFile": False}} for row in _stale(43)]
+    r.on_disk = {100 + i for i in range(43)}
+    p = await mediafix.run(hub, "queue_clear_stale", dry_run=True)
+    assert p["preview"]["count"] == 43
+    r.on_disk = set()
+    assert (await mediafix.run(hub, "queue_clear_stale", dry_run=True))["preview"]["nothing"]

@@ -117,10 +117,23 @@ async def watching(install_id: str, body: dict[str, Any] | None = Body(default=N
     person_id = body["person_id"] if "person_id" in body else s.person_id
     if person_id is not None and not isinstance(person_id, str):
         raise error(400, "bad_request", "person_id is a person id or null")
+    together = _with(body)
     try:
-        return tvwho.claim(h, install_id, person_id, by="phone", caller={"id": s.person_id, "role": s.role})
+        return tvwho.claim(h, install_id, person_id, by="phone", caller={"id": s.person_id, "role": s.role},
+                           with_ids=together)
     except tvwho.WhoError as exc:
         raise error(exc.status, exc.code, exc.message) from None
+
+
+def _with(body: dict[str, Any]) -> list[str] | None:
+    """`with`: who watches together with the person named (hub/together.py). Missing is None."""
+    if "with" not in body or body["with"] is None:
+        return None
+    raw = body["with"]
+    if not isinstance(raw, list) or not all(isinstance(x, str) and 0 < len(x) <= 40 for x in raw) \
+            or len(raw) > tvwho.GROUP_MAX:
+        raise error(400, "bad_request", "with is a list of person ids")
+    return list(raw)
 
 
 @router.get("/{install_id}/screenshot")
@@ -158,8 +171,10 @@ async def picked_on_tv(body: dict[str, Any] = Body(...), c: Caller = Depends(cal
     person_id = (body or {}).get("person_id")
     if person_id is not None and not isinstance(person_id, str):
         raise error(400, "bad_request", "person_id is a person id or null")
+    # The picker says who watches together; a pick without `with` (an older TV) is just that person.
+    together = _with(body or {})
     try:
-        tvwho.claim(h, install_id, person_id or None, by="tv")
+        tvwho.claim(h, install_id, person_id or None, by="tv", with_ids=together if together is not None else [])
     except tvwho.WhoError as exc:
         raise error(exc.status, exc.code, exc.message) from None
     return tvwho.public(h, install_id)

@@ -356,6 +356,20 @@ def blocks(h: Any, person_id: str, kind: str, now: float | None = None) -> bool:
     return bool(p and now - p["at"] < PICK_TTL_S and p["kind"] != kind)
 
 
+OWN_CARDS = ("doorbell", "now_playing")  # kinds with their own Live Activity, not the House moment card
+
+
+def _can_show(h: Any, person_id: str) -> bool:
+    """One of this person's active phones has handed over a House moment token (start or running)."""
+    for d in h.db.devices(person_id):
+        if d.get("status") != "active":
+            continue
+        start = h.db.kv_get(KV_START + d["id"])
+        if (isinstance(start, dict) and start.get("token")) or _live(h, d["id"]).get("tokens"):
+            return True
+    return False
+
+
 def wants(h: Any, person_id: str) -> bool:
     try:
         return bool(h.alerts.prefs(person_id).get("lock_screen", True))
@@ -413,7 +427,7 @@ async def _drive(h: Any, device: dict[str, Any], it: dict[str, Any] | None, now:
     st = _live(h, did)
     tokens = st.get("tokens") or []
     stamp = int(now)
-    if it is None or it["kind"] in ("doorbell", "now_playing"):
+    if it is None or it["kind"] in OWN_CARDS:
         if tokens:
             for t in tokens:
                 await _send(h, t["token"], t.get("env"), {"aps": {
@@ -484,6 +498,10 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
         except Exception as exc:  # noqa: BLE001
             log.info("lock screen candidates failed: %s", type(exc).__name__)
             items = []
+        if not (wants(h, pid) and _can_show(h, pid)):
+            # No phone of theirs can show the House moment card (switched off, or no app build with it yet): those
+            # items can't own the Lock Screen, so Now playing isn't taken away for a card that never appears.
+            items = [i for i in items if i["kind"] in OWN_CARDS]
         cur = picks.get(pid)
         it = choose(_edit(h, person, items), cur["subject"] if cur else None, now)
         if it is None:
@@ -491,7 +509,7 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
         else:
             picks[pid] = {"kind": it["kind"], "subject": it["subject"], "urgency": it["urgency"],
                           "title": it["payload"]["title"], "at": now}
-        show = it if (it is None or it["kind"] in ("doorbell", "now_playing") or wants(h, pid)) else None
+        show = it
         apns = getattr(h, "apns", None)
         if apns is None or not apns.enabled:
             continue

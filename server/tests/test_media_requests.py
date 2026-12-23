@@ -123,6 +123,14 @@ def test_show_seasons_are_sent(seerr, people, home_client):
     assert b'"seasons":[2]' in route.calls[-1].request.content.replace(b" ", b"")
 
 
+def test_search_sends_spaces_as_percent_20(seerr, people, home_client):
+    """Jellyseerr turns away "Peppa+Pig"; it takes "Peppa%20Pig" (Dec 23 2026)."""
+    route = seerr.get(f"{SEERR}/api/v1/search").mock(return_value=httpx.Response(200, json={"results": []}))
+    home_client.get("/v1/media/discover?q=Peppa Pig", headers=people["phones"]["Dylan"].h)
+    url = str(route.calls[-1].request.url)
+    assert "query=Peppa%20Pig" in url and "+" not in url
+
+
 def test_title_and_discover_badges(seerr, people, home_client):
     seerr.get(f"{SEERR}/api/v1/search").mock(return_value=httpx.Response(200, json={"results": [
         {"id": 11, "mediaType": "movie", "title": "Flow", "releaseDate": "2024-01-01", "mediaInfo": {"status": 5, "ratingKey": 5}},

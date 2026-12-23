@@ -127,8 +127,8 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
 
     for person in h.db.people_with_role(*ROLES):
         tvs = tvs_for(h, person) if wants(h, person["id"]) else []
-        # Something else owns this person's Lock Screen (hub/lockscreen.py): Now playing steps aside. It is not
-        # started again for the same TVs and titles afterwards, so the phone doesn't buzz with what it already showed.
+        # Something else owns this person's Lock Screen (hub/lockscreen.py): Now playing steps aside, and comes back
+        # once that moment is over, even for the same TVs and titles.
         yielded = _sig(tvs) if tvs and lockscreen.blocks(h, person["id"], "now_playing", now) else None
         if yielded:
             tvs = []
@@ -146,7 +146,7 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
                         await _send(h, t["token"], t.get("env"), {"aps": {
                             "timestamp": stamp, "event": "end", "content-state": content, "dismissal-date": stamp}})
                         counts["ended"] += 1
-                    h.db.kv_set(KV_LIVE + did, {"tokens": [], "sig": yielded, "started_at": now} if yielded else None)
+                    h.db.kv_set(KV_LIVE + did, {"tokens": [], "sig": yielded, "yielded": True} if yielded else None)
                 elif st.get("started_at") and now - float(st["started_at"]) >= START_WAIT_S:
                     h.db.kv_set(KV_LIVE + did, None)
                 # A start that never came back is kept for START_WAIT_S, so a channel that drops and comes back (a
@@ -166,7 +166,8 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
                 continue
             # Nothing running on this phone yet: start it by push, once (the phone answers with its token). The same
             # TVs and titles never start it twice; something new waits START_WAIT_S after the last start.
-            if st.get("started_at") and (st.get("sig") == sig or now - float(st["started_at"]) < START_WAIT_S):
+            if st.get("started_at") and not st.get("yielded") and (
+                    st.get("sig") == sig or now - float(st["started_at"]) < START_WAIT_S):
                 continue
             start = h.db.kv_get(KV_START + did)
             if not isinstance(start, dict) or not start.get("token"):

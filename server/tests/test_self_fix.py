@@ -247,3 +247,14 @@ def test_the_web_overview_says_what_the_hub_fixed_by_itself(hub, people, home_cl
     _sign_in(home_client, people)
     page = home_client.get("/admin").text
     assert "Fixed by itself this week" in page and "Recipes is down" in page
+
+
+def test_a_sources_summary_line_sits_over_its_group_and_is_not_a_chore(hub, people, world, monkeypatch):
+    monkeypatch.setattr(selffix, "_SOURCES", {})
+    selffix.add_upkeep_source("IT outlook", lambda h, now: [
+        {"key": "itoutlook:line", "level": "info", "title": "Storage is fine until May; one disk is wearing."},
+        {"key": "itoutlook:disk:sda", "level": "warn", "title": "Disk sda is wearing", "ref": "thomascreek://nas"}])
+    body = hub.self_fix.body([])
+    assert [j["key"] for j in body["jobs"]] == ["itoutlook:disk:sda"]
+    assert body["notes"] == [{"group": "IT outlook", "text": "Storage is fine until May; one disk is wearing."}]
+    assert body["summary"].startswith("1 job to do")
