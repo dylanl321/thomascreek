@@ -339,7 +339,8 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
     }
 
 
-SIM_WORDS = ("simulator", "emulator")
+# Words in a model or name that only a test entry carries ("Walk test Apple TV sim", model "Mac script").
+_TEST_WORDS = re.compile(r"\b(sim|simulator|emulator|script|walk test)\b", re.I)
 DUPLICATE_GAP_S = 86400
 
 
@@ -351,8 +352,8 @@ def is_test(tv: dict[str, Any], report: dict[str, Any]) -> bool:
     if str(tv.get("approved_by") or "").startswith("agent:"):
         return True
     model = tv.get("model") or report.get("model")
-    words = f"{model or ''} {tv.get('name') or ''}".lower()
-    return emulator(model) or is_mac(tv, report) or any(w in words for w in SIM_WORDS)
+    words = f"{model or ''} {tv.get('name') or ''}"
+    return emulator(model) or is_mac(tv, report) or bool(_TEST_WORDS.search(words))
 
 
 def rows(h: Any, now: float | None = None, include_test: bool = False) -> list[dict[str, Any]]:
