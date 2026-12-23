@@ -48,6 +48,14 @@ final class RoomLibrary: ObservableObject {
                            zipURL: FileManager.default.fileExists(atPath: zip.path) ? zip : nil)
     }
 
+    /// Makes the zip again (it was deleted in Files, or the disk was full when the scan was saved).
+    func rebuildZip(_ scan: ScanSummary) throws -> URL {
+        let zip = exportsDir.appendingPathComponent("\(scan.id).zip")
+        try PackageWriter.zipFolder(scan.folder, to: zip)
+        reload()
+        return zip
+    }
+
     func delete(_ scan: ScanSummary) {
         try? FileManager.default.removeItem(at: scan.folder)
         if let zip = scan.zipURL { try? FileManager.default.removeItem(at: zip) }

@@ -25,7 +25,10 @@ enum PackageWriter {
     static func write(_ output: ScanOutput, library: RoomLibrary) async throws -> ScanSummary {
         guard !output.rooms.isEmpty else { throw PackageError.noRooms }
         let createdAt = Date()
-        let names = output.descriptions.map(RoomLibrary.roomName(from:))
+        // A room left unnamed becomes "Room 2", "Room 3"… by its place in the session, not a row of "Room".
+        let names = output.descriptions.enumerated().map { i, d in
+            d.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (i == 0 ? "Room" : "Room \(i + 1)") : RoomLibrary.roomName(from: d)
+        }
         let mainName = names.first ?? "Room"
         let id = RoomLibrary.folderName(for: mainName, date: createdAt)
         let folder = library.roomsDir.appendingPathComponent(id, isDirectory: true)
@@ -34,7 +37,22 @@ enum PackageWriter {
             return try await writePackage(output, library: library, id: id, folder: folder, zip: zip,
                                           names: names, mainName: mainName, createdAt: createdAt)
         } catch {
-            // Don't leave a half-written scan behind: without a manifest it wouldn't even be listed.
+            // Once the manifest is written the scan is complete (photos were moved in, the temp folder is gone):
+            // never delete it then, whatever failed after. Before that, don't leave a half-written folder behind.
+            let manifest = folder.appendingPathComponent(PackageFormat.manifestFile)
+            if FileManager.default.fileExists(atPath: manifest.path) {
+                library.reload()
+                if let summary = library.summary(for: folder) { return summary }
+                throw error
+            }
+            // Photos already moved into the folder go back to the temp folder, so nothing is lost before a retry.
+            let photosIn = folder.appendingPathComponent(PackageFormat.photosFolder)
+            if FileManager.default.fileExists(atPath: photosIn.path) {
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: photosIn.path)) ?? [] {
+                    try? FileManager.default.moveItem(at: photosIn.appendingPathComponent(name),
+                                                      to: output.photoDirectory.appendingPathComponent(name))
+                }
+            }
             try? FileManager.default.removeItem(at: folder)
             try? FileManager.default.removeItem(at: zip)
             library.reload()
@@ -163,7 +181,9 @@ enum PackageWriter {
         try? fm.removeItem(at: output.photoDirectory.deletingLastPathComponent())
 
         // Zipping a few dozen photos takes a moment; keep it off the main thread so the spinner moves.
-        try await Task.detached(priority: .userInitiated) { try zipFolder(folder, to: zip) }.value
+        // A failed zip (full disk) keeps the scan: the zip is rebuilt when it's shared or sent.
+        do { try await Task.detached(priority: .userInitiated) { try zipFolder(folder, to: zip) }.value }
+        catch { try? fm.removeItem(at: zip) }
         library.reload()
         guard let summary = library.summary(for: folder) else { throw PackageError.noRooms }
         return summary

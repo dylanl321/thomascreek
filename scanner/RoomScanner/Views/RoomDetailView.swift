@@ -37,6 +37,8 @@ struct RoomDetailView: View {
                     }
                 }
 
+                HubSection(scan: scan)
+
                 if let zip = scan.zipURL {
                     ShareLink(item: zip) {
                         Label("Send scan (AirDrop, Files…)", systemImage: "square.and.arrow.up")
