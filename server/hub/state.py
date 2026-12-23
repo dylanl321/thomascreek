@@ -78,16 +78,33 @@ class Hub:
         from .frigatewatch import FrigateWatch
 
         self.frigate_watch = FrigateWatch(self)
+        from .selffix import SelfFix
+
+        self.self_fix = SelfFix(self)  # fix first, tell after; House upkeep
         from .needsyou import NeedsYou
 
         self.needs_you = NeedsYou(self)
+        from .itoutlook import ITOutlook
+
+        self.it_outlook = ITOutlook(self)
         from .downloadwatch import DownloadWatch
 
         self.download_watch = DownloadWatch(self)
+        from .mediapipe import MediaPipe
+
+        self.mediapipe = MediaPipe(self)  # every title from "asked for" to "ready to watch" (hub/mediapipe.py)
+        from .mediafix import MediaFix
+
+        self.media_fix = MediaFix(self)
         self.plex = Plex(config.plex, vault)
         self.jellyseerr = Jellyseerr(config.jellyseerr, vault)
         self.sonarr = Arr("sonarr", config.sonarr, vault)
         self.radarr = Arr("radarr", config.radarr, vault)
+        from .adapters.pipeline import Prowlarr, Seedbox, SeedSync
+
+        self.prowlarr = Prowlarr(config.prowlarr, vault)
+        self.seedbox = Seedbox(config.seedbox, vault)
+        self.seedsync = SeedSync(config.seedsync, vault)
         self.truenas = TrueNAS(config.truenas, vault)
         self.mealie = Mealie(config.mealie, vault)
         self.homebox = Homebox(config.homebox, vault)
@@ -111,6 +128,10 @@ class Hub:
 
         # The apps' usage, errors, crashes and timings, in a file of its own beside hub.db (hub/metrics.py).
         self.metrics = Metrics(self, (data / "metrics.db") if db._path != ":memory:" else Path(":memory:"))
+        from .uselog import UseLog
+
+        # What each person taps and opens, so screens learn from use (hub/uselog.py).
+        self.uselog = UseLog(self)
         self.sends = Sends(self)
         self.notify = Notifier(self)
         from .tvapp import TvApp
@@ -166,6 +187,9 @@ class Hub:
         from .tvbedtime import TvBedtime
 
         self.tv_bedtime = TvBedtime(self)
+        from .housemode import HouseMode
+
+        self.housemode = HouseMode(self)  # which part of the day the house is in, for every screen
         from .tvpair import TvPair
 
         self.tv_pair = TvPair(self)
@@ -193,6 +217,9 @@ class Hub:
         from .tvboxnames import TvNames
 
         self.tv_names = TvNames(self)  # real names for TVs that join as "Apple TV" (hub/tvboxnames.py)
+        from .netdevices import NetDevices
+
+        self.netdevices = NetDevices(self)  # the network's device list, named and owned (hub/netdevices.py)
         from .tvinstall import Installer
 
         self.tv_installer = Installer(self)
@@ -240,7 +267,8 @@ class Hub:
     @property
     def adapters(self) -> list[Any]:
         return [self.ha, self.frigate, self.plex, self.jellyseerr, self.sonarr, self.radarr, self.truenas, self.mealie,
-                self.homebox, self.family_board, self.trek, self.show_player, self.tree_lights, self.firewalla]
+                self.homebox, self.family_board, self.trek, self.show_player, self.tree_lights, self.firewalla,
+                self.prowlarr, self.seedbox, self.seedsync]
 
     def health(self) -> list[dict[str, Any]]:
         return [a.health() for a in self.adapters] + self.workshop.health()
@@ -441,8 +469,10 @@ class Hub:
         self.kitchen.start()
         self.workshop.start()
         self.smart.start()
+        self.housemode.start()
         self.alerts.start()
         self.household.start()
+        self.netdevices.start()
         self.brain.start()
         self.digests.start()
         self.routines.start()
@@ -451,6 +481,10 @@ class Hub:
         install()
         logging.getLogger().addHandler(self.metrics.log_handler())
         self.metrics.start()
+        self.uselog.start()
+        from . import uselog
+
+        uselog.register(self)
         self.keychecks.start()
         from .iptvaddr import AddressWatch
 
@@ -461,8 +495,14 @@ class Hub:
         self._dropbox = asyncio.create_task(watch(self.vault))
         self._frigate = asyncio.create_task(self._watch_frigate()) if self.frigate.enabled else None
         self.frigate_watch.start()
+        from .selffix import wire as _wire_selffix
+
+        _wire_selffix(self)  # the screen editor's "fix" step, once hub/editor.py is there
         self.needs_you.start()
+        self.it_outlook.start()
         self.download_watch.start()
+        self.mediapipe.start()
+        self.media_fix.start()
         self._prober = asyncio.create_task(self._probe_services())
         self.app_update.start()
         self.tv_app.start()
@@ -807,9 +847,11 @@ class Hub:
         await self.kitchen.stop()
         await self.workshop.stop()
         await self.smart.stop()
+        await self.housemode.stop()
         await self.forecasts.close()
         await self.alerts.stop()
         await self.household.stop()
+        await self.netdevices.stop()
         await self.brain.stop()
         await self.digests.stop()
         await self.routines.stop()
@@ -825,8 +867,12 @@ class Hub:
             self._frigate.cancel()
         await self.frigate_watch.stop()
         await self.needs_you.stop()
+        await self.it_outlook.stop()
         await self.download_watch.stop()
+        await self.mediapipe.stop()
+        await self.media_fix.stop()
         await self.metrics.stop()
+        await self.uselog.stop()
         for a in self.adapters:
             await a.close()
         await self.apns.close()

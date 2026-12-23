@@ -78,7 +78,7 @@ class FixBody(BaseModel):
 async def why_fix(body: FixBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """Run the fix the admin approved. Only fixes offered for that item run."""
     _admin(c, "fixes")
-    ok, message = await whybroken.apply(h, body.key, body.fix)
+    ok, message = await whybroken.apply(h, body.key, body.fix, by=f"admin:{c.subject.person_id}")
     h.db.log("why.fix", "ok" if ok else "failed", person_id=c.subject.person_id, device_id=c.device["id"],
              target=body.fix, params={"key": body.key}, detail=None if ok else message)
     return {"ok": ok, "message": message}

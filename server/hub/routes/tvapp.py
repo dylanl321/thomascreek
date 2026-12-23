@@ -687,12 +687,15 @@ def _lineup_reply(h: Hub, kids: bool) -> _Encoded | None:
     if stamp is None:
         return None
     from ..channelhealth import KV as HEALTH_KV
-    key = ("lineup", stamp, h.db.kv_stamp(HEALTH_KV))
+    from .. import tvlive
+    key = ("lineup", stamp, h.db.kv_stamp(HEALTH_KV), h.db.kv_stamp(tvlive.GENRE_KV))
     replies: dict[bool, tuple[Any, _Encoded]] = h.tv_catalog.replies
     reply = replies.get(kids)
     if reply is None or reply[0] != key:
         lineup = h.tv_catalog.lineup(kids_only=kids) or {"version": 0, "channels": []}
         h.source_health.annotate(lineup.get("channels") or [])
+        # Each channel's genre (optional): the TVs' Live TV genres come from here, not their own regexes.
+        tvlive.annotate(lineup.get("channels") or [], tvlive.learned(h.db))
         reply = replies[kids] = (key, _encoded(lineup))
     return reply[1]
 

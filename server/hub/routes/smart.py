@@ -34,6 +34,10 @@ class DismissBody(BaseModel):
 
 @router.post("/dismiss")
 async def dismiss(body: DismissBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    if not body.handled and body.rule and c.viewer is None and getattr(h, "uselog", None) is not None:
+        # "Not now": the use log counts it, and a card waved away again and again is offered to quiet (uselog.py).
+        h.uselog.record(f"person:{c.subject.person_id}"[:80] if c.subject.person_id else None,
+                        f"card:{body.rule}", "dismiss", screen="home")
     return h.smart.dismiss(c.subject, body.id, body.rule, body.handled)
 
 

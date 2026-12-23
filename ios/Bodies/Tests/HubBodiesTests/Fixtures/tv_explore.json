@@ -53,10 +53,25 @@
    "year": null
   }
  ],
+ "house_mode": {
+  "by": null,
+  "id": "home_day",
+  "name": "Home day",
+  "next": {
+   "at": "2026-12-23T18:00-05:00",
+   "clock": "6:00 PM",
+   "id": "dinner",
+   "name": "Dinner"
+  },
+  "source": "auto",
+  "symbol": "house",
+  "until": null,
+  "why": "Winter break"
+ },
  "layout": [
   "tiles",
   "continue",
-  "ask:96e63663",
+  "ask:30676755",
   "chnow",
   "favch",
   "library",
@@ -127,7 +142,7 @@
   {
    "asked": "cartoon shows",
    "curated_by": "rules",
-   "id": "ask:96e63663",
+   "id": "ask:30676755",
    "items": [
     {
      "availability": "play",

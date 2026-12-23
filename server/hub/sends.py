@@ -38,6 +38,7 @@ SHOW_SCOPES = {"next", "last", "season", "all"}
 PREPARED_KEEP_S = 7 * 86400
 REFRESH_S = 15 * 60
 STALE_S = 2 * 3600  # an older lineup is answered at once while a fresh one is worked out
+REQUEST_CHECK_S = 5 * 60  # while a send waits on a download
 MAX_ITEMS = 300  # per send: a whole long-running show is plenty
 
 
@@ -177,10 +178,13 @@ class Sends:
         seen: set[str] = set()
         for s in self.all(person_id):
             try:
+                waiting: dict[str, Any] | None = None
                 if s["kind"] == "request":
-                    await self._resolve_request(s)
+                    waiting = await self._resolve_request(s)
                     s = self.get(s["id"]) or s
                 items, st = await self._items_for(s, watched)
+                if s["kind"] == "request" and waiting:
+                    st = {**st, **waiting}
                 if s.get("last_error"):
                     self.db.update("sends", "id", s["id"], {"last_error": None})
             except Exception as exc:  # noqa: BLE001 (one broken send shouldn't stop the others)
@@ -252,21 +256,37 @@ class Sends:
         self._episodes[show_id] = (time.time(), eps)
         return eps
 
-    async def _resolve_request(self, s: dict[str, Any]) -> None:
-        """A requested title that has reached Plex becomes a normal film or show send."""
+    async def _resolve_request(self, s: dict[str, Any]) -> dict[str, Any] | None:
+        """A requested title that has reached Plex becomes a normal film or show send. Until then, how far along it
+        is ({state, detail, progress}) for the grown-ups' Kids' iPads page."""
         h = self.hub
         kind, _, tmdb = s["ref"].partition(":")
         if not h.jellyseerr.enabled:
-            return
+            return None
         d = await h.jellyseerr.details(kind, int(tmdb), fresh=True)
         mi = d.get("mediaInfo") or {}
         key = mi.get("ratingKey")
         if not key or mi.get("status") not in (4, 5):
-            return
+            return waiting_state(mi)
         new_kind = "show" if kind == "tv" else "title"
         scope = s["scope"] if new_kind == "show" and s["scope"] in SHOW_SCOPES else ("all" if new_kind == "show" else "one")
         self.db.update("sends", "id", s["id"], {"kind": new_kind, "ref": str(key), "scope": scope})
         h.db.log("sends.arrived", "ok", person_id=s["person_id"], target=str(key), params={"title": s["title"]}, source="hub")
+        await self._tell_sender(s)
+        return None
+
+    async def _tell_sender(self, s: dict[str, Any]) -> None:
+        """The grown-up who sent it hears that the download landed and the copy to the iPad has started."""
+        kid = self.db.person(s["person_id"])
+        if not s.get("created_by") or kid is None:
+            return
+        try:
+            first = kid["name"].split()[0]
+            await self.hub.notify.send(person_ids=[s["created_by"]], level="fyi", cat="media",
+                                       title=f"{s['title']} is on Plex", body=f"Copying it to {first}'s iPad now",
+                                       ref="thomascreek://kidsipads")
+        except Exception as exc:  # noqa: BLE001 (a push that fails never stops the send)
+            log.info("send %s arrived, push failed: %s", s["id"], exc)
 
     # -- preparing files and waking devices ----------------------------------
     async def prepare(self, person_id: str, items: list[dict[str, Any]]) -> int:
@@ -353,11 +373,30 @@ class Sends:
                     raise
                 except Exception as exc:  # noqa: BLE001
                     log.warning("sends sync for %s: %s", pid, exc)
+            # Something requested and on its way: look more often, so the copy starts soon after the download lands.
+            pending = self.db.one("SELECT 1 AS x FROM sends WHERE kind='request' LIMIT 1")
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=REFRESH_S)
+                await asyncio.wait_for(self._wake.wait(), timeout=REQUEST_CHECK_S if pending else REFRESH_S)
                 await asyncio.sleep(3)  # let a burst of changes settle
             except asyncio.TimeoutError:
                 pass
+
+
+def waiting_state(mi: dict[str, Any]) -> dict[str, Any]:
+    """How far a requested title has got, from Jellyseerr's mediaInfo: asked for, downloading (with progress), or
+    nothing yet (somebody removed the request)."""
+    dls = mi.get("downloadStatus") or []
+    if dls:
+        size = sum(d.get("size") or 0 for d in dls)
+        left = sum(d.get("sizeLeft") or 0 for d in dls)
+        pct = round(100 * (size - left) / size) if size else None
+        return {"state": "downloading", "progress": (size - left) / size if size else None,
+                "detail": f"Downloading{f' ({pct}%)' if pct is not None else ''}. It copies to the iPad when it's done"}
+    if mi.get("status") in (2, 3):
+        return {"state": "waiting", "detail": "Requested. It copies to the iPad when the download finishes"}
+    if mi.get("status") == 4:
+        return {"state": "waiting", "detail": "Part of it is on Plex. It copies to the iPad as it arrives"}
+    return {"state": "waiting", "detail": "Not requested yet. Send it again to ask for it"}
 
 
 def _item(i: dict[str, Any]) -> dict[str, Any]:

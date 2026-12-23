@@ -20,6 +20,13 @@ struct FamilySettingsSection: View {
                         Text("Big buttons for doors, lights and modes on Home").font(.caption).foregroundStyle(Theme.dim)
                     } } icon: { Image(systemName: "textformat.size.larger") }
                 }
+                Toggle(isOn: Binding(get: { SettingsStore.shared.bool(SettingKey.nowLayout) },
+                                     set: { on in SettingsStore.shared.set(SettingKey.nowLayout, on); router.reset() })) {
+                    Label { VStack(alignment: .leading, spacing: 1) {
+                        Text("New layout (preview)")
+                        Text("Now, Places, Watch and Family; Systems moves to House upkeep").font(.caption).foregroundStyle(Theme.dim)
+                    } } icon: { Image(systemName: "rectangle.3.group") }
+                }
                 Toggle(isOn: $arrivals) {
                     Label { VStack(alignment: .leading, spacing: 1) {
                         Text("Arriving and leaving")

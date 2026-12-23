@@ -38,6 +38,42 @@
    "title": "Ask on the TV"
   },
   {
+   "about": "When Frigate has no description, Claude looks at a small snapshot of an alert and writes one line, a few seconds after the alert.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "camera_see",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Camera alert pictures"
+  },
+  {
+   "about": "Reads a question like \"when did the package arrive\" when the word rules can't (question only, no pictures).",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "camera_search",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Camera search in plain words"
+  },
+  {
+   "about": "Writes each person's short evening summary of their day, from only what they're allowed to see.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "digest",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Daily digest"
+  },
+  {
    "about": "Picks titles from a few answers.",
    "area": "watching",
    "area_title": "Watching",
@@ -74,6 +110,42 @@
    "title": "Home plan"
   },
   {
+   "about": "Reads the family board once a day when it can't tell whether there is school today.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "house_mode",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "House mode: school day check"
+  },
+  {
+   "about": "Picks which saved screen each wall tablet shows when the house mode changes.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "house_mode_wall",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "House mode: wall tablet screens"
+  },
+  {
+   "about": "Explains what the kids' devices did on the home network and anything unusual, on the admin page and in the app.",
+   "area": "family",
+   "area_title": "Family",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "network_summary",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Kids online in plain words"
+  },
+  {
    "about": "Lights on in empty rooms; TVs and windows when the last person leaves.",
    "area": "brain",
    "area_title": "House brain",
@@ -98,6 +170,30 @@
    "title": "Morning briefing"
   },
   {
+   "about": "Suggests clear names, types, rooms and owners for devices on the home network. Only suggests; an admin accepts.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "network_names",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Network device names"
+  },
+  {
+   "about": "Folds low-priority notices into one push a few times a day.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "rollup",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Notice roll-up"
+  },
+  {
    "about": "Sorts new kinds of alerts into the right category.",
    "area": "house",
    "area_title": "House",
@@ -110,6 +206,18 @@
    "title": "Notification sorter"
   },
   {
+   "about": "Two or three sentences each morning on what the cameras logged overnight (event list only, no pictures).",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "camera_overnight",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Overnight camera note"
+  },
+  {
    "about": "Appliances that finished, lights on all day, doors and windows left open.",
    "area": "brain",
    "area_title": "House brain",
@@ -120,6 +228,42 @@
    "on": true,
    "runs": 0,
    "title": "Plain-language cards"
+  },
+  {
+   "about": "Picks a week of dinners from the family's recipes.",
+   "area": "family",
+   "area_title": "Family",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "meal_ideas",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Plan our dinners"
+  },
+  {
+   "about": "Answers questions like \"what did the kids use last night?\" from Firewalla's flows.",
+   "area": "family",
+   "area_title": "Family",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "network_ask",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Questions about the kids online"
+  },
+  {
+   "about": "Turns a flyer, a list or a recipe page into events, chores, shopping or a recipe to check.",
+   "area": "family",
+   "area_title": "Family",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "family_read",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Read a photo"
   },
   {
    "about": "Builds the list of shows families rewatch.",
@@ -144,6 +288,18 @@
    "on": true,
    "runs": 0,
    "title": "Same-title matching"
+  },
+  {
+   "about": "Words the offer to automate something the family does by hand at the same time most days.",
+   "area": "house",
+   "area_title": "House",
+   "brain_job": false,
+   "cost_usd": 0.0,
+   "id": "routines",
+   "last_run": null,
+   "on": true,
+   "runs": 0,
+   "title": "Suggested routines"
   },
   {
    "about": "Personal rows and the hero on the TVs' Home.",

@@ -72,6 +72,11 @@ DESCRIPTIONS = {
     "jellyseerr.api_key": "Jellyseerr API key",
     "sonarr.api_key": "Sonarr API key",
     "radarr.api_key": "Radarr API key",
+    "prowlarr.api_key": "Prowlarr API key",
+    "seedbox.url": "Seedbox qBittorrent web address",
+    "seedbox.username": "Seedbox qBittorrent user name",
+    "seedbox.password": "Seedbox qBittorrent password",
+    "seedsync.password": "SeedSync login password (only behind a login)",
     "truenas.api_key": "TrueNAS API key",
     "mealie.token": "Mealie API token",
     "homebox.password": "Homebox password",
@@ -116,7 +121,7 @@ def _expected(h: Hub) -> list[str]:
     cfg = h.config
     names = []
     for svc in ("home_assistant", "plex", "jellyseerr", "sonarr", "radarr", "truenas", "mealie", "homebox",
-                "family_board", "show_player", "frigate", "trek"):
+                "family_board", "show_player", "frigate", "trek", "prowlarr", "seedbox"):
         c = getattr(cfg, svc)
         if not getattr(c, "enabled", False):
             continue
@@ -374,6 +379,8 @@ border-radius:12px 12px 0 0;background:var(--card);border:1px solid var(--line);
 SUITE_CSS = (Path(__file__).parent / "admin_suite.css").read_text()
 
 ICONS = {
+    "/admin/network": ('<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 15.5a5 5 0 0 1 7 0"/>'
+                       '<circle cx="12" cy="19" r="1"/><path d="M2 9a14.5 14.5 0 0 1 20 0"/>'),
     "/admin": '<path d="M4 13h6V4H4zm10 7h6v-9h-6zM4 20h6v-4H4zm10-11h6V4h-6z"/>',
     "/admin/devices": '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/>',
     "/admin/people": ('<circle cx="9" cy="8" r="3.5"/>'
@@ -385,16 +392,21 @@ ICONS = {
     "/admin/updates": '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/>',
     "/admin/security": '<path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/>',
     "/admin/metrics": '<path d="M4 20V10m6 10V4m6 16v-7m4 7H3"/>',
+    "/admin/media": ('<path d="M3 15c3 0 3-6 6-6s3 6 6 6 3-6 6-6"/><circle cx="3" cy="15" r="1.5"/>'
+                     '<circle cx="21" cy="9" r="1.5"/>'),
 }
 AREAS = (("/admin", "Overview"), ("/admin/devices", "TVs"), ("/admin/people", "People"),
-         ("/admin/watching", "Watching"),
+         ("/admin/watching", "Watching"), ("/admin/media", "Media pipeline"),
          ("/admin/connections", "Connections"), ("/admin/ai", "AI"), ("/admin/updates", "App updates"),
+         ("/admin/watching", "Watching"),
+         ("/admin/connections", "Connections"), ("/admin/network", "Network"), ("/admin/ai", "AI"),
+         ("/admin/updates", "App updates"),
          ("/admin/metrics", "App metrics"),
          ("/admin/security", "Hub and security"))
 AREA_PATHS = {path for path, _ in AREAS}
 CSS = CSS + SUITE_CSS
 # Pages that sit under an area in the menu.
-UNDER = {"/admin/ambiance": "/admin/watching", "/admin/downloads": "/admin/watching", "/admin/playlists": "/admin/watching", "/admin/cloud": "/admin/watching"}
+UNDER = {"/admin/network/devices": "/admin/network", "/admin/ambiance": "/admin/watching", "/admin/downloads": "/admin/watching", "/admin/playlists": "/admin/watching", "/admin/cloud": "/admin/watching"}
 
 
 def _counts(h: Hub) -> dict[str, tuple[int, str]]:
@@ -420,6 +432,15 @@ def _counts(h: Hub) -> dict[str, tuple[int, str]]:
         n = len(keys) + len(down)
         if n:
             out["/admin/connections"] = (n, "bad" if down or any(r["state"] == "bad" for r in keys) else "warn")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        mp = getattr(h, "mediapipe", None)
+        m = mp.map() if mp is not None and hasattr(mp, "map") else None
+        issues = [i for i in (m or {}).get("issues") or []
+                  if isinstance(i, dict) and i.get("status") in ("stuck", "slow")]
+        if issues:
+            out["/admin/media"] = (len(issues), "bad" if any(i.get("status") == "stuck" for i in issues) else "warn")
     except Exception:  # noqa: BLE001
         pass
     return out
@@ -543,6 +564,11 @@ SECTIONS: list[dict[str, Any]] = [
         ("jellyseerr.api_key", "Jellyseerr API key", "text", "Jellyseerr: Settings, General, API Key."),
         ("sonarr.api_key", "Sonarr API key", "text", "Sonarr: Settings, General, Security, API Key."),
         ("radarr.api_key", "Radarr API key", "text", "Radarr: Settings, General, Security, API Key."),
+        ("prowlarr.api_key", "Prowlarr API key", "text", "Prowlarr: Settings, General, Security, API Key."),
+        ("seedbox.url", "Seedbox qBittorrent address", "text",
+         "The address of the seedbox's qBittorrent web page (on Ultra.cc: the qBittorrent link on your dashboard)."),
+        ("seedbox.username", "Seedbox qBittorrent user name", "text", "The user name for that page."),
+        ("seedbox.password", "Seedbox qBittorrent password", "text", "The password for that page."),
     ]},
     {"title": "NAS (storage and apps)", "service": "truenas", "fields": [
         ("truenas.api_key", "TrueNAS API key", "text", "TrueNAS: user menu (top right), API Keys, Add."),
@@ -1175,6 +1201,14 @@ def _overview_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
         + f"<a class='btn light small' href='{e(i['link'])}'>{e(i['action'])}</a></div>"
         for i in items)
     needs = (f"<h2>Needs you</h2><div class='card list'>{rows}</div>" if items else "")
+    from .. import selffix
+
+    fixed = [r for r in selffix.recent(h, since=time.time() - 7 * 86400, limit=40) if r["by"] == "hub"][:6]
+    if fixed:  # fix first, tell after: what the hub tried by itself this week (hub/selffix.py)
+        needs += "<h2>Fixed by itself this week</h2><div class='card list'>" + "".join(
+            f"<div class=item><span class='sev {'ok' if r['ok'] else 'warn'}'></span><div class=grow>"
+            f"<div class=t>{e(r['title'] or r['label'])}</div><div class=s>{e(r['words'])} · "
+            f"{e(selffix.local_when(h, r['at']))}</div></div></div>" for r in fixed) + "</div>"
     flash_html = f"<div class=flash>{e(flash)}</div>" if flash else ""
     word = "All good" if level == "ok" else "Needs you" if bad else "Check soon"
     return _page("Thomas Creek Hub", f"""

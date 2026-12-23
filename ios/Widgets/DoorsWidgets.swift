@@ -139,5 +139,6 @@ struct FamilyWidgets: WidgetBundle {
         LockDoorControl()
         DoorbellLiveActivity()
         NowPlayingLiveActivity()
+        HouseMomentLiveActivity()
     }
 }

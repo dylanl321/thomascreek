@@ -99,6 +99,12 @@
   {
    "climbs": false,
    "group": "Twinkle",
+   "id": "fairy",
+   "name": "Fairy lights"
+  },
+  {
+   "climbs": false,
+   "group": "Twinkle",
    "id": "sparkle",
    "name": "Sparkle"
   },
@@ -203,6 +209,12 @@
    "group": "Glow",
    "id": "cycle",
    "name": "Color cycle"
+  },
+  {
+   "climbs": true,
+   "group": "Glow",
+   "id": "drift",
+   "name": "Color drift"
   },
   {
    "climbs": false,
@@ -389,6 +401,30 @@
     "#0077CC"
    ],
    "symbol": "sparkles"
+  },
+  {
+   "detail": "Old bulb colors with a slow fairy-light shimmer",
+   "id": "classic_fairy",
+   "name": "Classic fairy",
+   "swatch": [
+    "#B80400",
+    "#902C02",
+    "#046002",
+    "#070758"
+   ],
+   "symbol": "sparkles.rectangle.stack"
+  },
+  {
+   "detail": "Old bulb colors drifting slowly around the tree",
+   "id": "classic_glow",
+   "name": "Classic glow",
+   "swatch": [
+    "#B80400",
+    "#902C02",
+    "#046002",
+    "#070758"
+   ],
+   "symbol": "light.recessed"
   },
   {
    "detail": "Pebbles twinkle, the big bulbs stay steady",

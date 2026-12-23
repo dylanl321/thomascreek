@@ -65,6 +65,7 @@ DEFAULT_PREFS: dict[str, Any] = {
     "automations": True,    # alerts sent by Home Assistant automations
     "overnight": True,      # the morning note on what the cameras saw overnight (hub/camerasense.py), quiet
     "now_playing": True,    # the Now playing Live Activity on the Lock Screen (hub/nowplaying_live.py)
+    "lock_screen": True,    # the one House moment card on the Lock Screen (hub/lockscreen.py); pushes don't change
     # Firewalla alarms about the house network (Dylan only). No push unless switched on; History keeps them.
     "network": {"new_device": False, "security": False, "internet": False, "vpn": False, "offline": False},
     # Firewalla alarms about the kids' devices (parents). Off by default too.
@@ -163,7 +164,7 @@ class Alerts:
         cur = self.prefs(person_id)
         for k, v in changes.items():
             if k in ("on", "doorbell", "package", "skip_known", "only_away", "garage", "hazards", "away_doors",
-                     "automations", "now_playing", "overnight") and isinstance(v, bool):
+                     "automations", "now_playing", "lock_screen", "overnight") and isinstance(v, bool):
                 cur[k] = v
             elif k == "gap_s" and isinstance(v, int) and v in GAPS:
                 cur[k] = v
@@ -648,6 +649,9 @@ class Alerts:
                                         urgent=True, group=f"hazard:{eid}", trace=trace)
             if who:
                 self._hazard_open[eid] = {"what": what, "people": [p["id"] for p, _ in who], "at": now}
+                from . import lockscreen
+
+                lockscreen.kick(self.hub)  # a hazard takes the Lock Screen from whatever has it
             self.timings.done(trace)
         elif eid in self._hazard_open and n == "off" and o == "on":
             await self.hazard_clear(eid, name, now)
@@ -728,6 +732,9 @@ class Alerts:
         info = self._hazard_open.pop(eid, None)
         if not info:
             return 0
+        from . import lockscreen
+
+        lockscreen.kick(self.hub)
         try:
             tz = ZoneInfo(self.hub.config.hub.timezone)
         except Exception:  # noqa: BLE001
@@ -863,19 +870,20 @@ class Alerts:
         `kid_for_device` about many devices (presence asked two queries per Firewalla device on the loop)."""
         kids = self.hub.db.people_with_role("child")
         rows = self.hub.db.all("SELECT mac, person_id FROM network_rules WHERE mac IS NOT NULL")
-        return kids, {str(r["mac"]).upper(): r["person_id"] for r in rows if r.get("mac")}
+        links = {str(r["mac"]).upper(): r["person_id"] for r in rows if r.get("mac")}
+        # Devices an admin gave a child on the network device list (hub/netdevices.py) count too.
+        ids = {k["id"] for k in kids}
+        for mac, s in (self.hub.db.kv_get("netdev.state") or {}).items():
+            if s.get("owner") in ids:
+                links.setdefault(str(mac).upper(), s["owner"])
+        return kids, links
 
     def kid_for_device(self, dev: dict[str, Any],
                        links: tuple[list[dict[str, Any]], dict[str, str]] | None = None) -> dict[str, Any] | None:
         """The child a Firewalla device belongs to: linked by the hub, or in a Firewalla group named after them."""
         mac = str(dev.get("mac") or dev.get("id") or "").upper()
-        if links is None:
-            kids = self.hub.db.people_with_role("child")
-            row = self.hub.db.one("SELECT person_id FROM network_rules WHERE upper(mac)=?", [mac]) if mac else None
-            linked = row["person_id"] if row else None
-        else:
-            kids, by_mac = links
-            linked = by_mac.get(mac) if mac else None
+        kids, by_mac = links if links is not None else self.device_links()
+        linked = by_mac.get(mac) if mac else None
         if linked:
             return next((k for k in kids if k["id"] == linked), None)
         g = dev.get("group")

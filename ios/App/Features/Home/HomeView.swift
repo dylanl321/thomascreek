@@ -13,6 +13,7 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HeroHeader(title: greeting(me?.firstName), subtitle: dateLine, subtitleLink: home?.weather?.temp == nil ? nil : .weather, show3D: true)
+                if let mode = home?.houseMode { HouseModeStrip(mode: mode) }
                 if let alert = store.doorAlert { DoorAlertCard(alert: alert) }
                 if let bedtime = store.tvBedtime, bedtime.state != "unlocked" { TVBedtimeCard(notice: bedtime) }
                 VPNNotice()
@@ -36,6 +37,8 @@ struct HomeView: View {
             }
             .screen()
         }
+        // Room under the last line for the floating mic, so "Arranged for now" and the last card scroll clear of it.
+        .contentMargins(.bottom, 72, for: .scrollContent)
         .background(Backdrop())
         // With the navigation bar hidden nothing covers the status bar, so headings scrolled under the clock.
         .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(.bar) }
@@ -127,7 +130,7 @@ struct HomeView: View {
                 HolidayHomeCard()
             }
         case .trip: NextTripCard()
-        case .today: TodaySection()
+        case .today: TodaySection(showWeather: !weatherOnHome)
         case .systems:
             if let sys = home?.systems {
                 SectionHeader(title: "Systems") { MoreButton { router.show(.systems) } }
@@ -137,6 +140,12 @@ struct HomeView: View {
     }
 
     private var kids: [Person] { (home?.people ?? []).filter { $0.role == .child } }
+
+    /// The weather row is on this Home (shown or tucked), so other cards leave the weather to it.
+    private var weatherOnHome: Bool {
+        let l = layout
+        return (l.shown.contains(.weather) || l.tucked.contains(.weather)) && home?.weather?.temp != nil
+    }
 
     private var dateLine: String {
         var s = Date.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
@@ -237,7 +246,11 @@ struct StatusBlock: View {
     var body: some View {
         let status = store.home?.status
         let items = status?.items ?? []
-        if status == nil || (status?.level == "ok" && items.isEmpty) {
+        if status?.covered == true, status?.level == "ok", items.isEmpty {
+            // The "Needs you" card above already lists every problem; saying them (or "Everything's fine") again here
+            // was the same news twice.
+            EmptyView()
+        } else if status == nil || (status?.level == "ok" && items.isEmpty) {
             HStack(spacing: 12) {
                 IconBadge(symbol: "checkmark", color: Theme.accent, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
@@ -617,7 +630,7 @@ struct SystemsStrip: View {
     let systems: Systems
     var body: some View {
         let pool = systems.storage?.first
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             tile("Storage", pool.map { "\(Int($0.used))%" } ?? "–", pool?.scrubPct.map { "Scrub \(Int($0))%" }, bar: pool.map { $0.used / 100 }) { router.show(.systems, .storage) }
             let apps = systems.apps
             tile("Apps", apps.flatMap { a in a.total.map { "\($0 - a.crashed)/\($0)" } } ?? "–",
@@ -625,16 +638,20 @@ struct SystemsStrip: View {
             tile("Internet", systems.internet.map { $0.up ? "Up" : "Down" } ?? "–",
                  systems.internet?.downMbps.map { "\(Int($0)) Mbps" }, bad: systems.internet?.up == false) { router.show(.systems) }
         }
+        // Every tile as tall as the tallest (Storage has a bar, Internet may have no detail line).
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tile(_ title: String, _ value: String, _ detail: String?, bar: Double? = nil, bad: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.caption).foregroundStyle(Theme.dim)
+                Text(title).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
                 Text(value).font(.title3.weight(.bold).monospacedDigit()).foregroundStyle(bad ? Theme.crit : Theme.fg)
                 if let bar { ProgressBar(value: bar) }
                 if let detail { Text(detail).font(.caption2).foregroundStyle(bad ? Theme.crit : Theme.dim) }
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .card(padding: 12)
         }
         .buttonStyle(.plain)

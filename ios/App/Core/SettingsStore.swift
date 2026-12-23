@@ -18,6 +18,8 @@ final class SettingsStore {
     // MARK: reading
 
     func favorites(_ kind: FavoriteKind) -> [FavoriteRef] { current.favorites(kind) }
+    /// Ids the hub picked from what this person uses most, while they have no stars on Home yet.
+    func autoFavorites(_ kind: FavoriteKind) -> [String] { current.autoFavorites(kind) }
     func isStarred(_ kind: FavoriteKind, _ id: String) -> Bool { current.isStarred(kind, id) }
     var anyFavorites: Bool { FavoriteKind.allCases.contains { !current.favorites($0).isEmpty } }
     func anyFavorites(_ kind: FavoriteKind) -> Bool { !current.favorites(kind).isEmpty }

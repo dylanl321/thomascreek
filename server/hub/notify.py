@@ -220,6 +220,9 @@ class Notifier:
                 "body": body, "actions": actions or [], "ref": ref, "group_key": group_key,
             })
             ids.append(iid)
+            use = getattr(self.hub, "uselog", None)
+            if use is not None:
+                use.record(f"person:{p['id']}"[:80], f"notify:{cat}", "shown", screen="inbox")
             self.hub.bus.publish({"type": "inbox", "data": self.item(db.one("SELECT * FROM inbox WHERE id=?", [iid]))},
                                  person_id=p["id"])
             if trace is not None:

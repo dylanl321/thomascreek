@@ -120,6 +120,12 @@ More routes
 - TV remote: media device state may carry `commands` (only these buttons are shown), `sources` and `source`, `volume` 0-100 and `muted`. New `media.command` params: `{command:"source", source}` and `{command:"volume", volume}`.
 - Activity entries decode leniently: `id` string or number, `t` epoch seconds or ISO (`at` as fallback).
 - `GET /v1/pipeline` -> `{requests, downloads, recent, upcoming, failures:[{source,error}], services}`; the app shows Problems, Requests, Downloading, Coming up, Recently added. Download `progress` may be 0-1 or 0-100.
+- Pipeline map (Dec 23 2026, shared words in the project's api/media-pipeline-contract.md): `GET /v1/pipeline/map`,
+  `GET /v1/pipeline/title/{key}`, `POST /v1/pipeline/recheck` (admin only). Fixes are home only:
+  `POST /v1/admin/pipeline/fix {fix, issue?, title?, dry_run?, confirm?}` answers `state` preview / needs_confirm
+  (send again with `confirm` = `token`) / running (poll `GET /v1/admin/pipeline/fix/runs/{run}`) / done / failed. A hub with only the home-only `/v1/admin/pipeline*` routes is used at home; with neither (404, 403)
+  the screen shows the lists above. SSE `pipeline` re-reads the map. Models: Bodies PipelineBodies.swift; screen:
+  Features/Media/PipelineMap.swift.
 
 ## Trips (TREK)
 
@@ -291,6 +297,7 @@ why?, generated_at?}`. `smart` comes back in the plan's card order (safety cards
 - `POST /v1/ask-parent {text, emoji}` (children): pushes grown-ups at home first → `{sent_to[]}`.
 - Bedtime: `GET/PUT /v1/people/{id}/bedtime {time,wake,enabled}`, `POST .../bedtime/extend {minutes}` → `{enabled,time,wake,label,wake_label,active,minutes_left,extended_until}`.
 - Doorbell Live Activity: `POST /v1/devices/live-activity {push_to_start_token, env}`; the hub starts `DoorbellAttributes {camera,cameraName,door}` / state `{status, atUnix, answeredBy}` when the doorbell rings.
+- One thing on the Lock Screen (hub/lockscreen.py, Dec 23 2026): `POST /v1/devices/live-activity {lock_start_token | lock_activity_token + activity_id, env}`. The hub picks at most one Live Activity per person (editor urgency safety > act > soon > fyi > ambient, then score). The doorbell and Now playing keep their own cards; everything else is one `HouseMomentAttributes {house}` card, state `{kind, title, detail, symbol, tint, urgency, endsAtUnix, ref, sinceUnix}`, started by push and then updated in place (an `alert` only when a safety/act item takes over). Now playing yields while anything else owns the Lock Screen. Alert prefs `lock_screen` (default true) turns the House moment card off; pushes never change.
 - Guest passes (capability `guests`): `GET/POST /v1/guest-passes {name, days|until, starts, show_wifi, door_code, note}` (door code = Face ID), `DELETE /v1/guest-passes/{id}`. Public page `/g/{token}` (+ `.json`), no sign-in, ends by itself. Optional `guest.lock_code {entity, service: zwave_js|keymaster, slots}` puts the code on the lock and clears it at the end.
 - Tell Dylan: `POST /v1/feedback {text, screen, app_build, screenshot_jpeg_b64}` → inbox item (cat `feedback`) for admins; `GET /v1/feedback`, `/v1/feedback/{id}/shot.jpg`, `POST /v1/feedback/{id}/done` (admin).
 

@@ -55,9 +55,14 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "sport_mine": ("/v1/sport/mine", {}),
     # What the hub learned this person likes to watch (hub/taste.py).
     "taste": ("/v1/me/taste", {}),
+    # What the house learned from this person's taps, with one "Quiet it?" offer (hub/uselog.py).
+    "use": ("/v1/me/use", {}),
     # The Cameras screen: search in plain words and last night's note (a fake Frigate, hub/camerasense.py).
     "cameras_search": ("/v1/cameras/search", {"q": "when did the package arrive"}),
     "cameras_overnight": ("/v1/cameras/overnight", {}),
+    # The media pipeline map and one title's journey (hub/mediapipe.py), from the Dec 23 queue.
+    "pipeline_map": ("/v1/pipeline/map", {}),
+    "pipeline_title": ("/v1/pipeline/title/radarr:1695", {}),
     "cameras_events": ("/v1/cameras/events", {"kind": "package"}),
     "cameras_days": ("/v1/cameras/days", {}),
     "cameras_recordings": ("/v1/cameras/140_frontdoor/recordings", {}),
@@ -66,6 +71,10 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "digest": ("/v1/digest", {}),
     # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
     "ai": ("/v1/ai", {}),
+    # Systems > House upkeep: chores off Home, what the hub is fixing and what it fixed (hub/selffix.py, admins).
+    "upkeep": ("/v1/upkeep", {}),
+    # Home network in plain words (hub/netsense.py): a fake Firewalla, AI off in the test house so rules word it.
+    "network_activity": ("/v1/network/activity/summary", {}),
 }
 
 
@@ -166,6 +175,31 @@ def _routines_and_digest(hub, people) -> None:
         "items": [{"title": "Alerts", "value": "Wind advisory tonight"}], "worded_by": "ai", "facts": ["alerts"]})
 
 
+def _upkeep(hub) -> None:
+    from hub import selffix
+
+    selffix.log(hub, key="service:mealie", area="house", action="recheck", by="hub", ok=True,
+                words="Checked again: it answers now.", title="Recipes is down")
+    hub.self_fix._loaded = True
+    hub.self_fix.attempts["service:homebox"] = selffix.Attempt(action="nas_start", at=1765000000.0,
+                                                               settle_until=9e12, title="Inventory is down")
+    hub.needs_you.checked_at = None
+def _fake_network(hub, people, monkeypatch) -> None:
+    from tests import test_netsense as ns
+
+    hub.firewalla.cfg.enabled, hub.firewalla.cfg.msp_domain = True, "msp.invalid"
+    flows = ns._flows(theo_porn=40 * ns.MB)
+
+    async def flows_grouped(group_by, *, start, end, query="", sort_by="", limit=500):
+        return flows["blocked"] if query == "status:blocked" else flows[group_by]
+
+    monkeypatch.setattr(hub.firewalla, "flows_grouped", flows_grouped)
+    hub.db.kv_set("presence.wifi_devices", {people["dylan"]["id"]: {"d1": {"mac": ns.DYLAN_MAC, "at": 1}},
+                                            people["avery"]["id"]: {"d2": {"mac": ns.AVERY_MAC, "at": 1}}})
+    hub.db.insert("network_rules", {"rule_id": "r1", "person_id": people["theo"]["id"], "mac": ns.THEO_MAC,
+                                    "device_name": "Child's iPad", "gid": "g", "created_at": 1.0})
+
+
 def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     from datetime import datetime
 
@@ -190,6 +224,14 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})
     ph.client.post("/v1/me/taste/hide", headers=ph.h, json={"key": "vod:thomas-creek:102", "title": "Some film"})
     _routines_and_digest(hub, people)
+    import time as _time
+
+    from tests.test_mediapipe import dec23_reads
+
+    hub.mediapipe.apply(dec23_reads(), _time.time())
+    _upkeep(hub)
+    _fake_network(hub, people, monkeypatch)
+    _uses(hub, people)
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
     out = {}
     for name, (path, query) in ROUTES.items():
@@ -197,6 +239,19 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
         assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"
         out[name] = scrub(r.json())
     return out
+
+
+def _uses(hub, people) -> None:
+    import time as _time
+
+    owner = f"person:{people['dylan']['id']}"
+    now = _time.time()
+    for i in range(3):
+        hub.uselog.record(owner, "device:light.kitchen", "press", now=now - i * 60, label="Kitchen lights")
+    hub.uselog.answer(owner, "card:wx_banner", True, now=now)
+    for d in range(6):
+        for _ in range(2):
+            hub.uselog.record(owner, "card:digest", "shown", now=now - d * 86400, label="Evening digest")
 
 
 def test_the_phone_fixtures_match_what_the_hub_sends(hub, people, home_client, monkeypatch):

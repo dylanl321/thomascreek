@@ -237,6 +237,9 @@ final class HomeStore {
         case "now_playing":
             guard let n = e.data.flatMap({ Self.decode([NowPlaying].self, $0) }), var h = home else { return }
             h.nowPlaying = n; home = h
+        case "pipeline":
+            // The media pipeline changed (admins only): an open pipeline map reads it again.
+            NotificationCenter.default.post(name: .pipelineChanged, object: nil)
         case "printer":
             // Live printer status: refresh the Home summary and hand the full status to an open Workshop.
             guard let st = e.data.flatMap({ Self.decode(PrinterStatus.self, $0) }), var h = home else { return }
@@ -318,6 +321,11 @@ final class HomeStore {
             return
         case "smart":
             refreshSmart(after: 0.5)
+            return
+        case "house_mode":
+            // The house moved to another mode (the clock, presence, or someone's pick): Home's line follows at once.
+            guard let mode = e.data.flatMap({ Self.decode(HouseModeNow.self, $0) }) else { return }
+            home?.houseMode = mode.merged(into: home?.houseMode)
             return
         case "action_result":
             // The hub accepted a tap and answered at once; this is how it finished.
@@ -411,6 +419,7 @@ final class HomeStore {
 
     /// A card's button.
     func use(_ b: SmartCard.Button, on card: SmartCard, router: Router) {
+        AppMetrics.shared.use("card:\(card.rule)", label: card.eyebrow)   // the house learns which cards get used
         switch b.kind {
         case "open":
             if let u = b.url.flatMap(URL.init(string:)) { router.follow(u) }

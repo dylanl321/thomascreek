@@ -454,6 +454,16 @@ class Smart:
         got = self._handled.get(s.person_id or "") or []
         return {"count": len(got), "items": got[:20]} if got else None
 
+    def needs_you_showing(self, s: "Subject") -> bool:
+        """Whether this person's Home has the "Needs you" card right now (cheap: no other rule runs)."""
+        if s.role != "admin" or not self.hub.config.smart.enabled:
+            return False
+        hidden = self.hidden(s.person_id)
+        if "needs_you" in set(self.hub.config.smart.off_rules) | set(hidden["muted"]):
+            return False
+        got = r_needs_you(self, Ctx(self, s, self.hub.policy.now()))
+        return bool(got) and hidden["until"].get(got["id"], 0) <= time.time()
+
     def _ui_style(self, s: "Subject") -> str | None:
         p = self.hub.db.person(s.person_id)
         return p.get("ui_style") if p else None
@@ -672,17 +682,21 @@ def r_wx_alert(sm: Smart, c: Ctx):
 
 
 def r_weather_am(sm: Smart, c: Ctx):
+    """A morning weather card only when it says something the weather row under it doesn't: rain still to
+    come, a hot afternoon or a freezing night. "Cloudy, 53°" or "raining now" is already on that row."""
     w = c.wx
     if not w or not c.between(300, 600) or w.get("temp") is None:
         return None
     hi, lo = w.get("high"), w.get("tonight_low") or w.get("low")
     temp = round(w["temp"])
     rain_at = _iso_local(w.get("rain_at"))
+    if rain_at is not None and rain_at.hour * 60 + rain_at.minute <= c.m:
+        rain_at = None  # it is raining (or due) this hour: the row says so, and "around 8 am" at 8:48 reads stale
     tint, sym = "sun", w.get("symbol") or "sun.max.fill"
     if rain_at:
         title = f"Rain around {clock(rain_at.hour * 60)}"
         detail = f"{temp}° now, high {round(hi)}°. Grab an umbrella." if hi is not None else "Grab an umbrella."
-        tint = "kid"
+        tint, sym = "kid", "cloud.rain.fill"
     elif hi is not None and hi >= 90:
         title = f"Hot one: {round(hi)}° this afternoon"
         detail = "Keep the blinds down on the sunny side."
@@ -692,10 +706,9 @@ def r_weather_am(sm: Smart, c: Ctx):
         detail = f"Freezing tonight, low {round(lo)}°. Coats for the kids."
         tint = "kid"
     else:
-        title = f"{w.get('condition') or 'Today'}, {temp}°"
-        detail = f"High {round(hi)}°, low {round(w['low'])}°." if hi is not None and w.get("low") is not None else None
+        return None
     return card(f"weather_am:{c.today}", 60, tint, sym, "This morning", title, detail=detail,
-                why="Morning, with today's forecast")
+                ref="thomascreek://weather", why="Morning, and today's forecast has something to plan for")
 
 
 def r_today(sm: Smart, c: Ctx):
@@ -1167,13 +1180,17 @@ def r_needs_you(sm: Smart, c: Ctx):
         detail = None
     items = None
     if len(found) > 1:
-        items = [{"title": i["name"], "value": i["short"], "url": i["ref"]} for i in found[:shown]]
+        # Each line carries its own level, so a broken thing's dot is red and a "check soon" one amber.
+        items = [{"title": i["name"], "value": i["short"], "url": i["ref"], "level": i["level"]} for i in found[:shown]]
     if items is not None and len(found) > shown:
-        items.append({"title": f"And {len(found) - shown} more", "value": "Hub web page", "url": "thomascreek://hubweb"})
+        items.append({"title": f"And {len(found) - shown} more", "value": "", "url": "thomascreek://hubweb",
+                      "level": "more"})
     buttons: list[dict[str, Any] | None] = [sm.link("Open", first["ref"], primary=True) if len(found) == 1
                                             else sm.link("Hub web page", "thomascreek://hubweb", primary=True)]
     if first["kind"] not in NO_WHY and first["ref"] != why_ref(first["key"]):
-        buttons.append(sm.link("Why?" if len(found) == 1 else f"Why: {first['name'][:24]}?", why_ref(first["key"])))
+        name = first["name"]
+        ask = "Why?" if len(found) == 1 else (f"What's wrong with {name}?" if len(name) <= 26 else "What's wrong?")
+        buttons.append(sm.link(ask, why_ref(first["key"])))
     return card(card_id(found), 62 if bad else 45, "bad" if bad else "warn", "exclamationmark.triangle.fill",
                 "Needs you", title, detail=detail, items=items,
                 buttons=buttons,

@@ -82,6 +82,8 @@ struct WhosHomeRow: View {
 struct TodaySection: View {
     @Environment(Router.self) private var router
     @State private var family = FamilyStore.shared
+    /// Off when Home already has its weather row: the same temperature and rain twice was clutter.
+    var showWeather = true
 
     var body: some View {
         Button { router.go(.today) } label: { content }
@@ -92,31 +94,33 @@ struct TodaySection: View {
     @ViewBuilder private var content: some View {
         let t = family.today
         let part = t?.partOfDay ?? SkyGradient.nowPart
+        // Morning and afternoon skies are pale: white words on them were hard to read, so those take dark ink.
+        let ink = SkyGradient.ink(part)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Today").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8)).textCase(.uppercase)
-                    Text(t?.headline ?? "Your day").font(.system(.title2, design: .rounded, weight: .bold)).foregroundStyle(.white)
+                    Text("Today").font(.caption.weight(.semibold)).foregroundStyle(ink.opacity(0.8)).textCase(.uppercase)
+                    Text(t?.headline ?? "Your day").font(.system(.title2, design: .rounded, weight: .bold)).foregroundStyle(ink)
                 }
                 Spacer()
-                if let w = t?.weather {
+                if showWeather, let w = t?.weather {
                     VStack(alignment: .trailing, spacing: 0) {
-                        WxIcon(name: w.symbol ?? "cloud.sun.fill", onDark: true).font(.title)
-                        if let temp = w.temp { Text("\(Int(temp.rounded()))°").font(.title3.weight(.semibold)).foregroundStyle(.white) }
+                        WxIcon(name: w.symbol ?? "cloud.sun.fill", onDark: !SkyGradient.isLight(part)).font(.title)
+                        if let temp = w.temp { Text("\(Int(temp.rounded()))°").font(.title3.weight(.semibold)).foregroundStyle(ink) }
                     }
                     .linksToWeather()
                 }
             }
-            if let line = t?.weather?.line, !line.isEmpty {
-                Text(line).font(.subheadline).foregroundStyle(.white.opacity(0.9))
+            if showWeather, let line = t?.weather?.line, !line.isEmpty {
+                Text(line).font(.subheadline).foregroundStyle(ink.opacity(0.9))
                     .multilineTextAlignment(.leading)
                     .linksToWeather()
             }
             HStack(spacing: 8) {
-                if let e = nextEvent { chip("calendar", "\(e.isAllDay ? "Today" : clock(e.start)) · \(e.title)").links(to: .calendar, "Calendar") }
-                if let d = t?.dinner { chip("fork.knife", d.title).links(to: d.slug.map { .recipe($0) } ?? .dinners, d.title) }
+                if let e = nextEvent { chip("calendar", "\(e.isAllDay ? "Today" : clock(e.start)) · \(e.title)", part).links(to: .calendar, "Calendar") }
+                if let d = t?.dinner { chip("fork.knife", d.title, part).links(to: d.slug.map { .recipe($0) } ?? .dinners, d.title) }
                 if let k = t?.chores?.kids, !k.isEmpty {
-                    chip("star.fill", k.map { "\($0.name) \($0.done)/\($0.total)" }.joined(separator: " · ")).links(to: .chores, "Chores")
+                    chip("star.fill", k.map { "\($0.name) \($0.done)/\($0.total)" }.joined(separator: " · "), part).links(to: .chores, "Chores")
                 }
             }
             .lineLimit(1)
@@ -138,9 +142,10 @@ struct TodaySection: View {
         (family.today?.events ?? []).first { e in e.isAllDay || (ISO.parse(e.end ?? e.start) ?? .distantFuture) > .now }
     }
 
-    private func chip(_ symbol: String, _ text: String) -> some View {
-        Label(text, systemImage: symbol).font(.caption.weight(.semibold)).foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.vertical, 6).background(.white.opacity(0.2), in: Capsule())
+    private func chip(_ symbol: String, _ text: String, _ part: String) -> some View {
+        Label(text, systemImage: symbol).font(.caption.weight(.semibold)).foregroundStyle(SkyGradient.ink(part))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.white.opacity(SkyGradient.isLight(part) ? 0.45 : 0.2), in: Capsule())
     }
 }
 

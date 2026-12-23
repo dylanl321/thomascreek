@@ -43,6 +43,7 @@ struct SendsOverview: Codable {
         var state: String
         var detail: String?
         var error: String?
+        var progress: Double?  // a requested title on its way to Plex
         var items: [Item]
     }
     struct Item: Codable, Hashable, Identifiable {
@@ -195,6 +196,11 @@ struct KidsIPadsView: View {
     @ViewBuilder private func status(_ s: SendsOverview.Send, devices: [SendsOverview.Device]) -> some View {
         if s.state == "waiting" {
             Label(s.detail ?? "Waiting", systemImage: "hourglass").font(.caption.weight(.medium)).foregroundStyle(Theme.warn)
+        } else if s.state == "downloading" {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(s.detail ?? "Downloading", systemImage: "arrow.down.circle").font(.caption.weight(.medium)).foregroundStyle(Theme.dim)
+                if let p = s.progress { ProgressView(value: p).tint(Theme.accent) }
+            }
         } else if s.state == "gone" || s.state == "error" || s.state == "empty" {
             Label(s.detail ?? "Needs a look", systemImage: "exclamationmark.triangle").font(.caption.weight(.medium)).foregroundStyle(Theme.warn)
         } else if s.state == "done" {
@@ -247,7 +253,7 @@ func describe(_ s: SendsOverview.Send) -> String {
     case ("show", "season"), ("request", "season"): return (s.season.map { "Season \($0)" } ?? "Latest season") + by
     case ("show", "all"), ("request", "all"): return "Every episode · \(size)" + by
     case ("youtube", _): return "Newest \(s.count ?? 10) videos, kept fresh" + by
-    case ("request", _): return "Movie · sent when it reaches Plex" + by
+    case ("request", _): return "Movie · copied to the iPad when the download finishes" + by
     default: return (s.ref.hasPrefix("yt-") ? "YouTube video" : "Movie · \(size)") + by
     }
 }
@@ -476,7 +482,14 @@ struct AddToIPadView: View {
         case .show: q = ["kind": "show", "ref": t.ref]
         case .movie: q = ["kind": "title", "ref": t.ref]
         case .youtube: q = t.ref.hasPrefix("yt-") ? ["kind": "title", "ref": t.ref] : (t.ref.hasPrefix("yts_") ? [:] : ["kind": "youtube", "ref": t.ref])
-        case .request: return
+        case .request:
+            // Not on Plex yet: the seasons come from the request side, so "One season" can name them.
+            guard t.isShowRequest else { return }
+            if let info: TitleInfo = await hubQuiet("media/title", { try await HubClient.shared.get("/v1/media/title/\(t.ref)") }) {
+                let seasons = (info.seasons ?? []).filter { $0.n > 0 }.map { Choices.Season(season: $0.n, episodes: $0.episodes ?? 0) }
+                choices = Choices(episodes: seasons.map(\.episodes).reduce(0, +), seasons: seasons)
+            }
+            return
         }
         guard !q.isEmpty else { return }
         choices = await hubQuiet("sends/choices", { try await HubClient.shared.call("GET", "/v1/sends/choices", query: q) })
@@ -496,13 +509,22 @@ struct AddToIPadView: View {
             body["count"] = count
         }
         do {
-            try await HubClient.shared.send("/v1/sends", body)
+            let res: SendResult = try await HubClient.shared.post("/v1/sends", body)
             let names = people.filter { who.contains($0.id) }.map(\.name).joined(separator: " and ")
-            store.show("Sending to \(names)", t.kind == .request ? "When it reaches Plex" : "It downloads by itself")
+            let note = switch res.request {
+            case "requested": "Requested. It copies over when the download finishes"
+            case "already": "Already on its way. It copies over when the download finishes"
+            default: "It downloads by itself"
+            }
+            store.show("Sending to \(names)", note)
             dismiss()
         } catch { store.show(error.localizedDescription, isError: true) }
     }
 }
+
+/// The hub's answer to a send: for something not on Plex yet, whether it asked for it ("requested"), found it already
+/// on its way ("already") or on Plex after all ("on_plex").
+struct SendResult: Codable { var ids: [String]?; var title: String?; var request: String? }
 
 // MARK: - Picking a movie, show or YouTube channel
 
@@ -549,6 +571,12 @@ struct SendPickerView: View {
                 }
             } else {
                 let shown = query.isEmpty ? library : results.filter { ($0.kind == "show") == (kind == .show) }
+                if query.isEmpty {
+                    Section {
+                        Label("Not on Plex yet? Search for it. It's requested, downloaded, then copied to the iPad by itself.",
+                              systemImage: "magnifyingglass").font(.footnote).foregroundStyle(Theme.dim)
+                    }
+                }
                 Section(query.isEmpty ? (kind == .show ? "Shows on Plex" : "Movies on Plex") : "On Plex") {
                     ForEach(shown) { m in
                         Button { choose(SendTarget.from(m)) } label: { row(m.title, m.year.map(String.init), m.posterUrl, m.rating) }
@@ -565,10 +593,10 @@ struct SendPickerView: View {
                                 } else {
                                     choose(SendTarget(kind: .request, ref: f.mediaId, title: f.title ?? "", posterUrl: f.posterUrl, isShowRequest: f.kind == "tv"))
                                 }
-                            } label: { row(f.title ?? "", [f.year, f.availability.map(availability)].compactMap { $0 }.joined(separator: " · "), f.posterUrl, f.rating) }
+                            } label: { row(f.title ?? "", [f.year, availability(f.availability)].compactMap { $0 }.joined(separator: " · "), f.posterUrl, f.rating) }
                         }
                     } header: { Text("Not on Plex yet") } footer: {
-                        Text("Request it first if it isn't on the way. It goes to the iPad when it arrives.")
+                        Text("Picking one requests it if nobody has yet. When the download finishes it's copied to the iPad by itself.")
                     }
                 }
             }
@@ -589,8 +617,9 @@ struct SendPickerView: View {
         }
     }
 
-    private func availability(_ a: String) -> String {
-        ["requested": "requested", "downloading": "downloading", "partial": "partly on Plex", "ready": "on Plex"][a] ?? a
+    private func availability(_ a: String?) -> String {
+        guard let a else { return "will be requested" }
+        return ["requested": "requested", "downloading": "downloading", "partial": "partly on Plex", "ready": "on Plex"][a] ?? a
     }
 
     private func row(_ title: String, _ sub: String?, _ poster: String?, _ rating: String?) -> some View {

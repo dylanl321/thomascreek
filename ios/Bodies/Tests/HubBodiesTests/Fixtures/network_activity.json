@@ -1,0 +1,114 @@
+{
+ "categories": [
+  {
+   "id": "",
+   "label": "Everything else",
+   "share": 0.492,
+   "size": "524 MB",
+   "total": 549453824
+  },
+  {
+   "id": "games",
+   "label": "Games",
+   "share": 0.47,
+   "size": "500 MB",
+   "total": 524288000
+  },
+  {
+   "id": "porn",
+   "label": "Adult sites",
+   "share": 0.038,
+   "size": "40.0 MB",
+   "total": 41943040
+  }
+ ],
+ "devices": [
+  {
+   "blocked": 0,
+   "categories": [
+    {
+     "id": "games",
+     "label": "Games",
+     "size": "500 MB",
+     "total": 524288000
+    },
+    {
+     "id": "porn",
+     "label": "Adult sites",
+     "size": "40.0 MB",
+     "total": 41943040
+    }
+   ],
+   "down": 1115684864,
+   "id": "AA:00:00:00:00:03",
+   "name": "Child's iPad",
+   "owner": "Child",
+   "owner_id": "per_6979eb77305c4d3a94b2",
+   "sites": [
+    {
+     "domain": "roblox.com",
+     "size": "400 MB",
+     "total": 419430400
+    }
+   ],
+   "size": "1.0 GB",
+   "total": 1115684864,
+   "type": "phone",
+   "up": 0
+  }
+ ],
+ "flags": [
+  {
+   "device": "AA:00:00:00:00:03",
+   "kind": "kid_porn",
+   "level": "bad",
+   "text": "Child's iPad used adult sites (40.0 MB)."
+  }
+ ],
+ "known_kid_devices": 1,
+ "partial": false,
+ "period": "24h",
+ "read_at": 1798036687.7176175,
+ "scope": {
+  "id": "kids",
+  "kind": "kids",
+  "title": "The kids"
+ },
+ "since": 1797950287.7176175,
+ "sites": [
+  {
+   "domain": "roblox.com",
+   "size": "400 MB",
+   "total": 419430400
+  }
+ ],
+ "summary": {
+  "by": "rules",
+  "headline": "Worth a look",
+  "points": [
+   "Child's iPad used adult sites (40.0 MB)."
+  ],
+  "text": "The kids used 1.0 GB in the last day across 1 device. The biggest named kind was games (500 MB), then adult sites (40.0 MB). The busiest device was Child's iPad (1.0 GB)."
+ },
+ "totals": {
+  "blocked": 0,
+  "devices": 1,
+  "down": 1115684864,
+  "flows": 10,
+  "inbound_blocked": null,
+  "size": "1.0 GB",
+  "total": 1115684864,
+  "up": 0
+ },
+ "until": 1798036687.7176175,
+ "views": [
+  {
+   "id": "kids",
+   "title": "All kids"
+  },
+  {
+   "id": "per_6979eb77305c4d3a94b2",
+   "title": "Child"
+  }
+ ]
+}

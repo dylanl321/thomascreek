@@ -59,7 +59,8 @@ SENSOR_WORDS: dict[str, tuple[str, str]] = {
 
 # Catalog sections hidden from people without the matching capability (the endpoints refuse anyway).
 TAG_CAPS: dict[str, tuple[str, ...]] = {
-    "cameras": ("cameras",), "network": ("network.manage", "network.ask"), "people": ("people",),
+    "cameras": ("cameras",), "network": ("network.manage", "network.ask"),
+    "network activity": ("network.manage",), "people": ("people",),
     "trips": ("trips.view",), "recipes": ("family.view", "shopping.add"), "kitchen": ("appliances",),
     "holiday lights": ("holiday.full", "holiday.looks", "holiday.pick"),
 }

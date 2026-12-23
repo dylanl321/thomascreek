@@ -28,7 +28,9 @@ enum Destination: Hashable {
     case recipeSections, feasts, feast(String), shopBuilder([String])   // sections, holiday plans, one list for many meals
     case trips, trip(Int), tripDay(Int, String)
     case systems, storage, activity, people, kidNet, vpnPool, hubWeb, youtube
+    case netActivity                      // grown-ups: the home network in plain words (hub/netsense.py)
     case houseBrain, brainRun(String)     // admin: the background AI's spend, jobs and run log
+    case upkeep                           // admin: House upkeep (chores off Home, what the hub fixed by itself)
     case nasApps(String?), nasApp(String), nasLogs(String, String?), nasUpdates, nasSettings
     case today, leaving, intercom, guestPasses, bedtimes, kidRatings, feedback
     case myTeams                        // follow my teams: picker, their games, hide scores
@@ -47,7 +49,15 @@ final class Router {
     var tab: AppTab = .home { didSet { AppMetrics.shared.screen("tab." + tab.rawValue) } }
     var paths: [AppTab: [Destination]] = [:] {
         // The screen that came up, by its kind only (`camera`, never which one).
-        didSet { if let top = paths[tab]?.last { AppMetrics.shared.screen(String(describing: top)) } }
+        didSet {
+            guard let top = paths[tab]?.last else { return }
+            AppMetrics.shared.screen(String(describing: top))
+            // A room opened (not one come back to with Back): the house learns which rooms this person uses.
+            // Cameras are learned on the hub when a stream opens.
+            if (paths[tab]?.count ?? 0) > (oldValue[tab]?.count ?? 0), case .room(let id) = top {
+                AppMetrics.shared.use("room:\(id)")
+            }
+        }
     }
     var showInbox = false
     /// "Move to" from the Now playing Live Activity: the TV to move from (thomascreek://tvs/<id>/move).
@@ -115,6 +125,8 @@ final class Router {
     /// Switch tab (and optionally open a screen there). While following a link in place, the screen
     /// opens on top of the current one instead, so Back returns to where the person tapped.
     func show(_ t: AppTab, _ d: Destination? = nil) {
+        // The Now layout has no Systems tab: House upkeep opens on Now instead.
+        if t == .systems, NowLayout.on { stack(.home, [.systems] + (d.map { [$0] } ?? [])); return }
         if inPlace, let d { go(d); return }
         tab = t
         if let d { paths[t] = [d] }
@@ -128,6 +140,11 @@ final class Router {
     }
 
     private var inPlace = false
+
+    /// Screens under Systems: on the Systems tab, or on Now under House upkeep in the Now layout.
+    private func openSystems(_ ds: [Destination]) {
+        if NowLayout.on { stack(.home, [.systems] + ds) } else { paths[.systems] = ds; tab = .systems }
+    }
 
     /// Follow a reference the person tapped (a temperature, a device, a person…): open it on top of
     /// this screen. Skips it when that exact screen is already on top.
@@ -167,13 +184,14 @@ final class Router {
         case .workshop, .printLibrary: return me?.can(.appliances) == true || kid
         case .storage, .nasApps, .nasApp, .nasLogs, .nasUpdates, .nasSettings: return store.role == .admin
         case .systems, .activity: return me?.can(.systems) == true || me?.can(.activity) == true
-        case .people, .feedback, .vpnPool, .hubWeb, .houseBrain, .brainRun: return store.role == .admin
+        case .people, .feedback, .vpnPool, .hubWeb, .houseBrain, .brainRun, .upkeep: return store.role == .admin
         case .trips, .trip, .tripDay: return me?.can(.tripsView) == true
         case .recipe, .recipes, .meals, .dinners, .recipeSections: return true
         case .tvGuide, .tvSeries, .tvMovie: return me?.can(.mediaAll) == true || me?.can(.mediaOwnTV) == true
         case .houseRemote: return store.role != .guest
         case .calendar, .shopping, .inventory, .chores: return !kid && store.role != .guest
         case .kidNet: return me?.can(.networkManage) == true
+        case .netActivity: return store.role == .admin || store.role == .adult
         default: return !kid && store.role != .guest
         }
     }
@@ -252,12 +270,13 @@ final class Router {
                 show(kid ? .watch : .media); youtubeAdd = link ?? ""
             } else if role == .admin || role == .adult { show(.family, .youtube) } else { show(.watch) }
         case "systems", "storage": show(.systems, parts.first == "storage" ? .storage : nil)
+        case "upkeep": if role == .admin { show(.systems, .upkeep) } else { show(.home) }
         case "nas":
             guard role == .admin else { show(.home); break }
             switch parts.count > 1 ? parts[1] : "" {
-            case "app" where parts.count > 2: paths[.systems] = [.storage, .nasApp(parts[2])]; tab = .systems
-            case "updates": paths[.systems] = [.storage, .nasUpdates]; tab = .systems
-            case "apps": paths[.systems] = [.storage, .nasApps(nil)]; tab = .systems
+            case "app" where parts.count > 2: openSystems([.storage, .nasApp(parts[2])])
+            case "updates": openSystems([.storage, .nasUpdates])
+            case "apps": openSystems([.storage, .nasApps(nil)])
             default: show(.systems, .storage)
             }
         case "people", "devices": show(role == .admin ? .systems : .home, role == .admin ? .people : nil); if role != .admin { showProfile = true }
@@ -312,6 +331,7 @@ final class Router {
             hubWebNext = (role == .admin && next?.hasPrefix("/admin") == true) ? next : nil
             show(.systems, .hubWeb)
         case "vpnpool": show(.systems, .vpnPool)
+        case "network": if role == .admin { show(.systems, .netActivity) } else if role == .adult { show(.family, .netActivity) }
         case "brain": show(.systems, .houseBrain)
         case "downloads": showOffline = true
         case "today": show(.home, .today)
