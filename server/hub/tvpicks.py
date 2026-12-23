@@ -605,6 +605,7 @@ class Curator:
         try:
             tier = "smart" if getattr(self.cfg, "explore_tier", "cheap") == "smart" else "cheap"
             thought = await brain.router.think(system=SYSTEM, payload=sit, schema=SCHEMA, tier=tier,
+                                               feature=JOB, record=False,
                                                escalate=False, max_tokens=900)
             words = clean_answer(thought.data, sit)
             brain.log_run(job=JOB, trigger=f"explore:{who}", input_summary=json.dumps(sit, default=str)[:600],

@@ -367,6 +367,7 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None,
         try:
             thought = await asyncio.wait_for(
                 brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier="cheap",
+                                   feature=JOB, record=False,
                                    escalate=False, max_tokens=500), timeout_s or MODEL_TIMEOUT_S)
             timing["model"] = round((time.monotonic() - t0) * 1000)
             data = thought.data if isinstance(thought.data, dict) else {}

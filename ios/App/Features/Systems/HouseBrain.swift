@@ -10,12 +10,16 @@ struct HouseBrainView: View {
     @State private var done = false
     @State private var failed = false
     @State private var filter = "all"
+    @State private var ai: AISummary?
+    @State private var askLimit = false
+    @State private var limitText = ""
 
     var body: some View {
         List {
             if let s = summary {
                 Section { BrainSpendCard(summary: s) }
                     .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                if let ai { aiSection(ai) }
                 Section {
                     ForEach(s.jobs) { job in
                         BrainJobRow(job: job) { enabled, autonomy in change(job, enabled: enabled, autonomy: autonomy) }
@@ -52,12 +56,76 @@ struct HouseBrainView: View {
         .scrollContentBackground(.hidden).background(Backdrop())
         .navigationTitle("House brain")
         .task { await loadSummary() }
+        .alert("Monthly AI limit", isPresented: $askLimit) {
+            TextField("Dollars", text: $limitText).keyboardType(.decimalPad)
+            Button("Save") { setLimit(Double(limitText.replacingOccurrences(of: "$", with: "")) ?? 0) }
+            if ai?.capUsd != nil { Button("Remove limit", role: .destructive) { setLimit(0) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("At the limit every AI feature on the hub stops until the 1st and uses its plain fallback."
+                 + (ai.map { " Suggested: \(usd($0.suggested.usd))." } ?? ""))
+        }
         .task(id: filter) { runs = []; before = nil; done = false; await loadRuns() }
         .refreshable { await loadSummary(); runs = []; before = nil; done = false; await loadRuns() }
     }
 
     private func loadSummary() async {
         do { summary = try await HubClient.shared.get("/v1/brain/summary"); failed = false } catch { failed = summary == nil }
+        ai = await hubQuiet("ai settings", { try await HubClient.shared.get("/v1/ai") })
+    }
+
+    /// Every AI feature on the hub (the brain jobs above are some of them): spend, switch, and the one limit.
+    @ViewBuilder private func aiSection(_ a: AISummary) -> some View {
+        Section {
+            Button {
+                limitText = String(format: "%.0f", a.capUsd ?? a.suggested.usd)
+                askLimit = true
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let cap = a.capUsd {
+                        ProgressBar(value: min(1, a.spendUsd / max(cap, 0.01)),
+                                    color: a.status == "capped" ? Theme.crit : a.status == "warn" ? Theme.warn : Theme.accent)
+                        Text("\(usd(a.spendUsd)) of \(usd(cap)) this month").foregroundStyle(Theme.fg)
+                    } else {
+                        Text("\(usd(a.spendUsd)) this month, no limit").foregroundStyle(Theme.fg)
+                    }
+                    Text(a.capUsd == nil ? "Set a monthly limit (suggested \(usd(a.suggested.usd)))" : "Change the monthly limit")
+                        .font(.caption).foregroundStyle(Theme.accent)
+                }
+            }
+            ForEach(a.features.filter { $0.brainJob != true }) { f in
+                if f.unregistered == true {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(f.title).foregroundStyle(Theme.fg)
+                        Text("\(usd(f.costUsd)) · \(f.runs) runs · counted toward the limit").font(.caption).foregroundStyle(Theme.dim)
+                    }
+                } else {
+                    Toggle(isOn: Binding(get: { f.on }, set: { setFeature(f.id, on: $0) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f.title).foregroundStyle(Theme.fg)
+                            Text("\(f.about) \(usd(f.costUsd)) · \(f.runs) runs this month").font(.caption).foregroundStyle(Theme.dim)
+                        }
+                    }
+                }
+            }
+        } header: { Text("All AI on the hub") } footer: {
+            Text(a.status == "capped" ? "The limit is reached: every AI feature uses its plain fallback until the 1st."
+                 : a.suggested.why)
+        }
+    }
+
+    private func setLimit(_ v: Double) {
+        Task {
+            do { ai = try await HubClient.shared.post("/v1/ai/cap", ["usd": v]) }
+            catch { store.show(error.localizedDescription, isError: true) }
+        }
+    }
+
+    private func setFeature(_ id: String, on: Bool) {
+        Task {
+            do { ai = try await HubClient.shared.post("/v1/ai/features/\(id)", ["on": on]) }
+            catch { store.show(error.localizedDescription, isError: true) }
+        }
     }
 
     private func loadRuns() async {

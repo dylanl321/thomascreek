@@ -691,6 +691,7 @@ async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str,
     try:
         thought = await asyncio.wait_for(
             brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier=tier, escalate=False,
+                               feature="tv_find", record=False,
                                max_tokens=900), budget)
     except Exception as exc:  # noqa: BLE001  timeouts and anything else: plain picks stand in
         log.warning("find model run failed: %s", type(exc).__name__)
@@ -815,7 +816,9 @@ async def refresh_news(h: Any) -> bool:
     tier = str(getattr(h.config.brain, "find_news_tier", "cheap") or "cheap")
     try:
         thought = await asyncio.wait_for(
-            brain.router.research(system=NEWS_SYSTEM, prompt=f"Today is {today}. What are people watching this week?",
+            brain.router.research(feature="tv_find", record=False,
+                                  system=NEWS_SYSTEM,
+                                  prompt=f"Today is {today}. What are people watching this week?",
                                   tier=tier, max_uses=4), NEWS_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001
         log.warning("find news refresh failed: %s", type(exc).__name__)

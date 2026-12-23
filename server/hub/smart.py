@@ -1125,7 +1125,7 @@ def r_needs_you(sm: Smart, c: Ctx):
     found = watch.current() if watch is not None else []
     if not found:
         return None
-    from .needsyou import card_id
+    from .needsyou import NO_WHY, card_id, why_ref
 
     shown = 6
 
@@ -1142,10 +1142,13 @@ def r_needs_you(sm: Smart, c: Ctx):
         items = [{"title": i["name"], "value": i["short"], "url": i["ref"]} for i in found[:shown]]
     if items is not None and len(found) > shown:
         items.append({"title": f"And {len(found) - shown} more", "value": "Hub web page", "url": "thomascreek://hubweb"})
+    buttons: list[dict[str, Any] | None] = [sm.link("Open", first["ref"], primary=True) if len(found) == 1
+                                            else sm.link("Hub web page", "thomascreek://hubweb", primary=True)]
+    if first["kind"] not in NO_WHY and first["ref"] != why_ref(first["key"]):
+        buttons.append(sm.link("Why?" if len(found) == 1 else f"Why: {first['name'][:24]}?", why_ref(first["key"])))
     return card(card_id(found), 62 if bad else 45, "bad" if bad else "warn", "exclamationmark.triangle.fill",
                 "Needs you", title, detail=detail, items=items,
-                buttons=[sm.link("Open", first["ref"], primary=True) if len(found) == 1
-                         else sm.link("Hub web page", "thomascreek://hubweb", primary=True)],
+                buttons=buttons,
                 why="Things on the hub's admin page that need someone. Each new one is also pushed to admins once.",
                 ref=first["ref"])
 

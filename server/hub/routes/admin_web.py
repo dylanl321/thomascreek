@@ -1148,6 +1148,10 @@ def _tiles(h: Hub) -> str:
 
 
 def _overview_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
+    from urllib.parse import quote
+
+    from ..needsyou import NO_WHY
+
     e = html.escape
     csrf = _csrf(claims)
     up = int(time.time() - h.started_at)
@@ -1166,7 +1170,9 @@ def _overview_html(h: Hub, claims: dict[str, Any], flash: str | None) -> str:
     rows = "".join(
         f"<div class=item><span class='sev {e(i['level'])}'></span><div class=grow><div class=t>{e(i['title'])}</div>"
         f"<div class=s>{e(i['why'])}</div></div>"
-        f"<a class='btn light small' href='{e(i['link'])}'>{e(i['action'])}</a></div>"
+        + (f"<a class='btn light small' href='/admin/why?key={quote(i['key'])}'>Why?</a>"
+           if i["kind"] not in NO_WHY and not i["link"].startswith("/admin/why") else "")
+        + f"<a class='btn light small' href='{e(i['link'])}'>{e(i['action'])}</a></div>"
         for i in items)
     needs = (f"<h2>Needs you</h2><div class='card list'>{rows}</div>" if items else "")
     flash_html = f"<div class=flash>{e(flash)}</div>" if flash else ""
@@ -1234,7 +1240,10 @@ or text files named after a key (for example trek.api_key.txt). Each goes to the
 <a class='btn light small' href=/admin/cloud>Open</a></div></div>
 {_threadfin_html(h, csrf, claims, host)}"""
     elif area == "ai":
-        body = f"""{admin_health.ai_html(h)}
+        from . import ai_web
+
+        body = f"""{ai_web.settings_html(h, csrf)}
+{admin_health.ai_html(h)}
 {_ai_keys_html(h, csrf, new_ai_key)}
 {sections}"""
     elif area == "updates":

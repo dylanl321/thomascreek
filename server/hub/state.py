@@ -81,6 +81,9 @@ class Hub:
         from .needsyou import NeedsYou
 
         self.needs_you = NeedsYou(self)
+        from .downloadwatch import DownloadWatch
+
+        self.download_watch = DownloadWatch(self)
         self.plex = Plex(config.plex, vault)
         self.jellyseerr = Jellyseerr(config.jellyseerr, vault)
         self.sonarr = Arr("sonarr", config.sonarr, vault)
@@ -455,6 +458,7 @@ class Hub:
         self._frigate = asyncio.create_task(self._watch_frigate()) if self.frigate.enabled else None
         self.frigate_watch.start()
         self.needs_you.start()
+        self.download_watch.start()
         self._prober = asyncio.create_task(self._probe_services())
         self.app_update.start()
         self.tv_app.start()
@@ -817,6 +821,7 @@ class Hub:
             self._frigate.cancel()
         await self.frigate_watch.stop()
         await self.needs_you.stop()
+        await self.download_watch.stop()
         await self.metrics.stop()
         for a in self.adapters:
             await a.close()

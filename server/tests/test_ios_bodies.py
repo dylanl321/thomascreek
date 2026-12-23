@@ -64,6 +64,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     # Profile › Digest and routines: one routine the house runs, one it offers, and tonight's digest.
     "routines": ("/v1/routines", {}),
     "digest": ("/v1/digest", {}),
+    # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
+    "ai": ("/v1/ai", {}),
 }
 
 

@@ -333,7 +333,8 @@ class Brain:
         if reason is None:
             payload = {"now": self.now().strftime("%A %H:%M"), "house": self.hub.config.assistant.house_name,
                        "items": facts, **({"context": finding.context} if finding.context else {})}
-            thought = await self.router.think(system=job.system, payload=payload, schema=job.schema, tier=job.tier)
+            thought = await self.router.think(system=job.system, payload=payload, schema=job.schema, tier=job.tier,
+                                              feature=job.id, record=False)
             self._last_model[job.id] = now
             words = thought.data
             if words is None:
@@ -355,8 +356,9 @@ class Brain:
                      latency_ms=thought.latency_ms if thought else None, decision=decision,
                      action=out.get("action", "suggest"), card_id=(out.get("cards") or [None])[0],
                      outcome=out.get("outcome", "suggested"))
-        if self.cfg.monthly_cap_usd and not capped and self.capped():
-            await self._tell_capped()
+        from .. import aiusage
+
+        await aiusage.check_limit(self.hub)
         return out.get("outcome", "suggested")
 
     # -- the run log --------------------------------------------------------
@@ -381,11 +383,15 @@ class Brain:
         try:
             dollars = cost(model, usage.get("in", 0), usage.get("out", 0), usage.get("cached", 0),
                            usage.get("cache_write", 0))
-            return self.log_run(job=ASSISTANT_JOB, trigger=f"ask:{person_id or '-'}", model=model, tier="assistant",
-                                tokens_in=usage.get("in", 0) + usage.get("cache_write", 0),
-                                tokens_out=usage.get("out", 0), tokens_cached=usage.get("cached", 0),
-                                cost_usd=dollars, latency_ms=latency_ms, decision={"steps": steps},
-                                action="answer", activity_id=activity_id, outcome="answered")
+            rid = self.log_run(job=ASSISTANT_JOB, trigger=f"ask:{person_id or '-'}", model=model, tier="assistant",
+                               tokens_in=usage.get("in", 0) + usage.get("cache_write", 0),
+                               tokens_out=usage.get("out", 0), tokens_cached=usage.get("cached", 0),
+                               cost_usd=dollars, latency_ms=latency_ms, decision={"steps": steps},
+                               action="answer", activity_id=activity_id, outcome="answered")
+            from .. import aiusage
+
+            aiusage.after_spend(self.hub)
+            return rid
         except Exception as exc:  # noqa: BLE001
             log.info("assistant cost log failed: %s", exc)
             return None
@@ -409,19 +415,10 @@ class Brain:
         return self.spend(n.replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), job=job)
 
     def capped(self) -> bool:
-        cap = self.cfg.monthly_cap_usd
-        return bool(cap) and self.spend(self.month_start()) >= float(cap)
+        """The month's AI limit (AI page, else brain.monthly_cap_usd) counts every AI cost on the hub."""
+        from .. import aiusage
 
-    async def _tell_capped(self) -> None:
-        month = self.now().strftime("%Y-%m")
-        if self.hub.db.kv_get("brain.capped_told") == month:
-            return
-        self.hub.db.kv_set("brain.capped_told", month)
-        await self.hub.notify.send(title="House brain paused for the month",
-                                   body=f"It reached its ${self.cfg.monthly_cap_usd:.2f} cap, so it only watches "
-                                        "until the 1st. Raise brain.monthly_cap_usd to resume.",
-                                   cat="systems", level="fyi", roles=["admin"], ref="thomascreek://brain",
-                                   group_key="brain.cap")
+        return aiusage.capped(self.hub)
 
     # -- cards on Home ------------------------------------------------------
     def add_card(self, *, job: str, run_id: str, card: dict[str, Any], audience: dict[str, Any],
@@ -570,7 +567,9 @@ class Brain:
         undone = sum(r["undone"] or 0 for r in brain_rows)
         spend = round(sum(r["cost"] or 0 for r in brain_rows), 4)
         asst = by.get(ASSISTANT_JOB) or {}
-        cap = self.cfg.monthly_cap_usd or None
+        from .. import aiusage
+
+        cap = aiusage.cap(self.hub)
         jobs = []
         for j in self.jobs.values():
             s = self.settings(j)
