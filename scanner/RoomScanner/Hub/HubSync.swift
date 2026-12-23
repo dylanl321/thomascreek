@@ -85,8 +85,8 @@ final class HubSync: ObservableObject {
         Task {
             defer { if bg != .invalid { app.endBackgroundTask(bg) } }
             do {
-                let hub = try await HouseLink.upload(zip: zip, scanID: id, name: scan.name) { [weak self] f in
-                    self?.states[scan.id] = .uploading(f)
+                let hub = try await HouseLink.upload(zip: zip, scanID: id, name: scan.name) { f in
+                    self.states[scan.id] = .uploading(f)
                 }
                 save(scan, HubRecord(hubID: hub.id, uploadedAt: Date(), zipModified: Self.modified(zip), scan: hub))
                 states[scan.id] = Self.state(of: hub)
