@@ -26,6 +26,7 @@ from .smart import Smart
 from .adapters.family import FamilyBoard, Homebox, Mealie, ShowPlayer
 from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
+from .walltiles import WallTiles
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
 from .adapters.trips import Trek
@@ -114,6 +115,7 @@ class Hub:
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
+        self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
         self.onepassword = OnePasswordSync(config.onepassword, vault)
@@ -149,9 +151,10 @@ class Hub:
 
         self.tv_app = TvApp(config.tv_app, vault, db, data, notify=_tv_notice)
         self.tv_app.hub_config = config
-        from .phoneapp import PhoneApp
+        from .phoneapp import PhoneApp, WallApp
 
         self.phone_app = PhoneApp(self.tv_app, data)
+        self.wall_app = WallApp(self.tv_app, data)  # the wall tablets' own app, from the wall-* releases
         from .tvs import announce as _tv_config_changed
 
         self.tv_app.on_config = lambda install_id, version: _tv_config_changed(self, install_id, version)
