@@ -13,6 +13,7 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HeroHeader(title: greeting(me?.firstName), subtitle: dateLine, subtitleLink: home?.weather?.temp == nil ? nil : .weather, show3D: true)
+                if let mode = home?.houseMode { HouseModeStrip(mode: mode) }
                 if let alert = store.doorAlert { DoorAlertCard(alert: alert) }
                 if let bedtime = store.tvBedtime, bedtime.state != "unlocked" { TVBedtimeCard(notice: bedtime) }
                 VPNNotice()

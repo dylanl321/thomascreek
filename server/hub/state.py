@@ -184,6 +184,9 @@ class Hub:
         from .tvbedtime import TvBedtime
 
         self.tv_bedtime = TvBedtime(self)
+        from .housemode import HouseMode
+
+        self.housemode = HouseMode(self)  # which part of the day the house is in, for every screen
         from .tvpair import TvPair
 
         self.tv_pair = TvPair(self)
@@ -459,6 +462,7 @@ class Hub:
         self.kitchen.start()
         self.workshop.start()
         self.smart.start()
+        self.housemode.start()
         self.alerts.start()
         self.household.start()
         self.netdevices.start()
@@ -835,6 +839,7 @@ class Hub:
         await self.kitchen.stop()
         await self.workshop.stop()
         await self.smart.stop()
+        await self.housemode.stop()
         await self.forecasts.close()
         await self.alerts.stop()
         await self.household.stop()

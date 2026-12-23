@@ -322,6 +322,11 @@ final class HomeStore {
         case "smart":
             refreshSmart(after: 0.5)
             return
+        case "house_mode":
+            // The house moved to another mode (the clock, presence, or someone's pick): Home's line follows at once.
+            guard let mode = e.data.flatMap({ Self.decode(HouseModeNow.self, $0) }) else { return }
+            home?.houseMode = mode.merged(into: home?.houseMode)
+            return
         case "action_result":
             // The hub accepted a tap and answered at once; this is how it finished.
             guard case .object(let o)? = e.data, o["ok"]?.bool == false, let rid = o["request_id"]?.string else { return }

@@ -203,25 +203,83 @@
    ]
   }
  ],
- "generated_at": "2026-12-23T13:58:13.075940+00:00",
+ "generated_at": "2026-12-23T14:16:11.213927+00:00",
+ "house_mode": {
+  "by": null,
+  "can_set": true,
+  "choices": [
+   {
+    "id": "morning_rush",
+    "name": "Morning rush",
+    "symbol": "sunrise"
+   },
+   {
+    "id": "school_day",
+    "name": "School day",
+    "symbol": "backpack"
+   },
+   {
+    "id": "home_day",
+    "name": "Home day",
+    "symbol": "house"
+   },
+   {
+    "id": "dinner",
+    "name": "Dinner",
+    "symbol": "fork.knife"
+   },
+   {
+    "id": "wind_down",
+    "name": "Wind-down",
+    "symbol": "moon.haze"
+   },
+   {
+    "id": "bedtime",
+    "name": "Bedtime",
+    "symbol": "moon.zzz"
+   },
+   {
+    "id": "away",
+    "name": "Away",
+    "symbol": "figure.walk.departure"
+   },
+   {
+    "id": "guests",
+    "name": "Guests over",
+    "symbol": "person.3"
+   }
+  ],
+  "id": "bedtime",
+  "name": "Bedtime",
+  "next": {
+   "at": "2026-11-18T07:00-05:00",
+   "clock": "7:00 AM",
+   "id": "morning_rush",
+   "name": "Morning rush"
+  },
+  "source": "auto",
+  "symbol": "moon.zzz",
+  "until": null,
+  "why": "Lights out at 9:30 PM, up at 7:00 AM"
+ },
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_2429622e924546f382a0",
+   "id": "per_6f3025af3e0045d9a5f1",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_72ffb65835634c038aa5",
+   "id": "per_bdb38d08bdaf49b4ac30",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_0871779330bd41f9ba6c",
+   "id": "per_b0638693e99d4fc0ba9d",
    "name": "Child",
    "role": "child"
   }
@@ -406,7 +464,7 @@
     {
      "kind": "open",
      "primary": false,
-     "title": "What's wrong?",
+     "title": "Why: Home Assistant live upda?",
      "url": "thomascreek://hubweb?next=%2Fadmin%2Fwhy%3Fkey%3Dservice%253Aha_live"
     }
    ],
@@ -450,10 +508,9 @@
      "value": "Needs setting up"
     },
     {
-     "level": "more",
      "title": "And 2 more",
      "url": "thomascreek://hubweb",
-     "value": ""
+     "value": "Hub web page"
     }
    ],
    "priority": 62,
@@ -523,8 +580,8 @@
  "status": {
   "covered": true,
   "ha_live": false,
-  "level": "ok",
-  "line": "Nothing else needs you"
+  "level": "attention",
+  "line": "Home Assistant live updates is down"
  },
  "systems": {
   "apps": {

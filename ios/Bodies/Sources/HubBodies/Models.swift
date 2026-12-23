@@ -225,6 +225,8 @@ struct HomeSnapshot: Codable, Hashable {
     var appliances: [Appliance]?
     /// What each house feature has behind it ("inventory", "workshop", "youtube", "recipes"). Nil from an older hub.
     var features: [String: Feature]?
+    /// Which mode the house is in and why (hub housemode.py). Nil from an older hub and for a guest.
+    var houseMode: HouseModeNow?
 
     /// The hub's word on one feature: `hidden` means leave its tile out; `detail` is the tile's line.
     struct Feature: Codable, Hashable {
@@ -281,6 +283,38 @@ struct HomeSnapshot: Codable, Hashable {
 }
 
 struct Mode: Codable, Hashable, Identifiable { var id: String; var name: String; var symbol: String?; var active: Bool? }
+
+/// The house mode (GET /v1/house/mode, /v1/home `house_mode`, event `house_mode`): morning rush, school day, home day,
+/// dinner, wind-down, bedtime, away or guests over. It changes what screens show, never a device. A grown-up gets
+/// `choices` and may get `suggest`: one of the house's own modes to run by hand (the hub never runs it).
+struct HouseModeNow: Codable, Hashable {
+    var id: String
+    var name: String
+    var symbol: String?
+    var why: String?
+    var source: String?          // auto, set (picked by a person), mode (a manual mode ran)
+    var by: String?
+    var until: String?
+    var next: Next?
+    var canSet: Bool?
+    var choices: [Choice]?
+    var suggest: Suggest?
+
+    struct Next: Codable, Hashable { var id: String; var name: String; var at: String?; var clock: String? }
+    struct Choice: Codable, Hashable, Identifiable { var id: String; var name: String; var symbol: String? }
+    struct Suggest: Codable, Hashable { var modeId: String; var name: String; var symbol: String?; var line: String? }
+
+    var picked: Bool { source == "set" || source == "mode" }
+    /// An event carries only the mode; keep the choices and suggestion the last full answer gave.
+    func merged(into old: HouseModeNow?) -> HouseModeNow {
+        var out = self
+        out.canSet = canSet ?? old?.canSet
+        out.choices = choices ?? old?.choices
+        if out.id != old?.id { out.suggest = suggest } else { out.suggest = suggest ?? old?.suggest }
+        return out
+    }
+}
+struct HouseModeReply: Codable, Hashable { var ok: Bool?; var message: String?; var houseMode: HouseModeNow? }
 struct Floor: Codable, Hashable, Identifiable { var id: String; var name: String; var roomIds: [String] }
 
 struct Room: Codable, Hashable, Identifiable {

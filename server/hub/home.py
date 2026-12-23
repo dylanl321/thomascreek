@@ -725,7 +725,9 @@ class HomeModel:
                     "art_url": f"/v1/media/player-art/{d['id']}" if a.get("entity_picture") else None, "state": "playing",
                 })
 
-        modes = [{"id": m.id, "name": m.name, "symbol": m.symbol, "active": False}
+        house_mode = self.hub.housemode.public(s)
+        ran = self.hub.housemode.active_manual()
+        modes = [{"id": m.id, "name": m.name, "symbol": m.symbol, "active": m.id == ran}
                  for m in cfg.modes if s.role in m.roles]
         month = policy.now().month
         lap("cameras")
@@ -736,6 +738,7 @@ class HomeModel:
             "status": self.status(s, devices, smart),
             "people": self.people(s),
             "modes": modes,
+            "house_mode": house_mode,
             "floors": floors,
             "rooms": rooms,
             "devices": [d for d in devices if d["room_id"] in room_ids],

@@ -32,6 +32,7 @@ from .routes import sends as sends_routes
 from .routes import metrics as metrics_routes
 from .routes import uselog as uselog_routes
 from .routes import taste as taste_routes
+from .routes import housemode as housemode_routes
 from .routes import familyread as familyread_routes
 from .routes import phonelogs, phoneproviders, tvpress
 from .routes import sport as sport_routes
@@ -361,6 +362,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(netsense_routes.router)  # the home network in plain words (hub/netsense.py)
     app.include_router(netsense_routes.pages)
     app.include_router(taste_routes.router)  # each person's taste profile (hub/taste.py)
+    app.include_router(housemode_routes.router)  # which mode the house is in, and a grown-up's pick (hub/housemode.py)
     app.include_router(routines_routes.router)  # suggested routines and the daily digest
     app.include_router(familyread_routes.router)  # photo to board/list/recipe drafts, dinner ideas (hub/familyread.py)
     app.include_router(ai_routes.router)  # the AI page and "Why is this broken?" (hub/aiusage.py, hub/whybroken.py)
