@@ -142,7 +142,7 @@ async def why_page(request: Request, h: Hub = Depends(hub)) -> Response:
                 "you list any more.</div><a class='btn light small' href=/admin>Back to Overview</a></div></div>")
     else:
         body = why_body(h, d, w._csrf(claims), flash)
-    return HTMLResponse(w._page("Why is this broken?", w._nav("/admin", h) + body), headers=w._headers())
+    return HTMLResponse(w._page("Why is this broken?", w._nav("/admin/why", h) + body), headers=w._headers())
 
 
 async def _form(request: Request, h: Hub) -> tuple[dict[str, Any], Any]:
