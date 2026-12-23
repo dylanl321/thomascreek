@@ -42,7 +42,10 @@ MOODS: dict[str, tuple[str, ...]] = {
 STOP = {"a", "an", "the", "and", "or", "for", "with", "to", "of", "in", "on", "me", "us", "my", "our", "something",
         "anything", "some", "show", "shows", "movie", "movies", "film", "films", "watch", "want", "like", "good",
         "please", "find", "put", "play", "tonight", "now", "i", "we", "is", "it", "that", "this", "under", "about",
-        "minutes", "mins", "min", "hour", "hours", "series", "episode", "episodes", "new", "old"}
+        "minutes", "mins", "min", "hour", "hours", "series", "episode", "episodes", "new", "old",
+        "from", "before", "after", "since", "until", "through", "than", "less", "shorter", "max", "pre", "post",
+        "tv", "sitcom", "sitcoms", "twenties", "thirties", "forties", "fifties", "sixties", "seventies", "eighties",
+        "nineties", "noughties", "aughts", "hrs", "hr"}
 
 SYSTEM = """You help one person in a family's house find something to watch from their own library.
 
@@ -56,6 +59,9 @@ Button). Exact, well-known titles only; the house looks them up in its own libra
 what to try instead. No exclamation marks, no made-up facts.
 - title: a short name for a row of these titles on a TV's home screen, under 32 characters, in sentence case \
 ("Cozy Christmas films", "Funny and short").
+
+Keep to what they ruled out: a film or a series, the years or decade, a length. A title outside those is no fit, \
+however well known.
 
 Use only numbers you were given."""
 
@@ -119,14 +125,32 @@ def warm(h: Any) -> None:
 
 
 def _cards(h: Any, kids: bool) -> list[dict[str, Any]]:
-    from .tvexplore import _library, _view
+    from .tvexplore import _has_art, _library, _view
 
+    rows = [row for row in _library(h, kids)
+            if not row.get("match_only") and (row.get("availability") or "play") == "play" and row.get("title")]
+    # Of two copies of one title the one with a known picture is kept, and a copy with none borrows the picture of
+    # another copy of the same name (Dec 23 2026 walk: Shrek and Paddington 2 came back as blank cards).
+    rows.sort(key=lambda row: not _has_art(row))
+    art: dict[tuple[str, str, Any], dict[str, Any]] = {}
+    for row in rows:
+        if _has_art(row) and row.get("poster_url"):
+            name = (str(row.get("kind")), norm_title(str(row["title"])))
+            art.setdefault((*name, row.get("year")), row)
+            art.setdefault((*name, None), row)  # for a copy that has no year to compare
     out, keys = [], set()
-    for row in _library(h, kids):
-        if row.get("match_only") or (row.get("availability") or "play") != "play" or not row.get("title"):
-            continue
+    for row in rows:
         card = _view(row, reason="library", badges=[])
         card.pop("reason", None)
+        card["_art"] = _has_art(row)
+        if not card["_art"]:
+            # Same name and year (a remake has its own poster); a copy without a year takes any of that name.
+            twin = art.get((card["kind"], norm_title(str(card["title"])), card.get("year")))
+            if twin is not None:
+                for field in ("poster_url", "backdrop_url"):
+                    if twin.get(field):
+                        card[field] = twin[field]
+                card["_art"] = True
         if row.get("category"):
             card["_category"] = str(row["category"])  # for genre matching only; taken off before it is sent
         card["_title"] = str(card.get("title") or "").casefold()
@@ -145,25 +169,76 @@ def words_of(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9][a-z0-9'-]*", text.casefold()) if w not in STOP]
 
 
-def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
-    """The deterministic answer: title words first, then mood words as genres, a year or decade, a length limit."""
-    low = text.casefold()
-    words = words_of(text)
-    genres = {g for w in words for g in MOODS.get(w, ())}
-    kind = "series" if re.search(r"\b(show|shows|series|episodes?)\b", low) else (
-        "movie" if re.search(r"\b(movie|movies|film|films)\b", low) else None)
-    decade = re.search(r"\b(19|20)?([0-9])0s\b", low)
-    years = None
-    if decade:
+_WORD_DECADES = {"twenties": 1920, "thirties": 1930, "forties": 1940, "fifties": 1950, "sixties": 1960,
+                 "seventies": 1970, "eighties": 1980, "nineties": 1990, "noughties": 2000, "aughts": 2000}
+_YEAR = r"((?:19|20)\d\d)"
+
+
+def limits(text: str) -> dict[str, Any]:
+    """What the words rule out, whoever answers: movie or series, a range of years, a length. The model's picks are
+    held to these too (Dec 23 2026 walk: "funny movies from the 90s" came back with a 2026 series and Shrek)."""
+    low = text.casefold().replace("\u2019", "'")
+    out: dict[str, Any] = {}
+    movie = re.search(r"\b(movie|movies|film|films)\b", low)
+    series = re.search(r"\b(show|shows|series|episodes?|sitcoms?|tv)\b", low)
+    if movie and not series:
+        out["kind"] = "movie"
+    elif series and not movie:
+        out["kind"] = "series"
+    years: tuple[int, int] | None = None
+    span = re.search(_YEAR + r"\s*(?:-|\u2013|to|and|through|until)\s*" + _YEAR, low)
+    decade = re.search(r"(?<![0-9])'?((?:19|20)?)([0-9])0'?s\b", low)
+    if span:
+        a, b = sorted((int(span.group(1)), int(span.group(2))))
+        years = (a, b)
+    elif decade:
         century = decade.group(1) or ("19" if decade.group(2) >= "3" else "20")
         start = int(f"{century}{decade.group(2)}0")
         years = (start, start + 9)
-    limit = re.search(r"under (\d+) ?(min|minutes|hour|hours|h)\b", low)
-    max_s = None
+    else:
+        word = next((v for k, v in _WORD_DECADES.items() if re.search(rf"\b{k}\b", low)), None)
+        if word:
+            years = (word, word + 9)
+        elif m := re.search(r"\b(?:before|older than|pre)[- ]" + _YEAR, low):
+            years = (1900, int(m.group(1)) - 1)
+        elif m := re.search(r"\b(?:after|since|newer than|post)[- ]" + _YEAR, low):
+            years = (int(m.group(1)) + (1 if "after" in m.group(0) or "post" in m.group(0) else 0), 2100)
+        elif m := re.search(r"\b(?:from|in|of)\s+" + _YEAR + r"\b", low):
+            years = (int(m.group(1)), int(m.group(1)))
+    if years:
+        out["years"] = years
+    limit = re.search(r"(?:under|less than|shorter than|max(?:imum)?) (\d+) ?(min|minutes|mins|hour|hours|hrs?|h)\b",
+                      low)
     if limit:
         n = int(limit.group(1))
-        max_s = n * 3600 if limit.group(2).startswith("h") else n * 60
-    title_words = [w for w in words if not re.fullmatch(r"\d+s?", w)]
+        out["max_s"] = n * 3600 if limit.group(2).startswith("h") else n * 60
+    return out
+
+
+def fits(card: dict[str, Any], rule: dict[str, Any]) -> bool:
+    """Whether a card keeps to the words' limits. A title with no year can't show it is from the asked years."""
+    if rule.get("kind") and card.get("kind") != rule["kind"]:
+        return False
+    years = rule.get("years")
+    if years:
+        try:
+            year = int(card.get("year") or 0)
+        except (TypeError, ValueError):
+            year = 0
+        if not (years[0] <= year <= years[1]):
+            return False
+    if rule.get("max_s") and card.get("duration_s") and int(card["duration_s"]) > rule["max_s"]:
+        return False
+    return True
+
+
+def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """The deterministic answer: title words first, then mood words as genres, a year or decade, a length limit."""
+    words = words_of(text)
+    genres = {g for w in words for g in MOODS.get(w, ())}
+    rule = limits(text)
+    kind, years, max_s = rule.get("kind"), rule.get("years"), rule.get("max_s")
+    title_words = [w for w in words if not re.fullmatch(r"[\d'-]+s?", w)]
     # A mood word is a genre, not a title word: "a funny film" wants comedies, not Funny Bones and Funny People. The
     # genre is read from the title's genre and its provider category ("EN | Comedy"). Only when nothing in the library
     # carries that genre is the word looked for in titles (Dec 12 2026 QA: most provider titles have no genre field,
@@ -176,11 +251,7 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
 
     scored = []
     for card in cards:
-        if kind and card["kind"] != kind:
-            continue
-        if years and not (card.get("year") and years[0] <= int(card["year"]) <= years[1]):
-            continue
-        if max_s and card.get("duration_s") and int(card["duration_s"]) > max_s:
+        if not fits(card, rule):
             continue
         title = card.get("_title") or str(card.get("title") or "").casefold()
         hits = sum(1 for w in title_words if w in title)
@@ -195,15 +266,15 @@ def plain_match(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
                 about = 0
         if not hits and not mood and not about and (plain_words or genres):
             continue
-        if not title_words and not years and not kind and not genres:
+        if not title_words and not years and not kind and not genres and not max_s:
             continue
-        scored.append((-(hits * 10 + mood * 3 + about), not card.get("backdrop_url"), -(card.get("year") or 0),
+        scored.append((-(hits * 10 + mood * 3 + about), not card.get("_art", True), -(card.get("year") or 0),
                        str(card.get("title")).casefold(), card))
     scored.sort(key=lambda row: row[:4])
     return [row[4] for row in scored[:LIMIT]]
 
 
-PRIVATE = ("_category", "_title", "_genre")
+PRIVATE = ("_category", "_title", "_genre", "_art")
 
 
 def _stem(word: str) -> str:
@@ -266,13 +337,14 @@ def _remember(h: Any, key: Any, value: dict[str, Any]) -> None:
     memo[key] = (time.monotonic(), value)
 
 
-def _recall(h: Any, key: Any, cards: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _recall(h: Any, key: Any, cards: list[dict[str, Any]],
+            rule: dict[str, Any] | None = None) -> dict[str, Any] | None:
     hit = _memo(h).get(key)
     if not hit or time.monotonic() - hit[0] > MEMO_TTL_S:
         return None
     kept = hit[1]
     by_key = {card_key(c): c for c in cards}
-    items = [by_key[k] for k in kept["keys"] if k in by_key]
+    items = [by_key[k] for k in kept["keys"] if k in by_key and fits(by_key[k], rule or {})]
     if not items and kept["keys"]:
         return None
     return {"reply": kept["reply"], "items": items, "title": kept.get("title")}
@@ -303,7 +375,7 @@ def _candidates(cards: list[dict[str, Any]], first: list[dict[str, Any]]) -> lis
     """What the model may choose from: the plain matches first, then a spread of the library for loose asks."""
     keys = {id(c) for c in first}
     rest = sorted((c for c in cards if id(c) not in keys),
-                  key=lambda c: (not c.get("backdrop_url"), -(c.get("year") or 0)))
+                  key=lambda c: (not c.get("_art", True), -(c.get("year") or 0)))
     by_genre: dict[str, int] = {}
     spread = []
     for card in rest:
@@ -336,6 +408,25 @@ def _brain_ready(h: Any, kids: bool) -> bool:
 async def ask(h: Any, text: str, *, kids: bool, who: str | None,
               timing: dict[str, int] | None = None, plain: bool = False,
               timeout_s: float | None = None) -> dict[str, Any]:
+    answer = await _ask(h, text, kids=kids, who=who, timing=timing, plain=plain, timeout_s=timeout_s)
+    _warm(h, answer.get("items") or [])
+    return answer
+
+
+def _warm(h: Any, items: list[dict[str, Any]]) -> None:
+    """Fetch the answer's pictures into the hub's art cache while the screen draws, as Find does, so a poster the
+    hub had never fetched isn't a blank card on a phone that gave up waiting for it."""
+    try:
+        from .tvfind import _warm_art
+
+        _warm_art(h, [(card, "", {}) for card in items[:LIMIT]])
+    except Exception:  # noqa: BLE001  a picture not warmed shows the title, as before
+        log.debug("tv ask: warming pictures failed", exc_info=True)
+
+
+async def _ask(h: Any, text: str, *, kids: bool, who: str | None,
+               timing: dict[str, int] | None = None, plain: bool = False,
+               timeout_s: float | None = None) -> dict[str, Any]:
     """{reply, items, by: ai|rules, title, pending}. Never raises for a model problem; the plain answer stands in.
 
     `plain` answers from the rules alone, at once (a screen shows these while it asks again without `plain`);
@@ -351,16 +442,17 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None,
     found = await asyncio.to_thread(plain_match, cards, text)
     timing["match"] = round((time.monotonic() - t0) * 1000)
     ready = _brain_ready(h, kids) and bool(cards)
+    rule = limits(text)
     memo_key = (kids, text.casefold())
     if ready:
-        kept = _recall(h, memo_key, cards)
+        kept = _recall(h, memo_key, cards, rule)
         if kept is not None:
             timing["memo"] = 1
             return {"reply": kept["reply"], "items": _sent(_fill(kept["items"], found)), "by": "ai",
                     "title": kept.get("title") or row_title(text), "pending": False}
     if ready and not plain:
         brain = h.brain
-        pool = _candidates(cards, found)
+        pool = _candidates([c for c in cards if fits(c, rule)] if rule else cards, found)
         payload = {"asked": text, "time": time.strftime("%A %H:%M", time.localtime(h.policy.now().timestamp())),
                    "candidates": [_brief(c, i) for i, c in enumerate(pool)]}
         t0 = time.monotonic()
@@ -375,10 +467,11 @@ async def ask(h: Any, text: str, *, kids: bool, who: str | None,
             names = [str(n) for n in data.get("named") or [] if isinstance(n, str)]
             # A title the model named that the house has comes first: it is what they described.
             for card in named_matches(cards, names):
-                if card not in picks:
+                if card not in picks and fits(card, rule):
                     picks.append(card)
             for n in data.get("picks") or []:
-                if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < len(pool) and pool[n] not in picks:
+                if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < len(pool) and pool[n] not in picks \
+                        and fits(pool[n], rule):
                     picks.append(pool[n])
             reply = str(data.get("reply") or "").strip()[:140]
             title = " ".join(str(data.get("title") or "").split())[:40] or row_title(text)

@@ -442,6 +442,9 @@ class FindBody(BaseModel):
     skip: list[str] = Field(default_factory=list, max_length=60)
     # With one question left: start the answers for each of its options now, and say only how many started.
     prefetch: bool = False
+    # The plain picks at once, with `pending` true while the model's answer is worked out behind them (the same
+    # press again without `plain` waits for it). Older screens send nothing and get the full answer as before.
+    plain: bool = False
 
 
 def _finder(h: Hub, c: Caller, person: str | None) -> tuple[bool, bool, str | None, str | None]:
@@ -491,7 +494,7 @@ async def find_to_watch(body: FindBody, response: Response, c: Caller = Depends(
         started = tvfind.prefetch(h, answers, kids=narrowed, child=child, who=who, allow=allow, allow_key=allow_key)
         return {"prefetched": started}
     answer = await tvfind.find(h, answers, kids=narrowed, child=child, who=who, skip=skip, timing=timing,
-                               allow=allow, allow_key=allow_key)
+                               allow=allow, allow_key=allow_key, plain=body.plain)
     t_after = time.monotonic()
     answer = dict(answer)
     if narrowed:
