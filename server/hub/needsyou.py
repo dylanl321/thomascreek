@@ -165,14 +165,16 @@ class NeedsYou:
                 return []
         return self.latest
 
-    def current(self) -> list[dict[str, str]]:
-        """What the Home card shows: real problems the hub isn't fixing right now. Chores wait in House upkeep."""
+    def current(self, found: list[dict[str, str]] | None = None) -> list[dict[str, str]]:
+        """What the Home card shows: real problems the hub isn't fixing right now. Chores wait in House upkeep.
+
+        `found` is a list worked out just now (the admin Overview); without it, the last check's list."""
         from .selffix import is_upkeep
 
         sf = getattr(self.hub, "self_fix", None)
         held = sf.held() if sf is not None else set()
         out = []
-        for i in self.everything():
+        for i in self.everything() if found is None else found:
             if is_upkeep(i) or i["key"] in held:
                 continue
             t = sf.tried(i["key"]) if sf is not None else None
