@@ -186,8 +186,10 @@ class WallCameras:
         recent = []
         for e in self.hub.camera_sense.lines(events):
             it = event_item(self.hub, e)
+            ready = it["clip_url"] and it["end"]
             recent.append({"id": it["id"], "what": what(it), "at": self._clock(e.get("start_time")),
-                           "thumb_url": it["thumb_url"], "clip_url": it["clip_url"] if it["end"] else None})
+                           "thumb_url": it["thumb_url"],
+                           "clip_url": f"/v1/wall/cameras/{cam}/clips/{it['id']}" if ready else None})
         return {**self._row(c, time.time()), "every_s": OPEN_EVERY_S,
                 "live_url": f"/v1/wall/cameras/{cam}/stream" if live else None, "recent": recent}
 

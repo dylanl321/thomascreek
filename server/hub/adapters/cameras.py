@@ -158,6 +158,21 @@ class Frigate(Adapter):
     async def event_clip(self, event_id: str) -> httpx.Response:
         return await self.request("GET", f"/api/events/{quote(event_id)}/clip.mp4")
 
+    async def open_event_clip(self, event_id: str) -> httpx.Response | None:
+        """An event's clip as Frigate writes it, unread: the caller passes it on and closes it. None without one."""
+        await self._login()
+        client = self.client()
+        try:
+            resp = await client.send(client.build_request("GET", f"/api/events/{quote(event_id, safe='')}/clip.mp4",
+                                                          headers=self.auth_headers()), stream=True)
+        except httpx.HTTPError as exc:
+            self._fail(f"no answer from {self.title}: {type(exc).__name__}")
+            return None
+        if resp.status_code != 200:
+            await resp.aclose()
+            return None
+        return resp
+
     async def stats(self) -> dict[str, Any]:
         return await self.get_json("/api/stats")
 
