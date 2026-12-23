@@ -164,15 +164,15 @@ about every 15 s, and on the `wall_now` event.
 
 ```json
 {
-  "alert": {"id": "..", "kind": "doorbell|movement", "title": "Someone at Driveway", "big": false, "until": "ISO time",
+  "alert": {"id": "..", "kind": "doorbell|movement", "title": "Someone at Driveway", "big": false, "left_s": 38,
             "camera": {"id": "..", "name": "Driveway", "online": true, "snapshot_url": "..", "frame_url": "..", "every_s": 1}},
   "light": {"color": "#8FB4FF", "level": 0.35, "pulse": false, "why": "Someone at Driveway"}
 }
 ```
 
-- `alert` is null when there is nothing. `big` (the doorbell) takes the screen until the door is answered, `until`, or a tap
-  on Close. Anything else is movement (people, animals, packages; never traffic): a small card in a corner that goes at
-  `until`, takes no touches but its own, and never wakes a tablet that is dark. No `camera`: this caller may not see it.
+- `alert` is null when there is nothing. `big` (the doorbell) takes the screen until the door is answered, `left_s` have passed, or a tap
+  on Close. Anything else is movement (people, animals, packages; never traffic): a small card in a corner that goes
+  after `left_s`, takes no touches but its own, and never wakes a tablet that is dark. No `camera`: this caller may not see it.
 - It follows the door alerts' switch, quiet hours and kids switch. Movement is never shown in quiet hours; the doorbell is.
 - `light` is the whole answer for the tablet's edge light, the house mode's colour included; null is off. Most urgent first:
   red pulse for a leak, smoke, gas or carbon monoxide; white flash then blue for the doorbell; amber then red for the last

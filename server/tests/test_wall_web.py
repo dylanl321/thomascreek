@@ -6,15 +6,11 @@ from __future__ import annotations
 import json
 import re
 
-import pytest
-
 from hub import wallphotos
 from hub.routes import wall_web
 from hub.wallscreens import KV_SCREENS, STARTERS
 
 from .conftest import Phone
-
-pytestmark = pytest.mark.usefixtures("afternoon")
 
 
 def _sign_in(people, client) -> str:

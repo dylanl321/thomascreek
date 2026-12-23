@@ -20,7 +20,6 @@ from typing import Any
 
 from .alerts import HAZARD_CLASSES, STALE_S
 from .camerasense import kind_of
-from .home import iso
 from .policy import Subject
 from .smart import hm
 from .wallcameras import LEADERS, short, what
@@ -102,7 +101,7 @@ class WallSignals:
 
     def _shown(self, id_: str, kind: str, title: str, cam: str | None, until: float) -> dict[str, Any]:
         out: dict[str, Any] = {"id": id_, "kind": kind, "title": title, "big": kind == "doorbell",
-                               "until": iso(until)}
+                               "left_s": max(1, round(until - time.time()))}
         if cam:
             info = self.hub.frigate._info.get(cam) or {}
             out["camera"] = {"id": cam, "name": self._place(cam), "online": info.get("online") is not False,

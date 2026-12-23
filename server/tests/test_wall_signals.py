@@ -41,7 +41,7 @@ def test_movement_is_a_small_card_that_goes_by_itself(hub, tablet, monkeypatch):
     hub.wall_signals.note(_event())
     got = _now(tablet)
     assert got["alert"]["kind"] == "movement" and got["alert"]["big"] is False
-    assert got["alert"]["title"] == "Someone at Driveway"
+    assert got["alert"]["title"] == "Someone at Driveway" and 40 <= got["alert"]["left_s"] <= 45
     assert got["alert"]["camera"]["frame_url"] == "/v1/wall/cameras/driveway/frame.jpg"
     assert got["light"]["color"] == "#8FB4FF" and got["light"]["level"] < 0.5
     hub.wall_signals.note(_event("garden", "dog", "e2"))

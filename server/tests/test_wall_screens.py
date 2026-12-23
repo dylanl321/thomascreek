@@ -9,8 +9,6 @@ from hub.wallscreens import STARTER_THEMES, STARTERS, WallError, check_screen, c
 
 from .conftest import Phone
 
-pytestmark = pytest.mark.usefixtures("afternoon")
-
 
 def _tablet(hub, client, name: str, platform: str, area: str = "kitchen") -> Phone:
     person = hub.db.add_person(name, "tablet", areas=[area])

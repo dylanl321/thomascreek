@@ -10,8 +10,6 @@ import pytest
 from hub import alerts as alerts_mod
 from hub.push import PushResult
 
-pytestmark = pytest.mark.usefixtures("afternoon")
-
 
 @pytest.fixture
 def apns(hub, people):
