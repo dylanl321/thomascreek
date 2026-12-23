@@ -42,6 +42,7 @@ TILES: dict[str, str] = {
     "summary": "Right now",      # the hub's one-line house sentence (the phone's Now line)
     "rooms_bar": "Rooms",        # room chips with a short state; a tap opens that room's panel
     "countdown": "Countdown",    # the hub's next deadline (the school bus), with warn/alert minutes
+    "steam": "Steam shower",     # status_and_start or settings (the basement steam shower)
     "clock": "Clock",
     "weather": "Weather",
     "room": "Room",              # lights, climate and scenes for one area (params.area)
@@ -368,6 +369,9 @@ class WallScreens:
             if pick_id:
                 extra["picked"] = {"screen": pick_id, "why": None, "by": "moments"}
         other = screens.get(pick_id or "")
+        landscape = {"cols": COLS, "rows": ROWS}
+        if other and (other.get("grid") or landscape) != (home.get("grid") or landscape):
+            other = None  # a landscape screen never lands on the portrait Master panel, or the other way round
         if not other or other["id"] == home["id"]:
             return {**home, "_extra": extra}
         hm_body = extra.get("house_mode")

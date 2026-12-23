@@ -51,6 +51,39 @@
     "scale": 1.0,
     "family": "system"
    }
+  },
+  "calm_dusk": {
+   "name": "Calm dusk",
+   "colors": {
+    "bg": "#100e18",
+    "surface": "#1a1726",
+    "text": "#e6e1f5",
+    "muted": "#a79fc0",
+    "accent": "#5b4a9a",
+    "ok": "#62c96f",
+    "warn": "#e8b04a",
+    "alert": "#e5665a"
+   },
+   "radius": 26,
+   "type": {
+    "scale": 1.0,
+    "family": "system"
+   },
+   "background": {
+    "dim": 0
+   },
+   "night": {
+    "colors": {
+     "bg": "#080706",
+     "surface": "#140f0b",
+     "text": "#d9a47a",
+     "muted": "#a07e63",
+     "accent": "#c98d60",
+     "ok": "#c98d60",
+     "warn": "#e7b287",
+     "alert": "#e5665a"
+    }
+   }
   }
  },
  "screens": {
@@ -302,6 +335,10 @@
      }
     ]
    },
+   "moments": {
+    "wind_down": "wind_down",
+    "bedtime": "wind_down"
+   },
    "name": "Basement Main Room"
   },
   "master": {
@@ -317,8 +354,8 @@
      "tile": "clock",
      "x": 0,
      "y": 0,
-     "w": 7,
-     "h": 3,
+     "w": 8,
+     "h": 2,
      "params": {
       "style": "hero"
      }
@@ -326,8 +363,8 @@
     {
      "tile": "weather",
      "x": 0,
-     "y": 3,
-     "w": 7,
+     "y": 2,
+     "w": 8,
      "h": 1,
      "params": {
       "style": "line",
@@ -337,9 +374,9 @@
     {
      "tile": "summary",
      "x": 0,
-     "y": 5,
-     "w": 7,
-     "h": 2,
+     "y": 3,
+     "w": 8,
+     "h": 1,
      "params": {
       "scope": "house",
       "tone": "quiet"
@@ -348,16 +385,19 @@
     {
      "tile": "doors",
      "x": 0,
-     "y": 7,
+     "y": 4,
      "w": 6,
-     "h": 1
+     "h": 1,
+     "params": {
+      "style": "line"
+     }
     },
     {
      "tile": "scenes",
-     "x": 8,
-     "y": 0,
-     "w": 4,
-     "h": 2,
+     "x": 0,
+     "y": 6,
+     "w": 8,
+     "h": 1,
      "params": {
       "scenes": [
        "Goodnight"
@@ -367,10 +407,10 @@
     },
     {
      "tile": "room",
-     "x": 8,
-     "y": 2,
-     "w": 4,
-     "h": 4,
+     "x": 0,
+     "y": 7,
+     "w": 8,
+     "h": 3,
      "params": {
       "area": "Master",
       "style": "list"
@@ -378,10 +418,10 @@
     },
     {
      "tile": "scenes",
-     "x": 8,
-     "y": 6,
-     "w": 4,
-     "h": 2,
+     "x": 0,
+     "y": 10,
+     "w": 8,
+     "h": 1,
      "params": {
       "kind": "wake_lights",
       "default": "06:30"
@@ -393,17 +433,24 @@
     "layout": [
      {
       "tile": "clock",
-      "x": 3,
-      "y": 2,
+      "x": 1,
+      "y": 4,
       "w": 6,
       "h": 3,
       "params": {
        "style": "hero",
-       "dim": 0.4
+       "dim": 0.4,
+       "sub": "wake_lights"
       }
      }
     ]
    },
+   "grid": {
+    "cols": 8,
+    "rows": 12
+   },
+   "orientation": "portrait",
+   "_hardware": "YC-SM08P 8-inch portrait, no camera: walk-up uses the proximity sensor only",
    "name": "Master"
   },
   "family_day": {
@@ -589,6 +636,177 @@
     ]
    },
    "name": "Kitchen"
+  },
+  "wind_down": {
+   "id": "wind_down",
+   "room": "Basement Main Room",
+   "theme": "calm_dusk",
+   "light": {
+    "color": "#b49cf0",
+    "level": 0.3
+   },
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1,
+     "params": {
+      "style": "moment_chip",
+      "back_button": true
+     }
+    },
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 1,
+     "w": 4,
+     "h": 3,
+     "params": {
+      "target": "first_kid_bedtime",
+      "line": "upstairs_by"
+     }
+    },
+    {
+     "tile": "now_playing",
+     "x": 0,
+     "y": 4,
+     "w": 4,
+     "h": 4,
+     "params": {
+      "player": "Basement Apple TV",
+      "style": "bedtime_fit",
+      "pause_at": "bedtime-10m",
+      "actions": [
+       "Pause now",
+       "Finish tomorrow"
+      ]
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 4,
+     "y": 1,
+     "w": 5,
+     "h": 7,
+     "params": {
+      "person": "next_to_bed",
+      "list": "bedtime",
+      "steps": [
+       "Pyjamas",
+       "Brush teeth",
+       "Pick a book",
+       "Say goodnight"
+      ],
+      "style": "big"
+     }
+    },
+    {
+     "tile": "scenes",
+     "x": 9,
+     "y": 1,
+     "w": 3,
+     "h": 7,
+     "params": {
+      "scenes": [
+       "Goodnight basement"
+      ],
+      "style": "one_big",
+      "does": "TV off, lights fade 2 min, stairs lit 5 min"
+     }
+    }
+   ],
+   "return": {
+    "when": [
+     "mode_changed",
+     "room_empty_10m"
+    ]
+   },
+   "name": "Basement Main Room"
+  },
+  "steam_shower": {
+   "id": "steam_shower",
+   "room": "Basement Bathroom",
+   "theme": "calm_dark",
+   "_note": "Opened from the basement rooms_bar (Bath) or by Ask; not a moment. Entities: climate Steam Shower (target 100-115), switch Shower Steam Generator, switch Shower Blower, Basement Bath scenes Spa/Calm/Blue, sensor Shower Blower Humidity.",
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1,
+     "params": {
+      "style": "title",
+      "title": "Steam shower",
+      "back_button": true
+     }
+    },
+    {
+     "tile": "steam",
+     "x": 0,
+     "y": 1,
+     "w": 6,
+     "h": 7,
+     "params": {
+      "climate": "Steam Shower",
+      "generator": "Shower Steam Generator",
+      "fan_after": "Shower Blower",
+      "lengths_min": [
+       10,
+       15,
+       20,
+       30
+      ],
+      "temp_range": [
+       100,
+       115
+      ],
+      "auto_off": true,
+      "grown_ups_only": true,
+      "style": "status_and_start"
+     }
+    },
+    {
+     "tile": "steam",
+     "x": 6,
+     "y": 1,
+     "w": 6,
+     "h": 3,
+     "params": {
+      "style": "settings",
+      "lengths_min": [
+       10,
+       15,
+       20,
+       30
+      ],
+      "temp_range": [
+       100,
+       115
+      ]
+     }
+    },
+    {
+     "tile": "scenes",
+     "x": 6,
+     "y": 4,
+     "w": 6,
+     "h": 4,
+     "params": {
+      "area": "Basement Bathroom",
+      "scenes": [
+       "Spa",
+       "Calm",
+       "Blue",
+       "Off"
+      ],
+      "title": "Shower lights"
+     }
+    }
+   ],
+   "name": "Basement Bathroom"
   },
   "default": {
    "id": "default",

@@ -202,3 +202,14 @@ def test_a_wall_tablet_unlocks_without_face_id_but_an_ipad_tablet_cannot(tablet,
     ipad = _tablet(hub, home_client, "Den iPad", "iOS", area="kitchen")
     r = ipad.client.post("/v1/actions", headers=ipad.h, json=body)
     assert r.status_code == 403, r.text
+
+
+def test_a_landscape_moment_never_lands_on_the_portrait_master(hub, home_client, people):
+    class Mode:
+        def wall_for(self, room, screens, own=None):
+            return {"screen": "family_day", "why": "School morning", "by": "rules"}
+
+    hub.housemode = Mode()  # type: ignore[attr-defined]
+    ph = _tablet(hub, home_client, "Master Wall Tablet", "android-wall", area="master")
+    b = ph.client.get("/v1/wall/screen", headers=ph.h).json()
+    assert b["screen"]["id"] == "master" and b["grid"] == {"cols": 8, "rows": 12}
