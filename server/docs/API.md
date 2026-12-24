@@ -479,7 +479,7 @@ Channel keys never contain a URL or a password. Xtream puts the password in the 
 Plex in the TV library (`hub/tvplex.py`, same callers as the lineup):
 - `GET /v1/tv/plex/library`: `{"version","movies":[…],"shows":[…]}`. Each row has `id`, `kind` (`movie`/`series`), `title`, `year`, `tmdb`, `imdb`, `tvdb`, `rating`, `summary`, `resolution` (`2160p`/`1080p`/`720p`/`sd`, films), `duration_s`, `offset_s`, `watched`, `added_at`, `library`, `poster_url` and `backdrop_url` (hub art, `/v1/art/…/vod:plex:<id>` or `series:plex:<id>`). A child gets only titles rated in `child_policy.ratings`. It's cached for 15 minutes.
 - `GET /v1/tv/plex/{id}/episodes`: `{"episodes":[{"id","season","episode","title","duration_s","offset_s"}]}`.
-- `POST /v1/tv/plex/{id}/play` (a film or an episode): `{"url":"/v1/tv/plex/file/<pass>","offset_s","resolution","container"}`. The pass is good for 8 hours and carries no Plex token.
+- `POST /v1/tv/plex/{id}/play` (a film or an episode): `{"url":"/v1/tv/plex/file/<pass>","offset_s","resolution","container"}`. The pass is good for 8 hours and carries no Plex token. A TV may also get `direct_url`: the same file straight from the NAS's own file server (`hub/mediafiles.py`), an address signed for that one file and good for 8 hours. It needs no headers, and the hub bearer must not be sent to it. It keeps working while the hub restarts. A TV plays it when it's there and falls back to `url`.
 - `GET /v1/tv/plex/file/<pass>`: the original file (direct play), with `Range` passed through.
 - `POST /v1/tv/plex/{id}/progress` `{offset_s, duration_s?, watched?}`: Plex resumes there in every Plex app.
 

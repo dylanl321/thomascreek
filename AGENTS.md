@@ -88,6 +88,10 @@ here behind an endpoint.
   the provider's. Its lists are read from the provider with the house's login and every trace of that login is
   replaced with the TV's; a stream takes a login from the lease pool and is redirected to that TV only. Home network,
   approved TVs, kids' categories only on a kids' TV, and the access log is scrubbed of these paths' logins.
+- A Plex title reaches a TV straight from the NAS's file server when `media_files.url` is set (Dylan, Dec 24 2026:
+  "figure out a way that doesn't require the device to login", `hub/mediafiles.py`). The hub checks the rating first,
+  then signs an address for that one file, good for 8 hours; TVs only, home network only, never logged. No Plex token
+  goes to a screen. The film and show folders are mounted read-only there and its port is never published.
 - A grown-up's own phone (admin or adult, never a TV, a child or a kids' device) may read film and series lists,
   pages and episodes straight from the provider (Dylan, Nov 19 2026: "fine for our highly controlled list of
   devices connected to the home"). It gets the logins from `GET /v1/tv/phone/logins`, keeps them in memory

@@ -1,0 +1,20 @@
+# TrueNAS custom app: the file server the TVs read Plex titles from (hub/mediafiles.py). Its own app, so a hub update
+# doesn't restart it. Set `media_files.url` on the hub first: the hub writes nginx.conf, with the signing key, here.
+# Replace the host paths. The right-hand side is /srv plus the path Plex's own container uses.
+name: media-files
+services:
+  media-files:
+    image: nginx:stable-alpine
+    command: ["nginx", "-c", "/etc/media-files/nginx.conf", "-g", "daemon off;"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]     # reads files whatever their owner; can't change any
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    ports:
+      - "8781:8781"
+    volumes:
+      - /mnt/POOL/apps/thomascreek-hub/data/media-files:/etc/media-files:ro
+      - /mnt/POOL/Movies:/srv/movies:ro
+      - /mnt/POOL/Shows:/srv/shows:ro

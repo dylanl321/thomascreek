@@ -186,7 +186,13 @@ class Hub:
         self.artwork.catalog = self.tv_catalog
         self.artwork.plex = self.plex
         self.tv_catalog.artwork = self.artwork
+        from .mediafiles import MediaFiles
         from .tvplex import PlexLibrary
+        self.media_files = MediaFiles(config.media_files, data / "media-files" if db._path != ":memory:" else None)
+        try:
+            self.media_files.prepare()
+        except OSError as exc:
+            log.warning("media files: settings not written (%s), titles stream through the hub", type(exc).__name__)
         self.plex_library = PlexLibrary(self, data / "tv_plex_library.json" if db._path != ":memory:" else None)
         self.tv_app.artwork = self.artwork
         dvr_dir = Path(config.dvr.dir) if config.dvr.dir else data / "dvr"

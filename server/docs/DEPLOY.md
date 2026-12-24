@@ -22,6 +22,20 @@ The config lives in `data/config.yaml` (start from `config.example.yaml`), or in
 file named by `HUB_CONFIG_FILE`. `dry_run: true` is practice mode: reads are real
 and writes are only logged. `dry_run: false` makes every action live.
 
+### Optional: Plex titles straight off the NAS
+
+Without this, a Plex title streams to a TV through the hub, and a hub update interrupts it. To let the TVs read the
+file directly, with nothing to sign in to:
+
+1. Set `media_files.url` to the NAS's home address and port 8781 (`config.yaml`, or `HUB_CONFIG_PATCH`:
+   `{"media_files": {"url": "http://NAS-ADDRESS:8781"}}`) and restart the hub. It writes the file server's settings
+   and signing key to `data/media-files/nginx.conf`.
+2. Install `compose.media-files.yaml` as its own custom app (not inside the hub's, so a hub update doesn't restart
+   it), with the film and show folders mounted read-only at the paths Plex uses.
+
+The hub tests the address before each play, and uses its own stream when the file server doesn't answer. The log says
+which one is in use, starting `media files:`. Port 8781 stays on the home network: never publish it.
+
 ## 3. Secrets
 
 Open a shell in the container (Apps > thomascreek-hub > Shell, or

@@ -1296,8 +1296,14 @@ async def tv_plex_play(item_id: str, person: str | None = None, c: Caller = Depe
     token, _exp = h.tokens.issue_scoped({"aud": PLEX_FILE_AUD, "part": media["part_key"], "dev": c.device["id"]}, PLEX_FILE_TTL_S)
     h.db.log("tv.plex.play", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=item_id,
              params={"title": item.get("title")})
-    return {"url": f"/v1/tv/plex/file/{token}", "offset_s": item.get("view_offset_s"),
-            "resolution": media.get("resolution"), "container": media.get("container")}
+    out = {"url": f"/v1/tv/plex/file/{token}", "offset_s": item.get("view_offset_s"),
+           "resolution": media.get("resolution"), "container": media.get("container")}
+    # A TV (always at home) also gets the file straight off the NAS, so a hub restart doesn't stop the picture.
+    # The rating was checked above, and the address opens this one file only (hub/mediafiles.py).
+    direct = await h.media_files.offer(media.get("file")) if getattr(c.subject, "tv", False) else None
+    if direct:
+        out["direct_url"] = direct
+    return out
 
 
 @router.get("/plex/file/{pass_token}")
