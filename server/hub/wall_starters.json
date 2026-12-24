@@ -368,7 +368,8 @@
        "w": 3,
        "h": 6
       }
-     ]
+     ],
+     "icon": "🍳"
     },
     {
      "name": "This week",
@@ -415,7 +416,8 @@
        "w": 3,
        "h": 1
       }
-     ]
+     ],
+     "icon": "📅"
     },
     {
      "name": "House",
@@ -462,7 +464,8 @@
        "w": 4,
        "h": 3
       }
-     ]
+     ],
+     "icon": "🏠"
     },
     {
      "name": "Weather",
@@ -523,7 +526,8 @@
        "w": 5,
        "h": 2
       }
-     ]
+     ],
+     "icon": "🌤️"
     },
     {
      "name": "Cameras",
@@ -538,7 +542,8 @@
         "style": "grid"
        }
       }
-     ]
+     ],
+     "icon": "📷"
     }
    ],
    "activities": [
@@ -609,7 +614,78 @@
      "w": 3,
      "h": 1
     }
-   ]
+   ],
+   "idle": {
+    "after_s": 1800,
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.1
+    },
+    "style": "clock",
+    "shows": [
+     "heads_up",
+     "weather",
+     "hourly",
+     "calendar"
+    ],
+    "face": "digital",
+    "layout": [
+     {
+      "tile": "heads_up",
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 3,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "digital"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 0,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "hourly",
+      "x": 4,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "calendar",
+      "x": 8,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
   },
   "basement": {
    "id": "basement",
