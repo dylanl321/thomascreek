@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from .weather import WMO
+from .weather import WMO, art
 
 if TYPE_CHECKING:
     from .policy import Subject
@@ -119,7 +119,7 @@ def shape_forecast(raw: dict[str, Any]) -> dict[str, Any]:
     code = cur.get("weather_code")
     now = {
         "temp": _r(cur.get("temperature_2m")), "feels": _r(cur.get("apparent_temperature")),
-        "condition": words(code), "symbol": symbol(code, day), "code": code, "is_day": day,
+        "condition": words(code), "symbol": symbol(code, day), "art": art(code, day), "code": code, "is_day": day,
         "humidity": cur.get("relative_humidity_2m"), "dew_point": _r(cur.get("dew_point_2m")),
         "wind": _r(cur.get("wind_speed_10m")), "wind_dir": compass(cur.get("wind_direction_10m")),
         "gust": _r(cur.get("wind_gusts_10m")), "pressure": _r((cur.get("pressure_msl") or 0) * 0.02953, 2) or None,
@@ -143,8 +143,9 @@ def shape_forecast(raw: dict[str, Any]) -> dict[str, Any]:
         if len(hours) >= 48:
             break
         c = _at(hourly, "weather_code", i)
+        lit = _at(hourly, "is_day", i)
         hours.append({"t": t, "temp": _r(_at(hourly, "temperature_2m", i)), "code": c,
-                      "symbol": symbol(c, bool(_at(hourly, "is_day", i) if _at(hourly, "is_day", i) is not None else 1)),
+                      "symbol": symbol(c, lit is None or bool(lit)), "art": art(c, lit is None or bool(lit)),
                       "rain_chance": _at(hourly, "precipitation_probability", i), "precip": _at(hourly, "precipitation", i),
                       "wind": _r(_at(hourly, "wind_speed_10m", i)), "gust": _r(_at(hourly, "wind_gusts_10m", i))})
     if pressures and cur.get("pressure_msl") is not None:
@@ -153,14 +154,14 @@ def shape_forecast(raw: dict[str, Any]) -> dict[str, Any]:
 
     if hours and now["temp"] is not None:
         # The first hour is "Now" in the app: show the current reading, the same number as the hero, Home and Today.
-        hours[0] = {**hours[0], "temp": now["temp"], "code": code, "symbol": now["symbol"]}
+        hours[0] = {**hours[0], "temp": now["temp"], "code": code, "symbol": now["symbol"], "art": now["art"]}
 
     daily = raw.get("daily") or {}
     days = []
     for i, d in enumerate(daily.get("time") or []):
         c = _at(daily, "weather_code", i)
         days.append({"date": d, "high": _r(_at(daily, "temperature_2m_max", i)), "low": _r(_at(daily, "temperature_2m_min", i)),
-                     "code": c, "symbol": symbol(c), "condition": words(c),
+                     "code": c, "symbol": symbol(c), "art": art(c), "condition": words(c),
                      "rain_chance": _at(daily, "precipitation_probability_max", i),
                      "precip": _r(_at(daily, "precipitation_sum", i), 2), "snow": _r(_at(daily, "snowfall_sum", i), 1),
                      "wind": _r(_at(daily, "wind_speed_10m_max", i)), "gust": _r(_at(daily, "wind_gusts_10m_max", i)),
@@ -978,7 +979,7 @@ class Forecasts:
         text = self._c.get(f"text:{url}") if url else None
         if text and (t := nws_tonight(text[1] or [])) is not None:
             tonight = t  # same number as the Weather page
-        out = {"temp": n.get("temp"), "condition": n.get("condition"), "symbol": n.get("symbol"),
+        out = {"temp": n.get("temp"), "condition": n.get("condition"), "symbol": n.get("symbol"), "art": n.get("art"),
                "high": d.get("high"), "low": tonight if fc.get("evening") else d.get("low"),
                "sunrise": d.get("sunrise"), "sunset": d.get("sunset"), "clouds": n.get("cloud")}
         return {k: v for k, v in out.items() if v is not None}

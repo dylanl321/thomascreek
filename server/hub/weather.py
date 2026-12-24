@@ -54,6 +54,26 @@ WMO: dict[int, tuple[str, str, str]] = {
 }
 RAINY = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99}
 
+# WMO weather codes -> the wall tablets' moving picture (thomascreek-tv, wall/src/main/assets/weather). A "*" is weather
+# that lets the sun or the moon through: "day" or "night".
+ART = {0: "clear-*", 1: "mostly-clear-*", 2: "partly-cloudy-*", 3: "overcast", 45: "fog", 48: "fog",
+       51: "drizzle", 53: "drizzle", 55: "drizzle", 56: "sleet", 57: "sleet",
+       61: "drizzle", 63: "rain", 65: "extreme-rain", 66: "sleet", 67: "sleet",
+       71: "snow", 73: "snow", 75: "extreme-snow", 77: "snow",
+       80: "partly-cloudy-*-rain", 81: "rain", 82: "extreme-rain", 85: "partly-cloudy-*-snow", 86: "extreme-snow",
+       95: "thunderstorms-rain", 96: "thunderstorms-rain", 99: "thunderstorms-rain"}
+HA_ART = {"clear-night": "clear-night", "cloudy": "overcast", "fog": "fog", "hail": "hail",
+          "lightning": "thunderstorms", "lightning-rainy": "thunderstorms-rain", "partlycloudy": "partly-cloudy-day",
+          "pouring": "extreme-rain", "rainy": "rain", "snowy": "snow", "snowy-rainy": "sleet",
+          "sunny": "clear-day", "windy": "wind", "windy-variant": "wind"}
+
+
+def art(code: int | None, day: bool = True) -> str | None:
+    """The picture's name, or None for a code nobody knows: the tablet then shows the emoji."""
+    name = ART.get(int(code)) if code is not None else None
+    return name.replace("*", "day" if day else "night") if name else None
+
+
 # Home Assistant weather states -> (words, symbol)
 HA_WORDS = {
     "clear-night": ("Clear", "moon.stars.fill"), "cloudy": ("Cloudy", "cloud.fill"), "fog": ("Fog", "cloud.fog.fill"),
@@ -125,7 +145,8 @@ class Weather:
             t = a.get("temperature")
             if t is not None and a.get("temperature_unit") == "°C":
                 t = t * 9 / 5 + 32
-            return {"temp": t, "condition": words, "symbol": sym, "source": "home_assistant"}
+            return {"temp": t, "condition": words, "symbol": sym, "art": HA_ART.get(st.get("state", "")),
+                    "source": "home_assistant"}
         return None
 
     def now(self) -> dict[str, Any] | None:
@@ -133,7 +154,8 @@ class Weather:
         d = self.data
         if not d:
             return None
-        out = {k: d.get(k) for k in ("temp", "condition", "symbol", "high", "low", "sunset", "sunrise", "clouds")}
+        out = {k: d.get(k) for k in ("temp", "condition", "symbol", "art", "high", "low", "sunset", "sunrise",
+                                  "clouds")}
         return {k: v for k, v in out.items() if v is not None}
 
 
@@ -167,6 +189,7 @@ def shape(raw: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
         "temp": cur.get("temperature_2m"),
         "condition": words,
         "symbol": day_sym if cur.get("is_day", 1) else night_sym,
+        "art": art(code, bool(cur.get("is_day", 1))),
         "code": code,
         "clouds": cur.get("cloud_cover"),
         "high": at("temperature_2m_max", 0),
