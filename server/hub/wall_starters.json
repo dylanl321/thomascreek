@@ -458,9 +458,16 @@
      "name": "House",
      "layout": [
       {
-       "tile": "open_things",
+       "tile": "house_3d",
        "x": 0,
        "y": 0,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 2,
        "w": 4,
        "h": 2
       },
@@ -481,9 +488,9 @@
       {
        "tile": "appliances",
        "x": 0,
-       "y": 2,
+       "y": 4,
        "w": 4,
-       "h": 3
+       "h": 2
       },
       {
        "tile": "activity",
@@ -495,9 +502,9 @@
       {
        "tile": "systems",
        "x": 0,
-       "y": 5,
+       "y": 6,
        "w": 4,
-       "h": 3
+       "h": 2
       }
      ],
      "icon": "🏠"
@@ -925,9 +932,16 @@
      "name": "House",
      "layout": [
       {
-       "tile": "open_things",
+       "tile": "house_3d",
        "x": 0,
        "y": 0,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 2,
        "w": 4,
        "h": 2
       },
@@ -948,9 +962,9 @@
       {
        "tile": "appliances",
        "x": 0,
-       "y": 2,
+       "y": 4,
        "w": 4,
-       "h": 3
+       "h": 2
       },
       {
        "tile": "activity",
@@ -962,9 +976,9 @@
       {
        "tile": "systems",
        "x": 0,
-       "y": 5,
+       "y": 6,
        "w": 4,
-       "h": 3
+       "h": 2
       }
      ]
     },
@@ -2106,9 +2120,16 @@
      "name": "House",
      "layout": [
       {
-       "tile": "open_things",
+       "tile": "house_3d",
        "x": 0,
        "y": 0,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 2,
        "w": 4,
        "h": 2
       },
@@ -2129,9 +2150,9 @@
       {
        "tile": "appliances",
        "x": 0,
-       "y": 2,
+       "y": 4,
        "w": 4,
-       "h": 3
+       "h": 2
       },
       {
        "tile": "activity",
@@ -2143,9 +2164,9 @@
       {
        "tile": "systems",
        "x": 0,
-       "y": 5,
+       "y": 6,
        "w": 4,
-       "h": 3
+       "h": 2
       }
      ]
     },
@@ -2342,9 +2363,16 @@
      "name": "House",
      "layout": [
       {
-       "tile": "open_things",
+       "tile": "house_3d",
        "x": 0,
        "y": 0,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "open_things",
+       "x": 0,
+       "y": 2,
        "w": 4,
        "h": 2
       },
@@ -2365,9 +2393,9 @@
       {
        "tile": "appliances",
        "x": 0,
-       "y": 2,
+       "y": 4,
        "w": 4,
-       "h": 3
+       "h": 2
       },
       {
        "tile": "activity",
@@ -2379,9 +2407,9 @@
       {
        "tile": "systems",
        "x": 0,
-       "y": 5,
+       "y": 6,
        "w": 4,
-       "h": 3
+       "h": 2
       }
      ]
     },

@@ -104,7 +104,7 @@ On a screen, a page or the screensaver (a page or screensaver without one shows 
 `summary, rooms_bar, clock, weather, room, scenes, people, doors, cameras, now_playing, today, dinner, chores, alerts,
 tree, energy, ask, steam, countdown, media`
 
-- `summary`: the hub's one-line house sentence (the phone's Now line).
+- `summary`: the hub's one-line house sentence (the phone's Now line). A tap opens the house in 3D (`map:`).
 - `rooms_bar`: room chips with a short state; a tap opens that room's panel.
 
 - `room`: `params.area` (HA area id): lights, climate and scenes of one room.
@@ -152,7 +152,7 @@ of `icon, art, big, sub, tone, progress` · `text` · `columns[{top, icon, art, 
 `tone` is `ok, warn, alert, accent`; `at` counts down;
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 
-`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
+`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, house_3d, lights_on, open_things, heads_up,
 bins, trips, days_until, games, bedtimes, house_mode, activity, systems, room_temps, fridge, batteries, question, note, photo,
 my_day, my_lights, sleep, call_grownup`
 

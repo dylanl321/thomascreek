@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import datetime, timezone
@@ -302,3 +303,26 @@ def test_a_big_house_is_drawn_and_read_quickly(hub, tablet):
     _get(tablet, NOW)
     print("first", first, "then", time.perf_counter() - t)
     assert first < 3 and time.perf_counter() - t < 1
+
+
+# ---------------------------------------------------------------- the ways in
+
+def test_the_house_card_opens_each_floor(tablet, hub):
+    s = hub.subject_for(hub.db.device(tablet.device_id), True)
+    got = asyncio.run(hub.wall_tiles.cards.house_3d(s, {}))
+    assert got["line"] == _get(tablet, NOW)["line"] and got["card"]["rows"]
+    floors = {f"map:{f['id']}": f for f in _get(tablet, MAP)["floors"]}
+    for row in got["card"]["rows"]:
+        assert row["open"] in floors and floors[row["open"]]["id"] != "outside"
+
+
+def test_a_room_leads_to_itself_in_the_house(tablet, people, hub):
+    def ways(ph, ref):
+        body = _get(ph, f"/v1/wall/page?ref={ref}")
+        return [b["open"] for x in body["sections"] for b in (x.get("card") or {}).get("buttons", []) if b.get("open")]
+
+    assert ways(tablet, "room:kitchen") == ["map:kitchen"]
+    kid = hub.subject_for(hub.db.device(people["phones"]["Theo"].device_id), True)
+    page = asyncio.run(hub.wall_devices.room(kid, "theo_room", None, None))
+    assert "map:" not in json.dumps(page)
+    assert asyncio.run(hub.wall_tiles.cards.house_3d(kid, {})) == {"hide": True}
