@@ -53,6 +53,13 @@ FILL_TO = 6
 CARTOONS, CARTOONS_MOOD, CARTOONS_FAN = 2, 3, 5
 ANIME, ANIME_FAN = 1, 4
 CARTOON_MOODS = ("feelgood", "cozy", "adventure")
+# Moods a cartoon doesn't answer, unless the person watches them (Dec 24 2026 live check: Twisted-Wonderland for "Edge
+# of my seat").
+NO_CARTOON_MOODS = ("thrill", "scary", "romance", "learn")
+# A title offered lately steps back in the next answers, so asking again brings something else (Dec 24 2026 live
+# check: three titles were in three of four answers).
+OFFERED_S = 24 * 3600.0
+OFFERED_STEP = 4.0
 # TMDB popularity from which a title counts as known, so its score out of ten means something.
 KNOWN_POP = 5.0
 RELAXED_REPLY = "Nothing in the library is that short, so here are the closest fits."
@@ -207,7 +214,38 @@ def _memo_key(answers: dict[str, str], skip_set: set[str], *, kids: bool, child:
     return f"{who}|{kids}|{child}|{allow_key}|{sorted(answers.items())}|{sorted(skip_set)}"
 
 
-async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
+async def find(h: Any, answers: dict[str, str], *, who: str | None, **kw: Any) -> dict[str, Any]:
+    """`_find`, noting what it offered so the next answers bring something else."""
+    answer = await _find(h, answers, who=who, **kw)
+    _note_offered(who, answers, answer.get("items") or [])
+    return answer
+
+
+def _note_offered(who: str | None, answers: dict[str, str], items: list[dict[str, Any]]) -> None:
+    if len(_offered) > 50:
+        _offered.clear()
+    mine, now = _offered.setdefault(who or "", {}), time.time()
+    for name in [n for n, (at, _a) in mine.items() if now - at > OFFERED_S]:
+        del mine[name]
+    for item in items:
+        name = norm(str(item.get("title") or ""))
+        # The first time these answers brought it counts: the plain picks and the full answer are one ask.
+        if name not in mine or mine[name][1] != str(sorted(answers.items())):
+            mine[name] = (now, str(sorted(answers.items())))
+
+
+def _tired(who: str | None, answers: dict[str, str]) -> set[str]:
+    """Names offered lately to this viewer: by other answers, or by these long enough ago to be another ask."""
+    now, asked = time.time(), str(sorted(answers.items()))
+    return {name for name, (at, by) in list(_offered.get(who or "", {}).items())
+            if now - at < OFFERED_S and (by != asked or now - at > ANSWER_TTL_S)}
+
+
+# What each viewer was offered: name -> (when, by which answers). In memory: a restart only forgets it.
+_offered: dict[str, dict[str, tuple[float, str]]] = {}
+
+
+async def _find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
                skip: list[str] | None = None, timing: dict[str, int] | None = None,
                allow: Callable[[dict[str, Any]], bool] | None = None, allow_key: str = "",
                ahead: bool = True, plain: bool = False) -> dict[str, Any]:
@@ -238,7 +276,7 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
             _start(memo_key, _work(h, answers, kids=kids, child=child, who=who, skip_set=skip_set,
                                    timing={}, allow=allow, allow_key=allow_key, memo_key=memo_key))
         timing["plain"] = 1
-        quick = await _plain_now(h, answers, kids=kids, viewer=viewer, skip_set=skip_set, allow=allow,
+        quick = await _plain_now(h, answers, kids=kids, viewer=viewer, who=who, skip_set=skip_set, allow=allow,
                                  allow_key=allow_key, build=True)
         return {**quick, "pending": True}
     else:
@@ -253,7 +291,7 @@ async def find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who:
         except asyncio.TimeoutError:
             # Still working (a cold start, a slow model): the plain picks now, the full answer later from memo.
             timing["late"] = 1
-            late = await _plain_now(h, answers, kids=kids, viewer=viewer, skip_set=skip_set, allow=allow,
+            late = await _plain_now(h, answers, kids=kids, viewer=viewer, who=who, skip_set=skip_set, allow=allow,
                                     allow_key=allow_key)
             return {**late, "pending": True}
         if timing.get("ahead"):
@@ -309,7 +347,7 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
     news = _news(h)
     viewer = who if (child or not kids) else None
     best, total, relaxed = await _ranked(h, cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key,
-                                         viewer=viewer)
+                                         viewer=viewer, who=who)
     person = _viewers.get(viewer or "", (0.0, NOBODY))[1]
     caps = _caps(answers, kids=kids, person=person)
     scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
@@ -394,14 +432,14 @@ async def _pool_cached(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[s
 
 async def _ranked(h: Any, cards: list[dict[str, Any]], fresh: dict[str, dict[str, Any]], news: dict[str, Any],
                   answers: dict[str, str], *, kids: bool, allow: Callable[[dict[str, Any]], bool] | None,
-                  allow_key: str, viewer: str | None = None) -> tuple[list[Any], int, bool]:
+                  allow_key: str, viewer: str | None = None, who: str | None = None) -> tuple[list[Any], int, bool]:
     """The ranking for one answer set (its best RANK_KEEP, the total, and whether the time answer was dropped),
     kept so Show me others and the guesses reuse it. Scored off the event loop: on the NAS a big library takes a
     moment, so only RANK_AT_ONCE score at a time (five guesses scoring side by side slowed every one of them).
 
     One pass serves both the answer and its fallback: when no title is that short (a film under 30 minutes), the
     closest titles of any length (QA, Dec 12: that answer came back empty after 7 s)."""
-    rank_key = f"{viewer}|{kids}|{allow_key}|{sorted(answers.items())}|{news.get('at')}"
+    rank_key = f"{who}|{viewer}|{kids}|{allow_key}|{sorted(answers.items())}|{news.get('at')}"
     kept = _ranks.get(rank_key)
     if kept and time.time() - kept[0] < POOL_TTL_S:
         return kept[1], kept[2], kept[3]
@@ -411,7 +449,8 @@ async def _ranked(h: Any, cards: list[dict[str, Any]], fresh: dict[str, dict[str
         time_id = answers.get("time")
         person = _viewer(h, viewer, cards)
         caps = _caps(answers, kids=kids, person=person)
-        loose = rank(pool, answers, fresh, _news_index(news), set(), by_time=False, person=person)
+        loose = rank(pool, answers, fresh, _news_index(news), set(), by_time=False, person=person,
+                     tired=_tired(who, answers))
         strict = [row for row in loose if fits_time(row[0], time_id)]
         if strict or time_id in (None, "any"):
             return _spread(strict, caps, RANK_KEEP), len(strict), False
@@ -449,7 +488,8 @@ def _rank_gate() -> asyncio.Semaphore:
     return gate
 
 
-async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, viewer: str | None, skip_set: set[str],
+async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, viewer: str | None, who: str | None,
+                     skip_set: set[str],
                      allow: Callable[[dict[str, Any]], bool] | None, allow_key: str,
                      build: bool = False) -> dict[str, Any]:
     """The plain picks for a press whose full answer is late (or asked `plain`). Not kept, so the next press gets
@@ -463,7 +503,7 @@ async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, viewer: str
                 "sources": _sources(h, news), "news_at": None, "more": False}
     cards, fresh = hit[1]
     best, total, relaxed = await _ranked(h, cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key,
-                                         viewer=viewer)
+                                         viewer=viewer, who=who)
     scored = [row for row in best if key_of(row[0]) not in skip_set]
     scored = _keep_mood(scored, answers)
     person = _viewers.get(viewer or "", (0.0, NOBODY))[1]
@@ -618,6 +658,8 @@ def _caps(answers: dict[str, str], *, kids: bool, person: Viewer) -> tuple[int, 
         return LIMIT, anime
     if person.cartoons or person.anime:
         return CARTOONS_FAN, anime
+    if answers.get("mood") in NO_CARTOON_MOODS:
+        return 0, 0
     return (CARTOONS_MOOD if answers.get("mood") in CARTOON_MOODS else CARTOONS), anime
 
 
@@ -661,9 +703,8 @@ def _spread(rows: list[Any], caps: tuple[int, int], keep: int) -> list[Any]:
             open_ = [q for q, ok in ((plain, True), (cartoons, used < caps[0]),
                                      (anime, used < caps[0] and used_anime < caps[1])) if q and ok]
             if not open_:
-                if out and (cartoons or anime) and not plain:
-                    open_ = [q for q in (cartoons, anime) if q]  # nothing else is left
-                else:
+                open_ = [q for q in (cartoons, anime) if q]  # nothing else is left
+                if not open_:
                     break
             queue = min(open_, key=lambda q: q[0][0])
             out.append(queue.popleft()[1])
@@ -707,6 +748,8 @@ def _learn(h: Any, rows: list[Any]) -> None:
                 except Exception:  # noqa: BLE001  one title not learned; the rest go on
                     log.debug("find: looking a title up failed", exc_info=True)
                     return
+            if not note.get("tmdb_genres") and not note.get("tmdb_pop"):
+                return  # no answer: what was known of it stays
             names = _genre_names(note.get("tmdb_genres"))
             if names and not card.get("genres"):
                 card["genres"] = names
@@ -727,7 +770,8 @@ def _learn(h: Any, rows: list[Any]) -> None:
 
 def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, dict[str, Any]],
          news: dict[str, dict[str, Any]], skip: set[str],
-         by_time: bool = True, person: Viewer = NOBODY) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
+         by_time: bool = True, person: Viewer = NOBODY,
+         tired: set[str] | None = None) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
     """Cards that fit the answers, best first, each with a plain why and its signals for the model. Without
     `by_time` titles of any length are kept (the time answer still scores); `fits_time` filters them after."""
     this_year = datetime.now(timezone.utc).year
@@ -812,8 +856,12 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             score += stars * (2 if sig or _known(card) else 0.5)
         except (TypeError, ValueError):
             pass
+        if not sig and not _known(card):
+            score -= 2
         if card.get("_foreign"):
             score -= 8
+        if tired and name in tired:
+            score -= OFFERED_STEP
         if person.weights:
             own = card.get("_gs")
             if own is None:
@@ -1133,6 +1181,7 @@ def forget_answers() -> None:
     _ranks.clear()
     _rank_jobs.clear()
     _viewers.clear()
+    _offered.clear()
 
 
 def _warm_art(h: Any, rows: list[Any]) -> None:

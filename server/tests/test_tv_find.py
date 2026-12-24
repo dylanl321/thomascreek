@@ -622,3 +622,29 @@ async def test_unknown_candidates_are_looked_up_for_next_time(hub, monkeypatch):
     assert hub.artwork.needs_facts("series:x:2")  # a cartoon noted before its language was kept
     hub.artwork.remember("series:x:2", tmdb_lang="en")
     assert not hub.artwork.needs_facts("series:x:2")
+
+
+async def test_another_ask_brings_other_titles_but_the_same_press_does_not_move(hub, monkeypatch):
+    """Dec 24 2026 live check: Dexter, Frisco King and Twisted-Wonderland were in three of four answers."""
+    from hub import tvfind
+
+    cards = _anime_heavy(0)
+    first = await _find_in(hub, monkeypatch, cards, {"mood": "any"}, who="person:x")
+    again = await tvfind.find(hub, {"mood": "any"}, kids=False, child=False, who="person:x", ahead=False)
+    assert again["items"] == first["items"]
+    tvfind._answers.clear()
+    tvfind._ranks.clear()
+    late = await tvfind.find(hub, {"mood": "any"}, kids=False, child=False, who="person:x", ahead=False)
+    assert _titles(late) == _titles(first)  # the plain picks, then the full answer: one ask
+    other = await tvfind.find(hub, {"mood": "action"}, kids=False, child=False, who="person:x", ahead=False)
+    assert not _titles(other) & _titles(first)
+    neighbour = await tvfind.find(hub, {"mood": "action"}, kids=False, child=False, who="person:y", ahead=False)
+    assert _titles(neighbour) & _titles(first)
+
+
+async def test_edge_of_my_seat_gets_no_cartoon_unless_nothing_else_is_there(hub, monkeypatch):
+    got = await _find_in(hub, monkeypatch, _anime_heavy(), {"mood": "thrill", "kind": "series"})
+    assert len(got["items"]) == 8 and not any(t.startswith("Isekai") for t in _titles(got))
+    only = [c for c in _anime_heavy() if c["title"].startswith("Isekai")]
+    got = await _find_in(hub, monkeypatch, only, {"mood": "thrill"})
+    assert len(got["items"]) == 8
