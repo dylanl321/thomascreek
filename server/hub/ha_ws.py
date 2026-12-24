@@ -223,6 +223,7 @@ class HAConnection:
         new = d.get("new_state")
         if isinstance(new, dict):
             self.hub.home.publish_soon(self.hub.home.merge_states([new]))
+            self.hub.wall_music.on_state(eid)  # cheap: tells the wall tablets a speaker changed
         # Alerts may send pushes or fetch snapshots: never hold up the next event for them.
         try:
             self.hub.brain.on_state(eid, d.get("old_state"), new)  # cheap: marks jobs due, never calls a model here

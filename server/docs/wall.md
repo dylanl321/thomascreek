@@ -57,7 +57,8 @@ room or assigned to the tablet replaces the day one. A change sends `wall_screen
 
 Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
 push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
-`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores. The pages a child plays and reads on,
+the answers to a call and `choices` are in `wall-kids.md`.
 From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's light (leak, smoke, gas).
 
 ## Screen (what a design saves)
@@ -72,6 +73,7 @@ From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's 
 | `layout` | 1 to 24 tiles on a **12 x 8 grid** (landscape). Each `{tile, x, y, w, h, params?, source?}`; x 0-11, y 0-7, w/h at least 1, inside the grid, **no overlaps**. Empty cells show the theme background. |
 | `idle` | optional `{after_s 15-3600, dim 0-0.9, layout}`: shown after that long without a touch; a tap or motion wakes the main layout. Also `background`, and `style`, `shows`, `face`: the Wall tablets page's own notes, from which the hub arranges the layout when none is sent (`compose_idle`); they are not sent to the tablet |
 | `page_name`, `pages` | optional: the first page's name, and up to eight more, `[{name, layout, background?}]`, each on the same grid. The tablet swipes between them and goes back to the first with the screensaver. |
+| `bar` | optional `"pictures"`: the pages as large picture buttons along the bottom instead of names, for children |
 | `background` | optional, what lies behind the tiles (see Backgrounds); without one the theme's own |
 | `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. A screen that names itself for a mode, or for every mode with `"*"`, stays up through it, whatever the rules or the AI say (the basement). |
 | `links` | optional, up to four screen ids this screen opens (a pill on the top strip; Back or the idle time returns). A tablet may open those with `?id=`, no others. Left out on a saved starter, the starter's links stay. |
@@ -115,7 +117,7 @@ tree, energy, ask, steam, countdown, media`
   wall tablet away from home) gets `doors` as `look` (state only) and `cameras` as `doorbell` (doorbell picture while
   it rings). The app draws all three; designs need no special look-only variant.
 - A child-like caller never gets `doors`, `cameras`, `energy`, `steam` or the cards that run the house
-  (`CHILD_HIDDEN`); their cells stay empty.
+  (only what `CHILD_TILES` names, so a new tile stays off until somebody decides); their cells stay empty.
 - Tiles read the hub's existing bodies: `/v1/home`, `/v1/family/presence`, weather, `/v1/dinner`, `/v1/tree`.
   `source` is optional and only for a tile that needs a different list.
 
@@ -165,6 +167,28 @@ my_day, my_lights, sleep, call_grownup`
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
 - A trip kept from the children never shows on a wall. `activity` is words only, and only what the children are told too.
 - An app older than 0.3.0 gets its screens without cards and pages.
+
+### Subpages
+
+One thing in full (a lamp, a day, a recipe), opened over the page from a tile (app 0.7.0; older ones ignore all of this).
+
+- What opens is a **ref**, `kind:id`: `device:light.kitchen`, `weather:days`, `page:1` (that page of the screen), `screen:<id>`
+  (one of its `links`). The hub sends it as `open` on a tile of a layout, a tile's body in `/v1/wall/data` (wins), a card's
+  row, column or button, and only when the caller may open it. Without `open` nothing opens. A button with `open` needs no `action`.
+  What the app lists itself from `/v1/home` (rooms, lamps) it opens as `room:<id>` and `device:<id>`, when that kind is in the
+  screen body's `opens`.
+- `GET /v1/wall/page?ref=&tab=&range=` answers `{ref, title, sub?, icon?, refresh_s, hold_s, tabs?[{id, title}], tab?, sections[]}`.
+  `wall_page` on the events stream, `{"ref"}`, says to read it again. `hold_s` (up to 1800) keeps it open that long without a
+  touch; otherwise it closes after two minutes.
+- A section is `{title?, line?, side?}` and one of: `card` (as above, nothing cut off) · `controls[{id, kind: toggle|slider|
+  stepper|choice, title, value, sub?, available?, min?, max?, step?, unit?, options?[{id, title}], action, target?, param,
+  params?, confirm?}]` (a press sends `POST /v1/actions` with `params[param]` set to the new value; a slider when it is let go) · `chart`
+  · `picture{path, w, h, caption?}`, a hub path the tablet can zoom. `side: true` goes to a second column where there is room.
+- `chart`: `{unit?, from, to, min?, max?, series[{name, tone?, kind: line|step|bars|band, dash?, points[[t, value]]}],
+  spans?[{name, items[[from, to, label, tone]]}], marks?[{at, label}], stats?[{name, value}], ranges?[{id, title}], range?, line?}`.
+  Times are epoch seconds, a `band` has `[t, low, high]`, a null value is a gap, at most 300 points a series.
+- A new kind is a file in `hub/wallpages/` with `pages(hub)`, and `wallpages.check(body)` in its tests. No app build. A child's
+  tablet opens only the kinds the file names in `CHILDREN`.
 
 **Watch.** Films and shows, played on the room's TV (Dylan, Dec 23 2026: "press a show and have it play on the projector. Via
 Apple TV"). `params.player` is that TV's media player in Home Assistant (or the TV's own name), `params.name` what the room

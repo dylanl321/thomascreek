@@ -9,10 +9,13 @@ PUT    /v1/wall/devices/{device_id} admin: {screen: id|null} which screen a tabl
 
 GET    /v1/wall/now                 a camera to show over the page and the tablet's own light (hub/wallsignals.py)
 GET    /v1/wall/data?id=            what the wall's own tiles on that screen show (hub/walltiles.py)
+GET    /v1/wall/page?ref=&tab=&range=  one thing in full, opened from a tile (hub/wallpages)
 POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
 POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
 GET    /v1/wall/photos/{id}         one of the family's pictures for backgrounds and photo frames (hub/wallphotos.py)
 GET    /v1/wall/radar/{view}/{time}/{w}x{h}.jpg   one radar picture, as `radar` lists them (hub/wallradar.py)
+GET    /v1/wall/radar/map           the radar to move, zoom and step through time (docs/wall-weather.md)
+GET    /v1/wall/radar/map/{id}/{z}/{x}/{y}/{w}x{h}.jpg
 GET    /v1/wall/update?version_code the wall app's own update (hub/phoneapp.py WallApp)
 GET    /v1/wall/update/apk
 
@@ -31,6 +34,7 @@ from .. import wallphotos
 from ..faults import note
 from ..policy import WALL_PLATFORM
 from ..state import Hub
+from ..wallpages import Ask, PageError
 from ..wallscreens import VIEWERS, WallError
 from ..walltiles import TileError
 from .deps import Caller, caller, error, hub, need
@@ -38,7 +42,7 @@ from .deps import Caller, caller, error, hub, need
 router = APIRouter(prefix="/v1/wall", tags=["wall tablets"])
 
 
-def _fail(exc: WallError | TileError):
+def _fail(exc: WallError | TileError | PageError):
     return error(exc.status, exc.code, exc.message)
 
 
@@ -126,7 +130,8 @@ async def now(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, A
         raise _fail(exc) from None
     picked = body.get("picked") or {}
     going = body["screen"].get("moment") if picked.get("by") == "activity" else None
-    return h.wall_signals.now(c.subject, body.get("light"), going)
+    timers = h.wall_timers.view(c.subject)  # a kitchen timer shows, and rings, over whatever is up
+    return {**h.wall_signals.now(c.subject, body.get("light"), going), **({"timers": timers} if timers else {})}
 
 
 @router.get("/data")
@@ -143,6 +148,19 @@ async def data(request: Request, id: str | None = None, c: Caller = Depends(call
     if any(x["id"] == "steam_shower" for x in screen["links"]) and not c.subject.is_child_like:
         out["steam"] = h.wall_tiles.steam(c.subject)  # the pill that opens the screen says how long is left
     return out
+
+
+@router.get("/page")
+async def page(ref: str = Query(max_length=200), tab: str | None = Query(None, max_length=60),
+               range: str | None = Query(None, max_length=20), c: Caller = Depends(caller),
+               h: Hub = Depends(hub)) -> dict[str, Any]:
+    """A subpage as sections the tablet draws. Every kind decides for itself what this caller may see."""
+    if c.subject.role not in VIEWERS or c.subject.tv:
+        raise error(403, "forbidden", "Wall pages are for the household's own devices")
+    try:
+        return await h.wall_pages.page(c.subject, ref, Ask(tab=tab, range=range))
+    except PageError as exc:
+        raise _fail(exc) from None
 
 
 class Steam(BaseModel):
@@ -191,12 +209,43 @@ async def photo(pid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) ->
                         headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
+def _radar_only(c: Caller) -> None:
+    if c.subject.role not in VIEWERS or c.subject.is_child_like:
+        raise error(403, "forbidden", "The radar is for the house's own wall tablets and grown-ups")
+
+
+@router.get("/radar/map")
+async def radar_map(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    _radar_only(c)
+    try:
+        got = await h.wall_radar.map()
+    except Exception as exc:  # noqa: BLE001  said below
+        note("wall radar map", exc)
+        raise error(503, "radar", "The radar didn't answer. Try again in a minute.") from None
+    if got is None:
+        raise error(404, "no_place", "The hub doesn't know where the house is yet")
+    return got
+
+
+@router.get("/radar/map/{at}/{z}/{x}/{y}/{w}x{h}.jpg")
+async def radar_map_picture(at: str, z: int, x: int, y: int, w: int, h: int, c: Caller = Depends(caller),
+                            hb: Hub = Depends(hub)) -> Response:
+    _radar_only(c)
+    try:
+        data = await hb.wall_radar.map_picture(at, z, x, y, w, h)
+    except Exception as exc:  # noqa: BLE001  answered below as a missing picture
+        note("wall radar map", exc)
+        data = None
+    if data is None:
+        raise error(404, "gone", "No radar picture for that time and place")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=10800, immutable"})
+
+
 @router.get("/radar/{view}/{at}/{w}x{h}.jpg")
 async def radar(view: str, at: str, w: int, h: int, c: Caller = Depends(caller),
                 hb: Hub = Depends(hub)) -> Response:
     """The map shows where the house is, so it goes where the radar tile goes and nowhere else."""
-    if c.subject.role not in VIEWERS or c.subject.is_child_like:
-        raise error(403, "forbidden", "The radar is for the house's own wall tablets and grown-ups")
+    _radar_only(c)
     try:
         data = await hb.wall_radar.picture(view, at, w, h)
     except Exception as exc:  # noqa: BLE001  answered below as a missing picture
