@@ -250,6 +250,7 @@ def _known(art: Any, card: dict[str, Any], row: dict[str, Any]) -> None:
     if not card.get("genres") and note.get("tmdb_genres"):
         card["genres"] = _genre_names(note["tmdb_genres"])
     card["_pop"] = _fame(note, row.get("rating"))
+    card["_lang"] = note.get("tmdb_lang")
 
 
 def _genre_names(ids: Any) -> list[str]:
@@ -476,7 +477,7 @@ def _tidy(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [c for c in out if not other_language(c)] + [c for c in out if other_language(c)]
 
 
-PRIVATE = ("_category", "_title", "_genre", "_art", "_pop")
+PRIVATE = ("_category", "_title", "_genre", "_art", "_pop", "_lang")
 
 
 def _stem(word: str) -> str:

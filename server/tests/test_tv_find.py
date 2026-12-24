@@ -403,7 +403,7 @@ async def test_one_scoring_per_answer_set_and_the_time_filter(hub, monkeypatch):
     real_rank = tvfind.rank
     monkeypatch.setattr(tvfind, "rank", lambda *a, **kw: runs.append(1) or real_rank(*a, **kw))
     answers = {"time": "hour", "kind": "movie"}
-    got = await asyncio.gather(*(tvfind._ranked(cards, fresh, {}, answers, kids=False, allow=None, allow_key="")
+    got = await asyncio.gather(*(tvfind._ranked(hub, cards, fresh, {}, answers, kids=False, allow=None, allow_key="")
                                  for _ in range(3)))
     assert len(runs) == 1
     best, _total, relaxed = got[0]
@@ -509,3 +509,116 @@ async def test_plain_picks_come_at_once_and_the_full_answer_follows(hub, monkeyp
                             plain=True)
     assert kid["pending"] is False
     tvfind.forget_answers()
+
+
+def _anime_heavy(n=60):
+    """A library like the provider's on Dec 24 2026: plenty of little-known anime its few fans score 9, and well-known
+    films and shows with ordinary scores."""
+    anime = [{"kind": "series", "title": f"Isekai Tale {i}", "year": 2026, "genres": ["Animation", "Action"],
+              "rating": "9.1", "backdrop_url": "/b", "tmdb_id": 1000 + i, "_pop": 0.91, "series_id": f"p:{i}"}
+             for i in range(n)]
+    known = [{"kind": "series", "title": f"Big Show {i}", "year": 2022, "genres": ["Action", "Drama"],
+              "rating": "7.4", "backdrop_url": "/b", "tmdb_id": 5000 + i, "_pop": 40.0 + i, "series_id": f"k:{i}"}
+             for i in range(20)]
+    return anime + known
+
+
+async def _find_in(hub, monkeypatch, cards, answers, **kw):
+    from hub import tvfind
+
+    tvfind.forget_answers()
+    for card in cards:
+        card["_norm"], card["_g"] = tvfind.norm(card["title"]), tvfind._genre_text(card)
+    monkeypatch.setattr(tvfind, "_pool", lambda h, kids: (cards, {}))
+    return await tvfind.find(hub, answers, **{"kids": False, "child": False, "who": None, "ahead": False, **kw})
+
+
+async def test_a_grown_up_is_not_given_a_wall_of_little_known_anime(hub, monkeypatch):
+    """Dylan, Dec 24 2026: "these arent good. and are mostly animes"."""
+    for answers in ({}, {"mood": "action"}, {"mood": "thrill", "kind": "series"}, {"fresh": "new"}):
+        got = await _find_in(hub, monkeypatch, _anime_heavy(), answers)
+        titles = [i["title"] for i in got["items"]]
+        assert len(titles) == 8
+        assert sum(t.startswith("Isekai") for t in titles) <= 2, (answers, titles)
+        assert not any(k.startswith("_") for i in got["items"] for k in i)
+
+
+async def test_the_model_gets_a_mixed_list_and_its_own_anime_streak_is_held_back(hub, monkeypatch):
+    seen: list = []
+    brain = _counting_brain([])
+    real = brain.router.think
+
+    async def think(**kw):
+        seen.append(kw["payload"])
+        thought = await real(**kw)
+        cartoons = [c["n"] for c in kw["payload"]["candidates"] if "Animation" in c.get("genres", [])]
+        thought.data = {"picks": [{"n": n, "why": "Fits"} for n in cartoons[:8]], "reply": "Here you go"}
+        return thought
+
+    brain.router.think = think
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    got = await _find_in(hub, monkeypatch, _anime_heavy(), {"mood": "action"})
+    offered = seen[0]["candidates"]
+    assert sum("Animation" in c["genres"] for c in offered) < len(offered)
+    assert offered[0]["title"].startswith("Big Show") and offered[0]["known"] >= 40
+    assert got["by"] == "ai" and len(got["items"]) >= 6
+    assert sum(i["title"].startswith("Isekai") for i in got["items"]) <= 2
+
+
+def test_anime_is_told_from_other_cartoons_and_a_child_keeps_cartoons():
+    from hub import tvfind
+
+    assert tvfind._anime({"genres": [], "_category": "EN | Anime Series"})
+    assert tvfind._anime({"genres": ["Animation"], "_lang": "ja"})
+    assert not tvfind._anime({"genres": ["Animation"], "_lang": "en"})
+    assert not tvfind._anime({"genres": ["Drama"], "_lang": "ja"})
+    rows = [({"title": f"C{i}", "genres": ["Animation"]}, "", {}) for i in range(8)]
+    caps = tvfind._caps({}, kids=True, person=tvfind.NOBODY)
+    assert tvfind._mixed(rows + [({"title": "D", "genres": ["Drama"]}, "", {})], caps, 8) == rows
+
+
+def test_another_languages_shelf_comes_last_but_the_italian_job_does_not():
+    from hub import tvfind
+
+    assert tvfind._other_shelf({"title": "Le Film", "_category": "FR | Films"})
+    assert not tvfind._other_shelf({"title": "The Italian Job", "_category": "EN | Action"})
+
+
+async def test_taste_counts_and_seen_or_hidden_titles_stay_out(hub, people, monkeypatch):
+    """What this person watches moves up; what they have seen or said "Not for me" to is not offered; a grown-up
+    answering for the kids is not judged by their own history."""
+    from hub import taste
+
+    pid = "p-test"
+    cards = [{"kind": "movie", "title": f"{g} {i}", "year": 2020, "genres": [g], "rating": "7", "_pop": 30.0,
+              "movie_id": f"m:{g}:{i}"} for g in ("Western", "Romance", "Crime") for i in range(12)]
+    now = time.time()
+    bucket = {"movies": {f"m:Western:{i}": {"n": 3, "last": now} for i in range(3)}}
+    monkeypatch.setattr(hub.db, "watch_bucket", lambda who: bucket if who == f"person:{pid}" else {})
+    taste.hide(hub.db, pid, "m:Western:4", "Western 4")
+    got = await _find_in(hub, monkeypatch, cards, {"who": "me"}, who=f"person:{pid}")
+    titles = [i["title"] for i in got["items"]]
+    assert sum(t.startswith("Western") for t in titles) >= 6
+    assert not {"Western 0", "Western 1", "Western 2", "Western 4"} & set(titles)
+    kids = await _find_in(hub, monkeypatch, cards, {"who": "kids"}, who=f"person:{pid}", kids=True)
+    assert sum(i["title"].startswith("Western") for i in kids["items"]) < 8
+
+
+async def test_unknown_candidates_are_looked_up_for_next_time(hub, monkeypatch):
+    from hub import tvfind
+
+    asked = []
+
+    async def facts(key):
+        asked.append(key)
+        return {"tmdb_genres": [16], "tmdb_pop": 80.0, "tmdb_vote": 8.0, "tmdb_lang": "ja"}
+
+    monkeypatch.setattr(hub.artwork, "facts", facts)
+    card = {"kind": "series", "title": "Quiet One", "year": 2026, "genres": [], "series_id": "series:x:1"}
+    await _find_in(hub, monkeypatch, [card], {})
+    await asyncio.gather(*tvfind._learning)
+    assert asked == ["series:x:1"] and tvfind._anime(card) and card["_pop"] > 80
+    hub.artwork.remember("series:x:2", tmdb_genres=[16], tmdb_at=int(time.time()))
+    assert hub.artwork.needs_facts("series:x:2")  # a cartoon noted before its language was kept
+    hub.artwork.remember("series:x:2", tmdb_lang="en")
+    assert not hub.artwork.needs_facts("series:x:2")

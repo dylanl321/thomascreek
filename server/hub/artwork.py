@@ -41,6 +41,7 @@ FANART = "https://webservice.fanart.tv/v3"
 TVMAZE = "https://api.tvmaze.com"
 
 INDEX_TTL_S = 7 * 86400
+ANIMATION = 16  # TMDB's genre id
 SHOW_TTL_S = 7 * 86400  # a show's TVmaze page (summaries, stills)
 SHOW_MISS_S = 3600  # a show TVmaze didn't know, or a failed read: try again in an hour
 SAVE_EVERY_S = 5.0
@@ -595,17 +596,27 @@ class Artwork:
             ids = [g.get("id") for g in found.get("genres") or [] if isinstance(g, dict)]
         facts: dict[str, Any] = {"tmdb_genres": [int(i) for i in ids if isinstance(i, int)][:6],
                                  "tmdb_at": int(time.time())}
+        if isinstance(found.get("original_language"), str):
+            facts["tmdb_lang"] = found["original_language"][:5].casefold()  # Japanese and animated is anime (tvfind)
         for field, name in (("popularity", "tmdb_pop"), ("vote_average", "tmdb_vote")):
             value = found.get(field)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 facts[name] = round(float(value), 1)
         self.remember(key, **facts)
 
+    def needs_facts(self, key: str) -> bool:
+        """Whether `facts` would look this title up: never looked up, or a cartoon noted before its language was."""
+        meta = self.note(key)
+        if not meta.get("tmdb_at"):
+            return True
+        return ANIMATION in (meta.get("tmdb_genres") or []) and "tmdb_lang" not in meta
+
     async def facts(self, key: str) -> dict[str, Any]:
         """The title's TMDB facts (genres, popularity, score), looked up once and kept in its note. {} without a
         TMDB key, a name to look for or a match; a miss is noted so it isn't looked up again for a while."""
         meta = self.note(key)
-        if meta.get("tmdb_at") and (meta.get("tmdb_genres") is not None or time.time() - meta["tmdb_at"] < INDEX_TTL_S):
+        if not self.needs_facts(key) and (meta.get("tmdb_genres") is not None or
+                                          time.time() - meta["tmdb_at"] < INDEX_TTL_S):
             return meta
         title = meta.get("title") or meta.get("name")
         if not title and not meta.get("imdb") and not meta.get("tmdb"):
@@ -614,7 +625,8 @@ class Artwork:
             return {}
         found = await self._tmdb(meta, title, year_of(meta.get("year")), meta.get("kind") or "tv")
         if not found:
-            self.remember(key, tmdb_at=int(time.time()))
+            # A cartoon looked up again for its language keeps what was known; a blank says it was tried.
+            self.remember(key, tmdb_at=int(time.time()), **({"tmdb_lang": ""} if meta.get("tmdb_genres") else {}))
             return {}
         self._keep_facts(key, found)
         return self.note(key)
