@@ -20,7 +20,7 @@ import logging
 import math
 import struct
 from array import array
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -115,8 +115,21 @@ def checked(key: str, body: bytes, about: dict[str, Any]) -> Model:
 
 def load(*folders: Path) -> dict[str, Model]:
     """The last folder wins."""
+    out: dict[str, Model] = {}
+    for folder in folders or (FOLDER,):
+        out.update(_shipped() if folder == FOLDER else _read(folder))
+    return out
+
+
+@lru_cache(maxsize=1)
+def _shipped() -> dict[str, Model]:
+    """The hub's own models never change while it runs, so they are read once (4 MB; each test's hub kept a copy)."""
+    return _read(FOLDER)
+
+
+def _read(folder: Path) -> dict[str, Model]:
     out = {}
-    for path in (p for folder in folders or (FOLDER,) for p in sorted(folder.glob("*.json"))):
+    for path in sorted(folder.glob("*.json")):
         try:
             out[path.stem] = checked(path.stem, path.with_suffix(".bin").read_bytes(), json.loads(path.read_text()))
         except (OSError, ValueError, KeyError, TypeError, struct.error) as exc:

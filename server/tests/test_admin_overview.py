@@ -5,6 +5,7 @@ what changed. It is fast and never breaks when a part can't be read."""
 from __future__ import annotations
 
 import time
+from datetime import datetime
 
 import pytest
 
@@ -51,7 +52,8 @@ def test_a_broken_service_needs_you_and_a_held_one_is_fixing(hub, found):
 
 
 def test_fixes_chart_and_automatic_restarts_with_times(hub, found):
-    now = time.time()
+    # Today at noon: in the first hour of a day, "an hour ago" is yesterday (failed at 00:03, Dec 24 2026).
+    now = datetime.now(hub.policy.now().tzinfo).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
     selffix.log(hub, key="service:frigate", area="house", action="frigate_restart", by="hub", ok=True,
                 words="Frigate froze, so the hub restarted it.", title="Frigate", now=now - 3600)
     selffix.log(hub, key="service:plex", area="house", action="nas_start", by="hub", ok=False,
