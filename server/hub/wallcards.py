@@ -546,12 +546,17 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
         if not house.allowed(s):
             return {"hide": True}
         now, rows = house.now(s), []
+        # The heading has room for a few words: what is open is named in the house.
+        open_ = sum(len(r["open"]) for r in now["rooms"].values())
+        lit = sum(r["lights_on"] for r in now["rooms"].values())
         for f in (await house.plan(s))["floors"]:
             if f["id"] != "outside":
                 on = sum(now["rooms"].get(r["id"], {}).get("lights_on", 0) for r in f["rooms"])
                 rows.append({"name": f["name"], "value": f"{on} light{'s' if on != 1 else ''} on" if on else "Dark",
                              "open": f"map:{f['id']}"})
-        return {"line": now["line"], "card": {"rows": rows}}
+        lights = f"{lit} light{'s' if lit != 1 else ''} on" if lit else "All lights off"
+        line = f"{open_} open" if open_ else lights
+        return {"line": line, "card": {"rows": rows}}
 
     def lights_on(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         home = self.hub.home
