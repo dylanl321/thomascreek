@@ -3,6 +3,10 @@
 `hub/wallmap.py` (what is where, what goes on), `hub/wallmapplan.py` (shapes), `hub/routes/wallmap.py`. The page opens
 with the ref `map:` or `map:<floor or room id>` (navigation: kind `map`, the app's own full-screen drawing).
 
+Ways in, for whoever may see it: the house line (`summary`), the card `house_3d` (the House page of the starters; each
+floor opens on its own), "See it in 3D" on a room's page, and "The house" first in the app's rooms bar. All but the
+card reach a screen somebody has already saved, since the hub and the app add them as they are drawn.
+
 Who: a grown-up or a shared wall tablet, at home. A child, a child's tablet, a guest, a TV and anyone away get 403 with
 a sentence to show. Within it, locks, the garage and contacts need the `doors` right and cameras the `cameras` right.
 

@@ -32,9 +32,9 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
                               "kid_timer", "kid_quiz", "kid_joke", "kid_fact", "kid_move")),
     ("Kitchen", ("dinner", "tonight", "recipe", "meals", "shopping", "timers", "ovens", "appliances", "fridge",
                  "bins")),
-    ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "room_temps",
-                   "lights_on", "open_things", "glance", "doors", "cameras", "activity", "house_mode", "systems",
-                   "energy", "batteries", "printer", "console")),
+    ("The house", ("summary", "house_3d", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats",
+                   "room_temps", "lights_on", "open_things", "glance", "doors", "cameras", "activity", "house_mode",
+                   "systems", "energy", "batteries", "printer", "console")),
     ("Fun and more", ("media", "music", "now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),

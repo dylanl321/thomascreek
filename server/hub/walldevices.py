@@ -695,6 +695,8 @@ class WallDevices:
         buttons = [b for x in scenes if (b := self._button(s, x["name"], "scene.run", x["id"], {}))]
         dark = self._lights_off(s, [e for e in lights if self._state(e).get("state") == "on"])
         off = [dark] if dark else []
+        if self.hub.wall_map.allowed(s) and area in self.hub.wall_map._areas(s):
+            off.append({"title": "See it in 3D", "icon": "🏠", "open": f"map:{area}"})
         page["sections"] = []
         if buttons:
             page["sections"].append({"card": {"buttons": buttons + off}})
