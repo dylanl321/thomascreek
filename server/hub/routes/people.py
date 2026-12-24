@@ -13,8 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from .. import sportfollow, walledit, walltiles
-from .. import sportfollow, wallkids, walltiles
+from .. import sportfollow, walledit, wallkids, walltiles
 from ..home import iso
 from ..notify import Notifier, categories_for
 from ..policy import ROLES

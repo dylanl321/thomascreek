@@ -24,8 +24,7 @@ from .home import MP_PAUSE, MP_STOP, MP_TURN_OFF, MP_TURN_ON, iso, kind_for
 from .policy import TIERS, Decision, Subject, Target
 from .tvapp import TvAppError
 from .upnext import remember
-from . import tvwho, walltimers
-from . import tvwho, wallkids, wallplay
+from . import tvwho, wallkids, wallplay, walltimers
 
 if TYPE_CHECKING:
     from .state import Hub
@@ -1078,10 +1077,9 @@ class ActionRunner:
 
     async def _run_custom(self, s: Subject, plan: Plan) -> str:
         if plan.action == "grownup.call":
-            return await self.hub.wall_kids.call(s)
+            return await self.hub.wall_kids.call(s, plan.params["why"])
         if plan.action in walltimers.ACTIONS or plan.action == "shopping.recipe":
             return await self._run_wall(s, plan)
-            return await self.hub.wall_kids.call(s, plan.params["why"])
         if isinstance(plan.custom, dict) and plan.custom.get("tv_command"):
             return self._deliver_tv(plan, s)
         if plan.action.startswith("printer."):

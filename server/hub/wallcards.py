@@ -209,8 +209,7 @@ class Unread(Exception):
     """A service behind a card didn't answer: its words are the card's line."""
 
 
-class WallCards(WeatherCards, KitchenCards):
-class WallCards(WeatherCards, PlayCards):
+class WallCards(WeatherCards, KitchenCards, PlayCards):
     def __init__(self, hub: Any):
         self.hub = hub
 
