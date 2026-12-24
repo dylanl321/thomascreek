@@ -21,7 +21,7 @@ from . import Ask, PageError
 
 log = logging.getLogger("hub.wallpages.weather")
 
-GROWN_UPS = ("radar",)
+CHILDREN = ("weather",)        # and no radar: it shows where the house is
 DAYS_ON_BAR = 9
 TABS = (("hours", "Hours"), ("days", "Days"), ("rain", "Rain"), ("wind", "Wind"), ("warnings", "Warnings"))
 REFRESH_S = 300

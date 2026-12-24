@@ -376,7 +376,9 @@ class WallRadar:
                 got = await self._parts(provider, frame, z, x * SNAP, y * SNAP, w, h)
                 if got is None:
                     return None
-                out = await asyncio.to_thread(plain, got[0], got[2])
+                # The rings of a missing map stand around the house, which is seldom the middle here.
+                base = got[0] if got[1] else Image.new("RGB", (w, h), GROUND)
+                out = await asyncio.to_thread(plain, base, got[2])
                 if got[1]:
                     await asyncio.to_thread(_keep, path, out)
                 return out
