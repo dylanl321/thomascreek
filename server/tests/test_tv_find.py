@@ -799,3 +799,99 @@ def test_a_kids_library_is_read_again_a_grown_ups_is_kept(hub, monkeypatch):
     shelf.pop(0)
     assert titles(True) == ["Stays"]
     assert titles(False) == ["Gone Soon", "Stays"]
+
+
+def test_a_providers_one_text_of_genres_is_read_genre_by_genre():
+    """Dec 24 2026 live check: a thriller and a drama for "A good laugh". Read whole, "Thriller, Drama, Comedy" led
+    with comedy."""
+    from hub import tvfind
+
+    def film(title, genres):
+        return {"kind": "movie", "title": title, "year": 2024, "genres": [genres], "movie_id": title, "_pop": 20.0}
+
+    cards = [film("Tense", "Thriller, Drama, Comedy"), film("Sad", "Drama, Comedy"), film("Funny", "Comedy, Drama")]
+    rows = tvfind.rank(cards, {"mood": "laugh"}, {}, {}, set())
+    assert [c["title"] for c, _w, _s in rows] == ["Funny", "Sad", "Tense"]
+    assert rows[0][1] == "A good laugh" != rows[2][1]
+
+
+def _shelf(kind, n, pop):
+    return [{"kind": kind, "title": f"{kind} {'abcdefghijklmnopqrstuvwxyz'[i % 26]}{i}", "year": 2024,
+             "genres": ["Action"], "_pop": pop, f"{kind}_id": f"{kind}:{i}"} for i in range(n)]
+
+
+async def test_films_and_series_both_come_when_the_question_was_left_open(hub, monkeypatch):
+    """Dec 24 2026 live check: "Big action" was eight series."""
+    from hub import tvfind
+
+    seen: list = []
+    brain = _counting_brain([])
+
+    async def think(**kw):
+        seen.append([c["kind"] for c in kw["payload"]["candidates"]])
+        series = [c["n"] for c in kw["payload"]["candidates"] if c["kind"] == "series"][:8]
+        return SimpleNamespace(data={"picks": [{"n": n, "why": "Model's why"} for n in series], "reply": "Loud ones"},
+                               model="m", tier="cheap", tokens_in=1, tokens_out=1, cached=0, cost_usd=0.0,
+                               latency_ms=1, error=None)
+
+    cards = _shelf("series", 100, 60.0) + _shelf("movie", 20, 5.0)
+    plain = await _find_in(hub, monkeypatch, cards, {"mood": "action"})
+    assert [i["kind"] for i in plain["items"]].count("movie") == tvfind.EACH_KIND and len(plain["items"]) == 8
+
+    brain.router.think = think
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    body = await _find_in(hub, monkeypatch, cards, {"mood": "action"})
+    kinds = [i["kind"] for i in body["items"]]
+    assert body["by"] == "ai" and kinds.count("movie") == tvfind.EACH_KIND and len(kinds) == 8
+    assert body["items"][0]["reason"] == "Model's why"
+    assert seen[0].count("movie") == tvfind.EACH_KIND_CANDIDATES and len(seen[0]) == tvfind.CANDIDATES
+
+    only = await _find_in(hub, monkeypatch, cards, {"mood": "action", "kind": "series"})
+    assert {i["kind"] for i in only["items"]} == {"series"}
+
+
+async def test_the_models_answer_is_waited_for_behind_the_plain_picks(hub, monkeypatch):
+    """Dec 24 2026 live check: two of three asks kept the plain picks for good. The model ran past the press's own
+    deadline and the plain answer was kept as the full one."""
+    from hub import tvfind
+
+    brain = _counting_brain([])
+    real = brain.router.think
+
+    async def slow(**kw):
+        await asyncio.sleep(0.3)
+        return await real(**kw)
+
+    brain.router.think = slow
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    monkeypatch.setattr(tvfind, "PRESS_DEADLINE_S", -0.4)  # a press gives up after 0.1 s
+    monkeypatch.setattr(tvfind, "BEHIND_PLAIN_S", 5.0)
+    cards = _shelf("movie", 40, 9.0)
+    late = await _find_in(hub, monkeypatch, cards, {"mood": "action"})
+    assert late["pending"] and late["by"] == "rules"  # nothing on screen: plain picks in time
+    answers = {"mood": "action", "fresh": "any"}
+    quick = await _find_in(hub, monkeypatch, cards, answers, plain=True, who="person:x")
+    full = await tvfind.find(hub, answers, kids=False, child=False, who="person:x", ahead=False)
+    assert quick["pending"] and full["by"] == "ai" and not full["pending"]
+
+
+async def test_a_model_miss_is_asked_again_soon(hub, monkeypatch):
+    from hub import tvfind
+
+    calls: list = []
+    brain = _counting_brain(calls)
+    real = brain.router.think
+
+    async def broken(**kw):
+        raise RuntimeError("busy")
+
+    brain.router.think = broken
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    before = tvfind.tally()["missed"]
+    missed = await _find_in(hub, monkeypatch, _shelf("movie", 40, 9.0), {"mood": "action"}, who="person:x")
+    assert missed["by"] == "rules" and tvfind.tally()["missed"] == before + 1
+    brain.router.think = real
+    later = time.time() + tvfind.MISSED_TTL_S + 1
+    monkeypatch.setattr(tvfind.time, "time", lambda: later)
+    again = await tvfind.find(hub, {"mood": "action"}, kids=False, child=False, who="person:x", ahead=False)
+    assert again["by"] == "ai"
