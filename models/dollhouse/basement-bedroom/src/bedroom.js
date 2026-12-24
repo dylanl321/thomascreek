@@ -74,36 +74,69 @@ export function buildBedroom() {
   const io = (m) => { m.userData.interiorOnly = true; return m; };
 
   // ---------------- floor, walls, ceiling band, trim
-  B('floor_slab', arch, M.slab, -WT, W + WT, -0.3, -0.02, -WT, L + WT);
-  B('floor_carpet', arch, M.carpet(W / 1.2, L / 1.2), 0, W, -0.02, 0, 0, L);
+  // entry nook (Dec 2026 scan): beyond the left wall at the TV end, with the hall door in line with the TV wall
+  const NZ = 3.3, NX = -0.95;
+  B('floor_slab', arch, M.slab, -WT, W + WT, -0.3, -0.02, -WT, L + WT); B('floor_slab_nook', arch, M.slab, NX - WT, -WT, -0.3, -0.02, NZ - WT, L + WT);
+  B('floor_carpet', arch, M.carpet(W / 1.2, L / 1.2), 0, W, -0.02, 0, 0, L); B('floor_carpet_nook', arch, M.carpet(-NX / 1.2, (L - NZ) / 1.2), NX, 0, -0.02, 0, NZ, L);
   // BoxGeometry face order: +x, -x, +y, -y, +z, -z
   B('wall_bed', arch, M.wall, -WT, W + WT, 0, H, -WT, 0).material = [M.cut, M.cut, M.cut, M.wall, M.wall, M.wall];
   B('wall_prints', arch, M.wall, W, W + WT, 0, H, 0, L + WT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.wall];
-  const DZ0 = 2.85, DZ1 = 3.7, DHt = 2.05;                       // doorway on the left wall
+  const DZ0 = 0.56, DZ1 = 2.2, DHt = 2.05;                        // closet doors on the left wall, the nook-side leaf standing open
+  const HX0 = -0.8, HX1 = -0.02;                                 // hall door at the end of the nook, in the front wall
+  const topCut = (mat) => [mat, mat, M.cut, mat, mat, mat], endCut = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
   const leftWall = (n, z0, z1, y0, y1) => B(n, arch, M.wall, -WT, 0, y0, y1, z0, z1);
-  leftWall('wall_left_a', 0, DZ0, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
-  leftWall('wall_left_b', DZ1, L + WT, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
-  io(leftWall('wall_left_upper_a', 0, DZ0, CUT, H)); io(leftWall('wall_left_upper_b', DZ1, L + WT, CUT, H)); io(leftWall('wall_left_over_door', DZ0, DZ1, DHt, H));
-  B('wall_front', arch, M.wall, 0, W, 0, CUT, L, L + WT).material = [M.cut, M.cut, M.cut, M.wall, M.wall, M.wall];
-  io(B('wall_front_upper', arch, M.wall, 0, W, CUT, H, L, L + WT));
+  leftWall('wall_left_a', 0, DZ0, 0, CUT).material = endCut; leftWall('wall_left_b', DZ1, NZ, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.wall, M.cut];
+  // closet behind them (its depth is a guess: no photo shows inside)
+  const CX = -0.62, closetWall = (n, x0, x1, z0, z1) => { B(n, arch, M.wall, x0, x1, 0, CUT, z0, z1).material = topCut(M.wall); io(B(`${n}_upper`, arch, M.wall, x0, x1, CUT, H, z0, z1)); };
+  B('floor_slab_closet', arch, M.slab, CX - 0.1, -WT, -0.3, -0.02, DZ0 - 0.1, DZ1 + 0.1); B('floor_carpet_closet', arch, M.carpet((-WT - CX) / 1.2, (DZ1 - DZ0) / 1.2), CX, -WT, -0.02, 0, DZ0, DZ1);
+  closetWall('wall_closet_back', CX - 0.1, CX, DZ0 - 0.1, DZ1 + 0.1); closetWall('wall_closet_a', CX, -WT, DZ0 - 0.1, DZ0); closetWall('wall_closet_b', CX, -WT, DZ1, DZ1 + 0.1);
+  B('door_left_floor', arch, M.carpet(WT / 1.2, (DZ1 - DZ0) / 1.2), -WT, 0, -0.02, 0, DZ0, DZ1);
+  io(leftWall('wall_left_upper_a', 0, DZ0, CUT, H)); io(leftWall('wall_left_upper_b', DZ1, NZ, CUT, H)); io(leftWall('wall_left_over_door', DZ0, DZ1, DHt, H));
+  const nookSide = (n, y0, y1) => B(n, arch, M.wall, NX - WT, NX, y0, y1, NZ - WT, L + WT), nookBack = (n, y0, y1) => B(n, arch, M.wall, NX, -WT, y0, y1, NZ - WT, NZ);
+  nookSide('wall_nook_side', 0, CUT).material = topCut(M.wall); nookBack('wall_nook_back', 0, CUT).material = topCut(M.wall);
+  io(nookSide('wall_nook_side_upper', CUT, H)); io(nookBack('wall_nook_back_upper', CUT, H));
+  const frontWall = (n, x0, x1, y0, y1) => B(n, arch, M.wall, x0, x1, y0, y1, L, L + WT);
+  frontWall('wall_front', HX1, W, 0, CUT).material = topCut(M.wall); frontWall('wall_front_nook', NX, HX0, 0, CUT).material = topCut(M.wall);
+  io(frontWall('wall_front_upper', HX1, W, CUT, H)); io(frontWall('wall_front_nook_upper', NX, HX0, CUT, H)); io(frontWall('wall_front_over_door', HX0, HX1, DHt, H));
   // ceiling omitted (style guide); light gray-white band along the two standing walls
   B('ceiling_band_bed_wall', arch, M.ceiling, -WT, W, H, H + 0.08, 0, 0.45).material = [M.cut, M.cut, M.cut, M.ceiling, M.cut, M.ceiling];
   B('ceiling_band_prints_wall', arch, M.ceiling, W - 0.45, W + WT, H, H + 0.08, -WT, L + WT).material = [M.cut, M.ceiling, M.cut, M.ceiling, M.cut, M.cut];
   B('ceiling_band_corner', arch, M.cut, -WT, W + WT, H, H + 0.08, -WT, 0);
   B('crown_bed_wall', arch, M.trim, 0, W, H - 0.11, H, 0, 0.09, 0.01); B('crown_prints_wall', arch, M.trim, W - 0.09, W, H - 0.11, H, 0, L, 0.01);
-  io(B('crown_left_wall', arch, M.trim, 0, 0.09, H - 0.11, H, 0, L, 0.01)); io(B('crown_front_wall', arch, M.trim, 0, W, H - 0.11, H, L - 0.09, L, 0.01));
+  io(B('crown_left_wall', arch, M.trim, 0, 0.09, H - 0.11, H, 0, NZ, 0.01)); io(B('crown_front_wall', arch, M.trim, NX, W, H - 0.11, H, L - 0.09, L, 0.01));
   B('baseboard_bed_wall', arch, M.trim, 0, W, 0, 0.12, 0, 0.018); B('baseboard_prints_wall', arch, M.trim, W - 0.018, W, 0, 0.12, 0, L);
-  B('baseboard_left_a', arch, M.trim, 0, 0.018, 0, 0.12, 0, DZ0 - 0.07); B('baseboard_left_b', arch, M.trim, 0, 0.018, 0, 0.12, DZ1 + 0.07, L);
-  B('baseboard_front', arch, M.trim, 0, W, 0, 0.12, L - 0.018, L);
+  B('baseboard_left_a', arch, M.trim, 0, 0.018, 0, 0.12, 0, DZ0 - 0.07); B('baseboard_left_b', arch, M.trim, 0, 0.018, 0, 0.12, DZ1 + 0.07, NZ);
+  B('baseboard_nook_side', arch, M.trim, NX, NX + 0.018, 0, 0.12, NZ, L); B('baseboard_nook_back', arch, M.trim, NX, 0, 0, 0.12, NZ, NZ + 0.018);
+  B('baseboard_front', arch, M.trim, HX1 + 0.08, W, 0, 0.12, L - 0.018, L);
 
-  // ---------------- doorway (left wall) to the hall
+  // ---------------- white six-panel doors. A leaf is built in its own plane: local x = 0 (hinge) .. w, y = up, z = thickness, cut at CUT for the dollhouse
+  const doorLeaf = (name, parent, w, h) => { const g = G(name, parent), t = 0.04;
+    B(`${name}_slab`, g, M.white, 0, w, 0.01, CUT, 0, t).material = topCut(M.white); io(B(`${name}_slab_upper`, g, M.white, 0, w, CUT, h, 0, t));
+    const pw = (w - 0.3) / 2;
+    for (const [c, x] of [[1, 0.1], [2, 0.2 + pw]]) for (const [r, y0, y1] of [[1, 0.16, 0.72], [2, 0.86, 1.52], [3, 1.64, h - 0.12]])
+      for (const [f, z0, z1] of [['front', t, t + 0.01], ['back', -0.01, 0]]) {
+        if (y0 < CUT) B(`${name}_panel_${r}_${c}_${f}`, g, M.trim, x, x + pw, y0, Math.min(y1, CUT), z0, z1, 0.004);
+        if (y1 > CUT) io(B(`${name}_panel_${r}_${c}_${f}_upper`, g, M.trim, x, x + pw, Math.max(y0, CUT), y1, z0, z1, 0.004)); }
+    for (const [f, z] of [['front', t + 0.035], ['back', -0.035]]) sphere(`${name}_knob_${f}`, g, M.black, 0.028, w - 0.06, 0.98, z);
+    return g; };
+  // closet doors: a pair in the left wall; the nook-side leaf stands open into the room, the other is closed
   { const g = G('doorway_left', openings);
-    B('doorway_casing_a', g, M.trim, 0, 0.022, 0, CUT, DZ0 - 0.08, DZ0).material = [M.trim, M.trim, M.cut, M.trim, M.trim, M.trim];
-    B('doorway_casing_b', g, M.trim, 0, 0.022, 0, CUT, DZ1, DZ1 + 0.08).material = [M.trim, M.trim, M.cut, M.trim, M.trim, M.trim];
-    io(B('doorway_casing_a_upper', g, M.trim, 0, 0.022, CUT, DHt + 0.1, DZ0 - 0.08, DZ0)); io(B('doorway_casing_b_upper', g, M.trim, 0, 0.022, CUT, DHt + 0.1, DZ1, DZ1 + 0.08));
+    for (const [k, a, b, j0, j1] of [['a', DZ0 - 0.08, DZ0, DZ0, DZ0 + 0.02], ['b', DZ1, DZ1 + 0.08, DZ1 - 0.02, DZ1]]) {
+      B(`doorway_casing_${k}`, g, M.trim, 0, 0.022, 0, CUT, a, b).material = topCut(M.trim); io(B(`doorway_casing_${k}_upper`, g, M.trim, 0, 0.022, CUT, DHt + 0.1, a, b));
+      B(`doorway_jamb_${k}`, g, M.trim, -WT, 0, 0, CUT, j0, j1).material = topCut(M.trim); io(B(`doorway_jamb_${k}_upper`, g, M.trim, -WT, 0, CUT, DHt, j0, j1)); }
     io(B('doorway_casing_head', g, M.trim, 0, 0.022, DHt, DHt + 0.1, DZ0 - 0.08, DZ1 + 0.08));
-    B('doorway_jamb_a', g, M.trim, -WT, 0, 0, CUT, DZ0, DZ0 + 0.02); B('doorway_jamb_b', g, M.trim, -WT, 0, 0, CUT, DZ1 - 0.02, DZ1);
-  }
+    const cw = (DZ1 - DZ0 - 0.05) / 2, shut = doorLeaf('closet_door_a', g, cw, DHt - 0.02), open = doorLeaf('closet_door_b', g, cw, DHt - 0.02);
+    shut.position.set(-0.05, 0, DZ0 + 0.022); shut.rotation.y = -Math.PI / 2; open.position.set(0.0, 0, DZ1 - 0.065); open.rotation.y = -0.1; }
+  // entry nook: hall door in the front wall, standing open along the nook's outer wall; black ledge with a diamond mirror over it
+  { const g = G('entry_nook', openings);
+    for (const [k, a, b] of [['a', HX0 - 0.07, HX0], ['b', HX1, HX1 + 0.07]]) { B(`hall_door_casing_${k}`, g, M.trim, a, b, 0, CUT, L - 0.022, L).material = topCut(M.trim); io(B(`hall_door_casing_${k}_upper`, g, M.trim, a, b, CUT, DHt + 0.09, L - 0.022, L)); }
+    io(B('hall_door_casing_head', g, M.trim, HX0 - 0.07, HX1 + 0.07, DHt, DHt + 0.09, L - 0.022, L));
+    for (const [k, a, b] of [['a', HX0, HX0 + 0.02], ['b', HX1 - 0.02, HX1]]) { B(`hall_door_jamb_${k}`, g, M.trim, a, b, 0, CUT, L, L + WT).material = topCut(M.trim); io(B(`hall_door_jamb_${k}_upper`, g, M.trim, a, b, CUT, DHt, L, L + WT)); }
+    const hall = doorLeaf('hall_door_leaf', g, HX1 - HX0 - 0.05, DHt - 0.02); hall.position.set(HX0 + 0.025, 0, L); hall.rotation.y = Math.PI / 2 - 0.06;
+    const s = G('nook_ledge', furn), xc = (NX - WT) / 2 + 0.02;                    // on the nook's back wall, clear of the door
+    B('nook_ledge_top', s, M.black, xc - 0.28, xc + 0.28, 0.98, 1.01, NZ, NZ + 0.2, 0.005);
+    for (const [k, x] of [[1, xc - 0.2], [2, xc + 0.2]]) B(`nook_ledge_bracket_${k}`, s, M.black, x - 0.012, x + 0.012, 0.84, 0.98, NZ, NZ + 0.15);
+    for (const [nm, mat, r, z] of [['frame', M.black, 0.27, 0.012], ['glass', std('#cfd6da', 0.12, 0.7), 0.235, 0.02]]) { const m = io(cyl(`nook_mirror_${nm}`, s, mat, r, r, 0.016, xc, 1.5, NZ + z, 4)); m.rotation.x = Math.PI / 2; } }
 
   // ---------------- walnut mid-century bed (panel headboard), bedding
   const BX0 = 0.84, BX1 = 2.46, BC = (BX0 + BX1) / 2, BZ1 = 2.2;
@@ -175,7 +208,7 @@ export function buildBedroom() {
     L.P.book('prop_open_book', root, 2.88, 0.6, 0.22, -0.35, '#35506b', true);              // left open, face-up, on the right nightstand
     L.P.lamp('prop_lamp', root, 0.6, 0.6, 0.2, 0.3);                                       // little moon night-lamp on the left nightstand (night sparkle)
     L.P.shoes('prop_shoes', root, 2.85, 0.0, 2.6, 0.5, '#3f6fb0');                          // kicked off beside the bed
-    L.P.laundryBasket('prop_laundry_basket', root, 0.45, 0.0, 4.1, 0.2);                    // corner past the doorway
+    L.P.laundryBasket('prop_laundry_basket', root, 3.5, 0.0, 4.05, 0.2);                     // corner past the dresser, clear of the entry nook
   }
 
   // ---- brushed brass cone sconces (one each side of the bed), per sconce_ref.jpg
@@ -313,8 +346,8 @@ export const PRESETS = {
 };
 
 export const VIEWS = {
-  dollhouse: { pos: [-5.0, 9.4, 9.6], target: [2.0, 0.45, 2.1], fov: 31 },
-  hero: { pos: [-3.6, 5.0, 8.0], target: [2.0, 0.8, 1.7], fov: 36 },
+  dollhouse: { pos: [-5.4, 9.4, 9.9], target: [1.6, 0.35, 2.4], fov: 34 },
+  hero: { pos: [-4.4, 5.6, 8.9], target: [1.7, 0.7, 2.0], fov: 37 },
   photo: { pos: [0.3, 1.55, 4.35], target: [2.75, 1.05, 0.35], fov: 64, interior: true },
   sconces: { pos: [1.65, 1.35, 2.6], target: [1.65, 1.05, 0.0], fov: 58, interior: true },
   sconce_close: { pos: [2.35, 1.2, 0.95], target: [2.81, 1.05, 0.05], fov: 40, interior: true },

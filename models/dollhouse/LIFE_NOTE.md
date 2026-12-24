@@ -143,10 +143,10 @@ Units are metres, +Y is up, and each room keeps its existing origin (see `device
 - `prop_throw_blanket` (front-row right seat; origin at seat height)
 
 **Curtains:** these are the meshes the app sways (name contains `curtain`, not rod/track/light). Each mesh's **origin is at its heading** (top rod), and the geometry hangs down −Y. Sway = rotation about the mesh's local X (the rod direction).
-- `fireplace_curtain_1` and `fireplace_curtain_2`
+- `fireplace_curtain_1` to `fireplace_curtain_4` (3 and 4 are the outer sides of the two French doors)
 - `screen_curtain_1` and `screen_curtain_2`
-- `rear_black_curtain_cut` (dollhouse height)
-- `rear_black_curtain` (full height, interior views only, so it is not in the dollhouse GLB)
+- `rear_black_curtain_cut` and `rear_black_curtain_side_cut` (dollhouse height, open in the middle)
+- `rear_black_curtain` and `rear_black_curtain_side` (full height, interior views only, so they are not in the dollhouse GLB)
 - The `curtain_*` pivot groups from the earlier pass were removed, so they cannot double-sway.
 
 **Sparkles:**

@@ -943,6 +943,8 @@ class Forecasts:
         except Exception as exc:  # noqa: BLE001
             return {"place": p, "error": f"The forecast service didn't answer ({type(exc).__name__}).",
                     "places": self.places()}
+        if p["kind"] == "home":  # Home's line and the tablets go by the same radar, so every screen agrees
+            fc = with_rain_seen(fc, await safe(self.hub.wall_radar.over_home(), None))
         got = await asyncio.gather(*jobs)
         alerts, air = (live(got[0]) if got[0] is not None else None), got[1]
         outlook, radar = (got[2], got[3]) if not child else ([], None)

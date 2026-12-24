@@ -83,8 +83,8 @@
       "appearance": "BasementBedroom/appearance.json",
       "life": "BasementBedroom/life.json",
       "views": {
-        "dollhouse": { "position": [-5.0, 9.4, 9.6], "target": [2.0, 0.45, 2.1], "fov": 31 },
-        "close": { "position": [-3.6, 5.0, 8.0], "target": [2.0, 0.8, 1.7], "fov": 36 },
+        "dollhouse": { "position": [-5.4, 9.4, 9.9], "target": [1.6, 0.35, 2.4], "fov": 34 },
+        "close": { "position": [-4.4, 5.6, 8.9], "target": [1.7, 0.7, 2.0], "fov": 37 },
         "top": { "position": [2.0, 15.5, 7.0], "target": [2.0, 0.0, 2.25], "fov": 32 }
       }
     }

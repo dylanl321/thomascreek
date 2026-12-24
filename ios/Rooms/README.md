@@ -116,7 +116,7 @@ The app looks these up by name and skips anything missing. New clutter only need
 | Fan blades | `ceiling_fan_blades` (spins on Y) |
 | Washer / dryer drum | `washer_drum`, `dryer_drum`: a solid drum pivoted on its axle, spinning about local +Z (out of the door). Glow decals never spin |
 | Screens | `tv_screen`, `screen_surface` |
-| Curtains | exact names `fireplace_curtain_1`, `fireplace_curtain_2`, `screen_curtain_1`, `screen_curtain_2`, `rear_black_curtain_cut`; origin at the heading, sway about local X |
+| Curtains | exact names `fireplace_curtain_1` to `_4`, `screen_curtain_1`, `screen_curtain_2`, `rear_black_curtain_cut`, `rear_black_curtain_side_cut`; origin at the heading, sway about local X |
 | Window dust | a mesh whose name contains both `window` and `glass`, or `skylight_diffuser` |
 | Steam | the names in that scene's `steam` list (`prop_mug`, `prop_kettle`); the emitter sits at the top of the prop's bounds |
 | Night sparkles | one mesh at the lamp, not the group at the room origin: `table_lamp_shade`, `table_lamp_booth_shade`, `table_lamp_1_shade`, `table_lamp_2_shade`, `dresser_lamp_shade`, `sconce_left_shade`, `sconce_right_shade`, `sconce_left_bulb_1`, `sconce_right_bulb_1`, `chandelier_bulb_1`, `chandelier_bulb_4`, `chandelier_lower_bulb_1`, `dining_pendant_bulb`, `flower_light_head`, `flower_light_bloom_1`, `prop_lamp` |

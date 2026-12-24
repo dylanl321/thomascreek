@@ -214,8 +214,8 @@ final class DollhouseAmbient {
     /// The curtain meshes, by exact name. Each pivots at its heading (top rod) and hangs down -Y,
     /// so a small turn about local X (the rod) is a sway, never a slide across the room.
     static let curtainNames = [
-        "fireplace_curtain_1", "fireplace_curtain_2", "screen_curtain_1", "screen_curtain_2",
-        "rear_black_curtain_cut"
+        "fireplace_curtain_1", "fireplace_curtain_2", "fireplace_curtain_3", "fireplace_curtain_4",
+        "screen_curtain_1", "screen_curtain_2", "rear_black_curtain_cut", "rear_black_curtain_side_cut"
     ]
 
     private func syncCurtains(_ stage: DollhouseStage) {

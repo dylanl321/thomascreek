@@ -1,10 +1,11 @@
-"""The weather behind a wall tablet's tiles: how much of each thing the app draws there. The hub reads the forecast, the
-tablet only draws. Sent as `weather.sky` of `/v1/home` to wall tablets (docs/wall.md, Backgrounds)."""
+"""The weather behind a wall tablet's tiles and at the top of the iPhone's Home: how much of each thing the app draws
+there. The hub reads the forecast, the screen only draws. Sent as `weather.sky` of `/v1/home` (docs/wall.md,
+Backgrounds)."""
 
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .wallweather import moon_angle
@@ -21,7 +22,8 @@ HAZE_MILES = 3
 
 
 def sky(now: dict[str, Any], at: datetime) -> dict[str, Any]:
-    """`{clouds, rain, snow, fog: 0-1, wind: mph, below zero to the left, thunder, moon: degrees past the new moon}`."""
+    """`{clouds, rain, snow, fog: 0-1, wind: mph, below zero to the left, thunder, moon: degrees past the new moon,
+    zone: minutes ahead of UTC at the house}`, so a phone far away shows the house's hour."""
     known = now.get("code")
     code = -1 if known is None else int(known)
     rain, snow = RAIN.get(code, 0.0), SNOW.get(code, 0.0)
@@ -34,7 +36,8 @@ def sky(now: dict[str, Any], at: datetime) -> dict[str, Any]:
     if rain or snow:
         clouds = max(clouds, 0.6 + 0.4 * max(rain, snow))  # nothing falls from a clear sky, whatever the cover says
     return {"clouds": round(min(1.0, clouds), 2), "rain": rain, "snow": snow, "fog": round(fog, 2),
-            "wind": _across(now), "thunder": code in THUNDER, "moon": round(moon_angle(at))}
+            "wind": _across(now), "thunder": code in THUNDER, "moon": round(moon_angle(at)),
+            "zone": round((at.utcoffset() or timedelta()).total_seconds() / 60)}
 
 
 def _across(now: dict[str, Any]) -> int:

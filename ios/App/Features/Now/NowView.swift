@@ -45,7 +45,7 @@ struct NowView: View {
             .padding(.top, 8)
             .screen()
         }
-        .background(Backdrop())
+        .background(SkyBackdrop())
         .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(.bar) }
         .refreshable { await store.refreshAll() }
         .toolbar(.hidden, for: .navigationBar)

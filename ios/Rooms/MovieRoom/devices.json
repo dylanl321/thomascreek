@@ -597,6 +597,24 @@
         "sway_axis_local": "x"
       },
       {
+        "name": "fireplace_curtain_3",
+        "heading_world_m": [
+          0.09,
+          2.4,
+          0.76
+        ],
+        "sway_axis_local": "x"
+      },
+      {
+        "name": "fireplace_curtain_4",
+        "heading_world_m": [
+          0.09,
+          2.4,
+          6.16
+        ],
+        "sway_axis_local": "x"
+      },
+      {
         "name": "screen_curtain_1",
         "heading_world_m": [
           1.03,
@@ -617,7 +635,16 @@
       {
         "name": "rear_black_curtain_cut",
         "heading_world_m": [
-          2.7,
+          1.335,
+          1.1,
+          8.72
+        ],
+        "sway_axis_local": "x"
+      },
+      {
+        "name": "rear_black_curtain_side_cut",
+        "heading_world_m": [
+          4.875,
           1.1,
           8.72
         ],
