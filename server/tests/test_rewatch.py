@@ -30,7 +30,7 @@ def test_names_match_past_provider_tags():
     assert rewatch.norm("NF - Seinfeld 4K (1989)") == "seinfeld"
 
 
-def test_the_row_has_one_copy_of_each_listed_show_and_starts_a_shuffle(hub, people):
+def test_the_row_has_one_copy_of_each_listed_show_and_starts_a_shuffle(hub, people, no_bedtime_near):
     _library(hub)
     publish(hub, None, can_request=False)
     dylan = people["phones"]["Dylan"]

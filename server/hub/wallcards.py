@@ -260,7 +260,7 @@ class WallCards(WeatherCards):
         for i, h in enumerate((fc.get("hourly") or [])[::step][:n]):
             at = datetime.fromisoformat(h["t"])
             top = "Now" if i == 0 else f"{at.hour % 12 or 12} {'am' if at.hour < 12 else 'pm'}"
-            cols.append({"top": top, "icon": icon(h.get("symbol")), "big": _deg(h.get("temp")),
+            cols.append({"top": top, "icon": icon(h.get("symbol")), "art": h.get("art"), "big": _deg(h.get("temp")),
                          "sub": _chance(h.get("rain_chance"))})
         return {"line": fc.get("next_hour") or None, "card": {"columns": cols}}
 
@@ -271,7 +271,7 @@ class WallCards(WeatherCards):
         cols = []
         for d in (fc.get("daily") or [])[:n]:
             day = _date(d.get("date"))
-            cols.append({"top": _day(day, today) if day else "", "icon": icon(d.get("symbol")),
+            cols.append({"top": _day(day, today) if day else "", "icon": icon(d.get("symbol")), "art": d.get("art"),
                          "big": _deg(d.get("high")),
                          "sub": " · ".join(x for x in (_deg(d.get("low")), _chance(d.get("rain_chance"))) if x)})
         return {"card": {"columns": cols}}

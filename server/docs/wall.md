@@ -124,7 +124,9 @@ tree, energy, ask, steam, countdown, media`
 `GET /v1/wall/data?id=` answers `{"tiles": {"<tile>@<x>,<y>": {...}}}` for the screen the tablet shows (every
 page and the screensaver). A tile with `data` (the same kind in the same place on two pages, set up
 differently) is found at that key instead. Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
-plain words to show when there is nothing else (one that fails never takes the others down).
+plain words to show when there is nothing else (one that fails never takes the others down). A tile that takes longer than
+0.7 s answers with what it last showed that caller, at most ten minutes old, and is up to date at the next read. The steam
+shower, countdowns, chores and the shopping list are always read first, and what a TV plays is always this second's.
 
 | tile | body | presses |
 |---|---|---|
@@ -141,9 +143,10 @@ plain words to show when there is nothing else (one that fails never takes the o
 
 Every other tile the hub fills (`hub/wallcards.py`, `CARDS`) is a card: `{title, line?, hide?, card}`. The tablet draws the
 card and doesn't know what it is about, so **a new kind of tile is a function on the hub and no app build**. A card has any
-of `icon, big, sub, tone, progress` · `text` · `columns[{top, icon, big, sub, tone}]` ·
+of `icon, art, big, sub, tone, progress` · `text` · `columns[{top, icon, art, big, sub, tone}]` ·
 `rows[{group, icon, name, value, sub, tone, at, progress, done, tick, buttons}]` · `buttons[{title, action, target, params, confirm}]` (`confirm`: the first tap only shows these words; a second one within a few seconds sends it)
-(sent to `POST /v1/actions` as they stand) · `images[path], every_s` · `loop{ms, hold_ms, views[{name, frames[path]}]}`. `tone` is `ok, warn, alert, accent`; `at` counts down;
+(sent to `POST /v1/actions` as they stand) · `images[path], every_s` · `loop{ms, hold_ms, views[{name, frames[path]}]}`. `art` names one of the app's own moving weather pictures (`hub/weather.py` `art`; the app's `assets/weather`), drawn in place of `icon`; an app without that picture draws the `icon`. `/v1/home` `weather.art` is the same.
+`tone` is `ok, warn, alert, accent`; `at` counts down;
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 
 `radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
@@ -154,7 +157,8 @@ my_day, my_lights, sleep, call_grownup`
   app that can't play one shows `images`, the newest picture. Each picture's address holds its time and never changes.
 - **Radar** (`hub/wallradar.py`): `GET /v1/wall/radar/{near|region}/{UTC time}/{w}x{h}.jpg`, the Weather page's radar over a
   U.S. Geological Survey map with the house in the middle, made to the tile's size. 404 when that scan has passed (a loop
-  leaves it out). Never for a child-like caller, whose Weather page has no radar either.
+  leaves it out). Never for a child-like caller, whose Weather page has no radar either. While a
+  wall tablet is in use the hub makes these pictures as each scan arrives, for every radar tile on the wall screens.
 - Settings: `radar.view` (near, region), `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
   `photo.photos/every_s`, and `title` on any card.
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
@@ -180,7 +184,12 @@ kids' one or a child is picked on it), and never the provider's grown-up section
 - `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
   hub turns the TV on, opens Thomas Creek TV from the Apple TV's list of apps (its link makes tvOS ask first) and hands it
   the title. A start that fails is taken back, so nothing plays later.
-- `POST /v1/wall/media/press` `{key}`: a key from `now.buttons`.
+- `POST /v1/wall/media/press` `{key, position_s?, track?}`: a key from `now.buttons` or `now.pad`, `seek` with `position_s`, or
+  `track` with an id from `now.audio` or `now.subtitles`. The answer's `now` already shows what the press changed.
+- The rest of the remote, in `now`, each only when it works right now: `seek: true` (the timeline can be dragged), `next
+  {id, title}` (with a `next` button), `audio[]` and `subtitles[]` `{id, name, detail?, on}` (from a TV app that lists its
+  tracks), `pad[{key, title}]` (the arrows, OK, Back and Home of the TV's own remote, also for other apps). The skip buttons
+  are `skip_back` (10 s) and `skip_forward` (30 s). A TV app that says it is paused gets one `play` or `pause` button and `state: paused`.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
 picture last. `params.style` is `grid` (default), `one_big` (the `lead` large, the rest beside it) or `single` (only the

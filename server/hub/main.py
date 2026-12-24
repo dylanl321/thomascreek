@@ -70,6 +70,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         report_task = None
         feed_task = None
         follow_task = None
+        radar_task = None
         if start_background:
             # Worker threads that say how long a job waited for one (#474), on /v1/ping/timings as `pool`.
             pool = MeasuredPool()
@@ -117,6 +118,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             from . import sportfollow
 
             follow_task = asyncio.create_task(sportfollow.loop(h))  # a push as a followed team's game starts
+            radar_task = asyncio.create_task(h.wall_radar.run())  # the wall tablets' radar, before they ask
             if h.config.hub.bonjour:
                 from .bonjour import advertise
 
@@ -147,6 +149,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             feed_task.cancel()
         if follow_task is not None:
             follow_task.cancel()
+        if radar_task is not None:
+            radar_task.cancel()
         if zc is not None:
             await zc.async_close()
         await h.stop()

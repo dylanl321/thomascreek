@@ -11,6 +11,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from hub import walltiles
+from hub.wallmedia import Screen
+
 from .test_wall_screens import _tablet
 
 
@@ -385,3 +388,46 @@ def test_a_wall_tablet_updates_itself_from_the_hub(tablet, hub, people):
     assert hub.phone_app.latest() is None
     avery = people["phones"]["Avery"]
     assert avery.client.get("/v1/wall/update", headers=avery.h).status_code == 403
+
+
+def test_a_slow_tile_shows_what_it_last_showed(tablet, hub, monkeypatch):
+    calls = []
+
+    async def meals(_s, _t):
+        calls.append(1)
+        if len(calls) > 1:
+            await asyncio.sleep(0.5)
+        return {"line": f"read {len(calls)}"}
+
+    monkeypatch.setattr(walltiles, "TILE_WAIT_S", 0.05)
+    monkeypatch.setattr(hub.wall_tiles.cards, "meals", meals)
+    monkeypatch.setattr(hub.wall_tiles.cards, "shopping", meals)
+    assert _show(hub, tablet, {"tile": "meals"})["meals@0,0"]["line"] == "read 1", "nothing kept yet: it waits"
+
+    def again():
+        return tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["meals@0,0"]["line"]
+
+    began = time.monotonic()
+    assert again() == "read 1" and time.monotonic() - began < 0.4
+    assert again() == "read 1" and len(calls) == 2, "one read at a time"
+    time.sleep(0.7)
+    monkeypatch.setattr(walltiles, "TILE_WAIT_S", 0.0)
+    assert again() == "read 2", "the slow read arrived meanwhile"
+    monkeypatch.setattr(walltiles, "LAST_KEEP_S", 0.0)
+    assert again().startswith("read ") and hub.wall_tiles._last.keys() != set(), "too old: it waits again"
+    got = _show(hub, tablet, {"tile": "shopping"})["shopping@0,0"]["line"]
+    assert got == f"read {len(calls)}", "a press: never kept"
+    assert not any("'shopping'" in k for k in hub.wall_tiles._last)
+
+
+def test_kept_posters_belong_to_one_viewer(hub, tablet, monkeypatch):
+    s = hub.subject_for(hub.db.device(tablet.device_id), True)
+    sc = Screen("Projector", "tv1", who="p:grown")
+    monkeypatch.setattr(hub.wall_media, "screen", lambda _s, _p: sc)
+    grown = hub.wall_media.viewer(s, {"tile": "media"})
+    sc = Screen("Projector", "tv1", who="p:child", kids=True, allowed={"G"})
+    assert hub.wall_media.viewer(s, {"tile": "media"}) != grown
+    monkeypatch.setattr(hub.wall_media, "now", lambda _s, _sc: {"line": "Off"})
+    last = {"title": "Watch", "media": {"now": {"line": "On"}, "items": [1]}}
+    got = hub.wall_media.renewed(s, {"tile": "media"}, last)
+    assert got == {"title": "Watch", "media": {"now": {"line": "Off"}, "items": [1]}}

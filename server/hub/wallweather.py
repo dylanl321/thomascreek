@@ -20,6 +20,7 @@ log = logging.getLogger("hub.wallweather")
 
 DRY = 0.005                                                 # inches in 15 minutes
 RAIN = ((0.025, "Light"), (0.075, "Steady"), (9e9, "Heavy"))
+FALLING = {"Light": ("drizzle", "snow"), "Steady": ("rain", "snow"), "Heavy": ("extreme-rain", "extreme-snow")}
 LIKELY = 50                                                 # percent: worth naming the hour
 J2000 = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)
 PHASES = ("🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘")
@@ -92,7 +93,9 @@ class WeatherCards:
                 v = m.get("precip") or 0
                 words = "Dry" if v < DRY else next(w for top, w in RAIN if v < top)
                 cols.append({"top": "Now" if i == 0 else self._clock(m["t"]).removesuffix(" am").removesuffix(" pm"),
-                             "icon": "▫️" if v < DRY else "❄️" if snowy else "💧", "sub": words,
+                             "icon": "▫️" if v < DRY else "❄️" if snowy else "💧",
+                             "art": None if v < DRY else FALLING[words][snowy],
+                             "sub": words,
                              "tone": "warn" if words == "Heavy" else None})
             return {"line": fc.get("next_hour") or None, "card": {"columns": cols}}
         now = self._now()
@@ -102,7 +105,8 @@ class WeatherCards:
         later = f"{round(wet['rain_chance'])}% chance " + (
             "this hour" if wet["t"][:13] == hour else f"around {hour_words(wet['t'], now)}") if wet else \
             "None likely in the next two days"
-        return {"card": {"icon": "☂️" if wet else "🌤️", "big": "Dry for now" if wet else "Dry", "sub": later}}
+        return {"card": {"icon": "☂️" if wet else "🌤️", "big": "Dry for now" if wet else "Dry", "sub": later,
+                         "art": "umbrella" if wet else (fc.get("now") or {}).get("art")}}
 
     async def outside(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         from .wallcards import _deg, icon
@@ -120,7 +124,7 @@ class WeatherCards:
         if n.get("humidity") is not None:
             parts.append(f"humidity {round(n['humidity'])}%")
         words = " · ".join(p for p in parts if p)
-        return {"card": {"icon": icon(n.get("symbol")), "big": _deg(n["temp"]), "sub": words}}
+        return {"card": {"icon": icon(n.get("symbol")), "art": n.get("art"), "big": _deg(n["temp"]), "sub": words}}
 
     async def wear(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         fc = await self._forecast()
@@ -172,4 +176,5 @@ class WeatherCards:
         full = next_full_moon(now)
         days = (full.date() - now.date()).days
         when = "tonight" if days == 0 else "tomorrow" if days == 1 else f"{full:%a, %b} {full.day}"
-        return {"card": {"icon": PHASES[i], "big": PHASE_NAMES[i], "sub": f"{lit}% lit · full moon {when}"}}
+        return {"card": {"icon": PHASES[i], "big": PHASE_NAMES[i], "sub": f"{lit}% lit · full moon {when}",
+                         "art": "moon-" + PHASE_NAMES[i].removesuffix(" moon").lower().replace(" ", "-")}}

@@ -185,6 +185,13 @@ def test_search_finds_both_libraries_and_never_the_grown_up_section(hub, tablet)
     assert _get(tablet, "/search", q="d").status_code == 400
 
 
+def test_a_year_written_as_a_date_is_the_same_show(hub, tablet):
+    hub.db.kv_set("tv.plex.index", [{"kind": "movie", "id": "72", "title": "Ice", "year": 2006, "rating": "PG"},
+                                    {"kind": "movie", "id": "73", "title": "Ice", "year": "2006-07-07",
+                                     "rating": "PG"}])
+    assert [i["line"] for i in _get(tablet, "/search", q="ice").json()["items"]] == ["2006"]
+
+
 def test_a_show_goes_on_where_that_tv_stopped(hub, tablet, monkeypatch):
     page = _get(tablet, "/title", ref=SHOW).json()
     assert page["title"] == "Monk" and page["play"] == {"id": "ep:thomas-creek:501", "label": "Play S1 E1"}
@@ -252,3 +259,94 @@ def test_practice_mode_starts_nothing(hub, tablet):
     hub.config.hub.dry_run = True
     r = _play(tablet, FILM)
     assert r.json()["dry_run"] and not hub.tv_app.pending_commands(ATV) and not hub.calls
+
+
+def _press(ph, key, **more):
+    return ph.client.post("/v1/wall/media/press", headers=ph.h, json={"key": key, **more})
+
+
+def _reports(hub, tablet, **playing):
+    """The TV app's own report, as its heartbeat sends it."""
+    hub.home.states[EID]["state"] = "on"
+    hub.tv_app.record_state(ATV, {"playing": playing, "foreground": True})
+    return _get(tablet, "/now").json()
+
+
+def _sent(hub, monkeypatch):
+    out = []
+    publish = hub.bus.publish
+
+    def note(event, **kw):
+        if event.get("type") == "tv_remote":
+            out.append({k: v for k, v in event["data"].items() if k in ("command", "position_s", "track_id")})
+        return publish(event, **kw)
+
+    monkeypatch.setattr(hub.bus, "publish", note)
+    return out
+
+
+TRACKS = [{"id": "a0", "name": "English", "detail": "Dolby 5.1", "on": True}, {"id": "a1", "name": "Spanish"},
+          {"id": "s-off", "name": "Subtitles off", "on": True}, {"id": "s0", "name": "English"},
+          {"id": "x9", "name": "Not a track"}, {"id": "s1"}]
+
+
+def test_the_remote_skips_pauses_and_picks_a_language(hub, tablet, monkeypatch):
+    sent = _sent(hub, monkeypatch)
+    film = {"title": "Dune", "kind": "movie", "movie_id": FILM, "duration_s": 7200, "paused": False}
+    now = _reports(hub, tablet, **film, position_s=600, tracks=TRACKS)
+    keys = [b["key"] for b in now["buttons"]]
+    assert now["seek"] and {"skip_back", "pause", "skip_forward"} <= set(keys)
+    assert not {"play", "play_pause", "rewind", "fast_forward", "next"} & set(keys)
+    assert [t["id"] for t in now["audio"]] == ["a0", "a1"] and [t["id"] for t in now["subtitles"]] == ["s-off", "s0"]
+
+    now = _press(tablet, "skip_forward").json()["now"]
+    assert 630 <= now["position_s"] <= 632, "the wall shows the new place before the TV reports"
+    assert _press(tablet, "seek", position_s=9000).json()["now"]["position_s"] == 7195, "never past the end"
+    now = _press(tablet, "pause").json()["now"]
+    assert now["state"] == "paused" and "play" in [b["key"] for b in now["buttons"]] and now["position_age_s"] == 0
+    now = _press(tablet, "track", track="s0").json()["now"]
+    assert [t["id"] for t in now["subtitles"] if t["on"]] == ["s0"] and now["audio"][0]["on"]
+    assert _press(tablet, "track", track="s7").status_code == 409
+    assert _press(tablet, "seek").status_code == 400
+    assert [c["command"] for c in sent] == ["seek", "seek", "pause", "track"]
+    assert sent[-1]["track_id"] == "s0" and 630 <= sent[0]["position_s"] <= 632
+    # The TV's own word wins again.
+    now = _reports(hub, tablet, **film, position_s=100)
+    assert now["state"] == "playing" and now["position_s"] == 100 and "audio" not in now
+
+
+def test_an_app_that_never_says_paused_keeps_the_one_button(hub, tablet):
+    now = _reports(hub, tablet, title="Dune", kind="movie", movie_id=FILM, position_s=600, duration_s=7200)
+    assert now["state"] == "playing"
+    assert _press(tablet, "pause").json()["now"]["state"] == "playing"
+
+
+def test_next_episode(hub, tablet):
+    def next_of(ep, **more):
+        now = {}
+        for _ in range(50):
+            now = _reports(hub, tablet, title="Monk", kind="episode", episode_id=ep, series_id=SHOW, position_s=60,
+                           duration_s=2400, **more)
+            if now.get("next"):
+                break
+            time.sleep(0.01)
+        return now
+
+    now = next_of("ep:thomas-creek:501")
+    assert now["next"] == {"id": "ep:thomas-creek:502", "title": "S1 E2 · Two"}
+    assert "next" in [b["key"] for b in now["buttons"]]
+    _box(hub)
+    assert _press(tablet, "next").json()["message"] == "Starting Monk · S1E2"
+    assert "next" not in next_of("ep:thomas-creek:502"), "the last one"
+    assert _press(tablet, "next").status_code == 409
+
+
+def test_live_tv_has_no_timeline(hub, tablet):
+    now = _reports(hub, tablet, title="News", kind="live", channel_key="xc:thomas-creek:15")
+    assert "seek" not in now and "next" not in now
+    assert _press(tablet, "skip_back").status_code == 409
+
+
+def test_phones_do_not_get_the_tracks_in_every_event(hub, tablet):
+    _reports(hub, tablet, title="Dune", kind="movie", movie_id=FILM, position_s=600, duration_s=7200, tracks=TRACKS)
+    assert "tracks" not in hub.tv_app.watch_event(ATV)["playing"]

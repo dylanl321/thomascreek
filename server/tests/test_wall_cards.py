@@ -244,7 +244,7 @@ def test_the_forecast_cards_read_the_houses_forecast(tablet, hub, monkeypatch):
     async def forecast(lat, lon):
         return {"now": {"uv": 1, "uv_words": "Low", "is_day": True}, "next_hour": "No rain for two hours",
                 "hourly": [{"t": f"2026-12-23T{h:02d}:00", "temp": 30 + h, "symbol": "cloud.snow.fill",
-                            "rain_chance": 40} for h in range(12, 24)],
+                            "art": "snow", "rain_chance": 40} for h in range(12, 24)],
                 "daily": [{"date": f"2026-12-{d}", "high": 40, "low": 28, "symbol": "sun.max.fill", "rain_chance": 5}
                           for d in range(23, 30)], "sunrise": "2026-12-23T07:40", "sunset": "2026-12-23T16:58"}
 
@@ -256,7 +256,8 @@ def test_the_forecast_cards_read_the_houses_forecast(tablet, hub, monkeypatch):
     monkeypatch.setattr(hub.forecasts, "air", air)
     got = _show(hub, tablet, {"tile": "hourly"}, {"tile": "forecast"}, {"tile": "sun"})
     cols = got["hourly"]["card"]["columns"]
-    assert cols[0] == {"top": "Now", "icon": "❄️", "big": "42°", "sub": "40%"} and cols[1]["top"] == "1 pm"
+    assert cols[0] == {"top": "Now", "icon": "❄️", "big": "42°", "sub": "40%", "art": "snow"}
+    assert cols[1]["top"] == "1 pm"
     assert [c["top"] for c in got["forecast"]["card"]["columns"]][:3] == ["Today", "Tomorrow", "Fri"]
     assert got["sun"]["card"]["rows"][1]["value"] == "4:58 pm"
 
