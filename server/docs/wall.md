@@ -58,6 +58,7 @@ room or assigned to the tablet replaces the day one. A change sends `wall_screen
 Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
 push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
 `target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's light (leak, smoke, gas).
 
 ## Screen (what a design saves)
 

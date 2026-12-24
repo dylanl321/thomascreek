@@ -73,9 +73,13 @@ class WallSignals:
             going: str | None = None) -> dict[str, Any]:
         """`going` is what the room is at (hub/wallactivity.py): a film wants the dark, a game its own blue."""
         at = time.time()
-        alert = self._alert(s, at)
+        # A child is asleep beside this one: from bedtime to waking only an alarm lights it, with no camera over it.
+        asleep = self.hub.wall_kids.on(s) and self.hub.wall_kids.moment(s) == "night"
+        alert = None if asleep else self._alert(s, at)
         out: dict[str, Any] = {"alert": alert}
         try:
+            if asleep:
+                return {**out, "light": self._hazard()}
             light = self._pick(s, at, alert)
             if going == "playing":
                 if light and not light["pulse"] and not (alert and alert["big"]):
@@ -87,7 +91,7 @@ class WallSignals:
             out["light"] = light
         except Exception as exc:  # noqa: BLE001  the light never costs a tablet its doorbell
             log.warning("wall light failed: %s", type(exc).__name__)
-            out["light"] = mode_light
+            out["light"] = None if asleep else mode_light
         return out
 
     def _alert(self, s: Subject, at: float) -> dict[str, Any] | None:
