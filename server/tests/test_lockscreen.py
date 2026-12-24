@@ -62,7 +62,7 @@ def _events(apns, token=None):
 
 
 def test_a_package_takes_the_lock_screen_from_now_playing(hub, home_client, people, monkeypatch):
-    monkeypatch.setattr(lockscreen, "_bedtimes", lambda h, person, now: [])  # run at bedtime, that card would come first
+    monkeypatch.setattr(lockscreen, "_bedtimes", lambda h, person, now: [])  # not at bedtime
     monkeypatch.setattr(nowplaying_live, "kick", lambda h: None)
     monkeypatch.setattr(lockscreen, "kick", lambda h: None)
     _, tv_headers = _tv(hub, home_client)
@@ -105,7 +105,7 @@ def test_a_package_takes_the_lock_screen_from_now_playing(hub, home_client, peop
 
 
 def test_a_leak_replaces_the_card_in_place_and_lights_it_up(hub, home_client, people, monkeypatch):
-    monkeypatch.setattr(lockscreen, "_bedtimes", lambda h, person, now: [])  # run at bedtime, that card would come first
+    monkeypatch.setattr(lockscreen, "_bedtimes", lambda h, person, now: [])  # not at bedtime
     monkeypatch.setattr(lockscreen, "kick", lambda h: None)
     apns = FakeApns()
     hub.apns = apns  # type: ignore[assignment]
