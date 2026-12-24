@@ -13,8 +13,8 @@ import respx
 
 from hub.actions import ActionError
 from hub.policy import Subject
-from hub.wallpages import TILE_OPENS, check
 from hub.walldevices import DeviceError, joined, lasted, number, readings, runs, thin
+from hub.wallpages import TILE_OPENS, check
 
 from .test_wall_screens import _tablet
 
@@ -212,13 +212,14 @@ def test_a_room_has_its_controls_and_its_temperature(house, recorder):
     [lamp] = _part(page, "controls")
     assert lamp["title"] == "Theo's lamp" and lamp["open"] == "device:light.theo_room"
     assert (lamp["look"], lamp["hue"]) == ("lamp", "light") and page["plan"] == {"show": "all", "room": "theo_room"}
-    [dial] = next(x for x in page["sections"] if x.get("title") == "Temperature")["controls"]
+    [dial] = next(x for x in page["sections"] if x.get("title") == "Heating")["controls"]
     assert dial["target"] == "climate.theo_room" and dial["look"] == "dial"
     assert [t["id"] for t in page["tabs"]] == ["now", "history", "sensors"] and not recorder.called
     assert {r["name"] for r in _rows(_go(house.wall_devices.room(WALL, "theo_room", "sensors", None)))} == {
         "Theo Shelf", "Theos Closet"}
     [front] = _part(_go(house.wall_devices.room(WALL, "front", None, None)), "controls")
-    assert (front["look"], front["hue"], front["state"], front["slide"]) == ("slide", "shut", "Locked", "Slide to unlock")
+    assert (front["look"], front["hue"], front["state"], front["slide"]) == (
+        "slide", "shut", "Locked", "Slide to unlock")
     recorder.mock(return_value=httpx.Response(200, json=[[_row(time.time() - 3600, "69", "sensor.theo_temp")]]))
     # The thermostat's own history is another read of the same address; it answers with nothing here.
     page = _go(house.wall_devices.room(WALL, "theo_room", "history", None))
@@ -393,7 +394,7 @@ def test_a_room_with_lights_keeps_its_narrow_column_free_of_buttons(house):
     house.add("fan.hood", "on", "kitchen", friendly_name="Hood", percentage=60)
     house.add("lock.back", "locked", "kitchen", friendly_name="Back door")
     page = _go(house.wall_devices.room(WALL, "kitchen", None, None))
-    fans = next(x for x in page["sections"] if x.get("title") == "Fans and switches")
+    fans = next(x for x in page["sections"] if x.get("title") == "Switches")
     assert [(c["title"], c["kind"], c["value"]) for c in fans["controls"]] == [("Hood", "slider", 60)]
     [lock] = next(x for x in page["sections"] if x.get("title") == "Doors")["controls"]
     assert lock["open"] == "device:lock.back" and not any(r["buttons"] for r in _rows(page, "Also here"))
@@ -404,12 +405,14 @@ def test_a_room_with_lights_keeps_its_narrow_column_free_of_buttons(house):
 @pytest.fixture
 def lamps(house):
     """Two dimmers, one of them on; a plain bulb that is on; one that lost its power."""
-    house.add("light.sofa", "on", "living_room", friendly_name="Sofa", brightness=128, supported_color_modes=["brightness"])
+    house.add("light.sofa", "on", "living_room", friendly_name="Sofa", brightness=128,
+              supported_color_modes=["brightness"])
     house.add("light.shelf", "off", "living_room", friendly_name="Shelf", supported_color_modes=["brightness"])
     house.add("light.bulb", "on", "living_room", friendly_name="Bulb", supported_color_modes=["onoff"])
     house.add("light.gone", "unavailable", "living_room", friendly_name="Gone", supported_color_modes=["brightness"])
     for e, a in list(house.home.entity_area.items()):
-        if a == "living_room" and e.startswith("light.") and e not in ("light.sofa", "light.shelf", "light.bulb", "light.gone"):
+        if a == "living_room" and e.startswith("light.") and e not in (
+                "light.sofa", "light.shelf", "light.bulb", "light.gone"):
             del house.home.entity_area[e]
     return house
 
@@ -442,7 +445,8 @@ def test_a_rooms_lights_follow_the_rule_for_each_lamp(lamps):
     stranger = Subject("k", "child", areas=["avery_room"], at_home=True)
     assert plan(THEO, "room.lights", "theo_room", {"on": False}).decision.allowed
     assert not plan(stranger, "room.lights", "theo_room", {"on": False}).decision.allowed
-    assert not plan(Subject("g", "guest", areas=["guest"], at_home=True), "room.lights", "theo_room", {"on": True}).calls
+    guest = Subject("g", "guest", areas=["guest"], at_home=True)
+    assert not plan(guest, "room.lights", "theo_room", {"on": True}).calls
     for area, params, status in (("nowhere", {"on": True}, 404), ("living_room", {}, 400),
                                  ("living_room", {"brightness": "lots"}, 400), (None, {"on": True}, 404)):
         with pytest.raises(ActionError) as e:
@@ -467,7 +471,8 @@ def test_a_press_on_the_whole_room_reaches_home_assistant(lamps, home_client, pe
 
 def test_only_who_may_see_the_house_gets_its_floors_beside_a_page(house):
     d = house.wall_devices
-    assert _go(d.house(WALL, None))["plan"] == {"show": "all"} and _go(d.house(WALL, "doors"))["plan"] == {"show": "doors"}
+    assert _go(d.house(WALL, None))["plan"] == {"show": "all"}
+    assert _go(d.house(WALL, "doors"))["plan"] == {"show": "doors"}
     for page in (_go(d.house(THEO, None)), _go(d.room(THEO, "theo_room", None, None)), _go(d.house(WALL, "batteries"))):
         assert "plan" not in page
     # What the floors already show is marked, so that an app without them still lists it.

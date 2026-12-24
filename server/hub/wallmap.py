@@ -25,6 +25,7 @@ from typing import Any
 
 from . import scans, wallmodel
 from . import wallmapplan as shapes
+from .actions import can_dim
 from .places import room_line
 from .policy import Subject
 
@@ -587,11 +588,15 @@ class WallMap:
                         # how brightly the room glows: its lights' average, never so dim that one lamp is missed
                         "glow": round(max(0.25, sum(d["state"].get("brightness", 100) for d in lit_)
                                           / 100 / len(lights)), 2) if lit_ else 0,
+                        # what a finger that drags the room up or down starts from and sends: its lit lamps, as one
+                        "level": round(sum(d["state"].get("brightness", 100) for d in lit_) / len(lit_)) if lit_ else 0,
+                        **self._dim(s, a, lights),
                         "color": shades[0] if shades and len(shades) * 2 >= len(lit_) else None,
                         "temp": f"{round(temp)}°" if temp is not None else None,
                         "moving": moving, "moved": "Moving now" if moving else
                         f"Moved {_ago(ago)}" if ago < MOVED_S else None,
-                        "open": open_, "open_line": said[0] if len(said) == 1 else f"{len(said)} not shut" if said else None,
+                        "open": open_,
+                        "open_line": said[0] if len(said) == 1 else f"{len(said)} not shut" if said else None,
                         "playing": next((lines[d["id"]][0] for d in things if d["kind"] in
                                                         ("media", "speaker") and lines[d["id"]][1]), None)}
         cards = self.hub.wall_cameras
@@ -603,6 +608,13 @@ class WallMap:
                              "frame_url": f"/v1/wall/cameras/{c['id']}/frame.jpg"}
         return {"rooms": rooms, "pins": pins, "line": self._house(rooms, areas), "lamps": self._lamps(s, rooms),
                 "sun": self._sun()}
+
+    def _dim(self, s: Subject, area: str, lights: list[dict[str, Any]]) -> dict[str, Any]:
+        """How to dim the whole room, for who may; the tablet adds only how bright."""
+        if not any(can_dim(self.hub.home.states[d["id"]]) for d in lights) or \
+                self.hub.wall_tiles.cards._button(s, "Dim", "room.lights", area, {"brightness": 50}) is None:
+            return {}
+        return {"dim": {"action": "room.lights", "target": area, "param": "brightness"}}
 
     def _lamps(self, s: Subject, rooms: dict[str, Any]) -> dict[str, list[list[Any]]]:
         """How bright each lamp of each 3D room is, 0 to 1, and its colour where it isn't the model's own. A raised room

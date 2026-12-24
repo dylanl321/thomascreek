@@ -122,7 +122,8 @@ class WallPages:
 
 CONTROLS = {"toggle", "slider", "stepper", "choice"}
 LOOKS = {"lamp": ("toggle", "slider"), "dial": ("stepper",), "slide": ("toggle",)}
-HUES = {"light", "heat", "cool", "shut", "open", "doors", "camera", "water", "media", "music", "food", "family", "weather",
+HUES = {"light", "heat", "cool", "shut", "open", "doors", "camera", "water", "media", "music", "food", "family",
+        "weather",
         "energy", "chores", "game"}
 PLANS = {"all", "light", "heat", "doors"}
 SERIES = {"line", "step", "bars", "band"}
@@ -154,7 +155,8 @@ def check(body: dict[str, Any]) -> dict[str, Any]:
                  f"{at}: control {c.get('id')}")
             if look := c.get("look"):
                 need(c["kind"] in LOOKS.get(look, ()), f"{at}: a {c['kind']} can't look like a {look}")
-                need(look != "slide" or bool(c.get("slide")) != bool(c.get("press")), f"{at}: {c['id']} slides or is pressed")
+                need(look != "slide" or bool(c.get("slide")) != bool(c.get("press")),
+                     f"{at}: {c['id']} slides or is pressed")
             need(c.get("hue") is None or c["hue"] in HUES, f"{at}: {c['id']} has the colour of nothing: {c.get('hue')}")
             if c["kind"] in ("slider", "stepper"):
                 need(c["min"] < c["max"] and c["step"] > 0, f"{at}: {c['id']} needs min below max and a step")

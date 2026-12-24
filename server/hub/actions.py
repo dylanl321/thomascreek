@@ -93,7 +93,8 @@ NAS_APP_OPS = {"start": "Start", "stop": "Stop", "restart": "Restart", "update":
 
 def can_dim(st: dict[str, Any]) -> bool:
     a = st.get("attributes") or {}
-    return a.get("brightness") is not None or any(m not in ("onoff", "unknown") for m in a.get("supported_color_modes") or [])
+    modes = a.get("supported_color_modes") or []
+    return a.get("brightness") is not None or any(m not in ("onoff", "unknown") for m in modes)
 
 
 class ActionRunner:
@@ -680,12 +681,14 @@ class ActionRunner:
                     label=label)
 
     def _plan_room_lights(self, s: Subject, area: str | None, params: dict[str, Any]) -> Plan:
-        """All lamps of a room as one: on, off, or as bright as asked. Every lamp is a `light.set` of its own to the policy;
-        one that is offline or not this person's is left out. A brightness goes to the lamps that are on, so a dimmed evening
-        doesn't light the whole room; with none on it goes to all that can be dimmed."""
+        """All lamps of a room as one: on, off, or as bright as asked. Every lamp is a `light.set` of its own to
+        the policy; one that is offline or not this person's is left out. A brightness goes to the lamps that
+        are on, so a dimmed evening doesn't light the whole room; with none on it goes to all that can be
+        dimmed."""
         home = self.hub.home
         lamps = {e: home.states[e] for e, a in home.entity_area.items()
-                 if a == area and area and e.startswith("light.") and home.states.get(e, {}).get("state") in ("on", "off")}
+                 if a == area and area and e.startswith("light.")
+                 and home.states.get(e, {}).get("state") in ("on", "off")}
         if area not in home.areas or not lamps:
             raise ActionError(404, "not_found", "No light in that room is answering")
         want: dict[str, Any]
