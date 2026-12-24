@@ -431,7 +431,7 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             rows.append({"icon": "🍳", "name": o["name"], "value": value, "sub": session.get("title"),
                          "at": session.get("timer_ends_at"), "tone": "warn" if o["on"] else None,
                          "progress": min(1.0, cur / target) if o["on"] and cur and target else None})
-        return {"line": None if rows else "Home Assistant has no ovens", "card": {"rows": rows}}
+        return {"line": None if rows else "No ovens connected", "card": {"rows": rows}}
 
     def printer(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         rows = self.hub.workshop.summaries() if self.hub.workshop.enabled else []
