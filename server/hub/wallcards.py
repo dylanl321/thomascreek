@@ -459,15 +459,16 @@ class WallCards(WeatherCards, KitchenCards):
                            for sign, d in (("−", -1), ("+", 1))]
             does = str(a.get("hvac_action") or "")
             rows.append({"name": name, "value": _deg(a["current_temperature"]), "sub": sub, "buttons": buttons,
-                         "icon": {"heating": "🔥", "cooling": "❄️"}.get(does)})
+                         "icon": {"heating": "🔥", "cooling": "❄️"}.get(does),
+                         "open": self.hub.wall_devices.ref(s, eid)})
         return {"line": None if rows else "No thermostats are answering", "card": {"rows": rows[:MAX_ROWS]}}
 
     @staticmethod
     def _warmer(eid: str, title: str, params: dict[str, float]) -> dict[str, Any]:
         return {"title": title, "action": "climate.set", "target": eid, "params": params}
 
-    def _sensors(self, kind: str) -> list[tuple[str, float, str | None]]:
-        """(name, number, room) of every sensor of this kind that is answering."""
+    def _sensors(self, kind: str) -> list[tuple[str, float, str | None, str]]:
+        """(name, number, room, id) of every sensor of this kind that is answering."""
         out = []
         for eid, st in self.hub.home.states.items():
             a = st.get("attributes") or {}
@@ -478,7 +479,7 @@ class WallCards(WeatherCards, KitchenCards):
             except (TypeError, ValueError):
                 continue
             if math.isfinite(v):
-                out.append((str(a.get("friendly_name") or eid).strip(), v, self.hub.home.entity_area.get(eid)))
+                out.append((str(a.get("friendly_name") or eid).strip(), v, self.hub.home.entity_area.get(eid), eid))
         return out
 
     def room_temps(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
@@ -487,11 +488,12 @@ class WallCards(WeatherCards, KitchenCards):
         temps: dict[str, list[float]] = {}
         damp: dict[str, list[float]] = {}
         for kind, into, low, high in (("temperature", temps, 40, 100), ("humidity", damp, 5, 100)):
-            for _, v, area in self._sensors(kind):
+            for _, v, area, _eid in self._sensors(kind):
                 if area is not None and area in areas and low <= v <= high:
                     into.setdefault(area, []).append(v)
         rows = [{"name": areas[r].get("name") or r, "value": _deg(median(v)),
-                 "sub": f"Humidity {round(median(damp[r]))}%" if r in damp else None} for r, v in temps.items()]
+                 "sub": f"Humidity {round(median(damp[r]))}%" if r in damp else None,
+                 "open": self.hub.wall_devices.room_ref(s, r)} for r, v in temps.items()]
         rows.sort(key=lambda r: str(r["name"]))
         return {"line": None if rows else "No room has a temperature sensor", "card": {"rows": rows[:MAX_ROWS]}}
 
@@ -509,10 +511,11 @@ class WallCards(WeatherCards, KitchenCards):
 
     def batteries(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         # A phone's or a tablet's own charge is its owner's business; only what is in a room of the house counts.
-        low = sorted((v, name, area) for name, v, area in self._sensors("battery") if area and v <= LOW_BATTERY)
+        low = sorted((v, name, area, eid) for name, v, area, eid in self._sensors("battery")
+                     if area and v <= LOW_BATTERY)
         rows = [{"icon": "🪫", "name": BATTERY_WORD.sub("", name).strip() or name, "value": f"{round(v)}%",
-                 "sub": (self.hub.home.areas.get(area or "") or {}).get("name"), "tone": "alert" if v <= 10 else "warn"}
-                for v, name, area in low]
+                 "sub": (self.hub.home.areas.get(area or "") or {}).get("name"), "tone": "alert" if v <= 10 else "warn",
+                 "open": self.hub.wall_devices.ref(s, eid)} for v, name, area, eid in low]
         return {"line": None if rows else "Every battery is fine", "card": {"rows": rows[:MAX_ROWS]}}
 
     def question(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
@@ -526,7 +529,7 @@ class WallCards(WeatherCards, KitchenCards):
                 continue
             area = home.entity_area[eid]
             rows.append({"icon": "💡", "name": str((st.get("attributes") or {}).get("friendly_name") or eid).strip(),
-                         "sub": (home.areas.get(area) or {}).get("name"),
+                         "sub": (home.areas.get(area) or {}).get("name"), "open": self.hub.wall_devices.ref(s, eid),
                          "buttons": [{"title": "Turn off", "action": "light.set", "target": eid,
                                       "params": {"on": False}}]})
         rows.sort(key=lambda r: r["name"])
@@ -563,6 +566,8 @@ class WallCards(WeatherCards, KitchenCards):
             fix = None if x["kind"] == "garage" else self._button(s, x["fix"], x["action"], x["target"], x["params"])
             out.append({"icon": {"lock": "🔓", "garage": "🚗", "oven": "🍳"}.get(x["kind"], "💡"), "name": x["title"],
                         "tone": "warn" if x["kind"] != "lights" else None, "kind": x["kind"],
+                        "open": self.hub.wall_devices.ref(s, x["target"]) if x["target"] else
+                        "devices:lights" if x["kind"] == "lights" else None,
                         "buttons": [fix] if fix else []})
         return out
 
@@ -578,7 +583,7 @@ class WallCards(WeatherCards, KitchenCards):
                 continue
             rows.append({"icon": "🌩️", "name": a["event"], "sub": alert_when(a, self._now(), self.hub.policy.tz),
                          "tone": "alert" if a["level"] == "warning" else "warn"})
-        rows += [{**r, "buttons": []} for r in self._open(s) if r["kind"] != "lights"]
+        rows += [{**r, "buttons": [], "open": None} for r in self._open(s) if r["kind"] != "lights"]
         now = self._now()
         if not s.is_child_like and now.hour >= 18 and \
                 now.strftime("%A").lower() == str(self.hub.config.smart.trash_night or "").lower():

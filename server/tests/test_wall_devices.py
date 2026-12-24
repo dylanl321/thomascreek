@@ -429,3 +429,24 @@ def test_a_tablet_in_a_childs_room_opens_that_room_and_nothing_else(house, home_
     assert "Closet" not in _get(ph, "room:theo_room").text
     for tab in ("doors", "appliances"):
         assert not _rows(_get(ph, f"devices:{tab}").json())
+
+
+@pytest.mark.usefixtures("ordinary_day")
+def test_the_rows_of_a_tile_open_the_thing_they_are_about(house, home_client, people, recorder):
+    recorder.mock(return_value=httpx.Response(200, json=[]))
+    house.home.states["lock.front_door"]["state"] = "unlocked"
+    house.home.states["light.kitchen"]["state"] = "on"
+    tablet = _tablet(house, home_client, "Kitchen Wall Tablet", "android-wall")
+    cards = house.wall_tiles.cards
+    want = {"batteries": "device:sensor.front_battery", "room_temps": "room:theo_room",
+            "thermostats": "device:climate.theo_room", "lights_on": "device:light.kitchen",
+            "open_things": "device:lock.front_door"}
+    for tile, ref in want.items():
+        opens = [r["open"] for r in getattr(cards, tile)(WALL, {"params": {}})["card"]["rows"] if r.get("open")]
+        assert ref in opens, (tile, opens)
+        for o in opens:
+            assert _get(tablet, o).status_code == 200, o
+    # A tile may name a warm room a child can't open.
+    rows = {r["name"]: r["open"] for r in cards.room_temps(THEO, {"params": {}})["card"]["rows"]}
+    assert rows["Theo's room"] == "room:theo_room" and all(
+        o in (None, "room:theo_room", "room:living_room") for o in rows.values())
