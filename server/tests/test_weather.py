@@ -340,7 +340,7 @@ async def test_warning_card_and_home_line(hub, people, pushed):
     assert cards[0]["rule"] == "wx_alert" and cards[0]["title"] == "Severe Thunderstorm Warning"
     assert cards[0]["ref"] == "thomascreek://weather/alert/urn:svr"
     assert "wx_alert" not in [c["rule"] for c in hub.smart.cards(theo)]
-    w = hub.home._weather_now(theo)
+    w = hub.home.weather_now(theo)
     assert w["alert"]["event"] == "Severe Thunderstorm Warning" and "alert_count" not in w
 
 
@@ -382,7 +382,7 @@ async def test_home_line_uses_the_weather_pages_forecast(hub, people):
         mock_us(mock)
         await hub.forecasts.warm_home()
     dylan = hub.subject_for(hub.db.device(people["phones"]["Dylan"].device_id), True)
-    w = hub.home._weather_now(dylan)
+    w = hub.home.weather_now(dylan)
     assert w["temp"] == 64 and w["condition"] == "Thunderstorms" and w["symbol"] == "cloud.bolt.rain.fill"
     assert w["high"] == 68 and w["low"] == 44  # evening: tonight's low, the NWS number like the page
 
@@ -434,13 +434,13 @@ async def test_home_line_alert_has_when_and_pending_after_restart(hub, people, p
     dylan = hub.subject_for(hub.db.device(people["phones"]["Dylan"].device_id), True)
     hub.smart.weather.data = None
     hub.started_at = time.time()
-    assert hub.home._weather_now(dylan) == {"pending": True}  # just restarted: "loading", not nothing
+    assert hub.home.weather_now(dylan) == {"pending": True}  # just restarted: "loading", not nothing
     hub.started_at = time.time() - 600
-    assert hub.home._weather_now(dylan) is None  # still nothing after minutes: really unavailable
+    assert hub.home.weather_now(dylan) is None  # still nothing after minutes: really unavailable
     with respx.mock(assert_all_called=False) as mock:
         mock_us(mock)
         await hub.forecasts.home_alerts()
-    w = hub.home._weather_now(dylan)
+    w = hub.home.weather_now(dylan)
     assert w["alert"]["event"] == "Severe Thunderstorm Warning" and w["alert"]["when"].startswith("Until ")
 
 
@@ -450,6 +450,6 @@ def test_home_weather_carries_clouds_and_rounded_location(hub, people):
     hub.smart.weather._latlon = (35.2271234, -80.8431234)
     hub.config.smart.latitude = None
     hub.config.smart.longitude = None
-    w = hub.home._weather_now(dylan)
+    w = hub.home.weather_now(dylan)
     assert w["clouds"] == 87
     assert (w["lat"], w["lon"]) == (35.2, -80.8)  # about 10 km: enough for the sun, not the address

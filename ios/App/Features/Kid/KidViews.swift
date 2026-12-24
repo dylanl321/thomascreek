@@ -61,7 +61,7 @@ struct KidHomeView: View {
             }
             .screen()
         }
-        .background(Backdrop())
+        .background(SkyBackdrop())
         .toolbar(.hidden, for: .navigationBar)
         .task { await loadChores() }
         .task { if store.me?.can(.tripsView) == true { await TripStore.shared.load() } }

@@ -793,7 +793,7 @@ class HomeModel:
             "today": {"events": self.calendar if policy.has(s, "family.view") else [],
                       "dinner": self.dinner},
             "seasonal": {"holiday_lights": month in (11, 12, 1)},
-            "weather": self._weather_now(s),
+            "weather": self.weather_now(s),
             "smart": smart,
         }
         if plan is not None:
@@ -982,16 +982,16 @@ class HomeModel:
             return {"level": "ok", "line": "Nothing else needs you", "covered": True}
         return {"level": "ok", "line": "Everything looks good"}
 
-    def _weather_now(self, s) -> dict[str, Any] | None:
+    def weather_now(self, s) -> dict[str, Any] | None:
         """The date-line weather, plus the most serious official alert for the house (warnings only for kids)."""
         w = self.hub.smart.weather.now()
         fc = self.hub.forecasts.cached_home()
-        if fc and s.wall:  # like the wall's weather tiles: rain the radar sees over the house counts
+        if fc:  # like the Weather page and the wall's tiles: rain the radar sees over the house counts
             fc = with_rain_seen(fc, self.hub.wall_radar.last_over_home())
         fresh = self.hub.forecasts.cached_home_now(fc)
         if fresh:  # the same forecast as the Weather page, so the two always agree
             w = {**(w or {}), **fresh, "source": "open-meteo"}
-            if fc and s.wall:
+            if fc:
                 from . import wallsky
 
                 w["sky"] = wallsky.sky(fc.get("now") or {}, self.hub.policy.now())

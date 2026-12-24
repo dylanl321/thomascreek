@@ -271,6 +271,8 @@ struct ChipButton: View {
 struct HubImage<Placeholder: View>: View {
     let path: String?
     var contentMode: ContentMode = .fill
+    /// Told of the picture once it's there, for whoever draws over it.
+    var onImage: ((UIImage) -> Void)? = nil
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var image: UIImage?
 
@@ -279,7 +281,7 @@ struct HubImage<Placeholder: View>: View {
             if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode) }
             else { placeholder() }
         }
-        .task(id: path) { await load() }
+        .task(id: path) { await load(); if let image { onImage?(image) } }
     }
 
     private func load() async {

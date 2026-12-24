@@ -71,7 +71,7 @@ struct SimpleHomeView: View {
             }
             .screen()
         }
-        .background(Backdrop())
+        .background(SkyBackdrop())
         .dynamicTypeSize(.xLarge ... .accessibility2)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await store.refreshAll() }

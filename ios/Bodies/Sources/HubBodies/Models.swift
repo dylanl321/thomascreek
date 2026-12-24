@@ -273,6 +273,8 @@ struct HomeSnapshot: Codable, Hashable {
         var alert: AlertRef?; var alertCount: Int?
         /// True just after the hub starts, before the first forecast arrives.
         var pending: Bool?
+        /// What to draw of it at the top of Home. Nil from an older hub: Home keeps its picture as it is.
+        var sky: SkyWeather?
         /// `when`: "From Sun 1 am until 9 am" before it starts, then "Until 9 am".
         struct AlertRef: Codable, Hashable { var id: String; var event: String; var level: String; var when: String? }
     }

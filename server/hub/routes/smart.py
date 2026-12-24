@@ -17,7 +17,7 @@ router = APIRouter(prefix="/v1/smart", tags=["smart"])
 async def smart(plan: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """`?plan=open` comes from the app's Home screen: only then may the house brain re-plan the layout."""
     arranged, cards = h.home.plan_and_cards(c.subject, open_home=plan == "open")
-    out = {"cards": cards, "weather": h.smart.weather.now()}
+    out = {"cards": cards, "weather": h.home.weather_now(c.subject)}
     if arranged is not None:
         out["plan"] = arranged
     handled = h.smart.handled(c.subject)

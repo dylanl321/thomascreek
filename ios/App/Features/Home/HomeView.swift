@@ -186,15 +186,22 @@ struct HeroHeader: View {
     var subtitleLink: Destination? = nil
     var show3D = false
     var height: CGFloat = 230
+    @State private var art = UIImage(named: "HomeHeader")
+
+    private var live: HomeSnapshot.Weather? { store.home?.weather.flatMap { $0.sky == nil ? nil : $0 } }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            HubImage(path: "/v1/assets/header") {
+            HubImage(path: "/v1/assets/header", onImage: { art = $0 }) {
                 Image("HomeHeader").resizable().scaledToFill()
             }
             .frame(height: height).frame(maxWidth: .infinity).clipped()
             .onLongPressGesture(minimumDuration: 0.7) { CatDirector.shared.perform(.briDash) }
-            LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .center)
+            .overlay { if let live { HeroSky(weather: live, art: art) } }
+            // A bright sky needs a little more shade under the date and the greeting.
+            LinearGradient(colors: [.black.opacity(live == nil ? 0.35 : 0.45), .clear], startPoint: .top,
+                           endPoint: live == nil ? .center : UnitPoint(x: 0.5, y: 0.7))
+                .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 0) {
                 if store.me?.dryRun == true {
                     Text("Practice mode · nothing really changes").font(.caption2.weight(.bold)).foregroundStyle(.black)

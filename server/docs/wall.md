@@ -93,8 +93,8 @@ On a screen, a page or the screensaver (a page or screensaver without one shows 
   instead: paths under `/v1/wall/photos/`. An album with none chosen is every picture.
 - `motion`: `none, weather, snow, rain, stars, leaves, bubbles, fireflies`. `dim` 0-0.9, `blur` 0-25 (made once on the
   picture, never per frame), `glass` 0-1: how solid the tiles are over it.
-- **The weather behind the tiles.** `sky` with `motion: weather` is the weather outside, moving: `/v1/home` gives a wall
-  tablet `weather.sky` (`hub/wallsky.py`), corrected by the radar: `{clouds, rain, snow, fog: 0-1, wind: mph, below zero
+- **The weather behind the tiles.** `sky` with `motion: weather` is the weather outside, moving: `/v1/home` gives
+  every screen `weather.sky` (`hub/wallsky.py`), corrected by the radar: `{clouds, rain, snow, fog: 0-1, wind: mph, below zero
   blows to the left, thunder: bool, moon: degrees past the new moon}`. The app draws what it says and decides nothing. The
   kitchen, basement, master and default starters have it behind every page; one of them saved before it had a sky gets it
   too, and `background: null` on a saved one is plain on purpose. Behind tiles it is sent from app 0.8.0 on: earlier ones

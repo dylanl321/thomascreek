@@ -21,7 +21,7 @@ def _sky(**now):
 def test_each_kind_of_weather_is_told_apart():
     clear = _sky(code=0, cloud=4, wind=3, wind_dir="W", visibility=10)
     assert 170 < clear.pop("moon") < 190  # a full moon that night
-    assert clear == {"clouds": 0.04, "rain": 0.0, "snow": 0.0, "fog": 0.0, "wind": 3, "thunder": False}
+    assert clear == {"clouds": 0.04, "rain": 0.0, "snow": 0.0, "fog": 0.0, "wind": 3, "thunder": False, "zone": 0}
     drizzle, pour = _sky(code=51, cloud=100), _sky(code=65, cloud=100)
     assert 0 < drizzle["rain"] < pour["rain"] == 1.0
     assert _sky(code=73)["snow"] == 0.6 and _sky(code=73)["rain"] == 0
@@ -39,10 +39,10 @@ def test_the_wind_crosses_the_sky_the_way_it_blows(came, across):
 def test_nothing_known_is_a_plain_cloudy_sky():
     got = _sky()
     assert got.pop("moon") >= 0
-    assert got == {"clouds": 0.9, "rain": 0, "snow": 0, "fog": 0, "wind": 0, "thunder": False}
+    assert got == {"clouds": 0.9, "rain": 0, "snow": 0, "fog": 0, "wind": 0, "thunder": False, "zone": 0}
 
 
-def test_home_tells_a_wall_tablet_and_counts_rain_the_forecast_missed(hub, people, tablet):  # noqa: F811
+def test_home_tells_every_screen_and_counts_rain_the_forecast_missed(hub, people, tablet):  # noqa: F811
     hub.config.smart.latitude, hub.config.smart.longitude = HOME
     now = {"temp": 50, "code": 0, "condition": "Clear", "symbol": "moon.stars.fill", "is_day": False, "cloud": 5}
     fc = {"now": now, "daily": [{}], "minutely": [], "hourly": []}
@@ -52,8 +52,10 @@ def test_home_tells_a_wall_tablet_and_counts_rain_the_forecast_missed(hub, peopl
     hub.wall_radar._over = (datetime.now(timezone.utc), HOME, 0.05)
     assert wall()["condition"] == "Rain" and wall()["sky"]["rain"] == 0.6 and wall()["sky"]["clouds"] > 0.8
     phone = people["phones"]["Dylan"]
-    got = phone.client.get("/v1/home", headers=phone.h).json()["weather"]
-    assert got["condition"] == "Clear" and "sky" not in got  # the phone goes by the forecast alone
+    # A phone says the same as the wall, on Home and when only its cards are fetched again.
+    for path, key in (("/v1/home", "weather"), ("/v1/smart", "weather")):
+        got = phone.client.get(path, headers=phone.h).json()[key]
+        assert got["condition"] == "Rain" and got["sky"]["rain"] == 0.6 and "zone" in got["sky"]
 
 
 def _screen(tablet, app="0.8.0"):  # noqa: F811

@@ -398,7 +398,7 @@ final class HomeStore {
             guard let list: SmartList = await hubQuiet("right now cards", { try await HubClient.shared.get("/v1/smart", ["plan": "open"]) }) else { return }
             guard let self, var h = self.home else { return }
             h.smart = list.cards
-            if let w = list.weather { h.weather = w }
+            if let w = list.weather, w.temp != nil || h.weather?.temp == nil { h.weather = w }
             h.plan = list.plan  // nil when the hub stops sending one: back to the person's own order
             self.home = h
             self.cacheHome()
