@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import time
@@ -10,6 +11,7 @@ from datetime import UTC, datetime
 import pytest
 from PIL import Image
 
+from hub import agentlogins
 from hub import wallhouse as wh
 from hub.wallscreens import compose_idle
 
@@ -245,3 +247,27 @@ def test_a_childs_tablet_gets_the_house_and_no_word_from_the_calendar(theo, hub,
     assert hub.wall._for(s, [{"tile": "glance", "x": 0, "y": 0, "w": 12, "h": 1}]) == []
     b = _read(theo)
     assert "line" not in b and b["outside"]["picture"]
+
+
+def test_the_real_house_is_sent_by_the_mac_tools_and_kept_in_the_data_folder(hub, home_client, away_client, pictures):
+    folder = wh.outside_folder()
+    files = {str(p.relative_to(folder)): base64.b64encode(p.read_bytes()).decode()
+             for p in folder.rglob("*.*")}
+    files["sun0.webp"] = files["w0.webp"]
+    _, key = agentlogins.create(hub.db, "Mac tools")
+    _, reader = agentlogins.create(hub.db, "Reader", scopes=("scans.read",))
+    h, path = {"Authorization": f"Bearer {key}"}, "/v1/agent/wall/house"
+    other = {"Authorization": f"Bearer {reader}"}
+    assert home_client.put(path, headers=other, json={"files": files}).status_code == 401
+    assert away_client.put(path, headers=h, json={"files": files}).status_code == 403
+    before = wh.meta(folder)
+    for bad in ({}, {"files": {}}, {"files": {**files, "../x.webp": files["w0.webp"]}},
+                {"files": {**files, "w1.webp": "AAAA"}}, {"files": {k: v for k, v in files.items() if k != "w0.webp"}}):
+        assert home_client.put(path, headers=h, json=bad).status_code == 400
+        assert wh.meta(folder) == before, "a bad upload changes nothing"
+    r = home_client.put(path, headers=h, json={"files": files})
+    assert r.status_code == 200, r.text
+    assert (folder / "near0" / "w0.webp").is_file() and (folder / "sun0.webp").is_file()
+    assert r.json()["version"] and r.json()["version"] != before["version"]
+    assert home_client.delete(path, headers=h).json() == {"removed": True}
+    assert wh.meta(folder) is None, "back to the drawn seasons"

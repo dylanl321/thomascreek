@@ -44,27 +44,36 @@ class KitchenCards:
         async def _kept(self, key: str, fresh_s: float, keep_s: float, make: Any, sorry: str) -> Any: ...
         def _now(self) -> datetime: ...
 
-    async def _recipe(self) -> dict[str, Any] | None:
-        slug = (self.hub.home.dinner or {}).get("slug")
+    def _ideas(self) -> list[dict[str, Any]]:
+        """Today's few recipes to pick from (hub/smart.py, the same ones the phones offer). Only while nothing is
+        planned."""
+        got = self.hub.smart.dinner_ideas
+        if (self.hub.home.dinner or {}).get("title") or got.get("day") != self._now().date().isoformat():
+            return []
+        return list(got.get("items") or [])
+
+    async def _recipe(self, slug: str | None) -> dict[str, Any] | None:
         if not slug or not self.hub.mealie.enabled:
             return None
         got: dict[str, Any] = await self._kept(f"recipe:{slug}", 900, 86400, lambda: self.hub.mealie.recipe(slug),
                                                "The recipe didn't answer. It is asked again shortly.")
         return got
 
-    def _opens(self, s: Subject) -> dict[str, str]:
+    def _opens(self, s: Subject, slug: str | None) -> dict[str, str]:
         """A tap opens the whole recipe: step by step, with a button for each time a step names."""
-        ref = f"recipe:{(self.hub.home.dinner or {}).get('slug') or ''}"
-        return {"open": ref} if ref != "recipe:" and self.hub.wall_pages.may_open(s, ref) else {}
+        return {"open": f"recipe:{slug}"} if slug and self.hub.wall_pages.may_open(s, f"recipe:{slug}") else {}
 
     async def tonight(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         dinner = self.hub.home.dinner
         if not dinner or not dinner.get("title"):
+            ideas = [{"name": i["title"], **self._opens(s, i["slug"])} for i in self._ideas()]
+            if ideas:
+                return {"title": "Nothing planned tonight. Some ideas", "card": {"rows": ideas}}
             return {"line": "Nothing planned for tonight"}
         at = hm(self.hub.config.smart.dinner_time, 1095)
         sub = f"At {clock(at)}"
         try:
-            recipe = await self._recipe()
+            recipe = await self._recipe(dinner.get("slug"))
         except Exception:  # noqa: BLE001  what's for dinner is known without its recipe
             recipe = None
         takes = _iso_minutes((recipe or {}).get("total_time"))
@@ -74,12 +83,14 @@ class KitchenCards:
             sub += f" · takes {takes // 60} h {takes % 60:02d}" if takes >= 60 else f" · takes {takes} min"
             if now.hour * 60 + now.minute <= begin:
                 sub += f", so start by {clock(begin)}"
-        return {"card": {"icon": "🍽️", "big": dinner["title"], "sub": sub}, **self._opens(s)}
+        return {"card": {"icon": "🍽️", "big": dinner["title"], "sub": sub}, **self._opens(s, dinner.get("slug"))}
 
     async def recipe(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
-        """Tonight's recipe: `params.part` is `steps` or `ingredients`."""
+        """Tonight's recipe, or the first idea while nothing is planned. `params.part` is `steps` or `ingredients`."""
         part = (tile.get("params") or {}).get("part")
-        r = await self._recipe()
+        ideas = self._ideas()
+        slug = ideas[0]["slug"] if ideas else (self.hub.home.dinner or {}).get("slug")
+        r = await self._recipe(slug)
         if r is None:
             planned = (self.hub.home.dinner or {}).get("title")
             return {"title": "Ingredients" if part == "ingredients" else "Recipe",
@@ -87,9 +98,11 @@ class KitchenCards:
         if part == "ingredients":
             rows = [{"name": str(i).strip()} for i in r.get("ingredients") or [] if str(i or "").strip()]
             serves = str(r.get("servings") or "").strip()
-            return {"title": "Ingredients", "line": (f"For {serves}" if serves.isdigit() else None) if rows
-                    else "The recipe lists no ingredients", "card": {"rows": rows[:40]}, **self._opens(s)}
+            line = (f"For {serves}" if serves.isdigit() else None) if rows else "The recipe lists no ingredients"
+            return {"title": "Ingredients", "line": line, "card": {"rows": rows[:40]}, **self._opens(s, slug)}
         steps = [" ".join(str(x).split()) for x in r.get("steps") or [] if str(x or "").strip()]
         text = "\n\n".join(f"{n}. {x}" for n, x in enumerate(steps, 1))
-        return {"title": r.get("title") or "Recipe", "line": None if text else "The recipe has no steps written down",
-                "card": {"text": text[:STEPS_MOST]} if text else {}, **self._opens(s)}
+        title = r.get("title") or "Recipe"
+        return {"title": f"An idea for tonight: {title}" if ideas else title,
+                "line": None if text else "The recipe has no steps written down",
+                "card": {"text": text[:STEPS_MOST]} if text else {}, **self._opens(s, slug)}

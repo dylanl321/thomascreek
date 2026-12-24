@@ -7,6 +7,7 @@ GET  /v1/wall/map/model/...  a room's 3D mesh, by the name the drawing gave (kep
 
 GET  /v1/agent/wall/map      the Mac tools: the rooms as drawn, without the devices (scans.read)
 PUT  /v1/agent/wall/map/model/{room}   the Mac tools: a model this hub keeps to itself (scans.layout)
+PUT  /v1/agent/wall/house    the Mac tools: the real house's pictures for the screensaver; DELETE takes them away
 PUT  /v1/agent/wall/map      the Mac tools: move and size rooms on the drawing (scans.layout); never a device
 
 GET  /admin/wall/map         the hub's web page: drag rooms and devices to where they are
@@ -23,7 +24,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from .. import agentlogins
+from .. import agentlogins, wallhouse
 from ..policy import Subject
 from ..state import Hub
 from ..wallmap import MapError
@@ -132,6 +133,27 @@ async def agent_model(key: str, request: Request, body: dict[str, Any] = Body(..
     got = h.wall_map.models[key]
     h.db.log("wall.map", "model", source="agent", target=key, params={"agent": row["name"], "bytes": len(got.body)})
     return {"key": key, "rev": got.rev, "bytes": len(got.body)}
+
+
+@router.put("/v1/agent/wall/house")
+async def agent_house(request: Request, body: dict[str, Any] = Body(...), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """The real house's pictures for the screensaver: {"files": {"outside.json": base64, "day.webp": base64, ...}}."""
+    row = _agent(request, h, WRITE)
+    try:
+        size = await asyncio.to_thread(wallhouse.keep_outside, dict(body["files"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise error(400, "bad_house", str(exc)[:120]) from None
+    h.db.log("wall.house", "kept", source="agent", params={"agent": row["name"], "bytes": size})
+    info = wallhouse.meta(wallhouse.outside_folder()) or {}
+    return {"bytes": size, "version": info.get("version")}
+
+
+@router.delete("/v1/agent/wall/house")
+async def agent_no_house(request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+    row = _agent(request, h, WRITE)
+    had = await asyncio.to_thread(wallhouse.forget_outside)
+    h.db.log("wall.house", "removed", source="agent", params={"agent": row["name"]})
+    return {"removed": had}
 
 
 def _arrange(h: Hub, change: dict[str, Any]) -> None:

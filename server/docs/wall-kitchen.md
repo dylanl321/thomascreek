@@ -8,4 +8,6 @@ Read `wall.md` first. Code: `hub/wallkitchen.py`; screens `kitchen` and `kitchen
   three and a half hours before dinner time to an hour after, and only when tonight's dinner has a recipe. `moment` is `oven`.
   Two minutes after the oven goes off its own screen is back; "Main screen" goes there at once.
 - Read only: a wall tablet doesn't have the right to run the ovens or their timers.
-- A tap on `tonight` or `recipe` opens that recipe's page (`recipe:<slug>`, `wall-family.md`).
+- With nothing planned, `tonight` lists the day's dinner ideas (`hub/smart.py`, the same as on the phones) and `recipe` shows
+  the first of them. An idea is never planned by itself, and an oven never brings one up.
+- A tap on `tonight`, an idea or `recipe` opens that recipe's page (`recipe:<slug>`, `wall-family.md`).

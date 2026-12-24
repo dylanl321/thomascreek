@@ -18,12 +18,14 @@ The outside is a real house, so its pictures are not in this repository: they li
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
 import logging
 import math
 import re
+import shutil
 import threading
 import time
 from collections import OrderedDict
@@ -127,6 +129,48 @@ def meta(folder: Path) -> Row | None:
 
 def outside_folder() -> Path:
     return data_dir() / "wall_house" / "outside"
+
+
+PICTURE_RE = re.compile(r"(?:near[0-9]/)?[a-z]+[0-9]{0,2}\.webp")
+PICTURES, PICTURES_MOST = 200, 12_000_000
+
+
+def keep_outside(files: dict[str, str]) -> int:
+    """Pictures of the real house stay in this hub's data folder, never in the repository. `files` is name to base64;
+    all of them are checked before the old set gives way, so a bad upload changes nothing. Returns the bytes kept."""
+    if not 1 < len(files) <= PICTURES or "outside.json" not in files:
+        raise ValueError("outside.json and its pictures are needed")
+    if bad := [n for n in files if n != "outside.json" and not PICTURE_RE.fullmatch(n)]:
+        raise ValueError(f"not a picture of the house: {bad[0][:40]}")
+    raw = {n: base64.b64decode(v, validate=True) for n, v in files.items()}
+    if sum(map(len, raw.values())) > PICTURES_MOST:
+        raise ValueError("the pictures are too large")
+    info = json.loads(raw["outside.json"])
+    needed = {"day.webp", *(f"{row['file']}.webp" for part in ("suns", "windows") for row in info[part])}
+    if missing := needed - set(raw):
+        raise ValueError(f"missing: {sorted(missing)[0]}")
+    if any(not (v[:4] == b"RIFF" and v[8:12] == b"WEBP") for n, v in raw.items() if n != "outside.json"):
+        raise ValueError("a picture isn't a WebP")
+    folder = outside_folder()
+    fresh, old = folder.with_name("outside.new"), folder.with_name("outside.old")
+    for f in (fresh, old):
+        shutil.rmtree(f, ignore_errors=True)
+    for name, body in raw.items():
+        (fresh / name).parent.mkdir(parents=True, exist_ok=True)
+        (fresh / name).write_bytes(body)
+    if folder.exists():
+        folder.rename(old)
+    fresh.rename(folder)
+    shutil.rmtree(old, ignore_errors=True)
+    return sum(map(len, raw.values()))
+
+
+def forget_outside() -> bool:
+    """Back to the drawn seasons."""
+    folder = outside_folder()
+    had = folder.exists()
+    shutil.rmtree(folder, ignore_errors=True)
+    return had
 
 
 @lru_cache(maxsize=1)
