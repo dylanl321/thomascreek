@@ -413,3 +413,19 @@ def test_a_big_house_is_worked_out_fast_enough(house):
     began = time.perf_counter()
     _go(house.wall_devices.house(WALL, None))
     assert time.perf_counter() - began < 1.5  # slow test machines; see the timing in the pull request
+
+
+@pytest.mark.usefixtures("ordinary_day")
+def test_a_tablet_in_a_childs_room_opens_that_room_and_nothing_else(house, home_client, people, recorder):
+    recorder.mock(return_value=httpx.Response(200, json=[]))
+    ph = _tablet(house, home_client, "Bedroom Wall Tablet", "android-wall", area="theo_room")
+    rooms = _get(ph, "devices:").json()
+    assert [r["open"] for r in _rows(rooms)] == ["room:theo_room"]
+    for ref in ("room:theo_room", "device:light.theo_room", "device:sensor.theo_temp"):
+        assert _get(ph, ref).status_code == 200, ref
+    for ref in ("room:kitchen", "room:living_room", "device:light.living_room", "device:lock.front_door",
+                "device:binary_sensor.closet"):
+        assert _get(ph, ref).status_code == 404, ref
+    assert "Closet" not in _get(ph, "room:theo_room").text
+    for tab in ("doors", "appliances"):
+        assert not _rows(_get(ph, f"devices:{tab}").json())

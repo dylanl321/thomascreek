@@ -9,6 +9,8 @@ from ..policy import Subject
 from ..walldevices import DeviceError
 from . import Ask, Page, PageError
 
+CHILDREN = ("device", "room", "devices")  # their own rooms only, without doors or movement (WallDevices.may)
+
 
 def pages(hub: Any) -> dict[str, Page]:
     async def told(made: Awaitable[dict[str, Any]]) -> dict[str, Any]:
