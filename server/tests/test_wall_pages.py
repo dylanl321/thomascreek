@@ -87,7 +87,7 @@ def test_a_child_is_neither_offered_nor_given_a_grown_ups_page(hub, people, lamp
 
 def test_what_a_child_may_open_is_named_one_by_one(hub):
     # A new page is for the grown-ups until somebody has checked what a child would see on it.
-    assert hub.wall_pages.children == {"page", "screen", "ask"}
+    assert hub.wall_pages.children == {"page", "screen", "ask", "kid_day", "kid_stars"}
 
 
 def test_every_tile_that_opens_something_is_a_tile_or_on_its_way():

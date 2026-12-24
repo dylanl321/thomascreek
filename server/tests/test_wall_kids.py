@@ -222,7 +222,7 @@ def test_my_lights_are_one_tap_each_and_stay_in_the_room(theo, hub, monkeypatch)
     lamp = _light(hub, "bed_lamp")
     _light(hub, "kitchen_main", area="kitchen")
     card = _tile(theo, "my_lights")["card"]
-    assert card["big"] == "On" and [b["title"] for b in card["buttons"]] == ["💡 On", "🌙 Night", "Off"]
+    assert card["big"] == "On" and [b["title"] for b in card["buttons"]] == ["On", "Night", "Off"]
     assert not any("confirm" in b for b in card["buttons"])
     night = {x["target"]: x["params"] for x in card["buttons"][1]["params"]["steps"]}
     assert night.pop(lamp) == {"on": True, "brightness": 5} and "light.overhead" in night

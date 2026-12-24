@@ -26,10 +26,11 @@ from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any, Awaitable, Callable
 
-from . import kept, kidbedtime
+from . import kept, kidbedtime, wallkids
 from .home import iso
 from .policy import Subject
 from .smart import alert_when, clock
+from .wallplay import PlayCards
 from .wallweather import WeatherCards
 
 log = logging.getLogger("hub.wallcards")
@@ -75,6 +76,14 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "my_lights": ("My lights", "The room's lights: on, a night light, or off", 4, 3),
     "sleep": ("Time to get up?", "A moon until the child's wake-up time, then a sun", 4, 3),
     "call_grownup": ("Call a grown-up", "A child's tablet asks the grown-ups' phones for help", 4, 2),
+    "my_colors": ("Light colors", "The room's lights in a color, where they can", 6, 3),
+    "my_week": ("My week", "School or not, and what is on for this child", 5, 8),
+    "kid_stars": ("My stars", "A star for each step or chore ticked off", 7, 3),
+    "kid_timer": ("Timer", "Teeth, tidying up, reading or playing", 7, 3),
+    "kid_quiz": ("Number quiz", "Counting or sums that follow how the child is doing", 7, 5),
+    "kid_joke": ("Joke", "The question first, then the answer", 5, 4),
+    "kid_fact": ("Did you know?", "Something true and surprising", 5, 4),
+    "kid_move": ("Can you…", "Something to do with arms and legs", 7, 3),
     "note": ("Note", "Your own words", 3, 2),
     "room_temps": ("Room by room", "Temperature and humidity where there is a sensor", 4, 3),
     "fridge": ("Fridge and freezer", "How cold they are, and a door left open", 3, 2),
@@ -194,7 +203,7 @@ class Unread(Exception):
     """A service behind a card didn't answer: its words are the card's line."""
 
 
-class WallCards(WeatherCards):
+class WallCards(WeatherCards, PlayCards):
     def __init__(self, hub: Any):
         self.hub = hub
 
@@ -775,18 +784,19 @@ class WallCards(WeatherCards):
             got = [{"action": "light.set", "target": e, "params": on.get(e) or {"on": False}} for e in ids]
             return self._button(s, "", "steps.run", None, {"label": "My lights", "steps": got})
 
-        choices = [("💡 On", {e: {"on": True, "brightness": 100} if e in dims else {"on": True} for e in ids})]
+        choices = [("💡", "On", {e: {"on": True, "brightness": 100} if e in dims else {"on": True} for e in ids})]
         if dims:
-            choices.append(("🌙 Night", {min(dims, key=gentle): {"on": True, "brightness": 5}}))
-        choices.append(("Off", {}))
+            choices.append(("🌙", "Night", {min(dims, key=gentle): {"on": True, "brightness": 5}}))
+        choices.append(("⚫", "Off", {}))
         buttons = []
-        for title, on in choices:
+        for icon, title, on in choices:
             b = steps(on)
             if b:  # one room's lights are one tap: the second one is for a whole house
-                buttons.append({k: v for k, v in b.items() if k != "confirm"} | {"title": title})
+                buttons.append({k: v for k, v in b.items() if k != "confirm"} | {"title": title, "icon": icon})
         low = [e for e in lit if ((home.states[e].get("attributes") or {}).get("brightness") or 255) <= 30]
         big = "Off" if not lit else "Night light" if len(low) == len(lit) else "On"
-        return {"card": {"icon": {"Off": "🌑", "On": "💡"}.get(big, "🌙"), "big": big, "buttons": buttons}}
+        return {"card": {"icon": {"Off": "🌑", "On": "💡"}.get(big, "🌙"), "big": big, "choices": True,
+                         "buttons": buttons}}
 
     def sleep(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         """Is it time to get up yet? A moon until the wake-up time, then a sun."""
@@ -803,10 +813,16 @@ class WallCards(WeatherCards):
         return {"title": "", "card": {"icon": "☀️", "big": "Time to be up", "sub": f"Bedtime is at {row['label']}"}}
 
     def call_grownup(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
-        if self.hub.wall_kids.called(s):
-            return {"title": "", "card": {"icon": "👍", "big": "You asked", "tone": "ok",
-                                          "sub": "It is on the grown-ups' phones"}}
-        call = self._button(s, "Call a grown-up", "grownup.call", None, {})
-        if call is None:
+        """One button, or with `reasons` one for each thing a child calls for at night. Then a grown-up's answer."""
+        call = self.hub.wall_kids.called(s)
+        if call:
+            return {"title": "", "card": {
+                "icon": "🏃" if call.get("answer") else "👍", "big": call.get("answer") or "You asked", "tone": "ok",
+                "sub": None if call.get("answer") else "It is on the grown-ups' phones"}}
+        reasons = bool((tile.get("params") or {}).get("reasons"))
+        whys = {k: v[:2] for k, v in wallkids.WHYS.items()} if reasons else {"help": ("🙋", "Call a grown-up")}
+        buttons = [{**b, "icon": icon} for k, (icon, title) in whys.items()
+                   if (b := self._button(s, title, "grownup.call", None, {"why": k}))]
+        if not buttons:
             return {"line": "For the tablet in a child's room", "card": {}}
-        return {"title": "", "card": {"icon": "🙋", "big": "Need help?", "buttons": [call]}}
+        return {"title": "", "card": {"choices": True, "buttons": buttons}}

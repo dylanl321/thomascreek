@@ -523,6 +523,7 @@ class WallTiles:
                 row.append(what)
             done[name] = row[-20:]
             self.hub.db.kv_set(KV_STEPS, {"date": self.hub.policy.now().date().isoformat(), "done": done})
+            self.cards.count_stars(child)
             self._changed()
             return {"ok": True}
         today = self.hub.smart.chores.get(child["id"]) or {}
@@ -542,6 +543,7 @@ class WallTiles:
             log.info("wall chore: %s", type(exc).__name__)
             raise TileError(503, "unavailable", "The family board didn't answer. Try again.") from None
         item["done"] = True  # the board is read again within minutes; the wall shows the tick now
+        self.cards.count_stars(child)
         self.hub.db.log("chores.done", "ok", person_id=child["id"], device_id=s.device_id, target=what)
         self._changed()
         return {"ok": True}

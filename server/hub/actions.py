@@ -24,7 +24,7 @@ from .home import MP_PAUSE, MP_STOP, MP_TURN_OFF, MP_TURN_ON, iso, kind_for
 from .policy import TIERS, Decision, Subject, Target
 from .tvapp import TvAppError
 from .upnext import remember
-from . import tvwho
+from . import tvwho, wallkids, wallplay
 
 if TYPE_CHECKING:
     from .state import Hub
@@ -138,8 +138,16 @@ class ActionRunner:
         if action == "grownup.call":
             if not s.wall:
                 raise ActionError(403, "forbidden", "That is for the tablet on a wall")
-            return Plan(action, Target(), {}, self.hub.policy.decide(s, action, Target(), {}),
+            why = str(params.get("why") or "help")
+            if why not in wallkids.WHYS:
+                raise ActionError(400, "bad_params", "Pick one of the buttons")
+            return Plan(action, Target(), {"why": why}, self.hub.policy.decide(s, action, Target(), {}),
                         custom={"grownup_call": True}, label="Call a grown-up")
+        if action == wallplay.PLAY:
+            if not self.hub.wall_kids.on(s):
+                raise ActionError(403, "forbidden", "That is for the tablet in a child's room")
+            return Plan(action, Target(), params, self.hub.policy.decide(s, action, Target(), {}),
+                        custom={"play": True}, label="Play")
         if action.startswith("printer."):
             return self._plan_printer(s, action, target_id, params)
         if action == "system.app_restart":
@@ -885,6 +893,10 @@ class ActionRunner:
 
     # -- running ----------------------------------------------------------
     async def run(self, s: Subject, plan: Plan, *, source: str = "app") -> dict[str, Any]:
+        if plan.action == wallplay.PLAY:  # a quiz answer touches nothing in the house, so there is nothing to log
+            msg = self.hub.wall_tiles.cards.play(s, plan.params)
+            self.hub.bus.publish({"type": "wall_data", "data": {}}, device_id=s.device_id)
+            return {"ok": True, "message": msg, "dry_run": False, "celebrate": "🎉" in msg}
         db = self.hub.db
         live = self.is_live(plan.action)
         detail = None
@@ -1035,7 +1047,7 @@ class ActionRunner:
 
     async def _run_custom(self, s: Subject, plan: Plan) -> str:
         if plan.action == "grownup.call":
-            return await self.hub.wall_kids.call(s)
+            return await self.hub.wall_kids.call(s, plan.params["why"])
         if isinstance(plan.custom, dict) and plan.custom.get("tv_command"):
             return self._deliver_tv(plan, s)
         if plan.action.startswith("printer."):
