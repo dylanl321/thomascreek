@@ -32,6 +32,8 @@ file directly, with nothing to sign in to:
    and signing key to `data/media-files/nginx.conf`.
 2. Install `compose.media-files.yaml` as its own custom app (not inside the hub's, so a hub update doesn't restart
    it), with the film and show folders mounted read-only at the paths Plex uses.
+3. When a hub update changes `nginx.conf`, restart the `media-files` app so nginx reads it. A title playing at that
+   moment is cut and the TV carries on, so do it when nobody is watching.
 
 The hub tests the address before each play, and uses its own stream when the file server doesn't answer. The log says
 which one is in use, starting `media files:`. Port 8781 stays on the home network: never publish it.
