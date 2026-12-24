@@ -164,7 +164,7 @@ def footprint(floor: list[float], turn: int = 0) -> tuple[float, float, float, f
     return min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
 
 
-# ---------------------------------------------------------------------------------- a model in the place of a scanned room
+# ----------------------------------------------------------------- a model in the place of a scanned room
 STRETCH = (0.7, 1.4)    # beyond this the scan and the model are not of the same room as it is now
 STANDS = (0.3, 1.2)     # metres off the floor where furniture is told from walls and lamps
 FREE = 0.45             # and this far from the walls

@@ -59,7 +59,8 @@ def test_a_tablet_gets_the_screen_for_its_room_with_full_control(tablet, hub):
     # Nothing unchanged comes twice.
     again = tablet.client.get("/v1/wall/screen", headers={**tablet.h, "If-None-Match": r.headers["etag"]})
     assert again.status_code == 304
-    # The master screen has a doors tile on a page of its own: a shared tablet gets full control of it, and the policy agrees.
+    # The master screen has a doors tile on a page of its own: a shared tablet gets full control of it, and
+    # the policy agrees.
     hub.wall.assign(tablet.device_id, "master")
     b = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
     doors = [t for p in b["screen"]["pages"] for t in p["layout"] if t["tile"] == "doors"]

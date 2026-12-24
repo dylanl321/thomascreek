@@ -99,6 +99,9 @@ def test_a_guessed_room_is_a_low_tray_seen_from_above():
     m, x, z = wallmodel.raised(_room([[10, 20], [14, 20], [14, 23], [10, 23]]))
     points, light, faces = _open(m.body)
     assert (x, z) == (10, 20) and max(p[1] for p in points) == pytest.approx(wallmodel.LOW, abs=0.01)
+    edge = [f for f in faces if min(points[i][1] for i in f) < -0.01]
+    assert edge and all(abs(_normal(points, f)[1]) < 0.01 for f in edge), "the slab it stands on is seen from the side"
+    faces = [f for f in faces if f not in edge]
     floor = [f for f in faces if all(points[i][1] < 0.01 for i in f)]
     assert all(_normal(points, f)[1] > 0.9 for f in floor), "the floor faces up"
     assert _area(points, floor) == pytest.approx(12, rel=0.02)
@@ -108,8 +111,8 @@ def test_a_guessed_room_is_a_low_tray_seen_from_above():
         if abs(n[1]) < 0.5:
             assert n[0] * (2 - mid[0]) + n[2] * (1.5 - mid[2]) > 0
     at = {p: li for p, li in zip(points, light, strict=True)}
-    middle = min((p for p in at if p[1] < 0.01), key=lambda p: math.dist(p, (2, 0, 1.5)))
-    corner = min((p for p in at if p[1] < 0.01), key=lambda p: math.dist(p, (0, 0, 0)))
+    middle = min((p for p in at if abs(p[1]) < 0.01), key=lambda p: math.dist(p, (2, 0, 1.5)))
+    corner = min((p for p in at if abs(p[1]) < 0.01), key=lambda p: math.dist(p, (0, 0, 0)))
     assert at[middle][1] > at[corner][1] + 30, "the light is a pool, not a flat colour"
 
 

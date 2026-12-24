@@ -123,7 +123,10 @@ def scanned(plan: dict[str, Any], placed: dict[str, Any]) -> dict[str, Any]:
     for o in plan.get("openings") or []:
         by_wall.setdefault(str(o.get("wall")), []).append(o)
     out: dict[str, Any] = {"outline": pts(placed["outline"]), "walls": [], "doors": [], "windows": [],
-                           "furniture": [], "stairs": []}
+                           "furniture": [], "stairs": [],
+                           # drawn by hand on the plan (hub/roomkit/fixes.py): rooms beside this one that no scan has
+                           "spaces": [{"name": str(sp["name"]), "outline": [put(p) for p in sp["outline"]]}
+                                      for sp in plan.get("spaces") or []]}
     for w in [*(plan.get("walls") or []), *(plan.get("partitions") or [])]:
         if w.get("open"):
             continue        # the room runs on into the next one here
@@ -150,6 +153,7 @@ def scanned(plan: dict[str, Any], placed: dict[str, Any]) -> dict[str, Any]:
         out["stairs"].append({"outline": shape, "steps": [
             corner(t, -across / 2) + corner(t, across / 2) if along_x else
             corner(-across / 2, t) + corner(across / 2, t) for t in cuts]})
+    out["furniture"] += [[put(p) for p in it["outline"]] for it in plan.get("items") or [] if not it.get("under")]
     return out
 
 
@@ -160,8 +164,8 @@ def sketch_size(name: str) -> tuple[float, float]:
 
 
 def pack(sizes: dict[str, tuple[float, float]], taken: tuple[float, float, float, float] | None) -> dict[str, Pt]:
-    """Rows of boxes, the deep ones first so a row wastes little, below what is `taken`. Beside something deep they stand
-    in columns to its left instead: the floor stays compact, and a low guess hides nothing of a real room in 3D."""
+    """Rows of boxes, the deep ones first so a row wastes little, below what is `taken`. Beside something deep they
+    stand in columns to its left instead: a floor stays compact, and a guess hides no real room in 3D."""
     if taken and taken[3] - taken[1] > DEEP * (taken[2] - taken[0]):
         on_side = pack({k: (d, w) for k, (w, d) in sizes.items()}, (taken[1], 0.0, taken[3], 0.0))
         return {k: (taken[0] - off - sizes[k][0], z) for k, (z, off) in on_side.items()}

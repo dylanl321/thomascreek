@@ -80,6 +80,7 @@ def test_a_door_left_open_is_said_before_dinner(tablet, hub, monkeypatch):
 
 
 def test_a_calendar_that_does_not_answer_says_nothing(tablet, hub, monkeypatch):
+    _at(hub, monkeypatch, "2026-12-01T15:00:00")
     hub.home.dinner = None
 
     async def down(days, tz):

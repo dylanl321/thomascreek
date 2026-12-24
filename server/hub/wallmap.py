@@ -229,7 +229,10 @@ class WallMap:
         try:
             built = json.loads((scans.house_dir(self.hub) / "house.json").read_text())
             ready = [r for r in scans.records(self.hub) if r.get("status") == "ready"]
-            plans = {p["slug"]: p for p in scans._gather_plans(self.hub, ready)}
+            found = scans._gather_plans(self.hub, ready)
+            # what a person corrected on the house plan counts here too, with the rooms they drew that nobody scanned
+            right, _ = scans._corrected(found, scans._saved_fixes(self.hub), [])
+            plans = {p["slug"]: right[str(p["name"])] for p in found}
         except (OSError, ValueError):
             built, plans = {}, {}       # nothing scanned yet
         for row in built.get("rooms") or []:
@@ -309,12 +312,20 @@ class WallMap:
 
         floors: dict[str, list[dict[str, Any]]] = {}
         for sc, of in measured:
-            shape = {k: v for k, v in sc.items() if k not in ("name", "story")}
+            shape = {k: v for k, v in sc.items() if k not in ("name", "story", "spaces")}
             floors.setdefault(floor_for(sc["story"]), []).append(
                 {**shape, "id": of or "scan:" + scans._room_key(sc["name"]),
                  # A scan says where a room is; the model made of it by hand is how it looks.
                  "drawn": "model" if of in self.models else "scan", "scan": sc["name"],
                  "name": areas[of]["name"] if of else sc["name"], "area": of})
+        # the rooms a person drew on the plan because no scan has them: the garage beside the hall
+        drawn: dict[str, tuple[str, dict[str, Any]]] = {}
+        for sc, _ in measured:
+            floor = floor_for(sc["story"])
+            for space in sc.get("spaces") or []:
+                near_by = {a: row for a, row in areas.items() if floor_of(a) == floor and a not in self.models}
+                if of := self._link(space["name"], near_by, layout["links"], linked | set(drawn)):
+                    drawn[of] = floor, space
         # everything else, as boxes
         boxes: dict[str, dict[str, tuple[float, float]]] = {}
         unsure: list[str] = []      # modelled rooms whose place on their floor nobody has said
@@ -322,6 +333,10 @@ class WallMap:
             if a in linked or not (things[a] or saved.get(a) or a in self.models):
                 continue
             floor, row = floor_of(a), saved.get(a) or {}
+            if a in drawn and "x" not in row and floor == drawn[a][0]:
+                floors.setdefault(floor, []).append({"id": a, "name": area["name"], "area": a, "drawn": "sketch",
+                                                     "outline": drawn[a][1]["outline"]})
+                continue
             if floor == OUTSIDE:
                 floors.setdefault(OUTSIDE, []).append({"id": a, "name": area["name"], "area": a, "drawn": "yard"})
                 continue
@@ -365,7 +380,7 @@ class WallMap:
                            layout["pins"], next((h["outline"] for h in rows if h["drawn"] == "house"), None))
             if floor == OUTSIDE:
                 self._hang(rows, out_cams, layout["cameras"])
-            bare = [r["name"] for r in rows if r["drawn"] == "sketch"]
+            bare = [r["name"] for r in rows if r["drawn"] == "sketch" and r["area"] not in drawn]
             adrift = [r["name"] for r in rows if r["area"] in unsure]
             for r in rows:
                 self._raise(r, saved.get(r["area"]) or {})

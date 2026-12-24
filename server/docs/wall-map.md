@@ -43,7 +43,8 @@ a room is scanned, moved, renamed or gets a device, so keep the last one and dra
 - `floors` come top floor first, then what has no floor, then outside. `start` is the floor to open on, `here` the
   tablet's own room (null on a phone).
 - `drawn`: `scan` is measured and has walls, doors, windows, furniture and stairs (all absent on the others).
-  `model` is a room the house app has a 3D model of. `sketch` is a guess: draw it dashed. `yard` and `house` make the outside, which is never to scale.
+  `model` is a room with a hand-made 3D model, also where it was scanned: the scan says where it is and how large, the
+  model how it looks. `sketch` is a guess: draw it dashed. `yard` and `house` make the outside, which is never to scale.
 - `open` null means a press does nothing: a scanned room with no room in the app, a contact, a movement sensor.
 - Pin kinds: `light lock garage door climate media speaker fan motion camera`. At most 14 a room; the room's page has
   the rest. `placed` false is the hub's own arrangement.
@@ -101,6 +102,8 @@ wall is in front of a room.
 
 - `tools/wall_model.py` makes `hub/wall_model/` from the house app's models (`ios/Rooms`). Run it again when one changes.
 - Other rooms are raised from the plan by `hub/wallmodel.py`: real walls and furniture for a scan, a low tray for a guess.
+- A model of a scanned room is made to fit: turned the way its furniture lies on the scan's (or as `turn` says), and
+  stretched to the scan's size as long as that is within 0.7 to 1.4 of its own.
 - A model only this hub has wins over those, and lives in the data folder: `PUT /v1/agent/wall/map/model/<room or
   property>` (`scans.layout`) with `{"about": the .json, "mesh": the .bin in base64}`. The real house's shape goes there
   and never into the repository. Its lamps have `words`: the windows shine as the brightest room those words name.
@@ -111,7 +114,8 @@ wall is in front of a room.
 
 Scanned rooms come from the Room Scanner's whole-house plan (`/v1/scans/house`); a scan is matched to a room by its name
 ("Basement Bath" is Basement Bathroom). A room without a scan is a box of a likely size, set out under the scanned ones,
-and the floor's `note` names it. A new scan replaces the box by itself.
+and the floor's `note` names it. A new scan replaces the box by itself. A room somebody drew on the house plan because no
+scan has it (`spaces` in `/v1/scans/house/fixes`) stands where it was drawn; the other corrections made there count here too.
 
 `/admin/wall/map` on the hub's web page moves things: drag a sketched room or its corner, choose its floor, drag a device
 or an outside camera, or say which room a scan is of. Scanned rooms are moved with the scans' own layout. A device's place
