@@ -316,3 +316,10 @@ def test_daylight_outshines_the_lamps_seen_from_the_garden(pictures):
     night, noon = lit(0, "1") - lit(0, "0"), lit(12, "1") - lit(12, "0")
     assert 0 < noon < night / 2
     assert lit(12, "0", "ffd9a0") - lit(12, "0") < (lit(0, "0", "ffd9a0") - lit(0, "0")) / 3
+
+
+def test_a_room_with_every_lamp_off_can_still_be_seen(pictures):
+    version = wh.meta(wh.rooms()["kitchen"])["version"]
+    raw = wh.draw(f"room-kitchen-0-n-0-0-n-d.{version}.webp")
+    r, _, b = Image.open(io.BytesIO(raw)).convert("RGB").getpixel((32, 20))
+    assert 15 <= r < b < 60        # a day layer of 100: moonlight, and far from a lit room
