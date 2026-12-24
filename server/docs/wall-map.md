@@ -67,6 +67,8 @@ ETag. Ask every `every_s` while the map shows, and right after an action.
 }
 ```
 
+- `level` 0 to 100 is the average of the room's lit lamps. `dim: {action, target, param}` is there when this caller may dim
+  the room as one; the app adds only the number. `open_line` says in a few words what stands open or unlocked.
 - `glow` 0 to 1 is how brightly the room is lit; `color` only when most of what is lit has one.
 - `tap` is what a press does. Without one a press opens `open`. `confirm` asks for a second press in those words
   (unlocking). The garage door has no `tap`: its page opens.

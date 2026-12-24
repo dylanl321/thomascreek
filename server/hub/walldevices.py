@@ -95,10 +95,12 @@ BAR_HUES = {"light": "light", "fan": "cool", "switch": "energy"}
 DEAD = ("unavailable", "unknown", "", None)
 
 
-HOUSE_TABS = {"all": "Rooms", "lights": "Lights", "doors": "Doors", "climate": "Climate", "batteries": "Batteries",
-              "appliances": "Appliances"}
-HOUSE_ICONS = {"all": "🏠", "lights": "💡", "doors": "🚪", "climate": "🌡️", "batteries": "🔋", "appliances": "🧺"}
+HOUSE_TABS = {"all": "Rooms", "lights": "Lights", "doors": "Doors", "climate": "Climate", "cameras": "Cameras",
+              "batteries": "Batteries", "appliances": "Appliances"}
+HOUSE_ICONS = {"all": "🏠", "lights": "💡", "doors": "🚪", "climate": "🌡️", "cameras": "📷", "batteries": "🔋",
+               "appliances": "🧺"}
 NOTHING = {"lights": "No lights here", "doors": "No locks or garage doors here", "climate": "No room has a thermometer",
+           "cameras": "No cameras are answering",
            "batteries": "Nothing in a room reports its battery", "appliances": "No appliance is answering"}
 
 
@@ -595,13 +597,21 @@ class WallDevices:
         # Only the tabs this caller has something in.
         have = {"all": True, "lights": "light" in kinds, "doors": bool(kinds & {"lock", "garage"}),
                 "climate": bool(self._temps(seen, devices)), "batteries": bool(self._batteries(seen)),
-                "appliances": bool(things)}
+                "appliances": bool(things),
+                "cameras": not s.is_child_like and bool(self.hub.camera_sense.allowed_cameras(s))}
         tabs = [{"id": i, "title": n} for i, n in HOUSE_TABS.items() if have[i]]
         if tab and tab in HOUSE_TABS and not have[tab]:
             return {"title": HOUSE_TABS[tab], "refresh_s": 30, "tabs": [], "sections": [{"line": NOTHING[tab]}]}
         tab = tab if tab in HOUSE_TABS else "all"
         page: dict[str, Any] = {"title": "House" if tab == "all" else HOUSE_TABS[tab], "icon": HOUSE_ICONS[tab],
                                 "refresh_s": 30, "tabs": tabs if len(tabs) > 1 else [], "tab": tab}
+        if tab == "cameras":
+            # The tablet draws the pictures; the rows are for an app that can't yet. Who sees which is the tile's rule.
+            tile = await self.hub.wall_cameras.tile(
+                s, {"tile": "cameras", "w": 12, "h": 8, "params": {"style": "one_big"}})
+            rows = [{"name": c["name"], "value": c["seen"], "open": c["open"]} for c in tile["cameras"]]
+            return {**page, "cameras": tile["cameras"], "lead": tile.get("lead"),
+                    "sections": [_rows(rows, NOTHING[tab])]}
         if tab == "batteries":
             rows = [self.row(s, e, where=True) for e, _ in self._batteries(seen)]
             low = sum(1 for r in rows if r["tone"])

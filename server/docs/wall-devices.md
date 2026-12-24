@@ -5,9 +5,31 @@ Three kinds of subpage (`wall.md`, "Subpages"), all worked out in `hub/walldevic
 
 | Ref | Page |
 |---|---|
-| `devices:` | What needs a look first, then every room. The id names the tab it opens on: `lights`, `doors`, `climate`, `batteries`, `appliances`. A tab with nothing in it for this caller is left out. |
-| `room:<area id>` | Scenes and "All off", each light, fan and switch as one control, the other devices, the sensors. A second tab has the room's temperature over time. |
+| `devices:` | What needs a look first, then every room. The id names the tab it opens on: `lights`, `doors`, `climate`, `cameras`, `batteries`, `appliances`. A tab with nothing in it for this caller is left out. |
+| `room:<area id>` | All its lights as one bar, then each light, scenes, the heating, doors, switches. Tabs have the temperature over time and the sensors. |
 | `device:<entity id>` | How it is now, its controls, its history, then the other readings of the same device, its last change, its room and its make. |
+
+## The floor plan beside a page
+
+`plan: {show, room?}` says that the app may draw the floors (`wall-map.md`) beside the sections and what their colour means:
+`all`, `light`, `heat` or `doors`. A caller who may not see the map gets no `plan`. A section with `on_plan: true` says what the
+plan shows already; an app that draws the plan leaves it out.
+
+A control can say how it is best drawn. An app that doesn't know a `look` draws the control by its `kind`.
+
+| Field | Meaning |
+|---|---|
+| `look` | `lamp` (a bar to pull), `dial` (a ring to turn), `slide` (a door) |
+| `hue`, `color` | what it is about (`light`, `heat`, `shut` ...), and the colour a lamp shines in |
+| `state`, `now`, `busy` | how it is in words, the temperature now, whether it heats or cools at this moment |
+| `slide`, `press` | a door has one of them: "Slide to unlock" for what needs care, "Lock" for what is always safe |
+| `switch` | the parameter that turns a slider's lamp on or off |
+| `whole` | stands for all lamps of a room, action `room.lights` |
+
+`room.lights` takes `brightness` 0 to 100 or `on`. Every lamp is planned as a `light.set` of its own, so nobody reaches a lamp
+that way they couldn't reach alone. A brightness goes to the lamps that are on; with none on, to all.
+
+The `cameras` tab adds `cameras` and `lead` in the shape of the camera tile, by the camera tile's rules for who sees which.
 
 ## Who sees what
 
