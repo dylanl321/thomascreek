@@ -33,11 +33,42 @@ optional: an app that doesn't know it goes on as before.
 - When the hour changes what a tablet should show, `wall_screen` and `wall_data` say so. The hub notices it when that
   tablet asks for `/v1/wall/now` or its tiles, so within 15 s.
 
+## The house
+
+`{"kind": "house"}` is the family's own house in 3D when its pictures are in the data folder, else the drawn seasons.
+Nothing is worked out in 3D on the tablet. Every light was drawn beforehand as a picture of its own (`tools/`), and light
+adds up: laid over each other (blend mode *screen*), each in its colour and as strong as the lamp is, they are the room now.
+
+- **Outside**: the hub puts it together into one picture, `/v1/wall/house/far-….webp`, by the real sun, the clouds, the
+  windows of rooms with a light on, and the lights along the roof. An older app shows it as any photo.
+- **`GET /v1/wall/house`** is for apps that play the walk in:
+
+```json
+{"hello": "Good evening", "arrive": true, "again_s": 900, "empty_s": 600,
+ "outside": {"picture": "…/far-….webp", "closer": {"picture": "…/near0-….webp", "at": [0.62, 0.56], "times": 5}},
+ "room": {"id": "kitchen", "name": "Kitchen", "picture": "…/room-kitchen-….webp", "open": "map:kitchen",
+          "lamps": [{"id": "dining_pendant", "name": "…", "at": [[0.64, 0.4]], "level": 0.6, "color": "#ffd29a",
+                     "picture": "…/lamp-kitchen-….webp", "switch": ["light.…"]}]},
+ "line": {"icon": "…", "name": "…"}}
+```
+
+- `closer` is the same view through a lens `times` as long, its middle at `at`. A room with no window on this side goes in
+  by the front door. `line` is the first row of `glance`. No `outside`: only the room is shown.
+- `arrive: false` (the screen's night, else the quiet hours): no show. The app plays one at most every `again_s`, when
+  its proximity sensor or `wall_arrive` says somebody came, and never over a doorbell. Two minutes with nobody: back out.
+- `wall_arrive` goes only to the tablet in the room where something moved after `empty_s` of nothing, by the house's
+  motion sensors. `wall_house` says a lamp changed: read it again. No camera is used.
+- A press on a lamp sends `light.set` for each of its `switch`; elsewhere on the room it opens `open`.
+
+**The pictures.** The rooms are in this repository (`hub/wall_house/<room>`), drawn from `ios/Rooms` by
+`tools/wall_house.py`. The outside is a real house, so it is not: `tools/wall_outside.py` draws it from the private model,
+and the folder it writes goes to `wall_house/outside/` in the hub's data folder. It shows without a restart.
+
 ## `glance`
 
 A card with up to three `rows`, the most pressing first: out of the door on a school morning (and what to put on), the
 next event within two hours, rain on its way, a finished machine, a bedtime coming up, dinner, a holiday within a week,
-today's or tomorrow's weather. `hide` when there is nothing. The app shows one at a time; an older one shows them as chips.
+today's or tomorrow's weather. `hide` when there is nothing. The app shows them as lines.
 
 ## Ending it
 

@@ -28,6 +28,7 @@ from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
 from .wallactivity import WallActivity
 from .wallcameras import WallCameras
+from .wallhouse import WallHouse
 from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
@@ -129,6 +130,7 @@ class Hub:
         self.projector = Projector(self)  # its real power state, next to HDMI-CEC (hub/projector.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
         self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
+        self.wall_house = WallHouse(self)  # the house in 3D, lit as it is, on the wall (hub/wallhouse.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)

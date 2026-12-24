@@ -235,9 +235,10 @@ def check_background(raw: Any, where: str) -> dict[str, Any] | None:
     return out
 
 
-def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROWS, face: str = "digital"
-                 ) -> list[dict[str, Any]]:
-    """The screensaver's tiles for a ready-made look: the clock where the look puts it, the rest shared out evenly."""
+def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROWS, face: str = "digital",
+                 middle: bool = False) -> list[dict[str, Any]]:
+    """The screensaver's tiles for a ready-made look: the clock where the look puts it, the rest shared out evenly.
+    `middle`: the house stands in the middle of the picture (hub/wallhouse.py), so the words keep to sky and lawn."""
     if style not in IDLE_STYLES:
         raise WallError(400, "bad_screen", f"The screensaver is one of {', '.join(IDLE_STYLES)}")
     face = face if face in FACES else "digital"
@@ -261,6 +262,14 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
         clock = (0, rows - (6 if tall and (shows or glance) else 3), half, 3)
         area = (0, rows - 3, cols, 3) if tall else (half, rows - 3, cols - half, 3)
         shows = shows[:2]
+    elif style == "scene" and middle:
+        beside = glance and not tall
+        clock = (0, 1, cols // 2 if beside else cols, 2)
+        if beside:
+            put("glance", cols // 2, 1, cols - cols // 2, 2)
+            glance = False
+        area = (0, 3, cols, rows - 3) if glance else (0, rows - 2, cols, 2)
+        shows = shows[:2 if tall else 3]
     elif style == "scene":  # everything high: the house stands in the lowest quarter
         clock = (0, 1, cols, 3 if tall or not glance else 2)
         top = clock[1] + clock[3]
@@ -282,7 +291,7 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
     ax, ay, aw, ah = area
     if glance:
         put("glance", ax, ay, aw, 1)
-        ay, ah = ay + 1, ah - 1
+        ay, ah = (rows - 2, 2) if style == "scene" and middle else (ay + 1, ah - 1)
     lines = max(1, min(ah // 2, -(-len(shows) // max(1, aw // 4))))
     for n in range(lines):
         row = shows[n::lines]

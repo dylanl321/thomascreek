@@ -91,7 +91,7 @@ def scene_file(name: str) -> Path | None:
 def behind(h: Any, bg: dict[str, Any], tall: bool) -> dict[str, Any]:
     """The house as a photo, and the sky in place of photos nobody has added yet: never an empty black screen."""
     kind = bg.get("kind")
-    if kind == "house" and (path := scene(h, tall)):
+    if kind == "house" and (path := (h.wall_house.outside() or {}).get("picture") or scene(h, tall)):
         return {**bg, "kind": "photo", "images": [path]}
     if kind == "house" or kind in ("photo", "album") and not bg.get("images"):
         return {**{k: v for k, v in bg.items() if k not in ("images", "every_s")}, "kind": "sky"}
@@ -143,9 +143,11 @@ def dress(h: Any, screen: dict[str, Any]) -> None:
     grid = screen.get("grid") or {}
     cols, rows = int(grid.get("cols") or COLS), int(grid.get("rows") or ROWS)
     face = str(idle.get("face") or "digital")
-    if idle.get("through_day") and idle.get("style"):
-        idle["layout"] = compose_idle(idle["style"], list(BY_PART[part_of_day(h.policy.now())]), cols, rows, face) \
-            or idle["layout"]
+    middle = idle.get("style") == "scene" and (idle.get("background") or {}).get("kind") == "house" \
+        and h.wall_house.outside() is not None
+    if idle.get("style") and (idle.get("through_day") or middle):
+        shows = list(BY_PART[part_of_day(h.policy.now())]) if idle.get("through_day") else idle.get("shows") or []
+        idle["layout"] = compose_idle(idle["style"], shows, cols, rows, face, middle) or idle["layout"]
     if own := night(h, screen, face):
         idle["night"] = own
     for k in ("through_day", "at_night"):   # the page's own notes, not the tablet's

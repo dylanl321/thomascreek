@@ -557,6 +557,7 @@ class HomeModel:
 
     def publish_soon(self, eids: list[str] | set[str]) -> None:
         """Send `device` events for these entities after a short gathering pause (one per entity)."""
+        self.hub.wall_house.note(eids)
         for eid in eids:
             eid = self.event_id(eid)
             if eid in self.entity_area or eid in self.hub.config.favorites:
