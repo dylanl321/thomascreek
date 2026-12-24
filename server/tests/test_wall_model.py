@@ -130,7 +130,7 @@ def test_a_new_scan_never_takes_the_place_of_a_hand_made_model(hub, tablet, monk
     room = _rooms(_get(tablet, MAP))["dylans"]
     assert room["drawn"] == "model" and room["scan"] == "Basement Bedroom"
     assert shapes.bounds([room["outline"]]) == (3, 2, 7, 6.4), "it stands where it was scanned"
-    assert "dylans" in room["model"]["url"] and len(room["model"]["lamps"]) > 1, "with its own lamps, not one for the room"
+    assert "dylans" in room["model"]["url"] and len(room["model"]["lamps"]) > 1, "with its own lamps"
     assert tablet.client.get(room["model"]["url"], headers=tablet.h).status_code == 200
 
 
