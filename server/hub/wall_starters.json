@@ -270,14 +270,14 @@
    "idle": {
     "after_s": 60,
     "background": {
-     "kind": "sky",
+     "kind": "house",
      "motion": "weather",
-     "glass": 0.55,
-     "dim": 0.1
+     "glass": 0.55
     },
-    "style": "clock",
+    "style": "scene",
     "shows": [
      "heads_up",
+     "glance",
      "weather",
      "hourly",
      "calendar"
@@ -296,10 +296,10 @@
      },
      {
       "tile": "clock",
-      "x": 2,
+      "x": 0,
       "y": 1,
-      "w": 8,
-      "h": 3,
+      "w": 12,
+      "h": 2,
       "params": {
        "bare": true,
        "style": "hero",
@@ -307,11 +307,21 @@
       }
      },
      {
+      "tile": "glance",
+      "x": 0,
+      "y": 3,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
+     {
       "tile": "weather",
       "x": 0,
       "y": 4,
       "w": 4,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
@@ -321,7 +331,7 @@
       "x": 4,
       "y": 4,
       "w": 4,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
@@ -331,12 +341,13 @@
       "x": 8,
       "y": 4,
       "w": 4,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
      }
-    ]
+    ],
+    "through_day": true
    },
    "moments": {
     "morning_rush": "family_day",
@@ -829,14 +840,14 @@
    "idle": {
     "after_s": 90,
     "background": {
-     "kind": "sky",
+     "kind": "house",
      "motion": "weather",
-     "glass": 0.55,
-     "dim": 0.1
+     "glass": 0.55
     },
-    "style": "clock",
+    "style": "scene",
     "shows": [
      "heads_up",
+     "glance",
      "weather",
      "now_playing"
     ],
@@ -854,10 +865,10 @@
      },
      {
       "tile": "clock",
-      "x": 2,
+      "x": 0,
       "y": 1,
-      "w": 8,
-      "h": 3,
+      "w": 12,
+      "h": 2,
       "params": {
        "bare": true,
        "style": "hero",
@@ -865,11 +876,21 @@
       }
      },
      {
+      "tile": "glance",
+      "x": 0,
+      "y": 3,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
+     {
       "tile": "weather",
       "x": 0,
       "y": 4,
       "w": 6,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
@@ -879,7 +900,7 @@
       "x": 6,
       "y": 4,
       "w": 6,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
@@ -1956,14 +1977,14 @@
    "idle": {
     "after_s": 90,
     "background": {
-     "kind": "sky",
+     "kind": "house",
      "motion": "weather",
-     "glass": 0.55,
-     "dim": 0.1
+     "glass": 0.55
     },
-    "style": "clock",
+    "style": "scene",
     "shows": [
      "heads_up",
+     "glance",
      "weather",
      "hourly",
      "calendar"
@@ -1982,10 +2003,10 @@
      },
      {
       "tile": "clock",
-      "x": 2,
+      "x": 0,
       "y": 1,
-      "w": 8,
-      "h": 3,
+      "w": 12,
+      "h": 2,
       "params": {
        "bare": true,
        "style": "hero",
@@ -1993,11 +2014,21 @@
       }
      },
      {
+      "tile": "glance",
+      "x": 0,
+      "y": 3,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
+     {
       "tile": "weather",
       "x": 0,
       "y": 4,
       "w": 4,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
@@ -2007,7 +2038,7 @@
       "x": 4,
       "y": 4,
       "w": 4,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
@@ -2017,12 +2048,13 @@
       "x": 8,
       "y": 4,
       "w": 4,
-      "h": 4,
+      "h": 2,
       "params": {
        "bare": true
       }
      }
-    ]
+    ],
+    "through_day": true
    },
    "moments": {
     "morning_rush": "family_day",

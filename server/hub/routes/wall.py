@@ -13,6 +13,9 @@ GET    /v1/wall/page?ref=&tab=&range=  one thing in full, opened from a tile (hu
 POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
 POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
 GET    /v1/wall/photos/{id}         one of the family's pictures for backgrounds and photo frames (hub/wallphotos.py)
+GET    /v1/wall/scenes/{name}       the house by the creek, for backgrounds (hub/wallidle.py)
+GET    /v1/wall/house               the house in 3D as it is lit now, and this tablet's room (hub/wallhouse.py)
+GET    /v1/wall/house/{name}        one of its pictures
 GET    /v1/wall/radar/{view}/{time}/{w}x{h}.jpg   one radar picture, as `radar` lists them (hub/wallradar.py)
 GET    /v1/wall/radar/map           the radar to move, zoom and step through time (docs/wall-weather.md)
 GET    /v1/wall/radar/map/{id}/{z}/{x}/{y}/{w}x{h}.jpg
@@ -24,13 +27,14 @@ A tablet learns of a change from the `wall_screen` event on /v1/events and asks 
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .. import wallphotos
+from .. import wallhouse, wallidle, wallphotos
 from ..faults import note
 from ..policy import WALL_PLATFORM
 from ..state import Hub
@@ -142,7 +146,8 @@ async def data(request: Request, id: str | None = None, c: Caller = Depends(call
         screen = h.wall.body(c.subject, c.device.get("id"), id)["screen"]
     except WallError as exc:
         raise _fail(exc) from None
-    layouts = [screen["layout"], (screen.get("idle") or {}).get("layout") or []]
+    idle = screen.get("idle") or {}
+    layouts = [screen["layout"], idle.get("layout") or [], (idle.get("night") or {}).get("layout") or []]
     layouts += [p["layout"] for p in screen.get("pages") or []]
     out: dict[str, Any] = {"tiles": await h.wall_tiles.data(request.app, c.subject, layouts)}
     if any(x["id"] == "steam_shower" for x in screen["links"]) and not c.subject.is_child_like:
@@ -207,6 +212,46 @@ async def photo(pid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) ->
         raise error(404, "not_found", "That picture was removed")
     return FileResponse(path, media_type=wallphotos.TYPES[path.suffix[1:]],
                         headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/scenes/{name}")
+async def scene(name: str, c: Caller = Depends(caller)) -> Response:
+    if c.subject.role not in VIEWERS:
+        raise error(403, "forbidden", "Wall pictures are for the household's own devices")
+    path = wallidle.scene_file(name)
+    if path is None:
+        raise error(404, "not_found", "No such picture")
+    return FileResponse(path, media_type="image/webp",
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/house")
+async def house(request: Request, id: str | None = None, c: Caller = Depends(caller),
+                h: Hub = Depends(hub)) -> dict[str, Any]:
+    """What the screensaver shows of the house, and what to do when somebody walks in."""
+    try:
+        screen = h.wall.body(c.subject, c.device.get("id"), id)["screen"]
+    except WallError as exc:
+        raise _fail(exc) from None
+    if c.subject.is_child_like:             # the line may be from the grown-ups' calendar (CHILD_NOT)
+        return await h.wall_house.body(c.subject, c.device.get("id"), screen)
+    tile = {"tile": "glance", "x": 0, "y": 0, "w": 12, "h": 1}
+    line = (await h.wall_tiles.data(request.app, c.subject, [[tile]])).get("glance@0,0") or {}
+    row = next(iter((line.get("card") or {}).get("rows") or []), None)
+    return await h.wall_house.body(c.subject, c.device.get("id"), screen, row)
+
+
+@router.get("/house/{name}")
+async def house_picture(name: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    if c.subject.role not in VIEWERS or c.subject.tv:
+        raise error(403, "forbidden", "Wall pictures are for the household's own devices")
+    keep = {"Cache-Control": "private, max-age=31536000, immutable"}
+    if (path := wallhouse.lamp_file(name)) is not None:
+        return FileResponse(path, media_type="image/webp", headers=keep)
+    got = await asyncio.to_thread(h.wall_house.drawn.get, name)
+    if got is None:
+        raise error(404, "not_found", "No such picture")
+    return Response(got, media_type="image/webp", headers=keep)
 
 
 def _radar_only(c: Caller) -> None:

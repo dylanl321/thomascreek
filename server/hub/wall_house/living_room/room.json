@@ -1,0 +1,153 @@
+{
+ "room": "living_room",
+ "lamps": [
+  {
+   "lamp": "shelf_lights",
+   "label": "Bookshelf LED strips",
+   "at": [
+    [
+     0.4671,
+     0.3416
+    ],
+    [
+     0.3816,
+     0.38
+    ],
+    [
+     0.2904,
+     0.421
+    ]
+   ],
+   "entities": [
+    "light.living_room_living_room_shelves"
+   ]
+  },
+  {
+   "lamp": "soffit_downlights",
+   "label": "Shelf downlights",
+   "at": [
+    [
+     0.4661,
+     0.2896
+    ],
+    [
+     0.3793,
+     0.327
+    ],
+    [
+     0.2864,
+     0.3668
+    ]
+   ],
+   "entities": [
+    "light.living_room_book_shelves_overhead"
+   ]
+  },
+  {
+   "lamp": "sconce",
+   "label": "Wall sconce",
+   "at": [
+    [
+     0.6222,
+     0.3805
+    ],
+    [
+     0.7824,
+     0.4556
+    ]
+   ],
+   "entities": [
+    "light.living_room_sconces"
+   ]
+  },
+  {
+   "lamp": "table_lamp",
+   "label": "Table lamp",
+   "at": [
+    [
+     0.3475,
+     0.5035
+    ]
+   ],
+   "entities": [
+    "light.living_room_couch_lamp",
+    "light.living_room_couch_lamp_2"
+   ]
+  },
+  {
+   "lamp": "chandelier",
+   "label": "Chandelier",
+   "at": [
+    [
+     0.5127,
+     0.3513
+    ]
+   ],
+   "entities": [
+    "light.living_room_chandelier"
+   ]
+  },
+  {
+   "lamp": "fireplace",
+   "label": "Fireplace",
+   "at": [
+    [
+     0.6959,
+     0.5372
+    ]
+   ],
+   "entities": []
+  }
+ ],
+ "suns": [
+  {
+   "file": "sun0",
+   "turn": -60,
+   "height": 12
+  },
+  {
+   "file": "sun1",
+   "turn": -30,
+   "height": 20
+  },
+  {
+   "file": "sun2",
+   "turn": 0,
+   "height": 28
+  },
+  {
+   "file": "sun3",
+   "turn": 30,
+   "height": 20
+  },
+  {
+   "file": "sun4",
+   "turn": 60,
+   "height": 12
+  },
+  {
+   "file": "sun5",
+   "turn": -45,
+   "height": 48
+  },
+  {
+   "file": "sun6",
+   "turn": 0,
+   "height": 58
+  },
+  {
+   "file": "sun7",
+   "turn": 45,
+   "height": 48
+  }
+ ],
+ "windows": 180,
+ "camera": {
+  "at": [
+   -15.854,
+   13.68,
+   16.162
+  ],
+  "fov": 30.0
+ }
+}

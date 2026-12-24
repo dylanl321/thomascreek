@@ -37,7 +37,7 @@ build-backend = "setuptools.build_meta"
 include = ["hub*"]
 
 [tool.setuptools.package-data]
-hub = ["routes/*.css", "routes/*.js", "wall_starters.json", "wall_model/*"]
+hub = ["routes/*.css", "routes/*.js", "wall_starters.json", "wall_model/*", "wall_scenes/*.webp", "wall_house/*/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

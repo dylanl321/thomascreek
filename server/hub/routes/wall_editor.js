@@ -19,6 +19,7 @@ const veil='linear-gradient(rgba(0,0,0,'+(b.dim||0)+'),rgba(0,0,0,'+(b.dim||0)+'
 if(b.kind==='color')canvas.style.backgroundColor=b.colors[0];
 if(b.kind==='gradient')img='linear-gradient('+(b.angle==null?160:b.angle)+'deg,'+(b.colors.length>1?b.colors:[b.colors[0],b.colors[0]]).join(',')+')';
 if(b.kind==='sky')img='linear-gradient(180deg,#2f6ea8,#8dbbd9 70%,#d9e6e8)';
+if(b.kind==='house'&&W.scene)img='url('+W.path+'/scene/'+W.scene.split('/').pop()+')';
 if(b.kind==='photo'||b.kind==='album'){const id=(b.photos||[])[0]||W.photos[0];if(id)img='url('+W.path+'/photo/'+id+')'}
 canvas.style.backgroundImage=img?veil+','+img:veil;return b}
 function clash(l){const seen={},bad=new Set();l.forEach((t,i)=>{for(let x=t.x;x<t.x+t.w;x++)for(let y=t.y;y<t.y+t.h;y++){
@@ -110,7 +111,9 @@ row('Clock',pick(W.faces,i.face||'digital',v=>{i.face=v;const c=i.layout.find(t=
 const set=el('fieldset',{},el('legend',{},'What it shows'));for(const k in W.shows)set.append(check(W.shows[k]+(k==='heads_up'?' (weather warnings, doors left open; only when there are any)':''),
 i.layout.some(t=>t.tile===k),on=>{const s=new Set(i.layout.map(t=>t.tile).filter(x=>x in W.shows));on?s.add(k):s.delete(k);i.shows=[...s];i.style=i.style||'clock';arrange()}));
 if(i.style==='photo')set.append(el('p',{className:'dim'},'The photo frame has room for two besides the heads up.'));
-box.append(set,row('After seconds without a touch',text(i.after_s,v=>i.after_s=+v||90,{type:'number',min:15,max:3600})),
+if(i.through_day)set.replaceChildren(el('legend',{},'What it shows'),el('p',{className:'dim'},'The hub picks for the hour: coats and the calendar in the morning, dinner and bedtimes later on.'));
+box.append(check('Follow the time of day',i.through_day,on=>{if(on){i.through_day=true;i.style=i.style||'clock'}else delete i.through_day;panel()}));
+box.append(set,row('At night',pick(W.atNight,i.at_night||(i.style?'clock':'same'),v=>i.at_night=v)),row('After seconds without a touch',text(i.after_s,v=>i.after_s=+v||90,{type:'number',min:15,max:3600})),
 slide('Dim',i.dim||0,0,.9,.05,v=>i.dim=v),el('h3',{},'Its background'),background(i,'Same as the first page'),
 el('p',{},el('button',{type:'button',className:'ghost',on:{click:()=>{delete D.idle;at=0;sel=-1;touch();tabs();draw();panel()}}},'No screensaver')));return box}
 function pagePanel(){const p=part(),box=el('div');

@@ -1,0 +1,157 @@
+{
+ "room": "kitchen",
+ "lamps": [
+  {
+   "lamp": "under_cabinet_lights",
+   "label": "Under-cabinet + toe-kick lights",
+   "at": [
+    [
+     0.2504,
+     0.2179
+    ],
+    [
+     0.173,
+     0.3055
+    ],
+    [
+     0.2973,
+     0.2183
+    ],
+    [
+     0.4192,
+     0.2786
+    ]
+   ],
+   "entities": [
+    "light.kitchen_under_cabinet",
+    "light.kitchen_under_counter"
+   ]
+  },
+  {
+   "lamp": "recessed_lights",
+   "label": "Recessed lights",
+   "at": [
+    [
+     0.2324,
+     0.1509
+    ],
+    [
+     0.3285,
+     0.1973
+    ],
+    [
+     0.4312,
+     0.2469
+    ]
+   ],
+   "entities": [
+    "light.kitchen_island_overhead",
+    "light.kitchen_surround_overhead",
+    "light.kitchen_sink_overhead"
+   ]
+  },
+  {
+   "lamp": "dining_pendant",
+   "label": "Dining pendant",
+   "at": [
+    [
+     0.6452,
+     0.4466
+    ]
+   ],
+   "entities": [
+    "light.kitchen_table_overhead"
+   ]
+  },
+  {
+   "lamp": "table_lamp_booth",
+   "label": "Booth table lamp",
+   "at": [
+    [
+     0.6602,
+     0.4967
+    ]
+   ],
+   "entities": [
+    "light.kitchen_counter_lamp"
+   ]
+  },
+  {
+   "lamp": "range_hood_light",
+   "label": "Range hood light",
+   "at": [
+    [
+     0.1947,
+     0.2396
+    ]
+   ],
+   "entities": [
+    "select.fcb97e702032_hood_light_level"
+   ]
+  },
+  {
+   "lamp": "laundry_light",
+   "label": "Laundry light",
+   "at": [
+    [
+     0.8571,
+     0.4125
+    ]
+   ],
+   "entities": [
+    "light.kitchen_laundry_entry_overhead"
+   ]
+  }
+ ],
+ "suns": [
+  {
+   "file": "sun0",
+   "turn": -60,
+   "height": 12
+  },
+  {
+   "file": "sun1",
+   "turn": -30,
+   "height": 20
+  },
+  {
+   "file": "sun2",
+   "turn": 0,
+   "height": 28
+  },
+  {
+   "file": "sun3",
+   "turn": 30,
+   "height": 20
+  },
+  {
+   "file": "sun4",
+   "turn": 60,
+   "height": 12
+  },
+  {
+   "file": "sun5",
+   "turn": -45,
+   "height": 48
+  },
+  {
+   "file": "sun6",
+   "turn": 0,
+   "height": 58
+  },
+  {
+   "file": "sun7",
+   "turn": 45,
+   "height": 48
+  }
+ ],
+ "windows": 180,
+ "camera": {
+  "at": [
+   -15.258,
+   11.072,
+   12.863
+  ],
+  "fov": 30.0
+ }
+}
