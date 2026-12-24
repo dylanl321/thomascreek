@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -764,3 +765,22 @@ def test_only_the_best_are_kept_and_they_are_the_same_ones():
     rows, total = tvfind._ranking(cards, {"mood": "action"}, {}, {}, set(), keep=20)
     assert total == len(cards)
     assert [c["title"] for c, _w, _s in rows if not tvfind._cartoon(c)][:20] == full[:20]
+
+
+def test_a_kids_library_is_read_again_a_grown_ups_is_kept(hub, monkeypatch):
+    """A parent can switch a category off without the provider lists changing: kept cards would still offer it."""
+    from hub import tvask, tvfind
+
+    tvfind.forget_answers()
+    doc: dict = {}
+    monkeypatch.setattr(hub, "tv_catalog", SimpleNamespace(load=lambda: doc), raising=False)
+    shelf = ["Gone Soon", "Stays"]
+    monkeypatch.setattr(tvask, "_cards", lambda h, kids: [{"kind": "movie", "title": t} for t in shelf])
+
+    def titles(kids):
+        return [c["title"] for c in tvfind._library_cards(hub, kids)]
+
+    assert titles(True) == titles(False) == ["Gone Soon", "Stays"]
+    shelf.pop(0)
+    assert titles(True) == ["Stays"]
+    assert titles(False) == ["Gone Soon", "Stays"]
