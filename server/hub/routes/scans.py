@@ -19,8 +19,8 @@ The house app's device bearer; admins and adults only (a child, a guest, a pendi
 GET /v1/agent/scans, /v1/agent/scans/{id}/zip, /v1/agent/scans/{id}/result.zip, /v1/agent/scans/house,
 /v1/agent/scans/house/plan.svg: an agent login with the
 `scans.read` scope (hub/agentlogins.py), home network only, every read logged. For the Mac tools.
-PUT /v1/agent/scans/house/layout and /v1/agent/scans/{id}/areas: the same with the `scans.layout` scope (arranges rooms
-on the plans only).
+PUT /v1/agent/scans/house/layout, /v1/agent/scans/{id}/areas and /v1/agent/scans/{id}/doors: the same with the
+`scans.layout` scope (arranges and labels the plans only). Doors named this way never replace a person's own edits.
 
 GET /admin/scans/{id}/plan.svg and /admin/scans/house/plan.svg: the plans for the admin page's "Room scans" card
 (admin web sign-in).
@@ -338,6 +338,22 @@ async def agent_areas(sid: str, body: AreasBody, request: Request, background: B
     out = _set_areas(h, sid, body, background)
     h.db.log("scans.areas", "ok", target=sid, params={"agent": row["name"], "areas": len(body.areas)}, source="agent")
     return out
+
+
+@router.put("/v1/agent/scans/{sid}/doors")
+async def agent_doors(sid: str, body: DoorsBody, request: Request, background: BackgroundTasks,
+                      h: Hub = Depends(hub)) -> dict[str, Any]:
+    row = _placer(request, h)
+    _scan(h, sid)
+    try:
+        rec = scans.add_told_links(h, sid, [link.model_dump(exclude_none=True) for link in body.links])
+    except scans.ScanError as exc:
+        raise _err(exc) from None
+    if rec is None:
+        raise error(404, "not_found", "No such scan. It may have been deleted.")
+    h.db.log("scans.doors", "ok", target=sid, params={"agent": row["name"], "links": len(body.links)}, source="agent")
+    _later(h, background, sid)
+    return {"scan": scans.public(rec)}
 
 
 @router.put("/v1/agent/scans/house/layout")
