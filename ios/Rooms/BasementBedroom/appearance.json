@@ -17,7 +17,7 @@
       "roughness": 0.55,
       "metallic": 0.0,
       "double_sided": false,
-      "base_texture": "tex_3.png"
+      "base_texture": "tex_2.png"
     },
     "nightstand_right_shelf": {
       "kind": "bulb",
@@ -36,7 +36,7 @@
       "roughness": 0.55,
       "metallic": 0.0,
       "double_sided": false,
-      "base_texture": "tex_3.png"
+      "base_texture": "tex_2.png"
     },
     "dresser_bowl": {
       "kind": "shade",
@@ -73,7 +73,7 @@
       "roughness": 0.38,
       "metallic": 0.9,
       "double_sided": false,
-      "base_texture": "tex_1.png"
+      "base_texture": "tex_3.png"
     },
     "sconce_left_shade_lining": {
       "kind": "shade",
@@ -204,7 +204,7 @@
       "roughness": 0.38,
       "metallic": 0.9,
       "double_sided": false,
-      "base_texture": "tex_1.png"
+      "base_texture": "tex_3.png"
     },
     "sconce_right_shade_lining": {
       "kind": "shade",
@@ -709,7 +709,7 @@
       "roughness": 0.38,
       "metallic": 0.9,
       "double_sided": false,
-      "base_texture": "tex_1.png"
+      "base_texture": "tex_3.png"
     },
     "dresser_lamp_stem": {
       "kind": "bulb",
@@ -728,7 +728,7 @@
       "roughness": 0.38,
       "metallic": 0.9,
       "double_sided": false,
-      "base_texture": "tex_1.png"
+      "base_texture": "tex_3.png"
     },
     "dresser_lamp_arm": {
       "kind": "bulb",
@@ -747,7 +747,7 @@
       "roughness": 0.38,
       "metallic": 0.9,
       "double_sided": false,
-      "base_texture": "tex_1.png"
+      "base_texture": "tex_3.png"
     },
     "dresser_lamp_shade": {
       "kind": "shade",
@@ -766,7 +766,7 @@
       "roughness": 0.38,
       "metallic": 0.9,
       "double_sided": false,
-      "base_texture": "tex_1.png"
+      "base_texture": "tex_3.png"
     },
     "dresser_lamp_shade_lining": {
       "kind": "shade",

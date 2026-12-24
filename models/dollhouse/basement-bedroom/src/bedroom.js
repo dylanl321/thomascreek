@@ -81,11 +81,15 @@ export function buildBedroom() {
   // BoxGeometry face order: +x, -x, +y, -y, +z, -z
   B('wall_bed', arch, M.wall, -WT, W + WT, 0, H, -WT, 0).material = [M.cut, M.cut, M.cut, M.wall, M.wall, M.wall];
   B('wall_prints', arch, M.wall, W, W + WT, 0, H, 0, L + WT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.wall];
-  const DZ0 = 1.3, DZ1 = 2.2, DHt = 2.05;                        // left-wall door, standing open into the room
+  const DZ0 = 1.3, DZ1 = 2.2, DHt = 2.05;                        // closet doors on the left wall, the nook-side leaf standing open
   const HX0 = -0.8, HX1 = -0.02;                                 // hall door at the end of the nook, in the front wall
   const topCut = (mat) => [mat, mat, M.cut, mat, mat, mat], endCut = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
   const leftWall = (n, z0, z1, y0, y1) => B(n, arch, M.wall, -WT, 0, y0, y1, z0, z1);
   leftWall('wall_left_a', 0, DZ0, 0, CUT).material = endCut; leftWall('wall_left_b', DZ1, NZ, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.wall, M.cut];
+  // closet behind them (its depth is a guess: no photo shows inside)
+  const CX = -0.62, closetWall = (n, x0, x1, z0, z1) => { B(n, arch, M.wall, x0, x1, 0, CUT, z0, z1).material = topCut(M.wall); io(B(`${n}_upper`, arch, M.wall, x0, x1, CUT, H, z0, z1)); };
+  B('floor_slab_closet', arch, M.slab, CX - 0.1, -WT, -0.3, -0.02, DZ0 - 0.1, DZ1 + 0.1); B('floor_carpet_closet', arch, M.carpet((-WT - CX) / 1.2, (DZ1 - DZ0) / 1.2), CX, -WT, -0.02, 0, DZ0, DZ1);
+  closetWall('wall_closet_back', CX - 0.1, CX, DZ0 - 0.1, DZ1 + 0.1); closetWall('wall_closet_a', CX, -WT, DZ0 - 0.1, DZ0); closetWall('wall_closet_b', CX, -WT, DZ1, DZ1 + 0.1);
   B('door_left_floor', arch, M.carpet(WT / 1.2, (DZ1 - DZ0) / 1.2), -WT, 0, -0.02, 0, DZ0, DZ1);
   io(leftWall('wall_left_upper_a', 0, DZ0, CUT, H)); io(leftWall('wall_left_upper_b', DZ1, NZ, CUT, H)); io(leftWall('wall_left_over_door', DZ0, DZ1, DHt, H));
   const nookSide = (n, y0, y1) => B(n, arch, M.wall, NX - WT, NX, y0, y1, NZ - WT, L + WT), nookBack = (n, y0, y1) => B(n, arch, M.wall, NX, -WT, y0, y1, NZ - WT, NZ);
@@ -113,25 +117,26 @@ export function buildBedroom() {
       for (const [f, z0, z1] of [['front', t, t + 0.01], ['back', -0.01, 0]]) {
         if (y0 < CUT) B(`${name}_panel_${r}_${c}_${f}`, g, M.trim, x, x + pw, y0, Math.min(y1, CUT), z0, z1, 0.004);
         if (y1 > CUT) io(B(`${name}_panel_${r}_${c}_${f}_upper`, g, M.trim, x, x + pw, Math.max(y0, CUT), y1, z0, z1, 0.004)); }
-    for (const [f, z] of [['front', t + 0.035], ['back', -0.035]]) sphere(`${name}_knob_${f}`, g, M.brass, 0.028, w - 0.06, 0.98, z);
+    for (const [f, z] of [['front', t + 0.035], ['back', -0.035]]) sphere(`${name}_knob_${f}`, g, M.black, 0.028, w - 0.06, 0.98, z);
     return g; };
-  // left-wall door, folded back against the wall between the opening and the nook
+  // closet doors: a pair in the left wall; the nook-side leaf stands open into the room, the other is closed
   { const g = G('doorway_left', openings);
     for (const [k, a, b, j0, j1] of [['a', DZ0 - 0.08, DZ0, DZ0, DZ0 + 0.02], ['b', DZ1, DZ1 + 0.08, DZ1 - 0.02, DZ1]]) {
       B(`doorway_casing_${k}`, g, M.trim, 0, 0.022, 0, CUT, a, b).material = topCut(M.trim); io(B(`doorway_casing_${k}_upper`, g, M.trim, 0, 0.022, CUT, DHt + 0.1, a, b));
       B(`doorway_jamb_${k}`, g, M.trim, -WT, 0, 0, CUT, j0, j1).material = topCut(M.trim); io(B(`doorway_jamb_${k}_upper`, g, M.trim, -WT, 0, CUT, DHt, j0, j1)); }
     io(B('doorway_casing_head', g, M.trim, 0, 0.022, DHt, DHt + 0.1, DZ0 - 0.08, DZ1 + 0.08));
-    const leaf = doorLeaf('door_left_leaf', g, DZ1 - DZ0 - 0.05, DHt - 0.02); leaf.position.set(0.03, 0, DZ1 - 0.01); leaf.rotation.y = -Math.PI / 2 + 0.22; }
-  // entry nook: closed hall door in the front wall, black ledge with a diamond mirror over it
+    const cw = (DZ1 - DZ0 - 0.05) / 2, shut = doorLeaf('closet_door_a', g, cw, DHt - 0.02), open = doorLeaf('closet_door_b', g, cw, DHt - 0.02);
+    shut.position.set(-0.05, 0, DZ0 + 0.022); shut.rotation.y = -Math.PI / 2; open.position.set(0.0, 0, DZ1 - 0.065); open.rotation.y = -0.1; }
+  // entry nook: hall door in the front wall, standing open along the nook's outer wall; black ledge with a diamond mirror over it
   { const g = G('entry_nook', openings);
     for (const [k, a, b] of [['a', HX0 - 0.07, HX0], ['b', HX1, HX1 + 0.07]]) { B(`hall_door_casing_${k}`, g, M.trim, a, b, 0, CUT, L - 0.022, L).material = topCut(M.trim); io(B(`hall_door_casing_${k}_upper`, g, M.trim, a, b, CUT, DHt + 0.09, L - 0.022, L)); }
     io(B('hall_door_casing_head', g, M.trim, HX0 - 0.07, HX1 + 0.07, DHt, DHt + 0.09, L - 0.022, L));
     for (const [k, a, b] of [['a', HX0, HX0 + 0.02], ['b', HX1 - 0.02, HX1]]) { B(`hall_door_jamb_${k}`, g, M.trim, a, b, 0, CUT, L, L + WT).material = topCut(M.trim); io(B(`hall_door_jamb_${k}_upper`, g, M.trim, a, b, CUT, DHt, L, L + WT)); }
-    doorLeaf('hall_door_leaf', g, HX1 - HX0 - 0.05, DHt).position.set(HX0 + 0.025, 0, L + 0.03);
-    const s = G('nook_ledge', furn), zc = (NZ + L) / 2 - 0.1;
-    B('nook_ledge_top', s, M.black, NX, NX + 0.24, 0.98, 1.01, zc - 0.32, zc + 0.32, 0.005);
-    for (const [k, z] of [[1, zc - 0.24], [2, zc + 0.24]]) B(`nook_ledge_bracket_${k}`, s, M.black, NX, NX + 0.18, 0.84, 0.98, z - 0.012, z + 0.012);
-    for (const [nm, mat, r, x] of [['frame', M.black, 0.27, 0.012], ['glass', std('#cfd6da', 0.12, 0.7), 0.235, 0.02]]) { const m = io(cyl(`nook_mirror_${nm}`, s, mat, r, r, 0.016, NX + x, 1.5, zc, 4)); m.rotation.z = Math.PI / 2; } }
+    const hall = doorLeaf('hall_door_leaf', g, HX1 - HX0 - 0.05, DHt - 0.02); hall.position.set(HX0 + 0.025, 0, L); hall.rotation.y = Math.PI / 2 - 0.06;
+    const s = G('nook_ledge', furn), xc = (NX - WT) / 2 + 0.02;                    // on the nook's back wall, clear of the door
+    B('nook_ledge_top', s, M.black, xc - 0.28, xc + 0.28, 0.98, 1.01, NZ, NZ + 0.2, 0.005);
+    for (const [k, x] of [[1, xc - 0.2], [2, xc + 0.2]]) B(`nook_ledge_bracket_${k}`, s, M.black, x - 0.012, x + 0.012, 0.84, 0.98, NZ, NZ + 0.15);
+    for (const [nm, mat, r, z] of [['frame', M.black, 0.27, 0.012], ['glass', std('#cfd6da', 0.12, 0.7), 0.235, 0.02]]) { const m = io(cyl(`nook_mirror_${nm}`, s, mat, r, r, 0.016, xc, 1.5, NZ + z, 4)); m.rotation.x = Math.PI / 2; } }
 
   // ---------------- walnut mid-century bed (panel headboard), bedding
   const BX0 = 0.84, BX1 = 2.46, BC = (BX0 + BX1) / 2, BZ1 = 2.2;
