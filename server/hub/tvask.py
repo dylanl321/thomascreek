@@ -835,11 +835,10 @@ def _brief(card: dict[str, Any], n: int) -> dict[str, Any]:
     return out
 
 
-def pick(h: Any, *, kids: bool, who: str | None, skip: list[str]) -> dict[str, Any]:
-    """One title for right now, with its reason. `skip` holds keys already shown, so "Another" steps on."""
-    from .tvpicks import key_of, personal_feed
+def choices(feed: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """What "Pick for me" goes through, best first, each once: the hero titles, then the rows chosen for this viewer."""
+    from .tvpicks import key_of
 
-    feed = personal_feed(h, "kids" if kids else "adult", who)
     order: list[dict[str, Any]] = []
     for card in feed.get("heroes") or ([feed["hero"]] if feed.get("hero") else []):
         order.append(card)
@@ -849,8 +848,7 @@ def pick(h: Any, *, kids: bool, who: str | None, skip: list[str]) -> dict[str, A
         for card in row.get("items") or []:
             order.append({**card, "reason": card.get("reason") or row.get("reason") or row.get("title")})
     seen: set[str] = set()
-    skipped = set(skip)
-    choices = []
+    out = []
     for card in order:
         if (card.get("availability") or "play") != "play":
             continue
@@ -858,10 +856,17 @@ def pick(h: Any, *, kids: bool, who: str | None, skip: list[str]) -> dict[str, A
         if k in seen:
             continue
         seen.add(k)
-        choices.append((k, card))
-    fresh = [c for c in choices if c[0] not in skipped]
-    if not fresh and choices:
-        fresh = choices  # went round once: start again
+        out.append((k, card))
+    return out
+
+
+def pick(h: Any, *, kids: bool, who: str | None, skip: list[str]) -> dict[str, Any]:
+    """One title for right now, with its reason. `skip` holds keys already shown, so "Another" steps on."""
+    from .tvpicks import personal_feed
+
+    feed = personal_feed(h, "kids" if kids else "adult", who)
+    every = choices(feed)
+    fresh = [c for c in every if c[0] not in set(skip)] or every  # went round once: start again
     if not fresh:
         return {"item": None, "reason": "Nothing to pick yet. The library is still loading.", "more": False}
     key, card = fresh[0]

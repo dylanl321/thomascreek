@@ -4,7 +4,9 @@ GET  /v1/wall/media               {title, now, rows[{id, title, items}]}: what t
 GET  /v1/wall/media/now           what that TV is doing, in words, with the buttons it takes
 GET  /v1/wall/media/title?ref=    one film or show: its words, what Play starts, its seasons
 GET  /v1/wall/media/search?q=     films and shows by name
-POST /v1/wall/media/play          {ref}: turn the TV on, open Thomas Creek TV and play it
+POST /v1/wall/media/pick          {skip?, wait?}: "Pick for me", a few titles with the reason for each
+POST /v1/wall/media/play          {ref, shuffle?}: turn the TV on, open Thomas Creek TV and play it
+POST /v1/wall/media/something     "Put something on": the hub picks one title and starts it
 POST /v1/wall/media/press         {key, position_s?, track?}: a button from `now`, `seek` or `track`
 
 Which TV comes from the Watch tile on the tablet's own screen, never from the call. `id` is a screen, as on
@@ -78,13 +80,30 @@ async def search(q: str = Query(max_length=80), id: str | None = None, c: Caller
     return {"q": q, "items": await _said(h.wall_media.search(_screen(h, c, id), q))}
 
 
+class Pick(BaseModel):
+    skip: list[str] = Field(default_factory=list, max_length=60)    # the `key` of each pick already shown
+    wait: bool = False          # the model's picks, after an answer that said `pending`
+
+
+@router.post("/pick")
+async def pick(body: Pick, id: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    skip = [k for k in body.skip if 0 < len(k) <= 200]
+    return await _said(h.wall_media.picks(_screen(h, c, id), skip, wait=body.wait))
+
+
 class Play(BaseModel):
     ref: str = Field(min_length=1, max_length=120)
+    shuffle: bool = False       # with a show's id: its episodes in a random order
 
 
 @router.post("/play")
 async def play(body: Play, id: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    return await _said(h.wall_media.play(c.subject, _params(h, c, id), body.ref))
+    return await _said(h.wall_media.play(c.subject, _params(h, c, id), body.ref, shuffle=body.shuffle))
+
+
+@router.post("/something")
+async def something(id: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    return await _said(h.wall_media.something(c.subject, _params(h, c, id)))
 
 
 class Press(BaseModel):
