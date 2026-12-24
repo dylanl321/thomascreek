@@ -544,7 +544,7 @@ class WallMap:
     def now(self, s: Subject) -> dict[str, Any]:
         now, areas = time.time(), self._areas(s)
         temps: dict[str, list[float]] = {}
-        for _, v, area in self.hub.wall_tiles.cards._sensors("temperature"):
+        for _, v, area, _eid in self.hub.wall_tiles.cards._sensors("temperature"):
             if area in areas and 40 <= v <= 100:
                 temps.setdefault(str(area), []).append(v)
         rooms, pins = {}, {}
