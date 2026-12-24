@@ -268,6 +268,9 @@ class WallMusic:
         levels = [v for v in (self._volume(m) for m in members) if v is not None]
         if levels:
             out["volume"] = round(sum(levels) / len(levels))
+        more, _ = self._others(lead, members, among)
+        if more and shown != "idle":
+            out["everywhere"] = f"Play in {len(more)} more {'room' if len(more) == 1 else 'rooms'}?"
         ends = self._sleep_at(lead)
         if ends:
             out["sleep_s"] = max(0, int(ends - now))
@@ -298,7 +301,7 @@ class WallMusic:
         if mine:
             out["mine"] = mine
         if not rows:
-            out["line"] = "No speakers are answering just now"
+            out["line"] = "No speaker is answering"
         else:
             on = [g for g in order if g["state"] == "playing"]
             out["line"] = f"{on[0]['line']} in {on[0]['name']}" + (f", and {len(on) - 1} more" if len(on) > 1 else "") \
@@ -355,7 +358,8 @@ class WallMusic:
             return await self.together(s, device_id, lead, [lead])
         if key == "mute":
             muted = (not self._attrs(speaker).get("is_volume_muted")) if on is None else on
-            live = await self._do(s, speaker, "media_player", "volume_mute", {"is_volume_muted": muted}, "media.command")
+            live = await self._do(s, speaker, "media_player", "volume_mute", {"is_volume_muted": muted},
+                                  "media.command")
             if live:
                 self._wants(speaker, muted=muted)
             return self._said(s, device_id, live)
@@ -378,7 +382,8 @@ class WallMusic:
             service, data, wish = "shuffle_set", {"shuffle": turn}, {"shuffle": turn}
         elif key == "repeat":
             turn = (self._attrs(voice).get("repeat") in (None, "off")) if on is None else on
-            service, data, wish = "repeat_set", {"repeat": "all" if turn else "off"}, {"repeat": "all" if turn else "off"}
+            data = {"repeat": "all" if turn else "off"}
+            service, wish = "repeat_set", data
         else:
             service = {"play": "media_play", "pause": "media_pause", "next": "media_next_track",
                        "prev": "media_previous_track"}[key]
@@ -390,7 +395,8 @@ class WallMusic:
                 self._logged(s, f"music.{key}", lead)
         return self._said(s, device_id, live)
 
-    async def volume(self, s: Subject, device_id: str | None, speaker: str, volume: int, *, whole: bool) -> dict[str, Any]:
+    async def volume(self, s: Subject, device_id: str | None, speaker: str, volume: int, *, whole: bool
+                     ) -> dict[str, Any]:
         """One speaker's volume, or its whole group's: everyone moves by the same amount, so the mix stays."""
         _, members, _ = self._find(s, speaker)
         want = {speaker: volume}
@@ -432,10 +438,8 @@ class WallMusic:
             self._logged(s, "music.together", lead, speakers=len(want))
         return self._said(s, device_id, live)
 
-    async def _everywhere(self, s: Subject, device_id: str | None, lead: str, among: dict[str, str | None]
-                          ) -> dict[str, Any]:
-        """Every speaker that can and isn't busy: somebody's film or their own music stays as it is."""
-        members = self._members(lead, among)
+    def _others(self, lead: str, members: list[str], among: dict[str, str | None]) -> tuple[list[str], int]:
+        """The quiet speakers that can join in, and how many can but have their own sound on."""
         busy, more = 0, []
         for e in among:
             if e in members or self._platform(e) != self._platform(lead):
@@ -445,9 +449,17 @@ class WallMusic:
                 busy += 1
             else:
                 more.append(e)
+        return more, busy
+
+    async def _everywhere(self, s: Subject, device_id: str | None, lead: str, among: dict[str, str | None]
+                          ) -> dict[str, Any]:
+        """Every speaker that can and isn't busy: somebody's film or their own music stays as it is."""
+        members = self._members(lead, among)
+        more, busy = self._others(lead, members, among)
         out = await self.together(s, device_id, lead, [*members, *more])
         if busy and "message" not in out:
-            out["message"] = f"Playing everywhere but {busy} {'room that has its' if busy == 1 else 'rooms that have their'} own sound on"
+            rooms = "1 room that has its" if busy == 1 else f"{busy} rooms that have their"
+            out["message"] = f"Playing everywhere but {rooms} own sound on"
         return out
 
     async def move(self, s: Subject, device_id: str | None, speaker: str, to: str) -> dict[str, Any]:
@@ -485,7 +497,8 @@ class WallMusic:
             self.hub.db.execute("DELETE FROM timers WHERE id=?", [t["id"]])
         if minutes:
             self.hub.timers.add(time.time() + minutes * 60, SLEEP, {"entity_id": lead})
-        return self._said(s, device_id, True, f"The music stops in {minutes} minutes" if minutes else "It keeps playing")
+        said = f"The music stops in {minutes} minutes" if minutes else "It keeps playing"
+        return self._said(s, device_id, True, said)
 
     async def fire(self, payload: dict[str, Any]) -> None:
         """A sleep came due (timers.py). Its speaker may be led by another one by now."""
@@ -601,8 +614,8 @@ class WallMusic:
         lately = [self._known(dict(i)) for i in self.hub.db.kv_get(KV_LATELY) or []]
         rows = [{"id": "kept", "title": "Kept on the wall", "items": kept},
                 {"id": "lately", "title": "Played lately", "items": lately}, *(self._rows[1] if self._rows else [])]
-        out: dict[str, Any] = {"rows": [{**r, "items": [self._public(i) for i in r["items"]]} for r in rows if r["items"]],
-                               "pending": self._rows is None and self._reading is not None}
+        shown = [{**r, "items": [self._public(i) for i in r["items"]]} for r in rows if r["items"]]
+        out: dict[str, Any] = {"rows": shown, "pending": self._rows is None and self._reading is not None}
         if self._rows is None and not out["pending"]:
             out["line"] = "Music Assistant isn't answering, so its playlists and stations aren't here just now"
         return out
@@ -687,7 +700,8 @@ class WallMusic:
             raise TileError(403, "forbidden", "This tablet can't play music there")
         twin = among[lead]
         if twin is None or self.hub.home.states[twin].get("state") in OFF:
-            raise TileError(409, "no_library", "Music Assistant doesn't have that speaker, so it can't be started from here")
+            raise TileError(409, "no_library",
+                            "Music Assistant doesn't have that speaker, so it can't be started from here")
         fresh = how in ("now", "shuffle", "like")
         data: dict[str, Any] = {"media_id": ref, "media_type": item["kind"],
                                 "enqueue": "replace" if fresh else how}
@@ -696,7 +710,8 @@ class WallMusic:
         around = self._seen.get(inside or "")
         if how in ("now", "shuffle") and self.hub.actions.is_live("media.play"):
             try:    # said each time, or an evening's shuffle would still mix up the next album
-                await self.hub.ha.call_service("media_player", "shuffle_set", {"entity_id": twin, "shuffle": how == "shuffle"})
+                await self.hub.ha.call_service("media_player", "shuffle_set",
+                                               {"entity_id": twin, "shuffle": how == "shuffle"})
             except AdapterError as exc:
                 log.info("music shuffle: %s", type(exc).__name__)
         live = None
@@ -855,7 +870,9 @@ class WallMusic:
         if not groups:
             return {"title": "Music", "line": st["line"], "card": {}}
         here = next((g for g in groups if st.get("mine") in g["members"]), None)
-        g = here if here and here["state"] != "idle" else groups[0] if groups[0]["state"] == "playing" else here or groups[0]
+        g = here or groups[0]
+        if g["state"] == "idle" and groups[0]["state"] == "playing":
+            g = groups[0]
         card: dict[str, Any] = {"icon": "🎵"}
         if g["state"] == "idle":
             card.update(big="Pick some music", sub=f"{g['name']} · {g['line']}")
@@ -864,7 +881,8 @@ class WallMusic:
                         sub=" · ".join(x for x in (g.get("artist"), g["name"]) if x))
             if g.get("art_url"):
                 card["images"] = [g["art_url"]]
-        buttons = [{"title": b["title"], "action": "media.command", "target": self._voice(g["id"], self.speakers().get(g["id"])),
+        voice = self._voice(g["id"], self.speakers().get(g["id"]))
+        buttons = [{"title": b["title"], "action": "media.command", "target": voice,
                     "params": {"command": b["key"]}} for b in g["buttons"]]
         if buttons:
             card["buttons"] = buttons

@@ -34,7 +34,7 @@ class Socket:
     def __init__(self):
         self.asked, self.fail = [], {}
 
-    async def request(self, msg, timeout=None):
+    async def request(self, msg, timeout=None):  # noqa: ASYNC109  as the real one
         self.asked.append(msg)
         service = msg.get("service") or msg["type"]
         if service in self.fail and self.fail[service]:
@@ -46,8 +46,8 @@ class Socket:
             return {"response": {"items": {"playlist": [
                 {"media_type": "playlist", "uri": MIX, "name": "Classic Christmas Music", "version": "",
                  "image": "http://10.9.8.7:8095/imageproxy?path=x"},
-                {"media_type": "playlist", "uri": "library://playlist/7", "name": "Calm ", "version": "", "image": None},
-                {"media_type": "playlist", "uri": "library://playlist/8", "name": "Calm", "version": "", "image": None}],
+                {"media_type": "playlist", "uri": "library://playlist/7", "name": "Calm ", "version": ""},
+                {"media_type": "playlist", "uri": "library://playlist/8", "name": "Calm", "version": ""}],
                 "radio": [{"media_type": "radio", "uri": "library://radio/4", "name": "Jazz FM", "version": ""}]}
                 .get(d["media_type"], [])}}
         if service == "search":
@@ -124,6 +124,7 @@ def test_what_plays_comes_first_with_its_place_and_buttons(hub, house):
     assert (g["name"], g["state"], g["line"]) == ("Office", "playing", "Zoo · Snow")
     assert g["position_s"] == 50 and 19 <= g["position_age_s"] <= 22 and g["seek"] and g["shuffle"] is False
     assert [k["key"] for k in g["buttons"]] == ["prev", "pause", "next"]
+    assert g["everywhere"] == "Play in 3 more rooms?", "asked before the whole house plays; the other make can't join"
     first = g["art_url"]
     assert first.startswith(f"/v1/media/player-art/{OFFICE}?v=")
     hub.home.states[OFFICE]["attributes"]["entity_picture"] = "/api/media_player_proxy/x?cache=2"

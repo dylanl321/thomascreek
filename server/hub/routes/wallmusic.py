@@ -13,7 +13,8 @@ POST /v1/wall/music/move           {speaker, to}
 POST /v1/wall/music/sleep          {speaker, minutes}: 0 takes it back
 POST /v1/wall/music/keep           {ref, on}
 
-Every POST but `keep` answers {ok, message?, now}, with `now` as the first GET. The `wall_music` event says to read it again.
+Every POST but `keep` answers {ok, message?, now}, with `now` as the first GET. The `wall_music` event says to read it
+again.
 """
 
 from __future__ import annotations
@@ -37,7 +38,8 @@ Ref = Field(min_length=1, max_length=500)
 
 
 def listener(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Caller:
-    """The household's own devices, at home, that may play anywhere: never a child's, whose music isn't sorted by age."""
+    """The household's own devices, at home, that may play anywhere. Never a child's: music isn't
+    sorted by age."""
     if c.subject.role not in VIEWERS or c.subject.is_child_like:
         raise error(403, "forbidden", "Music on the wall is for the household's own devices")
     need(h, c, "media.all")
@@ -64,7 +66,8 @@ async def library(_c: Caller = Depends(listener), h: Hub = Depends(hub)) -> dict
 
 
 @router.get("/search")
-async def search(q: str = Query(max_length=80), _c: Caller = Depends(listener), h: Hub = Depends(hub)) -> dict[str, Any]:
+async def search(q: str = Query(max_length=80), _c: Caller = Depends(listener),
+                 h: Hub = Depends(hub)) -> dict[str, Any]:
     return await _said(h.wall_music.search(q))
 
 
