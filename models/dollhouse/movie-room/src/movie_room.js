@@ -61,7 +61,7 @@ export function buildMovieRoom() {
     carpet: (rx, rz) => { const t = T.carpet.clone(); t.needsUpdate = true; t.repeat.set(rx, rz); return std('#ffffff', 1, 0, { map: t }); },
     velvet: std('#8c0f1d', 0.8, 0, { side: THREE.DoubleSide }), blackCurtain: std('#121212', 0.9, 0, { side: THREE.DoubleSide }),
     black: std('#141414', 0.5), blackMatte: std('#0c0c0c', 0.85), leather: std('#5b3922', 0.5), leatherDark: std('#3f2716', 0.55),
-    walnut: std('#ffffff', 0.55, 0, { map: T.walnut }), darkWood: std('#2e1d13', 0.6), brass: std('#c19a50', 0.3, 0.85),
+    walnut: std('#ffffff', 0.55, 0, { map: T.walnut }), darkWood: std('#2e1d13', 0.6), brass: std('#c19a50', 0.3, 0.85), burgundy: std('#4d0c16', 0.5),
     stone: (rx, ry) => { const t = T.stone.clone(); t.needsUpdate = true; t.repeat.set(rx, ry); return std('#ffffff', 0.9, 0, { map: t }); },
     soot: std('#151110', 0.95), white: std('#efedea', 0.45), red: std('#b3121b', 0.45, 0.1), steel: std('#c6c9cc', 0.3, 0.85),
     glass: new THREE.MeshPhysicalMaterial({ color: '#a9bfd6', roughness: 0.05, transparent: true, opacity: 0.1, depthWrite: false }),
@@ -81,16 +81,17 @@ export function buildMovieRoom() {
     const m = mesh('wall_fireplace', new THREE.ExtrudeGeometry(sh, { depth: WT, bevelEnabled: false }), [M.wall, M.cut], arch, 0, 0, 0); m.rotation.y = -Math.PI / 2; }
   B('wall_screen', arch, M.wall, 0, W + WT, 0, H, -WT, 0).material = [M.cut, M.wall, M.cut, M.wall, M.wall, M.wall];
   // camera-side walls cut at 1.1 m (upper parts interior-only)
-  const RD = { z0: 0.45, z1: 1.35, h: 2.05 };   // white door on the right wall near the screen
+  const HO = { z0: 1.15, z1: 2.7, h: 2.1 };   // cased opening (no door) to the hall, on the right wall near the screen (Dec 2026 scan)
   const rightWall = (n, z0, z1, y0, y1) => B(n, arch, M.wall, W, W + WT, y0, y1, z0, z1);
-  rightWall('wall_right_a', 0, RD.z0, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
-  rightWall('wall_right_b', RD.z1, L + WT, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
-  io(rightWall('wall_right_upper', 0, L + WT, CUT, H)); io(rightWall('wall_right_over_door', RD.z0, RD.z1, CUT, H));
+  rightWall('wall_right_a', 0, HO.z0, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
+  rightWall('wall_right_b', HO.z1, L + WT, 0, CUT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
+  B('hall_opening_floor', arch, M.carpet(WT / 1.2, (HO.z1 - HO.z0) / 1.2), W, W + WT, -0.02, 0, HO.z0, HO.z1);
+  io(rightWall('wall_right_upper_a', 0, HO.z0, CUT, H)); io(rightWall('wall_right_upper_b', HO.z1, L + WT, CUT, H)); io(rightWall('wall_right_over_opening', HO.z0, HO.z1, HO.h, H));
   // ceiling: shown as a red-orange band along the two standing walls (ceiling itself omitted), crown molding below it
   B('ceiling_band_fireplace_wall', arch, M.ceiling, 0, 0.5, H, H + 0.1, 0, L).material = [M.cut, M.ceiling, M.cut, M.ceiling, M.cut, M.cut];
   B('ceiling_band_screen_wall', arch, M.ceiling, 0.5, W, H, H + 0.1, 0, 0.5).material = [M.cut, M.cut, M.cut, M.ceiling, M.cut, M.ceiling];
   B('crown_fireplace_wall', arch, M.trim, 0, 0.08, H - 0.1, H, 0, L, 0.01); B('crown_screen_wall', arch, M.trim, 0, W, H - 0.1, H, 0, 0.08, 0.01);
-  io(B('crown_right_wall', arch, M.trim, W - 0.08, W, H - 0.1, H, 0, L, 0.01));
+  io(B('crown_right_wall', arch, M.burgundy, W - 0.08, W, H - 0.1, H, 0, L, 0.01));
   B('baseboard_screen_wall', arch, M.trim, 0, W, 0, 0.1, 0, 0.018);
 
   // ---------------- French doors to the lower porch (den style: 2 leaves, 5 rows, transom). Dark-stained wood frame + walnut casing,
@@ -156,40 +157,58 @@ export function buildMovieRoom() {
     m.userData.pivotAxis = 'x'; m.userData.pivotNote = 'origin at the curtain heading (top rod); sway = small rotation about local X'; return m;
   };
   const rod = (name, parent, x0, x1, y, z0, z1) => B(name, parent, M.brass, x0, x1, y - 0.012, y + 0.012, z0, z1, 0.01);
-  // flanking the fireplace (on the fireplace wall)
-  for (const [k, zc] of [[1, 2.42], [2, 4.6]]) { curtain(`fireplace_curtain_${k}`, furn, M.velvet, 0.38, H - 0.22, 0.09, (H - 0.22) / 2 + 0.02, zc, true); rod(`fireplace_curtain_rod_${k}`, furn, 0.06, 0.12, H - 0.16, Math.max(zc - 0.25, k === 2 ? 4.35 : 0), Math.min(zc + 0.25, k === 1 ? 2.65 : 99)); } // rods stop at the stone surround (z 2.65 / 4.35)
+  // French-door curtains (on the fireplace wall): 1 and 2 beside the stone surround, 3 on the screen side of door 1, 4 on the candy side of door 2.
+  // One full-width brass rod with rings and an end finial runs over each door; rods stop at the stone surround (z 2.65 / 4.35).
+  const rodX = 0.09, rodY = H - 0.16;
+  for (const [k, zc, w] of [[1, 2.42, 0.38], [2, 4.6, 0.38], [3, 0.76, 0.38], [4, 6.16, 0.3]]) {
+    curtain(`fireplace_curtain_${k}`, furn, M.velvet, w, H - 0.22, rodX, (H - 0.22) / 2 + 0.02, zc, true);
+    for (let i = 0; i < 5; i++) mesh(`fireplace_rod_ring_${k}_${i + 1}`, new THREE.TorusGeometry(0.021, 0.0045, 6, 14), M.brass, furn, rodX, rodY - 0.006, zc + (i - 2) * w / 5);
+  }
+  for (const [k, z0, z1, zEnd] of [[1, 0.5, 2.65, 0.5], [2, 4.35, 6.34, 6.34]]) { rod(`fireplace_curtain_rod_${k}`, furn, rodX - 0.012, rodX + 0.012, rodY, z0, z1); sphere(`fireplace_rod_finial_${k}`, furn, M.brass, 0.026, rodX, rodY, zEnd); }
   // screen-wall curtains (both sides of the screen)
   const SC = 2.7, SW = 2.5, SH = 1.4, SY0 = 0.78;
   for (const [k, xc] of [[1, SC - SW / 2 - 0.42], [2, SC + SW / 2 + 0.42]]) curtain(`screen_curtain_${k}`, furn, M.velvet, 0.62, H - 0.18, xc, (H - 0.18) / 2 + 0.01, 0.12, false, 8, 0.045);
   rod('screen_curtain_rod', furn, SC - SW / 2 - 0.85, SC + SW / 2 + 0.85, H - 0.13, 0.1, 0.14);
   // black curtain wall behind the back row (full height in interior views, cut at the wall height in the dollhouse)
   // (the open rear edge; reeded-glass panels hang flat against it; full height inside, cut at 1.1 m in the dollhouse)
-  { const cw = W + 0.1; const full = curtain('rear_black_curtain', furn, M.blackCurtain, cw, H - 0.04, W / 2, (H - 0.04) / 2, L + 0.12, false, 18, 0.04); io(full);
-    const low = curtain('rear_black_curtain_cut', furn, M.blackCurtain, cw, CUT, W / 2, CUT / 2, L + 0.12, false, 18, 0.03); low.userData.dollhouseOnly = true;
+  // Drawn open in the middle: the wide part covers the popcorn side, a narrower one hangs behind the sofas at the right wall, and the gap leads to the office end.
+  for (const [suffix, x0, x1, folds] of [['', -0.05, 2.72, 9], ['_side', 4.3, W + 0.05, 5]]) {
+    io(curtain(`rear_black_curtain${suffix}`, furn, M.blackCurtain, x1 - x0, H - 0.04, (x0 + x1) / 2, (H - 0.04) / 2, L + 0.12, false, folds, 0.04));
+    curtain(`rear_black_curtain${suffix}_cut`, furn, M.blackCurtain, x1 - x0, CUT, (x0 + x1) / 2, CUT / 2, L + 0.12, false, folds, 0.03).userData.dollhouseOnly = true;
     /* rear_curtain_track is built with the rear string lights (it carries them), see below */ }
 
-  // ---------------- screen wall: screen, console, art; right wall door
+  // ---------------- screen wall: screen, art; right wall: hall opening, raised panels
   { const g = G('projection_screen', furn);
     B('screen_frame', g, M.blackMatte, SC - SW / 2 - 0.07, SC + SW / 2 + 0.07, SY0 - 0.07, SY0 + SH + 0.07, 0.03, 0.1, 0.01);
   }
   const screenMat = std('#e8e8e4', 0.85, 0, { emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0 });
   mesh('screen_surface', new THREE.PlaneGeometry(SW, SH), screenMat, furn, SC, SY0 + SH / 2, 0.102, false);
   // (nothing under the screen: media console removed per Dylan)
-  // framed art: on the right wall past the door (the RGB flower light owns the right screen corner).
+  // framed art: on the right wall between the screen corner and the hall opening (the RGB flower light owns the right screen corner).
   // It sits above the 1.1 m cut, so it only shows in interior views.
-  { const g = G('framed_art', furn), z0 = 1.6, z1 = 2.2, y0 = 1.2, y1 = 2.0;
+  { const g = G('framed_art', furn), z0 = 0.4, z1 = 0.95, y0 = 1.25, y1 = 2.0;
     io(B('framed_art_frame', g, std('#1e1a17', 0.4), W - 0.035, W, y0, y1, z0, z1, 0.006));
     const art = canvasTex(128, 170, (c, w, h) => { c.fillStyle = '#efe6d2'; c.fillRect(0, 0, w, h); c.fillStyle = '#b3121b'; c.fillRect(18, 22, w - 36, 60); c.fillStyle = '#1d1d1d'; c.font = 'bold 15px serif'; c.textAlign = 'center'; c.fillText('NOW', w / 2, 112); c.fillText('SHOWING', w / 2, 132); c.fillStyle = '#d9a54a'; c.fillRect(30, 146, w - 60, 6); });
     const pr = mesh('framed_art_print', new THREE.PlaneGeometry(z1 - z0 - 0.1, y1 - y0 - 0.1), std('#ffffff', 0.9, 0, { map: art }), g, W - 0.037, (y0 + y1) / 2, (z0 + z1) / 2, false); pr.rotation.y = -Math.PI / 2; io(pr); }
-  { const g = G('right_wall_door', openings), { z0, z1, h } = RD;
-    const leafLow = B('right_door_leaf', g, M.white, W - 0.04, W, 0, CUT, z0 + 0.03, z1 - 0.03); leafLow.material = [M.white, M.white, M.cut, M.white, M.white, M.white];
-    io(B('right_door_leaf_upper', g, M.white, W - 0.04, W, CUT, h - 0.03, z0 + 0.03, z1 - 0.03));
-    B('right_door_panel_low', g, M.white, W - 0.05, W - 0.04, 0.15, 0.95, z0 + 0.12, z1 - 0.12, 0.005);
-    io(B('right_door_panel_high', g, M.white, W - 0.05, W - 0.04, 1.2, 1.95, z0 + 0.12, z1 - 0.12, 0.005));
-    B('right_door_knob', g, M.brass, W - 0.1, W - 0.04, 0.98, 1.02, z0 + 0.1, z0 + 0.14, 0.01);
-    B('right_door_casing_a', g, M.trim, W - 0.02, W, 0, CUT, z0 - 0.08, z0 + 0.03).material = [M.trim, M.trim, M.cut, M.trim, M.trim, M.trim];
-    B('right_door_casing_b', g, M.trim, W - 0.02, W, 0, CUT, z1 - 0.03, z1 + 0.08).material = [M.trim, M.trim, M.cut, M.trim, M.trim, M.trim];
-    io(B('right_door_casing_upper', g, M.trim, W - 0.02, W, CUT, h + 0.1, z0 - 0.08, z1 + 0.08)); }
+  // cased hall opening: white jambs, burgundy casing on the room side
+  { const g = G('hall_opening', openings), { z0, z1, h } = HO, topCut = (mat) => [mat, mat, M.cut, mat, mat, mat];
+    for (const [k, a, b, c0, c1] of [['a', z0, z0 + 0.025, z0 - 0.1, z0 + 0.01], ['b', z1 - 0.025, z1, z1 - 0.01, z1 + 0.1]]) {
+      B(`hall_opening_jamb_${k}`, g, M.white, W, W + WT, 0, CUT, a, b).material = topCut(M.white);
+      io(B(`hall_opening_jamb_${k}_upper`, g, M.white, W, W + WT, CUT, h, a, b));
+      B(`hall_opening_casing_${k}`, g, M.burgundy, W - 0.025, W, 0, CUT, c0, c1).material = topCut(M.burgundy);
+      io(B(`hall_opening_casing_${k}_upper`, g, M.burgundy, W - 0.025, W, CUT, h, c0, c1)); }
+    io(B('hall_opening_jamb_head', g, M.white, W, W + WT, h - 0.025, h, z0, z1));
+    io(B('hall_opening_casing_head', g, M.burgundy, W - 0.03, W, h, h + 0.12, z0 - 0.12, z1 + 0.12, 0.005)); }
+  // raised wall panels with notched corners, low row (in the dollhouse) and tall row above it (interior views)
+  { const g = G('right_wall_panels', arch);
+    const frame = (name, z0, z1, y0, y1) => {
+      const outline = (P, i, n) => { const a = z0 + i, b = z1 - i, c = y0 + i, d = y1 - i;
+        [[a + n, c], [b - n, c], [b - n, c + n], [b, c + n], [b, d - n], [b - n, d - n], [b - n, d], [a + n, d], [a + n, d - n], [a, d - n], [a, c + n], [a + n, c + n]].forEach(([z, y], q) => q ? P.lineTo(z, y) : P.moveTo(z, y)); P.closePath(); return P; };
+      const sh = outline(new THREE.Shape(), 0, 0.07); sh.holes.push(outline(new THREE.Path(), 0.03, 0.07));
+      const m = mesh(name, new THREE.ExtrudeGeometry(sh, { depth: 0.014, bevelEnabled: false }), M.wall, g, W, 0, 0); m.rotation.y = -Math.PI / 2; return m; };
+    const n = 5, a0 = HO.z1 + 0.22, step = (L - 0.12 - a0) / n;
+    for (let i = 0; i < n; i++) { const z = a0 + i * step; frame(`right_wall_panel_low_${i + 1}`, z, z + step - 0.12, 0.2, 0.98); io(frame(`right_wall_panel_tall_${i + 1}`, z, z + step - 0.12, 1.16, 2.3)); }
+    frame('right_wall_panel_low_corner', 0.14, HO.z0 - 0.2, 0.2, 0.98); }
 
   // ---------------- river-stone fireplace (floor to ceiling), raised hearth, beam mantel, brass screen
   const FZ0 = 2.65, FZ1 = 4.35, FC = (FZ0 + FZ1) / 2, FDp = 0.45, OZ0 = FC - 0.42, OZ1 = FC + 0.42, OY0 = 0.42, OY1 = 1.12;
