@@ -34,6 +34,7 @@ from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
 from .wallmedia import WallMedia
+from .wallmusic import WallMusic
 from .wallpages import WallPages
 from .wallsignals import WallSignals
 from .walltiles import WallTiles
@@ -131,6 +132,7 @@ class Hub:
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
         self.projector = Projector(self)  # its real power state, next to HDMI-CEC (hub/projector.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
+        self.wall_music = WallMusic(self)  # the speakers and what to play on them (hub/wallmusic.py)
         self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
@@ -892,6 +894,7 @@ class Hub:
         await self.home.stop()
         await self.devsweep.stop()
         await self.timers.stop()
+        await self.wall_music.close()
         await self.youtube.stop()
         await self.ambient.scenes.stop()
         await self.ambient.schedules.stop()

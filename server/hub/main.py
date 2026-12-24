@@ -49,6 +49,7 @@ from .routes import mediamap_web
 from .routes import wall as wall_routes
 from .routes import wallcameras as wallcamera_routes
 from .routes import wallmedia as wallmedia_routes
+from .routes import wallmusic as wallmusic_routes
 from .vault import Vault, load_master_key
 
 SWITCH_INTERVAL_S = 0.001  # see `run`
@@ -386,6 +387,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(scans_routes.router)  # Room Scanner uploads and their room plans (hub/scans.py)
     app.include_router(wallcamera_routes.router)  # the wall's camera pictures and live video (hub/wallcameras.py)
     app.include_router(wallmedia_routes.router)  # Watch on the room's TV, from the wall (hub/wallmedia.py)
+    app.include_router(wallmusic_routes.router)  # music on the house speakers, from the wall (hub/wallmusic.py)
     app.include_router(wall_routes.router)  # wall tablet screens (hub/wallscreens.py)
     for r in (auth.router, alerts.router, home.router, people.router, media_requests.router, media.router, family.router, feasts.router, trips.router, network.router,
               cameras.router, kitchen.router, nas.router, printers.router, remotes.router, tvapp.router, tvapp.tv_router, tvguide.router, tvphone.router, tvpress.router, phonelogs.router, phoneproviders.router, catalog.router, iptvplay.router, tvfleet.router, tvpair.router, tvs.router, tvs.tv_router, home_alerts.router, tvcameras.router, ambient.router, art.router, dvr.router, titles.router, layout.router, recipes.router, search.router, lights.router, tree.router, appupdate.router, lights.pages, admin_web.api, admin_web.pages, people_web.pages, netdevices_web.pages, links_web.pages, wall_web.pages, playlists_web.pages, ambient_web.pages, fleet_web.pages, downloads.router, cloud.router, agentpair.router, agentrooms.router, threadfin_routes.router, tvxtream_routes.router,
