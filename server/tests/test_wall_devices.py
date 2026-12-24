@@ -180,7 +180,7 @@ def test_what_needs_a_look_comes_first(house):
     page = _go(house.wall_devices.house(WALL, None))
     rows = _rows(page, "Needs a look")
     assert [r["name"] for r in rows] == ["Under the sink", "Large garage door", "Front door", "Corner lamp",
-                                         "Front door"]
+                                         "Front door battery"]
     assert rows[0]["tone"] == "alert" and rows[3]["value"] == "Quiet for 2 hours" and rows[4]["value"] == "14%"
     assert [b["title"] for b in rows[2]["buttons"]] == ["Lock"]
     assert rows[1]["buttons"] == [] and rows[1]["open"] == "device:cover.large_garage"  # closed on its page, not here
@@ -242,7 +242,7 @@ def test_a_lock_shows_its_battery_and_when_it_was_unlocked(house, recorder):
     recorder.mock(return_value=httpx.Response(200, json=[[
         _row(now - 86400, "locked", "lock.front_door"), _row(now - 7200, "unlocked"), _row(now - 6600, "locked")]]))
     page = _go(house.wall_devices.device(WALL, "lock.front_door", None))
-    assert page["title"] == "Front door" and page["sub"] == "Locked"
+    assert page["title"] == "Front door" and page["sections"][0]["card"]["big"] == "Locked"
     lock = _part(page, "controls")[0]
     assert lock["kind"] == "toggle" and lock["value"] is True and lock["confirm"] == "Tap again to unlock"
     chart = _part(page, "chart")
@@ -285,7 +285,8 @@ def test_a_thermostat_has_steppers_and_the_time_it_ran(house, recorder):
     recorder.mock(return_value=httpx.Response(200, json=[[at(7200, "idle", 69), at(3600, "heating", 67),
                                                           at(1800, "idle", 68)]]))
     page = _go(house.wall_devices.device(WALL, "climate.theo_room", "6h"))
-    assert page["sub"] == "68° · Heating to 68°"
+    first = page["sections"][0]["card"]
+    assert (first["big"], first["sub"]) == ("68°", "Heating to 68°")
     c = {x["id"]: x for x in _part(page, "controls")}
     assert c["heat_to"]["params"] == {"target_high": 74} and c["heat_to"]["max"] == 72
     assert c["mode"]["value"] == "heat_cool"
@@ -352,7 +353,7 @@ def test_a_device_that_is_gone_quiet_says_since_when_and_offers_nothing(house, r
     house.home.states["light.kitchen"]["state"] = "unavailable"
     house.devsweep.since["light.kitchen"] = time.time() - 7200
     page = _go(house.wall_devices.device(WALL, "light.kitchen", None))
-    assert page["sub"] == "Not answering" and _part(page, "controls")[0]["available"] is False
+    assert page["sections"][0]["card"]["big"] == "Not answering" and _part(page, "controls")[0]["available"] is False
     assert "Quiet since" in {r["name"] for r in _rows(page, "Details")}
 
 
@@ -378,6 +379,16 @@ def test_lights_can_go_off_together_and_a_dimmer_goes_down_to_off(house):
     assert (lamp["kind"], lamp["value"], lamp["min"]) == ("slider", 50, 0)
     [call] = house.actions.plan(WALL, lamp["action"], lamp["target"], {**lamp["params"], lamp["param"]: 0}).calls
     assert "0" in str(call)
+
+
+def test_a_room_with_lights_keeps_its_narrow_column_free_of_buttons(house):
+    house.add("fan.hood", "on", "kitchen", friendly_name="Hood", percentage=60)
+    house.add("lock.back", "locked", "kitchen", friendly_name="Back door")
+    page = _go(house.wall_devices.room(WALL, "kitchen", None, None))
+    fans = next(x for x in page["sections"] if x.get("title") == "Fans and switches")
+    assert [(c["title"], c["kind"], c["value"]) for c in fans["controls"]] == [("Hood", "toggle", True)]
+    [lock] = [r for r in _rows(page, "Also here") if r["name"] == "Back door"]
+    assert lock["buttons"] == [] and lock["open"] == "device:lock.back"
 
 
 # ---------------------------------------------------------------- through the address the tablet asks

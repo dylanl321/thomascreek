@@ -6,7 +6,7 @@ Three kinds of subpage (`wall.md`, "Subpages"), all worked out in `hub/walldevic
 | Ref | Page |
 |---|---|
 | `devices:` | What needs a look first, then every room. The id names the tab it opens on: `lights`, `doors`, `climate`, `batteries`, `appliances`. A tab with nothing in it for this caller is left out. |
-| `room:<area id>` | Scenes and "All off", each light as a slider, the other devices, the sensors. A second tab has the room's temperature over time. |
+| `room:<area id>` | Scenes and "All off", each light, fan and switch as one control, the other devices, the sensors. A second tab has the room's temperature over time. |
 | `device:<entity id>` | How it is now, its controls, its history, then the other readings of the same device, its last change, its room and its make. |
 
 ## Who sees what

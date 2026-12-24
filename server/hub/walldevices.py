@@ -534,7 +534,9 @@ class WallDevices:
         for eid in sorted(quiet.values(), key=lambda e: self.hub.devsweep.since[e]):
             out.append({**self.row(s, eid, where=True), "value": f"Quiet for {ago(now - self.hub.devsweep.since[eid])}",
                         "buttons": []})
-        out += [self.row(s, eid, where=True) for eid, _ in self._batteries(seen, low=True)]
+        # In this list a door may stand twice: left open, and with a low battery.
+        out += [{**r, "name": f"{r['name']} battery"} for eid, _ in self._batteries(seen, low=True)
+                for r in (self.row(s, eid, where=True),)]
         return out
 
     def _batteries(self, seen: list[str], low: bool = False) -> list[tuple[str, float]]:
@@ -578,7 +580,7 @@ class WallDevices:
                 "value": " · ".join(said + ([f"{on} on"] if on else [])) or None,
                 "sub": f"{len(rows)} device{'' if len(rows) == 1 else 's'}"
                        + (f", {quiet} not answering" if quiet else ""),
-                "tone": "warn" if quiet else None, "open": f"room:{area}", "buttons": []}
+                "tone": None, "open": f"room:{area}", "buttons": []}
 
     async def house(self, s: Subject, tab: str | None) -> dict[str, Any]:
         self._household(s)
@@ -682,24 +684,35 @@ class WallDevices:
         place = {e: i for i, e in enumerate(home.layout.order(area, [e for e in rows if self._controlled(e)]))}
         controlled = sorted((e for e in rows if self._controlled(e)), key=lambda e: place.get(e, 999))
         lights = [e for e in controlled if e.startswith("light.")]
-        others = [self.row(s, e, button=True) for e in controlled if e not in lights]
+        plugs = [e for e in controlled if e.startswith(("fan.", "switch."))]
+        lamps = [c for e in lights if (c := self.lamp(s, e))]
+        toggles = [c for e in plugs if (c := self.lamp(s, e))]
+        done = {c["target"] for c in lamps + toggles}
+        beside = bool(done)
+        # The narrow column has no room for a name, a state and a button: there the row opens the device instead.
+        others = [self.row(s, e, button=not beside) for e in controlled if e not in done]
         sensors = [self.row(s, e) for e in sorted((e for e in rows if not self._controlled(e)), key=self.name)]
         buttons = [b for x in scenes if (b := self._button(s, x["name"], "scene.run", x["id"], {}))]
-        if dark := self._lights_off(s, [e for e in lights if self._state(e).get("state") == "on"]):
-            buttons.append(dark)
+        dark = self._lights_off(s, [e for e in lights if self._state(e).get("state") == "on"])
+        off = [dark] if dark else []
         page["sections"] = []
         if buttons:
-            page["sections"].append({"card": {"buttons": buttons}})
-        if lamps := [c for e in lights if (c := self.lamp(s, e))]:
+            page["sections"].append({"card": {"buttons": buttons + off}})
+        if lamps:
             page["sections"].append({"title": "Lights", "controls": lamps})
+        if off and not buttons:
+            page["sections"].append({"card": {"buttons": off}})
+        if toggles:
+            page["sections"].append({"title": "Fans and switches", "controls": toggles})
         if others:
-            page["sections"].append({"title": "Also here", "side": bool(lamps), "card": {"rows": others}})
+            page["sections"].append({"title": "Also here", "side": beside, "card": {"rows": others}})
         if sensors:
             page["sections"].append({"title": "Sensors", "side": bool(controlled), "card": {"rows": sensors}})
         return page
 
     def lamp(self, s: Subject, eid: str) -> dict[str, Any] | None:
-        """One light as one control: its level where it can be dimmed (all the way down is off), else on or off."""
+        """A light, fan or switch as one control: its level where it can be dimmed (all the way down is off), else on or
+        off."""
         own = {c["id"]: c for c in self.controls(s, eid)}
         c = own.get("brightness") or own.get("on")
         if c is None:
@@ -719,10 +732,11 @@ class WallDevices:
         value, tone = self.words(eid)
         climate = self._climate_line(eid) if eid.startswith("climate.") else None
         page: dict[str, Any] = {"title": self.name(eid), "icon": self.icon(eid), "refresh_s": 15,
-                                "sub": f"{value} · {climate}" if climate else value, "sections": []}
+                                "sub": (self.hub.home.areas.get(self.hub.home.entity_area[eid]) or {}).get("name"),
+                                "sections": []}
         chart = await self._chart(f"device:{eid}", [eid], rng) if self.charted(eid) else None
         # One calm answer first: how it is, or the last thing it said and when.
-        first: dict[str, Any] = {"icon": self.icon(eid), "big": value, "sub": climate, "tone": tone}
+        first: dict[str, Any] = {"big": value, "sub": climate, "tone": tone}
         if not self.answering(eid):
             since = self.changed(eid)
             first["sub"] = f"Since {self.when(since)}" if since else None
