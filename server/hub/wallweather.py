@@ -63,7 +63,7 @@ def seen_card(seen: dict[str, Any]) -> dict[str, Any]:
     """Rain the radar shows over the house and the forecast missed."""
     return {"icon": "❄️" if seen["snow"] else "🌧️", "art": seen["art"], "big": seen["words"],
             "tone": "warn" if seen["words"].startswith("Heavy") else None,
-            "sub": f"On the radar at {seen['at']}. The forecast missed it, so it can't say when it ends."}
+            "sub": f"On the radar at {seen['at']}. The forecast missed it."}
 
 
 class WeatherCards:
