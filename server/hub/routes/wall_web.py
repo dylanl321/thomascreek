@@ -27,7 +27,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from .. import wallphotos
+from .. import wallidle, wallphotos
 from .. import wallscreens as ws
 from ..policy import WALL_PLATFORM
 from ..state import Hub
@@ -803,6 +803,15 @@ async def photo(pid: str, request: Request, h: Hub = Depends(hub)) -> Response:
         raise error(404, "not_found", "That picture was removed")
     return FileResponse(path, media_type=wallphotos.TYPES[path.suffix[1:]],
                         headers={"Cache-Control": "private, max-age=86400"})
+
+
+@pages.get(PATH + "/scene/{name}")
+async def scene(name: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    _signed_in(request, h)
+    path = wallidle.scene_file(name)
+    if path is None:
+        raise error(404, "not_found", "No such picture")
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @pages.post(PATH + "/photos")

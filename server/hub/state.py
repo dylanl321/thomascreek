@@ -28,12 +28,14 @@ from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
 from .wallactivity import WallActivity
 from .wallcameras import WallCameras
+from .wallhouse import WallHouse
 from .wallfootage import WallFootage
 from .walldevices import WallDevices
 from .walledit import WallEdit
 from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
+from .wallmap import WallMap
 from .wallmedia import WallMedia
 from .wallmusic import WallMusic
 from .wallpages import WallPages
@@ -135,10 +137,12 @@ class Hub:
         self.wall_footage = WallFootage(self)  # looking back on a wall (hub/wallfootage.py)
         self.wall_edit = WallEdit(self)  # a screen changed on the tablet itself (hub/walledit.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
+        self.wall_map = WallMap(self)  # the house as a floor plan (hub/wallmap.py)
         self.projector = Projector(self)  # its real power state, next to HDMI-CEC (hub/projector.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
         self.wall_music = WallMusic(self)  # the speakers and what to play on them (hub/wallmusic.py)
         self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
+        self.wall_house = WallHouse(self)  # the house in 3D, lit as it is, on the wall (hub/wallhouse.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)

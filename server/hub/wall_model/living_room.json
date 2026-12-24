@@ -1,0 +1,105 @@
+{
+ "room": "living_room",
+ "floor": [
+  -6.6,
+  -0.22,
+  0.22,
+  6.6
+ ],
+ "height": 6.3,
+ "view": {
+  "position": [
+   -8.4,
+   6.9,
+   8.6
+  ],
+  "target": [
+   -1.75,
+   0.95,
+   1.8
+  ],
+  "fov": 30
+ },
+ "spots": {
+  "light.living_room_living_room_shelves": [
+   -2.26,
+   2.1,
+   0.36
+  ],
+  "light.living_room_book_shelves_overhead": [
+   -2.26,
+   2.62,
+   0.46
+  ],
+  "light.living_room_sconces": [
+   -0.39,
+   2.08,
+   3.65
+  ],
+  "light.living_room_couch_lamp": [
+   -3.7,
+   1.22,
+   1.05
+  ],
+  "light.living_room_couch_lamp_2": [
+   -3.2,
+   1.22,
+   1.05
+  ],
+  "light.living_room_chandelier": [
+   -3.1,
+   3.92,
+   3.3
+  ],
+  "media_player.samsung_the_frame_55": [
+   -0.32,
+   2.06,
+   3.65
+  ]
+ },
+ "lamps": [
+  {
+   "name": "shelf_lights",
+   "entities": [
+    "light.living_room_living_room_shelves"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "soffit_downlights",
+   "entities": [
+    "light.living_room_book_shelves_overhead"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "sconce",
+   "entities": [
+    "light.living_room_sconces"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "table_lamp",
+   "entities": [
+    "light.living_room_couch_lamp",
+    "light.living_room_couch_lamp_2"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "chandelier",
+   "entities": [
+    "light.living_room_chandelier"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "tv",
+   "entities": [
+    "media_player.samsung_the_frame_55"
+   ],
+   "color": "#8caaff"
+  }
+ ]
+}

@@ -30,6 +30,7 @@ from . import kept, kidbedtime, wallkids
 from .home import iso
 from .policy import Subject
 from .smart import alert_when, clock
+from .wallglance import glance
 from .wallkitchen import KitchenCards
 from .wallplay import PlayCards
 from .wallweather import WeatherCards
@@ -67,6 +68,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "lights_on": ("Lights on", "Which lights are on, and a way to turn them off", 3, 3),
     "open_things": ("Left open or on", "Doors, garage, ovens and lights still on", 4, 2),
     "heads_up": ("Heads up", "Weather warnings and anything left open; gone when all is well", 6, 1),
+    "glance": ("At a glance", "The one thing worth knowing right now, in a line", 12, 1),
     "bins": ("Bins", "When trash and recycling go out", 3, 1),
     "trips": ("Next trip", "Days until the next trip", 3, 2),
     "days_until": ("Days until", "Your own countdown, or the next holiday", 3, 2),
@@ -215,6 +217,9 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
 
     def makers(self) -> dict[str, Callable[[Subject, dict[str, Any]], Any]]:
         return {k: getattr(self, k) for k in CARDS}
+
+    async def glance(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return await glance(self, s, tile)
 
     async def make(self, kind: str, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         name = CARDS[kind][0]
@@ -593,13 +598,14 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             if a.get("level") not in ALERT_LEVELS and not a.get("urgent"):
                 continue
             rows.append({"icon": "🌩️", "name": a["event"], "sub": alert_when(a, self._now(), self.hub.policy.tz),
-                         "tone": "alert" if a["level"] == "warning" else "warn"})
-        rows += [{**r, "buttons": [], "open": None} for r in self._open(s) if r["kind"] != "lights"]
+                         "tone": "alert" if a["level"] == "warning" else "warn", "open": "weather:warnings"})
+        rows += [{**r, "buttons": [], "open": "devices:"} for r in self._open(s) if r["kind"] != "lights"]
         now = self._now()
         if not s.is_child_like and now.hour >= 18 and \
                 now.strftime("%A").lower() == str(self.hub.config.smart.trash_night or "").lower():
             rows.append({"icon": "🗑️", "name": "Trash and recycling go out tonight", "tone": None})
-        return {"hide": not rows, "card": {"rows": rows[:5]}}
+        rows = [{k: v for k, v in r.items() if k != "open" or self.hub.wall_pages.may_open(s, v)} for r in rows[:5]]
+        return {"hide": not rows, "card": {"rows": rows}}
 
     # ------------------------------------------------------------ looking forward to
 

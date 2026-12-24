@@ -879,14 +879,14 @@ class WallMusic:
         else:
             card.update(big=g.get("title") or "Playing",
                         sub=" · ".join(x for x in (g.get("artist"), g["name"]) if x))
-            if g.get("art_url"):
-                card["images"] = [g["art_url"]]
         voice = self._voice(g["id"], self.speakers().get(g["id"]))
         buttons = [{"title": b["title"], "action": "media.command", "target": voice,
                     "params": {"command": b["key"]}} for b in g["buttons"]]
         if buttons:
             card["buttons"] = buttons
+        out: dict[str, Any] = {"title": "Music", "card": card, "open": f"music:{g['id']}"}
+        # The app draws a card with a picture or rows without its words and buttons, so neither goes here.
         others = [o for o in groups if o is not g and o["state"] == "playing"]
         if others:
-            card["rows"] = [{"icon": "🔊", "name": o["name"], "value": o.get("title") or "Playing"} for o in others[:3]]
-        return {"title": "Music", "card": card, "open": f"music:{g['id']}"}
+            out["line"] = f"Also in {others[0]['name']}" if len(others) == 1 else f"{len(others)} more playing"
+        return out

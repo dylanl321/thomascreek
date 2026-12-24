@@ -1,0 +1,92 @@
+{
+ "room": "dylans",
+ "floor": [
+  -0.2,
+  -0.2,
+  4.2,
+  4.7
+ ],
+ "height": 2.51,
+ "view": {
+  "position": [
+   -5.0,
+   9.4,
+   9.6
+  ],
+  "target": [
+   2.0,
+   0.45,
+   2.1
+  ],
+  "fov": 31
+ },
+ "spots": {
+  "light.dylans_bedroom_up_light_left": [
+   0.49,
+   1.1,
+   0.13
+  ],
+  "light.dylans_bedroom_up_light_right": [
+   2.81,
+   1.1,
+   0.13
+  ],
+  "light.dylans_overhead": [
+   0.75,
+   2.37,
+   3.65
+  ],
+  "light.dylans_fan": [
+   1.85,
+   2.03,
+   2.35
+  ],
+  "light.dylans_room_skylight": [
+   3.1,
+   2.4,
+   1.5
+  ],
+  "light.dylans_lamp": [
+   1.24,
+   1.27,
+   4.14
+  ]
+ },
+ "lamps": [
+  {
+   "name": "sconce_left",
+   "entities": [
+    "light.dylans_bedroom_up_light_left"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "sconce_right",
+   "entities": [
+    "light.dylans_bedroom_up_light_right"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "recessed_lights",
+   "entities": [
+    "light.dylans_overhead"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "skylight_glow",
+   "entities": [
+    "light.dylans_room_skylight"
+   ],
+   "color": "#cde1ff"
+  },
+  {
+   "name": "dresser_lamp",
+   "entities": [
+    "light.dylans_lamp"
+   ],
+   "color": "#ffce92"
+  }
+ ]
+}
