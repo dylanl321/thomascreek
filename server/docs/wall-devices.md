@@ -12,7 +12,8 @@ Three kinds of subpage (`wall.md`, "Subpages"), all worked out in `hub/walldevic
 ## The floor plan beside a page
 
 `plan: {show, room?}` says that the app may draw the floors (`wall-map.md`) beside the sections and what their colour means:
-`all`, `light`, `heat` or `doors`. A caller who may not see the map gets no `plan`. A section with `on_plan: true` says what the
+`all`, `light`, `heat` or `doors`. `room` is the one the page is about: a room's own page, or the
+room a device stands in. A caller who may not see the map gets no `plan`. A section with `on_plan: true` says what the
 plan shows already; an app that draws the plan leaves it out.
 
 A control can say how it is best drawn. An app that doesn't know a `look` draws the control by its `kind`.

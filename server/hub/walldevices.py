@@ -830,6 +830,9 @@ class WallDevices:
         page: dict[str, Any] = {"title": self.name(eid), "icon": self.icon(eid), "refresh_s": 15,
                                 "sub": (self.hub.home.areas.get(self.hub.home.entity_area[eid]) or {}).get("name"),
                                 "sections": []}
+        # It stands in its room, and the plan says of the house what this thing is about.
+        about = {"climate": "heat", "lock": "doors", "cover": "doors", "light": "light"}.get(eid.split(".")[0], "all")
+        page.update(self._plan(s, about, self.hub.home.entity_area[eid]))
         chart = await self._chart(f"device:{eid}", [eid], rng) if self.charted(eid) else None
         # One calm answer first: how it is, or the last thing it said and when.
         first: dict[str, Any] = {"big": value, "sub": climate, "tone": tone}
