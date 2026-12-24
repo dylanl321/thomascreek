@@ -217,7 +217,7 @@ def _subject(hub, person):
 
 
 def test_scrubbed_espn_bodies_keep_the_game_but_not_the_result():
-    board = _nfl(datetime.now(timezone.utc))
+    board = _nfl(datetime(2026, 12, 24, 1, 20, tzinfo=timezone.utc))  # not now: at 04:12 the start is "4:12"
     board["events"][0]["competitions"][0]["competitors"][0]["linescores"] = [{"value": 7}, {"value": 7}]
     board["events"][0]["competitions"][0]["headlines"] = [{"shortLinkText": "Steelers win"}]
     out = sportfollow.scrub_espn(board)
