@@ -112,6 +112,7 @@ class WallMap:
         doors = self.hub.policy.has(s, "doors")
         # A guest's own rooms say nothing about whether somebody is moving in them.
         private = {a for p in self.hub.db.people_with_role("guest") for a in p.get("areas") or []}
+        contacts: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
         for eid, st in list(home.states.items()):
             area = home.entity_area.get(eid)
             if area not in areas:
@@ -126,9 +127,15 @@ class WallMap:
                 continue
             if kind == "motion" and (area in private or self._outside(areas[area])):
                 continue    # the cameras say what moves outside
-            out[area].append({"id": eid, "kind": kind, "name": (st.get("attributes") or {}).get("friendly_name", eid),
-                              "state": {"on": st.get("state") == "on"}, "since": st.get("last_changed"),
-                              "available": st.get("state") not in ("unavailable", "unknown"), "actions": []})
+            name = self.hub.wall_devices.name(eid)      # what it watches: "Closet", not "Closet Door Sensor"
+            contacts.setdefault((str(area), kind, name.lower()), []).append({
+                "id": eid, "kind": kind, "name": name, "state": {"on": st.get("state") == "on"},
+                "since": st.get("last_changed"), "available": st.get("state") not in ("unavailable", "unknown"),
+                "actions": []})
+        for (area, _, _), same in contacts.items():
+            # One sensor seen through two integrations is one pin, always the same one, and open when either says so.
+            says = max(same, key=lambda d: (d["available"], d["state"]["on"], str(d["since"] or "")))
+            out[area].append({**says, "id": min((d["id"] for d in same), key=lambda e: (len(e), e))})
         return out
 
     def _cameras(self, s: Subject) -> list[dict[str, Any]]:
