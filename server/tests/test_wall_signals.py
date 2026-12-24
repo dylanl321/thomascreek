@@ -132,3 +132,34 @@ def test_a_light_that_fails_keeps_the_doorbell(hub, tablet, monkeypatch):
     hub.home_alerts.note_doorbell("event.front_door", "front_door")
     got = _now(tablet)
     assert got["alert"]["big"] is True and got["light"] is None
+
+
+def test_the_everyday_light_is_there_when_nothing_else_is(hub, tablet, people, monkeypatch):
+    got = _now(tablet)["light"]
+    assert got["color"] == "#5FD0B2" and got["why"] == "Everyday light" and got["pulse"] is False
+    me = hub.subject_for(hub.db.device(tablet.device_id), True)
+    glow = hub.wall.glow(me, tablet.device_id)
+    assert glow and hub.wall_signals.now(me, None, "playing", glow)["light"] is None, "a film wants the dark"
+    monkeypatch.setattr(hub.home, "appliances", lambda: [
+        {"name": "Washer", "type": "washer", "available": True, "status": "Finished"}])
+    assert _now(tablet)["light"]["why"] == "Washer is done", "news comes first"
+    monkeypatch.setattr(hub.home, "appliances", list)
+    monkeypatch.setattr(hub.wall, "mode", lambda: "away")
+    assert _now(tablet)["light"] is None
+    monkeypatch.setattr(hub.wall, "mode", lambda: "home_day")
+    monkeypatch.setattr(hub.home_alerts, "quiet", lambda now: True)
+    assert _now(tablet)["light"] is None
+
+
+def test_the_everyday_light_can_be_changed_or_off(hub, tablet):
+    saved = {k: v for k, v in hub.wall.screens()["basement"].items() if k != "id"}
+    assert "glow" not in tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]
+    hub.wall.save_screen("basement", {**saved, "glow": {"color": "#FF0000", "level": 0.2}})
+    assert _now(tablet)["light"]["color"] == "#FF0000"
+    hub.wall.save_screen("basement", {**saved, "glow": False})
+    assert _now(tablet)["light"] is None
+    hub.wall.save_screen("basement", {k: v for k, v in saved.items() if k != "glow"})
+    assert _now(tablet)["light"]["color"] == "#5FD0B2", "saved before there was one"
+    for bad in ({"color": "teal"}, {"color": "#FF0000", "level": 3}, "on"):
+        with pytest.raises(Exception, match="glow"):
+            hub.wall.save_screen("basement", {**saved, "glow": bad})

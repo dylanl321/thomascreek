@@ -356,6 +356,15 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     screen: dict[str, Any] = {"id": sid, "name": name, "room": room, "theme": theme,
                               "grid": {"cols": cols, "rows": rows},
                               "layout": _layout(raw.get("layout"), "layout", cols, rows)}
+    glow = raw.get("glow")
+    if glow is not None and glow is not False:
+        level = glow.get("level", 0.5) if isinstance(glow, dict) else None
+        if not isinstance(glow, dict) or not COLOR_RE.match(str(glow.get("color"))) or isinstance(level, bool) \
+                or not isinstance(level, (int, float)) or not 0 < level <= 1:
+            raise WallError(400, "bad_screen", "glow is {color, level from 0 to 1}, or false for off")
+        screen["glow"] = {"color": glow["color"], "level": float(level)}
+    elif glow is False:
+        screen["glow"] = False
     background = check_background(raw.get("background"), "The screen")
     if background:
         screen["background"] = background
@@ -708,6 +717,13 @@ class WallScreens:
             return False
         return not screen.get("room") or _slug(screen["room"]) == _slug(home.get("room") or "")
 
+    def glow(self, s: Subject, device_id: str | None) -> dict[str, Any] | None:
+        """The everyday colour of this tablet's edge light, from its room's own screen whatever is up now. A screen
+        saved before there was one takes its starter's."""
+        home = self._home_screen(s, device_id, self.screens())
+        got = home.get("glow", STARTERS.get(home["id"], {}).get("glow"))
+        return {**got, "pulse": False, "why": "Everyday light"} if got else None
+
     def mode(self) -> str | None:
         hm = getattr(self.hub, "housemode", None)
         if hm is None:
@@ -737,6 +753,7 @@ class WallScreens:
         theme = self.hub.wall_kids.theme(s, themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]])
         wallidle.dress(self.hub, screen)
         screen.pop("kids", None)
+        screen.pop("glow", None)  # it reaches the tablet as the light of /now
         cards = self._draws(device_id, CARDS_FROM)
         hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM}.items()
                   if not self._draws(device_id, since)}

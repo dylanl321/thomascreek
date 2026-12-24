@@ -593,7 +593,11 @@
      "when": "oven",
      "screen": "kitchen_cooking"
     }
-   ]
+   ],
+   "glow": {
+    "color": "#5FD0B2",
+    "level": 0.5
+   }
   },
   "kitchen_cooking": {
    "id": "kitchen_cooking",
@@ -1110,7 +1114,11 @@
      "console": "PS5",
      "screen": "basement_game"
     }
-   ]
+   ],
+   "glow": {
+    "color": "#5FD0B2",
+    "level": 0.5
+   }
   },
   "basement_movie": {
    "id": "basement_movie",
