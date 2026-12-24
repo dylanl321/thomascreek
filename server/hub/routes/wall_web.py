@@ -161,8 +161,8 @@ def home_screens(screens: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     from ..housemode import WALL_PREFS
 
     moments = {sid for rooms in WALL_PREFS.values() for ids in rooms.values() for sid in ids}
-    for sc in screens.values():
-        moments |= set((sc.get("moments") or {}).values())
+    for own, sc in screens.items():
+        moments |= set((sc.get("moments") or {}).values()) - {own}  # one that names itself just stays up
         moments |= {a["screen"] for a in sc.get("activities") or []}
     return [sc for sid, sc in screens.items() if sid not in moments and not ws.is_kids(sc)]
 

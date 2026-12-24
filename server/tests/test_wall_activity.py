@@ -7,6 +7,7 @@ import time
 import pytest
 
 from hub import wallactivity
+from hub.routes.wall_web import home_screens
 from hub.wallactivity import answer
 
 from .test_wall_screens import _tablet
@@ -131,11 +132,17 @@ def test_activities_are_checked_and_kept(hub):
     assert hub.wall.save_screen("den", {"layout": layout, "activities": [row]})["activities"] == [row]
 
 
-def test_the_basement_stays_itself_while_the_house_winds_down(hub, monkeypatch):
-    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: {"screen": "wind_down", "by": "ai"})
-    monkeypatch.setattr(hub.wall, "mode", lambda: "wind_down")
+def test_the_basement_stays_the_basement_in_every_mode(hub, monkeypatch):
+    monkeypatch.setattr(hub.wall, "_fits_room", lambda screen, home: True)
     screens = hub.wall.screens()
-    shown = hub.wall._moment(screens, screens["basement"])
-    assert shown["id"] == "basement" and shown["_extra"]["picked"]["screen"] == "basement"
-    monkeypatch.setattr(hub.wall, "mode", lambda: "dinner")
-    assert hub.wall._moment(screens, screens["basement"])["id"] == "wind_down", "any other mode is the house's to pick"
+    for mode, swap in WALL_MODES.items():
+        monkeypatch.setattr(hub.wall, "mode", lambda m=mode: m)
+        monkeypatch.setattr(hub.housemode, "wall_for", lambda *_a, s=swap, **_k: {"screen": s, "by": "ai"})
+        shown = hub.wall._moment(screens, screens["basement"])
+        assert shown["id"] == "basement" and shown["_extra"]["picked"]["screen"] == "basement", mode
+        assert hub.wall._moment(screens, screens["kitchen"])["id"] == swap, "only where it was asked for"
+    assert "basement" in {sc["id"] for sc in home_screens(screens)}, "still one a room can be given"
+
+
+WALL_MODES = {"morning_rush": "family_day", "school_day": "family_day", "dinner": "dinner", "wind_down": "wind_down",
+              "bedtime": "wind_down", "away": "family_day", "guests": "dinner"}
