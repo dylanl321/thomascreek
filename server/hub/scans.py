@@ -26,6 +26,7 @@ import asyncio
 import io
 import json
 import logging
+import math
 import os
 import secrets
 import shutil
@@ -132,6 +133,7 @@ def public(rec: dict[str, Any]) -> dict[str, Any]:
             "status": rec.get("status") or "converting", "message": rec.get("message"),
             "photos": int(rec.get("photos") or 0), "object_photos": int(rec.get("object_photos") or 0),
             "voice_notes": int(rec.get("voice_notes") or 0), "rooms": list(rec.get("rooms") or []),
+            "areas": list(rec.get("user_areas") or []),
             "plan_url": f"/v1/scans/{sid}/plan.svg" if rec.get("status") == "ready" else None}
 
 
@@ -246,6 +248,7 @@ def accept(h: Any, tmp: Path, size: int, checked: dict[str, Any], *, client_id: 
         # A new package: the voice readings and the model's answers belong to the old one.
         rec.pop("voice", None)
         rec.pop("voice_ai", None)
+        rec.pop("user_areas", None)  # drawn on the old scan's own metres
     _put(h, rec)
     return rec
 
@@ -357,7 +360,8 @@ def _read_inputs(path: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]
             scanvoice.notes_of(side("voiceNotesFile", "voicenotes.json")), scanvoice.doors_of(pkg))
 
 
-def _run_convert(package: Path, out: Path, links: list[dict[str, Any]], names: list[dict[str, Any]]) -> dict[str, Any]:
+def _run_convert(package: Path, out: Path, links: list[dict[str, Any]], names: list[dict[str, Any]],
+                 areas: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Convert into a fresh folder beside the result, then swap it in (sync, in a worker thread)."""
     import importlib
 
@@ -368,7 +372,8 @@ def _run_convert(package: Path, out: Path, links: list[dict[str, Any]], names: l
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     try:
-        summary = pipeline.convert(str(package), str(tmp), door_links=links, names=names)
+        drawn = {"areas": areas} if areas else {}
+        summary = pipeline.convert(str(package), str(tmp), door_links=links, names=names, **drawn)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -446,7 +451,8 @@ async def convert(h: Any, sid: str) -> dict[str, Any] | None:
             reading = await _voice(h, rec, notes, doors)
             rec = get(h, sid) or rec
             links = merge_links(rec.get("user_links"), links_file, reading.links)
-            summary = await asyncio.to_thread(_run_convert, path, result_dir(h, sid), links, reading.names)
+            summary = await asyncio.to_thread(_run_convert, path, result_dir(h, sid), links, reading.names,
+                                              rec.get("user_areas"))
             fields: dict[str, Any] = {
                 "status": "ready", "message": None, "converted_at": time.time(), "converter": CONVERTER,
                 "rooms": _rooms(summary, reading.notes), "svg": str(summary.get("svg") or "plan.svg"),
@@ -490,6 +496,24 @@ def set_user_links(h: Any, sid: str, links: list[dict[str, Any]]) -> dict[str, A
     if rec is None:
         return None
     return _update(h, sid, user_links=clean, status="converting", message=None, gen=int(rec.get("gen") or 0) + 1)
+
+
+def set_user_areas(h: Any, sid: str, areas: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The rooms of a scan drawn by hand ([{room_index, name, outline}], the scan's own metres). An empty list goes
+    back to cutting at the scanned walls."""
+    clean = []
+    for a in areas:
+        name = " ".join(str(a.get("name") or "").split())[:80]
+        if not name:
+            raise ScanError(400, "bad_areas", "Every area needs a name.")
+        if any(not math.isfinite(v) or abs(v) > 500 for p in a["outline"] for v in p):
+            raise ScanError(400, "bad_areas", f"The outline of {name} is off the plan. Use the scan's own metres.")
+        clean.append({"room_index": int(a.get("room_index") or 0), "name": name,
+                      "outline": [[round(float(x), 3), round(float(z), 3)] for x, z in a["outline"]]})
+    rec = get(h, sid)
+    if rec is None:
+        return None
+    return _update(h, sid, user_areas=clean, status="converting", message=None, gen=int(rec.get("gen") or 0) + 1)
 
 
 def stuck(h: Any) -> list[str]:
@@ -582,6 +606,12 @@ def _settle_stories(plans: list[dict[str, Any]], house_mod: Any) -> None:
                 changed = True
         if not changed:
             break
+    # A scan whose floors are all one height is on one floor: "Basement Office" puts its Library in the basement too.
+    for sid in {p.get("scan_id") for p in plans}:
+        mine = [p for p in plans if p.get("scan_id") == sid]
+        floors = {guess[p["name"]] for p in mine if p["name"] in known}
+        if len(floors) == 1 and not any("story" in p for p in mine):
+            guess.update({p["name"]: next(iter(floors)) for p in mine})
     for p in plans:
         p["story"] = guess[p["name"]]
 

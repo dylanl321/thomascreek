@@ -5,6 +5,8 @@ GET    /v1/scans                       {scans: [Scan]}, newest first
 GET    /v1/scans/{id}                  {scan}
 GET    /v1/scans/{id}/plan.svg         the floor plan, 404 until ready
 PUT    /v1/scans/{id}/doors            {links: [{room_index, door_id, leads_to}]} -> {scan}; converts again
+PUT    /v1/scans/{id}/areas            {areas: [{room_index, name, outline: [[x, z], ...]}]}: the scan's rooms drawn
+                                       by hand -> {scan}; converts again
 DELETE /v1/scans/{id}                  admin only
 GET    /v1/scans/house                 every ready scan joined into one house:
                                        {house: {rooms, stories, notes, scans}, plan_url}
@@ -17,7 +19,8 @@ The house app's device bearer; admins and adults only (a child, a guest, a pendi
 GET /v1/agent/scans, /v1/agent/scans/{id}/zip, /v1/agent/scans/{id}/result.zip, /v1/agent/scans/house,
 /v1/agent/scans/house/plan.svg: an agent login with the
 `scans.read` scope (hub/agentlogins.py), home network only, every read logged. For the Mac tools.
-PUT /v1/agent/scans/house/layout: the same with the `scans.layout` scope (places rooms on the house plan only).
+PUT /v1/agent/scans/house/layout and /v1/agent/scans/{id}/areas: the same with the `scans.layout` scope (arranges rooms
+on the plans only).
 
 GET /admin/scans/{id}/plan.svg and /admin/scans/house/plan.svg: the plans for the admin page's "Room scans" card
 (admin web sign-in).
@@ -243,6 +246,38 @@ async def put_doors(sid: str, body: DoorsBody, background: BackgroundTasks, c: C
     return {"scan": scans.public(rec)}
 
 
+class DrawnArea(BaseModel):
+    room_index: int = Field(default=0, ge=0, le=1000)
+    name: str = Field(min_length=1, max_length=80)
+    outline: list[tuple[float, float]] = Field(min_length=3, max_length=60)
+
+
+class AreasBody(BaseModel):
+    areas: list[DrawnArea] = Field(default_factory=list, max_length=40)
+
+
+def _set_areas(h: Hub, sid: str, body: AreasBody, background: BackgroundTasks) -> dict[str, Any]:
+    _scan(h, sid)
+    try:
+        rec = scans.set_user_areas(h, sid, [a.model_dump() for a in body.areas])
+    except scans.ScanError as exc:
+        raise _err(exc) from None
+    if rec is None:
+        raise error(404, "not_found", "No such scan. It may have been deleted.")
+    _later(h, background, sid)
+    return {"scan": scans.public(rec)}
+
+
+@router.put("/v1/scans/{sid}/areas")
+async def put_areas(sid: str, body: AreasBody, background: BackgroundTasks, c: Caller = Depends(caller),
+                    h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    out = _set_areas(h, sid, body, background)
+    h.db.log("scans.areas", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=sid,
+             params={"areas": len(body.areas)})
+    return out
+
+
 @router.delete("/v1/scans/{sid}")
 async def delete_scan(sid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     if c.subject.tv or c.subject.role != "admin":
@@ -287,13 +322,27 @@ async def agent_house_svg(request: Request, h: Hub = Depends(hub)) -> Response:
     return await _house_svg(h)
 
 
-@router.put("/v1/agent/scans/house/layout")
-async def agent_layout(body: LayoutBody, request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+def _placer(request: Request, h: Hub) -> dict[str, Any]:
     _home_only(request, h)
     row = agentlogins.check(h.db, agentlogins.bearer(request.headers), WRITE_SCOPE)
     if row is None:
         h.db.log("agent.scans", "refused", target=request.url.path, params={"scope": WRITE_SCOPE}, source="agent")
         raise error(401, "unauthorized", "This agent login is unknown, turned off, expired or not allowed to do this")
+    return row
+
+
+@router.put("/v1/agent/scans/{sid}/areas")
+async def agent_areas(sid: str, body: AreasBody, request: Request, background: BackgroundTasks,
+                      h: Hub = Depends(hub)) -> dict[str, Any]:
+    row = _placer(request, h)
+    out = _set_areas(h, sid, body, background)
+    h.db.log("scans.areas", "ok", target=sid, params={"agent": row["name"], "areas": len(body.areas)}, source="agent")
+    return out
+
+
+@router.put("/v1/agent/scans/house/layout")
+async def agent_layout(body: LayoutBody, request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+    row = _placer(request, h)
     out = await _set_layout(h, body)
     h.db.log("scans.layout", "ok", target="house", params={"agent": row["name"], "rooms": sorted(body.rooms)[:20]},
              source="agent")
