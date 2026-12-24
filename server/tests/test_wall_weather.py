@@ -157,6 +157,13 @@ def test_rain_soon_shows_each_quarter_hour_or_when_it_is_next_likely(tablet, hub
     _forecast(hub, monkeypatch, minutely=[{"t": "2026-12-23T17:45", "precip": 0}],
               hourly=[{"t": "2026-12-24T03:00", "rain_chance": 20}, {"t": "2026-12-24T16:00", "rain_chance": 70}])
     assert _show(hub, tablet, {"tile": "rain"})["rain"]["card"]["sub"] == "70% chance around 4 pm tomorrow"
+    # The hour we are in says so, and an hour already past in a kept forecast is not offered at all.
+    hours = [{"t": f"2026-12-23T{h}:00", "rain_chance": c} for h, c in ((18, 90), (19, 58), (21, 62))]
+    _forecast(hub, monkeypatch, hourly=hours)
+    _at(hub, monkeypatch, "2026-12-23T19:25:00")
+    assert _show(hub, tablet, {"tile": "rain"})["rain"]["card"]["sub"] == "58% chance this hour"
+    _at(hub, monkeypatch, "2026-12-23T20:05:00")
+    assert _show(hub, tablet, {"tile": "rain"})["rain"]["card"]["sub"] == "62% chance around 9 pm"
 
 
 def test_outside_and_what_to_wear(tablet, hub, monkeypatch):
@@ -174,6 +181,13 @@ def test_warnings_are_named_with_their_end(tablet, hub, monkeypatch):
     rows = _show(hub, tablet, {"tile": "warnings"})["warnings"]["card"]["rows"]
     assert [(r["name"], r["tone"]) for r in rows] == [("Winter Storm Warning", "alert"), ("Wind Advisory", None)]
     assert rows[0]["value"].startswith("until ") and rows[0]["sub"] == "Snow"
+    # A watch that ends at 7 tomorrow must not read as one that ended at 7 today.
+    _at(hub, monkeypatch, "2026-12-23T19:25:00")
+    monkeypatch.setattr(hub.forecasts, "cached_home_alerts", lambda: [
+        {"event": "Flood Watch", "level": "watch", "ends": "2026-12-24T19:00:00-05:00"}])
+    got = _show(hub, tablet, {"tile": "warnings"}, {"tile": "heads_up"})
+    assert got["warnings"]["card"]["rows"][0]["value"] == "until tomorrow 7 pm"
+    assert got["heads_up"]["card"]["rows"][0]["sub"] == "Until tomorrow 7 pm"
     monkeypatch.setattr(hub.forecasts, "cached_home_alerts", lambda: [])
     assert _show(hub, tablet, {"tile": "warnings"})["warnings"]["line"] == "No weather warnings"
 

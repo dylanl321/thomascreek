@@ -45,9 +45,9 @@ asks again with `If-None-Match`. It also asks again on every `house_mode` event,
 
 ## A child's own room: the kids' version
 
-The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is a child's own area, or is called after a
-child, acts as that child in that room only: `role` child, no locks, garage, cameras, steam, whole-house lights or other
-rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. The
+The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is called after a child, or was
+picked for one on the Wall tablets page, acts as that child in that room only: `role` child, no locks, garage, cameras,
+steam, whole-house lights or other rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. The
 Wall tablets page says who each tablet is for and can choose otherwise ("Who it is for", kv `wall.kid_rooms`).
 
 Its screens carry `kids: true` in the store, are never offered to a shared room, and ignore the house's moments. The
@@ -73,7 +73,7 @@ From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's 
 | `idle` | optional `{after_s 15-3600, dim 0-0.9, layout}`: shown after that long without a touch; a tap or motion wakes the main layout. Also `background`, and `style`, `shows`, `face`: the Wall tablets page's own notes, from which the hub arranges the layout when none is sent (`compose_idle`); they are not sent to the tablet |
 | `page_name`, `pages` | optional: the first page's name, and up to eight more, `[{name, layout, background?}]`, each on the same grid. The tablet swipes between them and goes back to the first with the screensaver. |
 | `background` | optional, what lies behind the tiles (see Backgrounds); without one the theme's own |
-| `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. |
+| `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. A screen that names itself for a mode, or for every mode with `"*"`, stays up through it, whatever the rules or the AI say (the basement). |
 | `links` | optional, up to four screen ids this screen opens (a pill on the top strip; Back or the idle time returns). A tablet may open those with `?id=`, no others. Left out on a saved starter, the starter's links stay. |
 | `activities` | optional, up to six, the most important first: `{when: "playing", player, screen}` or `{when: "console", console, screen}`. That screen shows while it goes on in the room, before any house moment (`hub/wallactivity.py`). Left out on a saved starter, the starter's stay. |
 | `night` | optional `{from "HH:MM", to "HH:MM", brightness 0.01-1}`: screen brightness and the theme's night colors in that window |
@@ -178,7 +178,8 @@ kids' one or a child is picked on it), and never the provider's grown-up section
   seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}]}`.
 - `GET /v1/wall/media/search?q=`: `{q, items[]}`, two letters or more.
 - `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
-  hub turns the TV on, opens Thomas Creek TV and hands it the title. A start that fails is taken back, so nothing plays later.
+  hub turns the TV on, opens Thomas Creek TV from the Apple TV's list of apps (its link makes tvOS ask first) and hands it
+  the title. A start that fails is taken back, so nothing plays later.
 - `POST /v1/wall/media/press` `{key}`: a key from `now.buttons`.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
