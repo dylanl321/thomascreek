@@ -52,6 +52,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "outlook": ("Weeks ahead", "Warmer, colder, wetter or drier than usual, up to three months", 4, 4),
     "moon": ("Moon", "Tonight's moon and the next full one", 3, 2),
     "sun": ("Sun and air", "Sunrise, sunset, UV and air quality", 3, 2),
+    "music": ("Music", "What the speakers play; a tap opens every room and the library", 4, 3),
     "calendar": ("This week", "What's on the family calendar", 4, 4),
     "meals": ("Meals this week", "The meal plan", 4, 3),
     "shopping": ("Shopping list", "Tick things off as you go", 3, 4),
@@ -234,6 +235,9 @@ class WallCards(WeatherCards):
         if at.tzinfo is not None:
             at = at.astimezone(self.hub.policy.tz)
         return clock(at.hour * 60 + at.minute)
+
+    def music(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return self.hub.wall_music.tile(s, tile)
 
     # ------------------------------------------------------------ weather
 

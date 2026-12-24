@@ -32,7 +32,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "room_temps",
                    "lights_on", "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy",
                    "batteries", "printer", "console")),
-    ("Fun and more", ("media", "now_playing", "tree", "steam", "ask")),
+    ("Fun and more", ("media", "music", "now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),
          "summary": (4, 1), "chores": (4, 4), "room": (4, 4), "today": (4, 3), "steam": (6, 4), "now_playing": (6, 2),
@@ -57,6 +57,7 @@ TILE_OPTIONS: dict[str, tuple[Option, ...]] = {
     "media": (("style", "Shows", "select", {"": "What to watch", "now": "What is on, with its buttons"}),
               ("player", "Plays on (its name in Home Assistant)", "text", None),
               ("name", "What the room calls it", "text", None)),
+    "music": (("player", "This tablet's speaker (its name; empty: the one in the room)", "text", None),),
     "hourly": (("step", "Every", "select", {"1": "Hour", "2": "Two hours"}),),
     "shopping": (("list", "Only this list", "text", None),),
     "days_until": (("title", "What it is", "text", None), ("date", "The day (empty: next holiday)", "date", None),

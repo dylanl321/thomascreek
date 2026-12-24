@@ -83,6 +83,8 @@ class Timers:
                             target=payload["data"].get("entity_id"), source="schedule")
         elif kind in ("steam.off", "steam.fan_off"):
             await self.hub.wall_tiles.fire(kind, payload)
+        elif kind == "music.sleep":
+            await self.hub.wall_music.fire(payload)
         elif kind == "guest_pass.end":
             await self.hub.household.end_guest_pass(payload["id"])
         elif kind == "oven.timer":
