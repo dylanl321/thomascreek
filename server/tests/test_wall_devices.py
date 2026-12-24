@@ -577,3 +577,11 @@ def test_all_cameras_are_a_tab_for_who_may_see_them(house, monkeypatch):
     other = _go(d.house(IPAD, "cameras"))
     assert "cameras" not in other
     assert "cameras" not in [t["id"] for t in _go(d.house(IPAD, None))["tabs"]]
+
+
+def test_a_device_stands_in_its_room_on_the_plan(house):
+    d = house.wall_devices
+    assert _go(d.device(WALL, "light.theo_room", None))["plan"] == {"show": "light", "room": "theo_room"}
+    lock = _go(d.device(WALL, "lock.front_door", None))
+    assert lock["plan"]["show"] == "doors" and lock["plan"]["room"] == house.home.entity_area["lock.front_door"]
+    assert "plan" not in _go(d.device(THEO, "light.theo_room", None)), "a child gets no map"
