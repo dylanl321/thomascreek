@@ -78,6 +78,7 @@ VIEWERS = ("admin", "adult", "child", "tablet")
 # Tiles a child-like caller never gets, whatever the screen says (rule 9: kids first).
 CHILD_HIDDEN = ("doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on",
                 "ovens", "radar", "batteries", "music")
+                "ovens", "radar", "batteries", "timers")
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch

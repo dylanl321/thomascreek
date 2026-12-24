@@ -175,6 +175,12 @@ ACTIONS: dict[str, ActionSpec] = {
         ActionSpec("dinner.call", "everyday", ("family.edit",)),
         # "Call a grown-up" on the wall tablet in a child's room (hub/wallkids.py).
         ActionSpec("grownup.call", "everyday", ("chores.do",)),
+        # The family's pages on the wall (hub/wallfamily.py). Who may touch a timer is walltimers.WallTimers.may.
+        ActionSpec("timer.start", "everyday", ("family.view",)),
+        ActionSpec("timer.more", "everyday", ("family.view",)),
+        ActionSpec("timer.pause", "everyday", ("family.view",)),
+        ActionSpec("timer.stop", "everyday", ("family.view",)),
+        ActionSpec("shopping.recipe", "everyday", ("shopping.add",)),
         ActionSpec("valve.run", "everyday", ("appliances",)),
         ActionSpec("vacuum.start", "everyday", ("appliances",)),
         ActionSpec("oven.set", "secure", ("appliances",), tier_fn=_oven_tier),

@@ -80,6 +80,8 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "sleep": ("Time to get up?", "A moon until the child's wake-up time, then a sun", 4, 3),
     "call_grownup": ("Call a grown-up", "A child's tablet asks the grown-ups' phones for help", 4, 2),
     "note": ("Note", "Your own words", 3, 2),
+    "notes": ("Family notes", "What the family left each other on the wall", 4, 3),
+    "timers": ("Kitchen timers", "Timers running now, and one tap to start another", 4, 3),
     "room_temps": ("Room by room", "Temperature and humidity where there is a sensor", 4, 3),
     "fridge": ("Fridge and freezer", "How cold they are, and a door left open", 3, 2),
     "batteries": ("Low batteries", "Locks and sensors that need a new battery soon", 4, 2),
@@ -716,6 +718,12 @@ class WallCards(WeatherCards, KitchenCards):
         text = str((tile.get("params") or {}).get("text") or "").strip()[:500]
         return {"title": "", "card": {"text": text}} if text else {"line": "Write your note on the Wall tablets page",
                                                                    "card": {}}
+
+    def notes(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return self.hub.wall_notes.card(s)  # type: ignore[no-any-return]
+
+    def timers(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return self.hub.wall_timers.card(s)  # type: ignore[no-any-return]
 
     def photo(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         from . import wallphotos
