@@ -50,6 +50,7 @@ from .routes import wall as wall_routes
 from .routes import wall_edit as walledit_routes
 from .routes import wallfamily as wallfamily_routes
 from .routes import wallcameras as wallcamera_routes
+from .routes import wallmap as wallmap_routes
 from .routes import wallmedia as wallmedia_routes
 from .routes import wallmusic as wallmusic_routes
 from .vault import Vault, load_master_key
@@ -388,6 +389,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(mediamap_web.pages)  # the media pipeline map (hub/mediamap.py)
     app.include_router(scans_routes.router)  # Room Scanner uploads and their room plans (hub/scans.py)
     app.include_router(wallcamera_routes.router)  # the wall's camera pictures and live video (hub/wallcameras.py)
+    app.include_router(wallmap_routes.router)  # the house as a floor plan (hub/wallmap.py)
+    app.include_router(wallmap_routes.pages)
     app.include_router(wallmedia_routes.router)  # Watch on the room's TV, from the wall (hub/wallmedia.py)
     app.include_router(wallmusic_routes.router)  # music on the house speakers, from the wall (hub/wallmusic.py)
     app.include_router(walledit_routes.router)  # a screen changed on the tablet itself (hub/walledit.py)

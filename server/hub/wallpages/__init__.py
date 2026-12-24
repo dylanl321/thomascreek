@@ -30,6 +30,7 @@ TABS_MAX = 9
 # What a tap on a whole tile opens. A tile's own body (`open` in /v1/wall/data) wins over this. A kind nobody offers
 # yet opens nothing, so a line here may come before its page does.
 TILE_OPENS: dict[str, str] = {
+    "summary": "map:",
     "weather": "weather:hours", "outside": "weather:hours", "wear": "weather:hours", "hourly": "weather:hours",
     "sun": "weather:hours", "forecast": "weather:days", "outlook": "weather:days", "rain": "weather:rain",
     "warnings": "weather:warnings", "radar": "radar:",

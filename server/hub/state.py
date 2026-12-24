@@ -34,6 +34,7 @@ from .walledit import WallEdit
 from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
+from .wallmap import WallMap
 from .wallmedia import WallMedia
 from .wallmusic import WallMusic
 from .wallpages import WallPages
@@ -135,6 +136,7 @@ class Hub:
         self.wall_footage = WallFootage(self)  # looking back on a wall (hub/wallfootage.py)
         self.wall_edit = WallEdit(self)  # a screen changed on the tablet itself (hub/walledit.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
+        self.wall_map = WallMap(self)  # the house as a floor plan (hub/wallmap.py)
         self.projector = Projector(self)  # its real power state, next to HDMI-CEC (hub/projector.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
         self.wall_music = WallMusic(self)  # the speakers and what to play on them (hub/wallmusic.py)

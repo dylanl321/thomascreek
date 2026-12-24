@@ -1,0 +1,123 @@
+{
+ "room": "basement_main_room",
+ "floor": [
+  -0.22,
+  -0.22,
+  5.62,
+  8.82
+ ],
+ "height": 2.6,
+ "view": {
+  "position": [
+   10.2,
+   12.2,
+   19.8
+  ],
+  "target": [
+   2.5,
+   0.5,
+   4.0
+  ],
+  "fov": 30
+ },
+ "spots": {
+  "light.dig_uno_v3": [
+   2.7,
+   2.3,
+   0.12
+  ],
+  "light.basement_main_room_front_overhead": [
+   2.2,
+   2.52,
+   3.4
+  ],
+  "light.basement_main_room_fireplace_overhead": [
+   2.7,
+   2.52,
+   3.4
+  ],
+  "light.basement_main_room_partition_overhead": [
+   3.2,
+   2.52,
+   3.4
+  ],
+  "light.basement_main_room_curtain_lights": [
+   2.7,
+   2.45,
+   8.62
+  ],
+  "light.basement_seating": [
+   3.8,
+   0.16,
+   6.43
+  ],
+  "light.basement_main_room_couch_lamp": [
+   2.52,
+   0.92,
+   5.15
+  ],
+  "light.basement_main_room_fireplace_lamps": [
+   2.52,
+   1.28,
+   7.4
+  ],
+  "light.basement_main_room_candy_shelves": [
+   -0.05,
+   2.25,
+   7.0
+  ],
+  "light.candy_wall_lamp": [
+   0.45,
+   2.25,
+   7.0
+  ]
+ },
+ "lamps": [
+  {
+   "name": "screen_bias_light",
+   "entities": [
+    "light.dig_uno_v3"
+   ],
+   "color": "#96aaff"
+  },
+  {
+   "name": "recessed_lights",
+   "entities": [
+    "light.basement_main_room_front_overhead",
+    "light.basement_main_room_fireplace_overhead",
+    "light.basement_main_room_partition_overhead"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "rear_string_lights",
+   "entities": [
+    "light.basement_main_room_curtain_lights"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "riser_step_lights",
+   "entities": [
+    "light.basement_seating"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "table_lamps",
+   "entities": [
+    "light.basement_main_room_couch_lamp",
+    "light.basement_main_room_fireplace_lamps"
+   ],
+   "color": "#ffce92"
+  },
+  {
+   "name": "candy_shelf_backlight",
+   "entities": [
+    "light.basement_main_room_candy_shelves",
+    "light.candy_wall_lamp"
+   ],
+   "color": "#ffce92"
+  }
+ ]
+}
