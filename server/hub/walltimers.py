@@ -19,6 +19,7 @@ MAX_TIMERS = 8
 MIN_S, MAX_S = 10, 12 * 3600
 RING_S = 5 * 60
 QUICK_MIN = (5, 10, 20, 30)
+TWICE_S = 1.5  # the same timer asked for again this soon is one press
 ACTIONS = ("timer.start", "timer.more", "timer.pause", "timer.stop")
 
 
@@ -103,10 +104,16 @@ class WallTimers:
             total = self._seconds(params)
             raw = params.get("title")
             title = " ".join(raw.split())[:40] if isinstance(raw, str) else ""
-            rows.append({"id": new_id("wtm"), "title": title or f"{words(total)} timer", "total": total,
+            said = f"{title or 'Timer'}: {words(total)}"
+            # A finger that lands twice means one timer.
+            name = title or f"{words(total)} timer"
+            if any((t["device"], t["total"], t["title"], t["paused"]) == (s.device_id, total, name, None)
+                   and abs(t["ends"] - total - now) < TWICE_S for t in rows):
+                return said
+            rows.append({"id": new_id("wtm"), "title": name, "total": total,
                          "ends": now + total, "paused": None, "device": s.device_id})
             self._save(rows)
-            return f"{title or 'Timer'}: {words(total)}"
+            return said
         t = next((x for x in rows if x["id"] == target), None)
         if t is None:
             if action == "timer.stop":

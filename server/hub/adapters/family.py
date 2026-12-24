@@ -539,16 +539,27 @@ class FamilyBoard(Adapter):
     async def archive_item(self, item_id: str) -> dict[str, Any]:
         return await self._write("POST", f"/api/items/{item_id}/archive", {})
 
+    async def _plan(self) -> dict[str, Any]:
+        """The board's own plan for today, or nothing when it can't be read."""
+        try:
+            return (await self.get_json("/api/bootstrap")).get("family_plan") or {}
+        except Exception as exc:  # noqa: BLE001
+            log.info("board plan read failed: %s", exc)
+            return {}
+
     async def calendar(self, days: int, tz: str = "America/New_York") -> dict[str, Any]:
-        resp = await self.request("GET", "/api/export/calendar.ics", params={"days": days})
+        # Both at once: the board's bootstrap alone takes over a second.
+        plan = asyncio.create_task(self._plan())
+        try:
+            resp = await self.request("GET", "/api/export/calendar.ics", params={"days": days})
+        except BaseException:
+            plan.cancel()
+            raise
         events = parse_ics(resp.text, tz)
         # The board's export leaves out a checkable item once someone ticks it off (it only lists
         # open work), so a 9 AM activity vanished from Today the moment it was done. Its own plan
         # for today still has it: put those back, marked done.
-        try:
-            events = merge_plan(events, (await self.get_json("/api/bootstrap")).get("family_plan") or {}, tz)
-        except Exception as exc:  # noqa: BLE001
-            log.info("board plan read failed: %s", exc)
+        events = merge_plan(events, await plan, tz)
         return {"events": events}
 
 
