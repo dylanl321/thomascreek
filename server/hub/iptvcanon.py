@@ -88,19 +88,19 @@ def observe(db: Any, sources: list[dict[str, Any]], *, decisions: dict[str, bool
     items = {item["id"]: item for item in (state.get("items") or []) if isinstance(item, dict) and item.get("id")}
     changed = False
     fresh: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: dict[str, dict[str, Any]] = {}
     for raw in sources:
         row = _source(raw)
         if row is None:
             continue
-        seen.add(row["key"])
+        seen[row["key"]] = row
         fp = _fingerprint(row)
         if fingerprints.get(row["key"]) == fp and row["key"] in previous:
             continue
         fingerprints[row["key"]] = fp
         fresh.append(row)
         changed = True
-    if not changed and set(previous) == seen:
+    if not changed and set(previous) == set(seen):
         return _public(list(items.values()))
     # Drop sources that disappeared.
     for key in list(previous):
@@ -108,10 +108,13 @@ def observe(db: Any, sources: list[dict[str, Any]], *, decisions: dict[str, bool
             _detach(items, previous, key)
             fingerprints.pop(key, None)
             changed = True
-    existing = _rows_from_items(items)
-    by_key = {row["key"]: row for row in existing}
-    for row in fresh:
-        by_key[row["key"]] = row
+    # Known copies are compared as this read gives them, with their TMDB ids. Rebuilt from the saved items they had
+    # none: a new copy with the same id never joined, and a new "Leo" (2023) glued two films of that name and year
+    # together, until the next version bump compared everything (Dec 24 2026: 10,000 titles fewer after one).
+    # The saved titles' order comes first: a title's id is made from the first copy of its group.
+    known = [source_key(source["provider"], str(item.get("kind")), source["stream_id"])
+             for item in items.values() for source in item.get("sources") or []]
+    by_key = {key: seen[key] for key in known if key in seen} | {row["key"]: row for row in fresh}
     forced = set()
     fresh_keys = {row["key"] for row in fresh}
     for bundle in overrides.get("merge") or []:
@@ -832,18 +835,6 @@ def _context(items: dict[str, dict[str, Any]], rows: dict[str, Any], more: dict[
     right, right_p = info(row["right"])
     return {**row, "left": row.get("title"), "right": row.get("other"), "left_id": row["left"], "right_id": row["right"],
             "left_info": left, "right_info": right, "same_provider": bool(left_p & right_p)}
-
-
-def _rows_from_items(items: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    rows = []
-    for item in items.values():
-        if not isinstance(item, dict) or item.get("id") in (None, "__unsure__"):
-            continue
-        for source in item.get("sources") or []:
-            row = _source({**source, "kind": item.get("kind"), "year": item.get("year")})
-            if row is not None:
-                rows.append(row)
-    return rows
 
 
 def _group(rows: list[dict[str, Any]], fresh: list[dict[str, Any]], previous: dict[str, str],
