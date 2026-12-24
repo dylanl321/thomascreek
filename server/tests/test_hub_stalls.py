@@ -601,3 +601,39 @@ def test_a_provider_that_keeps_failing_is_asked_less_often_and_the_admin_page_sa
     asyncio.run(cat.refresh_extras_here())
     assert cat._extra_retry_s("eagle") == hour and cat.unreachable() == []
     assert not [1 for _level, _text, link in admin_health.attention(hub) if link == "/admin/watching"]
+
+
+def test_two_callers_after_a_start_share_one_build_of_the_clean_titles(hub, monkeypatch):
+    """Dec 24 2026 live: Explore and the Ask cards each built them side by side for half a minute."""
+    import threading
+    import time
+
+    from hub import iptvcanon, tvexplore
+
+    found = object()
+    monkeypatch.setattr(iptvcanon, "settled", lambda db: found)
+    builds = []
+
+    def build(h):
+        builds.append(1)
+        time.sleep(0.1)
+        return [{"title": "One"}]
+
+    monkeypatch.setattr(tvexplore, "_build_canonical_rows", build)
+    tvexplore._CANON_ROWS.pop(id(hub.db), None)
+    got = []
+    callers = [threading.Thread(target=lambda: got.append(tvexplore._canonical_rows(hub))) for _ in range(3)]
+    for c in callers:
+        c.start()
+    for c in callers:
+        c.join()
+    tvexplore._CANON_ROWS.pop(id(hub.db), None)
+    assert len(builds) == 1 and got == [[{"title": "One"}]] * 3
+
+
+def test_the_saved_pages_are_read_before_the_hub_takes_calls(hub):
+    from hub import warm
+
+    hub.tv_catalog.__dict__.pop("_details_doc", None)
+    warm._from_disk(hub, False)
+    assert "_details_doc" in hub.tv_catalog.__dict__

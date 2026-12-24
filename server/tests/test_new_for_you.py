@@ -109,3 +109,29 @@ def test_home_works_out_whats_new_once_for_both_cards_and_a_burst_of_loads(hub, 
     assert len(walks) == 1
     hub.smart.cards(dylan, datetime.fromtimestamp(t0 + 200, hub.policy.tz))  # older than MEMO_S: worked out again
     assert len(walks) == 2
+
+
+def test_home_does_not_wait_while_the_saved_pages_are_read_after_a_start(hub, people):
+    """Dec 24 2026 live: the first Home after a restart waited 61 s for the saved episode pages."""
+    import threading
+
+    from hub import newforyou
+
+    _catalog(hub)
+    pid = people["dylan"]["id"]
+    t0 = datetime.now(timezone.utc).timestamp()
+    remember(hub.db, "adult", {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:901",
+                               "title": "Next", "position_s": 1190}, now=t0, person=pid)
+    newforyou.observe(hub, t0)
+    _episode(hub, 3)
+    newforyou._MEMO.clear()
+    catalog = hub.tv_catalog
+    kept = catalog.__dict__.pop("_details_doc")
+    lock = catalog.__dict__.setdefault("_details_lock", threading.Lock())
+    with lock:  # another caller is reading them
+        assert catalog.details_loading() is True
+        assert newforyou.items(hub, pid, False, t0 + 3600) == []
+    catalog._details_doc = kept
+    assert catalog.details_loading() is False
+    # Nothing was kept from the call that didn't wait: the card is there on the next load.
+    assert [i["episode_id"] for i in newforyou.items(hub, pid, False, t0 + 3601)] == ["ep:thomas-creek:902"]

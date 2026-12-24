@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from datetime import datetime
 from typing import Any
@@ -800,6 +801,7 @@ def _plex_index(h: Any) -> list[dict[str, Any]]:
 
 
 _CANON_ROWS: dict[int, tuple[Any, list[dict[str, Any]]]] = {}
+_CANON_LOCK = threading.Lock()  # one build: after a start Explore and the Ask cards each made their own (Dec 24 2026)
 
 
 def _canonical_rows(h: Any) -> list[dict[str, Any]]:
@@ -813,8 +815,11 @@ def _canonical_rows(h: Any) -> list[dict[str, Any]]:
     found = settled(h.db) or index(h.db)
     cached = _CANON_ROWS.get(id(h.db))
     if cached is None or cached[0] is not found:
-        cached = (found, _build_canonical_rows(h))
-        _CANON_ROWS[id(h.db)] = cached
+        with _CANON_LOCK:
+            cached = _CANON_ROWS.get(id(h.db))
+            if cached is None or cached[0] is not found:
+                cached = (found, _build_canonical_rows(h))
+                _CANON_ROWS[id(h.db)] = cached
     return [dict(row) for row in cached[1]]
 
 

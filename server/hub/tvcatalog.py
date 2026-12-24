@@ -230,6 +230,11 @@ class TvCatalog:
         cached = getattr(self, "_loaded", None)
         return cached is not None and cached[0] == (stat.st_mtime_ns, stat.st_size)
 
+    def details_loading(self) -> bool:
+        """True while another caller reads the saved pages after a start: `_details` would wait for it."""
+        lock = self.__dict__.get("_details_lock")
+        return self.__dict__.get("_details_doc") is None and lock is not None and lock.locked()
+
     def _details(self) -> dict[str, Any]:
         """Every fetched page and episode: {"series", "movies", "episodes"}, each id -> page. Read once from the
         database (the `tv_details` table) and kept; `_save_details` adds pages as a new document and saves only

@@ -75,6 +75,9 @@ def items(h: Any, person_id: str | None, kids: bool, now: float | None = None) -
     episode, 200 ms to 1.3 s on the live hub, and a phone, a widget and Siri often load Home together."""
     if not person_id:
         return []
+    catalog = getattr(h, "tv_catalog", None)
+    if catalog is not None and catalog.details_loading():
+        return []  # just started: Home opens without the card rather than wait a minute for it (Dec 24 2026 live)
     now = time.time() if now is None else now
     history = upnext._history(h, upnext.who_key(person=person_id) or "")
     mark = _history_mark(history)
