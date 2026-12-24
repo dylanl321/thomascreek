@@ -1712,7 +1712,7 @@
   "dinner": {
    "id": "dinner",
    "room": "Kitchen",
-   "theme": "calm_light",
+   "theme": "calm_dark",
    "light": {
     "color": "#e8b04a",
     "level": 0.7,
@@ -1720,6 +1720,56 @@
     "pulse_while": "called"
    },
    "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "dinner",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 0,
+     "y": 5,
+     "w": 3,
+     "h": 3,
+     "params": {
+      "bare": true,
+      "list": "before_dinner"
+     }
+    },
+    {
+     "tile": "floor",
+     "x": 3,
+     "y": 0,
+     "w": 9,
+     "h": 8,
+     "params": {
+      "bare": true
+     }
+    }
+   ],
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
+   },
+   "before": [
     {
      "tile": "alerts",
      "x": 0,
