@@ -75,6 +75,9 @@ today's or tomorrow's weather. `hide` when there is nothing. The app shows them 
 A finger ends it, on the way up: on something with `open` that opens over the first page, anywhere else the first page
 shows. The same touch never presses what lies underneath. Somebody near only makes it brighter.
 
+From the garden a lit window and the lights along the roof fade as the sun climbs, to about a third and an eighth of
+their strength: seen, but not brighter than the day.
+
 ## Another hour, for a test
 
 An admin's own device (never a tablet on the wall) can look at a screen as it is at another hour: `--13` or `--1330`

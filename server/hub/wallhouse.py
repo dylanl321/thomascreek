@@ -68,6 +68,13 @@ SKY: list[tuple[float, Colour, Colour, Colour, Colour]] = [
     (90, (.76, .81, .87), (.230, .480, .750), (.740, .860, .930), (1, .97, .91)),
 ]
 STEP = 4                            # one picture for every so many degrees
+DRAWING = "2"                       # goes up when `draw` puts the same pictures together differently: a new address
+
+
+def by_day(high: float, dull: bool, least: float) -> float:
+    """How strongly a lamp shows from the garden: all of it once the sun is down, and next to nothing at noon."""
+    k = min(1.0, max(0.0, high / 20)) * (0.6 if dull else 1.0)
+    return 1 - (1 - least) * k
 
 
 def sun_at(when: datetime, lat: float, lon: float) -> tuple[float, float]:
@@ -108,7 +115,7 @@ def nearest_sun(suns: list[Row], turn: float, high: float) -> int | None:
 def _meta(folder: Path, stamp: float) -> Row:
     f = next((p for p in (folder / "room.json", folder / "outside.json") if p.is_file()))
     body: Row = json.loads(f.read_text())
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(DRAWING.encode())
     for p in sorted(folder.rglob("*.*")):
         digest.update(f"{p.relative_to(folder)}{p.stat().st_size}".encode())
         if p.suffix == ".webp" and p.parent == folder:
@@ -260,12 +267,14 @@ def draw(name: str) -> bytes | None:
     if sun != "n" and bright:
         add(f"sun{int(sun)}.webp", tuple(v * bright / 4 for v in ray))  # type: ignore[arg-type]
     if not room:
-        warm = _hex(WARM[1:])
+        high = tone * STEP - 14
+        warm, trim = (tuple(v * by_day(high, kind != "d", least) for v in _hex(c))
+                      for c, least in ((WARM[1:], 0.3), (eaves if eaves != "n" else "000000", 0.12)))
         for i, _ in enumerate(info["windows"]):
             if lit >> i & 1:
-                add(f"w{i}.webp", warm)
+                add(f"w{i}.webp", warm)  # type: ignore[arg-type]
         if eaves != "n":
-            add("eaves.webp", _hex(eaves))
+            add("eaves.webp", trim)  # type: ignore[arg-type]
         back = _sky(day.size, top, low)
         back.paste(out, (0, 0), day.getchannel("A"))
         out = back
@@ -429,8 +438,11 @@ class WallHouse:
     # ------------------------------------------------------------ what a tablet gets
 
     async def body(self, s: Subject, device_id: str | None, screen: Row, line: Row | None = None) -> Row:
+        from .wallscreens import _slug
+
         await self._look_at_eaves()
-        mine = [str(a) for a in (screen.get("room"), *s.areas) if a]
+        # A screen may name its room in words ("Basement Main Room"); what is drawn goes by the room's id.
+        mine = [_slug(str(a)) for a in (screen.get("room"), *s.areas) if a]
         room = next((a for a in mine if a in rooms()), mine[0] if mine else None)
         if device_id:
             self._asked[device_id] = (room, time.time())
