@@ -292,6 +292,7 @@ def test_the_same_tile_in_the_same_place_on_two_pages_keeps_its_own_words(tablet
 
 def test_a_moment_never_brings_in_the_whole_house_or_another_rooms_screen(tablet, hub, monkeypatch):
     hub.wall.assign(tablet.device_id, "basement")
+    monkeypatch.setattr(hub.wall, "_stays", lambda _home: False)  # the basement's own rule: test_wall_activity.py
     for pick, shown in (("default", "basement"), ("kitchen", "basement"), ("wind_down", "wind_down")):
         monkeypatch.setattr(hub.housemode, "wall_for", lambda *_a, p=pick, **_k: {"screen": p, "by": "ai"})
         body = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()

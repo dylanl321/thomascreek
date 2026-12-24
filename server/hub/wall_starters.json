@@ -666,8 +666,7 @@
     ]
    },
    "moments": {
-    "wind_down": "wind_down",
-    "bedtime": "wind_down"
+    "*": "basement"
    },
    "name": "Basement Main Room",
    "pages": [
