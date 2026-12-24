@@ -15,6 +15,9 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -75,8 +78,54 @@ def _path(name: str) -> str | None:
     return f"/v1/wall/scenes/{name}.{hashlib.sha256(f.read_bytes()).hexdigest()[:10]}.webp"
 
 
+_AS_IF: ContextVar[datetime | None] = ContextVar("wall_as_if", default=None)
+AS_IF_RE = re.compile(r"^(.+)--([01]\d|2[0-3])([0-5]\d)?$")
+
+
+def clock(h: Any) -> datetime:
+    """The time the screensaver is drawn for: now, or the hour an admin's test device asked to see (`as_if`)."""
+    return _AS_IF.get() or h.policy.now()
+
+
+@contextmanager
+def as_if(when: datetime | None) -> Iterator[None]:
+    """Draws the screensaver for another hour. Only the picture, its words and its night follow it, for this one answer:
+    the house's mode, the other tablets and what the tiles say stay as they are."""
+    token = _AS_IF.set(when)
+    try:
+        yield
+    finally:
+        _AS_IF.reset(token)
+
+
+def asked_hour(h: Any, want: str | None) -> tuple[str | None, datetime | None]:
+    """`basement--13` or `basement--1330`: the screen, and the hour of today to show it at."""
+    m = AS_IF_RE.match(want or "")
+    if not m:
+        return want, None
+    return m[1], h.policy.now().replace(hour=int(m[2]), minute=int(m[3] or 0), second=0, microsecond=0)
+
+
+def covers(window: dict[str, Any], now: datetime) -> bool:
+    a, b, at = str(window["from"]), str(window["to"]), now.strftime("%H:%M")
+    return a <= at < b if a <= b else at >= a or at < b
+
+
+def hold_hour(screen: dict[str, Any]) -> None:
+    """The tablet goes by its own clock for the night, so for another hour its night is either all day or never."""
+    when = _AS_IF.get()
+    if when is None:
+        return
+    for part in (screen, screen.get("idle") or {}):
+        if part.get("night"):
+            if covers(part["night"], when):
+                part["night"] = {**part["night"], "from": "00:00", "to": "23:59"}
+            else:
+                part.pop("night")
+
+
 def scene(h: Any, tall: bool) -> str | None:
-    now = h.policy.now()
+    now = clock(h)
     lit = light(now.hour * 60 + now.minute, _sun(h, "sunrise", SUNRISE), _sun(h, "sunset", SUNSET))
     return _path(f"{season(now)}-{lit}-{'tall' if tall else 'wide'}")
 
@@ -146,12 +195,13 @@ def dress(h: Any, screen: dict[str, Any]) -> None:
     middle = idle.get("style") == "scene" and (idle.get("background") or {}).get("kind") == "house" \
         and h.wall_house.outside() is not None
     if idle.get("style") and (idle.get("through_day") or middle):
-        shows = list(BY_PART[part_of_day(h.policy.now())]) if idle.get("through_day") else idle.get("shows") or []
+        shows = list(BY_PART[part_of_day(clock(h))]) if idle.get("through_day") else idle.get("shows") or []
         idle["layout"] = compose_idle(idle["style"], shows, cols, rows, face, middle) or idle["layout"]
     if own := night(h, screen, face):
         idle["night"] = own
     for k in ("through_day", "at_night"):   # the page's own notes, not the tablet's
         idle.pop(k, None)
+    hold_hour(screen)
 
 
 class WallHours:

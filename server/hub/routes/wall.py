@@ -1,6 +1,7 @@
 """Wall tablet screens (hub/wallscreens.py).
 
 GET    /v1/wall/screen?id=          the screen this tablet shows, its theme and the grid (ETag; 304 when unchanged)
+                                    an admin's device may ask for any, and for another hour: id=basement--13
 GET    /v1/wall/screens             admin: every screen, theme and which tablet shows which
 PUT    /v1/wall/screens/{id}        admin: save a screen (checked; every tablet showing it reloads)
 DELETE /v1/wall/screens/{id}        admin: remove a saved screen (a starter comes back)
@@ -238,7 +239,8 @@ async def house(request: Request, id: str | None = None, c: Caller = Depends(cal
     tile = {"tile": "glance", "x": 0, "y": 0, "w": 12, "h": 1}
     line = (await h.wall_tiles.data(request.app, c.subject, [[tile]])).get("glance@0,0") or {}
     row = next(iter((line.get("card") or {}).get("rows") or []), None)
-    return await h.wall_house.body(c.subject, c.device.get("id"), screen, row)
+    with wallidle.as_if(h.wall.hour(id)):   # an admin's test device looking at another hour
+        return await h.wall_house.body(c.subject, c.device.get("id"), screen, row)
 
 
 @router.get("/house/{name}")

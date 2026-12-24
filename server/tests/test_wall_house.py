@@ -271,3 +271,30 @@ def test_the_real_house_is_sent_by_the_mac_tools_and_kept_in_the_data_folder(hub
     assert r.json()["version"] and r.json()["version"] != before["version"]
     assert home_client.delete(path, headers=h).json() == {"removed": True}
     assert wh.meta(folder) is None, "back to the drawn seasons"
+
+
+def test_an_admins_test_device_sees_the_day_at_night_and_nobody_else_does(tablet, people, hub, monkeypatch):
+    clock = [{"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}]
+    hub.wall.save_screen("test", {"layout": clock, "room": "kitchen", "idle": {
+        "style": "scene", "shows": ["weather"], "through_day": True, "background": {"kind": "house"}},
+        "night": {"from": "21:30", "to": "06:00", "brightness": 0.1}})
+    hub.wall.assign(tablet.device_id, "test")
+    _at(hub, monkeypatch, "2026-12-24T02:00:00")
+    ph = people["phones"]["Dylan"]
+
+    def get(path, who=ph):
+        return who.client.get(path, headers=who.h)
+    own = get("/v1/wall/screen", tablet).json()["screen"]
+    day = get("/v1/wall/screen?id=test--13").json()["screen"]
+    assert day["id"] == "test" and "night" not in day and "night" not in day["idle"]
+    assert own["night"]["from"] == "21:30" and own["idle"]["night"]["layout"]
+    house, dark = get("/v1/wall/house?id=test--1330").json(), get("/v1/wall/house?id=test").json()
+    assert house["arrive"] and house["hello"] == "Good afternoon" and not dark["arrive"]
+    assert house["outside"]["picture"] != dark["outside"]["picture"]
+    assert get("/v1/wall/data?id=test--13").status_code == 200
+    late = get("/v1/wall/screen?id=test--23").json()["screen"]
+    assert (late["night"]["from"], late["idle"]["night"]["to"]) == ("00:00", "23:59")
+    assert get("/v1/wall/screen", tablet).json()["screen"] == own       # nothing stayed behind
+    for path in ("screen", "data", "house"):
+        assert get(f"/v1/wall/{path}?id=test--13", tablet).status_code == 403
+    assert get("/v1/wall/screen?id=test--25").status_code == 404

@@ -75,6 +75,13 @@ today's or tomorrow's weather. `hide` when there is nothing. The app shows them 
 A finger ends it, on the way up: on something with `open` that opens over the first page, anywhere else the first page
 shows. The same touch never presses what lies underneath. Somebody near only makes it brighter.
 
+## Another hour, for a test
+
+An admin's own device (never a tablet on the wall) can look at a screen as it is at another hour: `--13` or `--1330`
+after the screen's id, in `/screen`, `/data` and `/house`. On the test tablet: `--es screen basement--13`. The look, the
+light, the words and the night follow that hour; the lamps, the weather and the tiles are the real ones of now. The
+house's mode and every other tablet stay as they are. An hour in the night sends a night that lasts all day.
+
 ## The pictures
 
 `tools/wall_scenes.py` draws them (needs `cairosvg`, which the hub does not). A changed picture gets a new address.
