@@ -66,6 +66,8 @@ def test_the_oven_brings_the_recipe_up_around_dinner_only(tablet, hub, monkeypat
     assert shown() == "kitchen"
     hub.home.states[UPPER] = oven(UPPER, "Bake", current=200, target=375)
     assert shown() == "kitchen_cooking"
+    picked = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["picked"]
+    assert picked["why"] == "Tonight: Lasagna" and picked["by"] == "activity"
     data = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]
     assert {k.split("@")[0] for k in data} >= {"ovens", "recipe", "shopping", "ask"}
     hub.home.states[UPPER] = oven(UPPER, "unavailable")
