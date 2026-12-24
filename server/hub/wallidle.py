@@ -197,6 +197,8 @@ def dress(h: Any, screen: dict[str, Any]) -> None:
     if idle.get("style") and (idle.get("through_day") or middle):
         shows = list(BY_PART[part_of_day(clock(h))]) if idle.get("through_day") else idle.get("shows") or []
         idle["layout"] = compose_idle(idle["style"], shows, cols, rows, face, middle) or idle["layout"]
+    if middle:                              # an app that knows how lays these tiles out by the house's own shapes
+        idle["fit"] = "house"
     if own := night(h, screen, face):
         idle["night"] = own
     for k in ("through_day", "at_night"):   # the page's own notes, not the tablet's

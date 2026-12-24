@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 from PIL import Image
 
-from hub import agentlogins
+from hub import agentlogins, wallidle
 from hub import wallhouse as wh
 from hub.wallscreens import compose_idle
 
@@ -72,6 +72,7 @@ def _lamp(hub, state, **attributes):
 
 def _at(hub, monkeypatch, text):
     monkeypatch.setattr(hub.policy, "now", lambda: datetime.fromisoformat(text).replace(tzinfo=hub.policy.tz))
+    hub.housemode._cache = None        # what the hour was a moment ago, by the real clock: at six it is dinner's screen
 
 
 def _read(ph):
@@ -236,6 +237,32 @@ def test_the_words_leave_the_house_clear(cols, rows):
     assert all(b <= 4 or a >= rows - 2 for _, a, b in taken) and all(b <= rows for *_, b in taken)
     cells = [(x, y) for t in tiles for x in range(t["x"], t["x"] + t["w"]) for y in range(t["y"], t["y"] + t["h"])]
     assert len(cells) == len(set(cells))
+
+
+def _shape(n=20):
+    return {k: [0.5] * n for k in ("trees", "roof", "foot", "far_bank", "near_bank")}
+
+
+def test_the_tablet_hears_where_the_house_stands_in_the_picture(hub, tablet, pictures):
+    """The app lays the clock and the words out by the house's own shapes; without them, by the grid."""
+    assert "shape" not in _read(tablet)["outside"]
+    told = json.loads((pictures / "outside.json").read_text())
+    (pictures / "outside.json").write_text(json.dumps({**told, "shape": _shape()}))
+    wh._meta.cache_clear()
+    assert _read(tablet)["outside"]["shape"] == _shape()
+    idle = {"shows": ["weather"], "background": {"kind": "house"}, "layout": [{"tile": "clock"}]}
+    screen, other = ({"id": "x", "idle": {**idle, "style": style}} for style in ("scene", "clock"))
+    wallidle.dress(hub, screen)
+    assert screen["idle"]["fit"] == "house" and "fit" not in screen["idle"]["night"]
+    wallidle.dress(hub, other)
+    assert "fit" not in other["idle"]
+
+
+@pytest.mark.parametrize("shape,good", [
+    (_shape(), True), (_shape(3), False), ({**_shape(), "roof": [0.5] * 9}, False),
+    ({**_shape(), "roof": [7] * 20}, False), ({"roof": [0.5] * 20}, False), ([], False)])
+def test_a_shape_is_checked_before_it_is_kept(shape, good):
+    assert wh._is_shape(shape) is good
 
 
 def test_a_childs_tablet_gets_the_house_and_no_word_from_the_calendar(theo, hub, pictures, monkeypatch):  # noqa: F811
