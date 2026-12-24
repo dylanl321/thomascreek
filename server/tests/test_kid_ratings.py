@@ -222,6 +222,11 @@ def test_little_drops_a_pg_film_on_the_films_page_once_its_certification_is_know
     first = theo_phone.client.get("/v1/tv/movies", headers=theo_phone.h)
     assert sorted(names(first)) == ["Cars", "Shrek"]
     store = kidcerts.store(hub)
+    for _ in range(100):  # on a busy machine the catalog's index can be a moment behind the first page
+        if len(store.ids) >= 2:
+            break
+        store.warm()
+        time.sleep(0.05)
     store.known.update({"movie:920": {"c": "G", "t": time.time()}, "movie:808": {"c": "PG", "t": time.time()}})
     store.version += 1
     kidratings.set_level(hub, theo["id"], "little")
