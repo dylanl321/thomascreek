@@ -29,6 +29,7 @@ from .wallscreens import WallScreens
 from .wallactivity import WallActivity
 from .wallcameras import WallCameras
 from .wallfootage import WallFootage
+from .walldevices import WallDevices
 from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
@@ -134,6 +135,7 @@ class Hub:
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
+        self.wall_devices = WallDevices(self)  # a device, a room and their history on the wall (hub/walldevices.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
         self.onepassword = OnePasswordSync(config.onepassword, vault)
