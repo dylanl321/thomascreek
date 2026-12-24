@@ -402,8 +402,8 @@ async def test_one_scoring_per_answer_set_and_the_time_filter(hub, monkeypatch):
     tvfind.forget_answers()
     cards, fresh = await tvfind._pool_cached(hub, False)
     runs: list[int] = []
-    real_rank = tvfind.rank
-    monkeypatch.setattr(tvfind, "rank", lambda *a, **kw: runs.append(1) or real_rank(*a, **kw))
+    real_rank = tvfind._ranking
+    monkeypatch.setattr(tvfind, "_ranking", lambda *a, **kw: runs.append(1) or real_rank(*a, **kw))
     answers = {"time": "hour", "kind": "movie"}
     got = await asyncio.gather(*(tvfind._ranked(hub, cards, fresh, {}, answers, kids=False, allow=None, allow_key="")
                                  for _ in range(3)))
@@ -675,3 +675,92 @@ def test_a_title_with_nothing_left_is_cleaned_once(monkeypatch):
     monkeypatch.setattr(tvfind, "norm", lambda title: pytest.fail("cleaned again"))
     assert tvfind.key_of({"title": "東京", "_norm": ""}) == "title:"
     assert tvfind.key_of({"title": "Up", "_norm": "up"}) == "title:up"
+
+
+async def test_asked_again_later_the_model_is_not_shown_the_same_titles(hub, monkeypatch):
+    """Dec 24 2026 live check: Big action gave the same eight 17 minutes later. They were only marked down, so the
+    model still saw them and picked them again."""
+    from hub import tvfind
+
+    seen: list = []
+    brain = _counting_brain([])
+    real = brain.router.think
+
+    async def think(**kw):
+        seen.append({c["title"] for c in kw["payload"]["candidates"]})
+        thought = await real(**kw)
+        thought.data = {"picks": [{"n": n, "why": "Fits"} for n in range(8)], "reply": "Here you go"}
+        return thought
+
+    brain.router.think = think
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    cards = _anime_heavy(0) + [{**c, "title": f"Other {c['title']}", "series_id": f"o{c['series_id']}", "_pop": 9.0}
+                               for c in _anime_heavy(0)]
+    first = await _find_in(hub, monkeypatch, cards, {"mood": "action"}, who="person:x")
+    later = time.time() + 17 * 60
+    monkeypatch.setattr(tvfind.time, "time", lambda: later)
+    again = await tvfind.find(hub, {"mood": "action"}, kids=False, child=False, who="person:x", ahead=False)
+    assert again["by"] == "ai" and len(again["items"]) == 8
+    assert not _titles(again) & _titles(first) and not seen[-1] & _titles(first)
+
+
+async def test_an_old_pool_answers_while_the_next_is_built(hub, monkeypatch):
+    from hub import tvfind
+
+    tvfind.forget_answers()
+    gate, built = asyncio.Event(), []
+    monkeypatch.setattr(tvfind, "_pool", lambda h, kids: built.append(1) or ([], {"n": len(built)}))
+    assert (await tvfind._pool_cached(hub, False))[1] == {"n": 1}
+    at, pool = tvfind._pools[False]
+    tvfind._pools[False] = (at - tvfind.POOL_TTL_S - 1, pool)
+
+    async def slow(fn, *a):
+        await gate.wait()
+        return fn(*a)
+
+    monkeypatch.setattr(tvfind.asyncio, "to_thread", slow)
+    assert (await asyncio.wait_for(tvfind._pool_cached(hub, False), 0.5))[1] == {"n": 1}
+    gate.set()
+    await tvfind._pool_builds[False]
+    assert (await tvfind._pool_cached(hub, False))[1] == {"n": 2}
+    tvfind._pools[False] = (at - tvfind.POOL_KEEP_S - 1, pool)  # too old to stand in: the build is waited for
+    assert (await tvfind._pool_cached(hub, False))[1] == {"n": 3}
+
+
+async def test_the_ranking_somebody_waits_for_goes_before_the_guesses(hub, monkeypatch):
+    """Dec 24 2026 stall log: a press shared the interpreter with the guesses for the other answers."""
+    from hub import tvfind
+
+    tvfind.forget_answers()
+    order: list[str] = []
+
+    def ranking(cards, answers, *a, **kw):
+        order.append(answers["fresh"])
+        time.sleep(0.05)
+        return [({"title": "T", "kind": "movie"}, "", {})], 1
+
+    monkeypatch.setattr(tvfind, "_ranking", ranking)
+
+    async def ranked(fresh):
+        return await tvfind._ranked(hub, [], {}, {}, {"fresh": fresh}, kids=False, allow=None, allow_key="")
+
+    guesses = [asyncio.create_task(ranked(f)) for f in ("new", "trending", "classic", "any")]
+    await asyncio.sleep(0.02)  # the first guess is being ranked
+    with tvfind._pressing(tvfind._rank_key({"fresh": "any"}, {}, kids=False, allow_key="", viewer=None)):
+        await ranked("any")
+    assert order == ["new", "any"]
+    await asyncio.gather(*guesses)
+    assert sorted(order) == ["any", "classic", "new", "trending"]
+
+
+def test_only_the_best_are_kept_and_they_are_the_same_ones():
+    """`keep` skips sorting the whole library; what it keeps is what the full ranking starts with."""
+    from hub import tvfind
+
+    cards = _anime_heavy(400) + [{"kind": "movie", "title": f"Film {i}", "year": 1990 + i % 30, "genres": ["Drama"],
+                                  "rating": str(i % 10), "_pop": float(i % 50), "movie_id": f"m:{i}"}
+                                 for i in range(500)]
+    full = [c["title"] for c, _w, _s in tvfind.rank(cards, {"mood": "action"}, {}, {}, set()) if not tvfind._cartoon(c)]
+    rows, total = tvfind._ranking(cards, {"mood": "action"}, {}, {}, set(), keep=20)
+    assert total == len(cards)
+    assert [c["title"] for c, _w, _s in rows if not tvfind._cartoon(c)][:20] == full[:20]
