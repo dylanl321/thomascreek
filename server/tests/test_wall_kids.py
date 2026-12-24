@@ -32,7 +32,7 @@ def noon(hub, monkeypatch):
 
 @pytest.fixture
 def theo(hub, home_client, people):
-    """The tablet in the child's own room (`areas` of the child names it)."""
+    """The tablet in the child's own room, which is called after them."""
     hub.config.hub.dry_run = False
     hub.household.set_bedtime(people["theo"]["id"], time_="20:30", wake="07:00", enabled=True)
     return _tablet(hub, home_client, "Bedroom Wall Tablet", "android-wall", area="theo_room")
@@ -77,6 +77,15 @@ def test_a_shared_room_keeps_full_control(theo, hub, home_client):
     s = hub.subject_for(hub.db.device(kitchen.device_id), True)
     assert s.role == "tablet" and hub.policy.has(s, "doors") and hub.policy.has(s, "cameras")
     assert not is_kids(hub.wall.pick(s, kitchen.device_id))
+
+
+def test_a_shared_room_on_a_childs_record_stays_everyones(hub, home_client, people):
+    hub.db.update("people", "id", people["theo"]["id"], {"areas": json.dumps(["theo_room", "basement_main_room"])})
+    ph = _tablet(hub, home_client, "Basement Wall Tablet", "android-wall", area="basement_main_room")
+    s = hub.subject_for(hub.db.device(ph.device_id), True)
+    assert s.role == "tablet" and hub.policy.has(s, "doors")
+    assert not is_kids(hub.wall.pick(s, ph.device_id))
+    assert [k["name"] for k in hub.wall_kids.listed("basement_main_room")] == ["Theo"], "the page only says so"
 
 
 def test_what_a_parent_granted_the_child_elsewhere_stays_off_the_wall(theo, hub, people):

@@ -397,6 +397,10 @@ def _who_form(h: Hub, csrf: str, device_id: str, area: str) -> str:
     says = (f"<b>Kids' version for {e(_kids_names(kids))}.</b> It controls only this room and follows their bedtime. "
             f"No locks, garage, cameras or other rooms." if kids is not None
             else "Anyone at this tablet has full control: locks, garage and cameras too.")
+    listed = h.wall_kids.listed(area) if kids is None and not chosen else []
+    if listed:
+        says += (f" This room is on {e(_kids_names(listed))}'s list in People. If the tablet hangs in a child's own "
+                 f"bedroom, pick the child here.")
     return (f"<div class=dim style='margin-top:6px'>{says}</div><form method=post action={PATH}/who class=fform "
             f"style='margin:6px 0'><input type=hidden name=csrf value={csrf}><input type=hidden name=device "
             f"value='{e(device_id)}'><label>Who it is for <select name=who>{''.join(opts)}</select></label>"

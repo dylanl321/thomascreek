@@ -5,7 +5,8 @@ room acts with that child's limits instead: their own room's lights, their chore
 nothing of the locks, the garage, the cameras or the rest of the house. The room decides, so there is nothing to
 remember when a tablet is approved or moved; the Wall tablets page can say otherwise for a room (`choose`).
 
-- `kids_in`: whose room it is. A room that is a child's own area, or is called after them, is theirs.
+- `kids_in`: whose room it is. Only a room called after a child is theirs by itself. A shared room can be on a child's
+  record too (they may use its lights), so that alone never makes its tablet a child's: someone picks it.
 - `subject`: the rights of a tablet there (hub/state.py `subject_for`). Two children sharing a room get the stricter
   one's bedtime and ratings.
 - `moment` and `screen_id`: which of the kids' screens it shows. It follows the child's own bedtime
@@ -69,15 +70,17 @@ class WallKids:
         self.hub.db.kv_set(KV_ROOMS, rows)
 
     def owners(self, area: str) -> list[dict[str, Any]]:
-        """The children whose own room this is, before anyone chose otherwise."""
-        room = slug(area)
-        out = []
+        """The children this room is called after, before anyone chose otherwise."""
+        room, out = slug(area), []
         for k in self.children():
             name = slug(first(k["name"]))
-            if room in {slug(a) for a in k.get("areas") or []} or \
-                    name and re.fullmatch(rf"{re.escape(name)}(s|_s)?(_.*)?", room):
+            if name and re.fullmatch(rf"{re.escape(name)}(s|_s)?(_.*)?", room):
                 out.append(k)
         return out
+
+    def listed(self, area: str) -> list[dict[str, Any]]:
+        """The children who have this room on their record: a hint for the Wall tablets page, never a decision."""
+        return [k for k in self.children() if slug(area) in {slug(a) for a in k.get("areas") or []}]
 
     def kids_in(self, areas: list[str]) -> list[dict[str, Any]] | None:
         """The children a tablet in these rooms is for, or None for everyone's tablet."""

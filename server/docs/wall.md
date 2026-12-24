@@ -45,9 +45,9 @@ asks again with `If-None-Match`. It also asks again on every `house_mode` event,
 
 ## A child's own room: the kids' version
 
-The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is a child's own area, or is called after a
-child, acts as that child in that room only: `role` child, no locks, garage, cameras, steam, whole-house lights or other
-rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. The
+The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is called after a child, or was
+picked for one on the Wall tablets page, acts as that child in that room only: `role` child, no locks, garage, cameras,
+steam, whole-house lights or other rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. The
 Wall tablets page says who each tablet is for and can choose otherwise ("Who it is for", kv `wall.kid_rooms`).
 
 Its screens carry `kids: true` in the store, are never offered to a shared room, and ignore the house's moments. The
