@@ -8,6 +8,9 @@ changes and a tablet reads each one once; a loop costs one new picture every fiv
 - Map: the U.S. Geological Survey's National Map (public domain), turned dark here. Outside its reach, or when it
   doesn't answer, the radar is drawn on a plain ground with distance rings.
 
+- The map to move (`/v1/wall/radar/map`): the same pictures around any spot near the house, without words, for six zoom
+  levels. The tablet moves the one it has and asks for a new one where the hand stops. Past scans, then the hours ahead
+  from NOAA's HRRR model. Where the house and any warning's outline are, the tablet draws itself.
 - Ahead of time: while a wall tablet is in use, `warm` makes the pictures of every radar tile on the wall screens, the
   newest first. Made only when asked for, the first look at the Weather page waited up to 12 seconds (Dec 24 2026).
 
@@ -27,6 +30,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .forecast import miles
 from .smart import clock
 
 log = logging.getLogger("hub.wallradar")
@@ -35,10 +39,14 @@ BASE = "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/
 TILE = 256
 # name on the tablet, map zoom: about 190 and 760 miles across on a tile half a screen wide
 VIEWS: dict[str, tuple[str, int]] = {"near": ("Nearby", 8), "region": ("Region", 6)}
+# The map to move: how far in and out, and how far from the house its middle may go.
+ZOOM_MIN, ZOOM_MAX, ZOOM_START = 5, 10, 8
+REACH_MILES = 700
+SNAP = 64               # pixels: the middle of a picture is a whole number of these, so two hands share pictures
 MIN_PX, MAX_W, MAX_H, STEP = 160, 1280, 1280, 20
 FRAME_MS, HOLD_MS = 400, 2500
 STAMP = "%Y%m%d%H%M"
-KEEP_BASES = 8
+KEEP_BASES = 16
 AT_ONCE = 8             # tiles read together, so a first loop doesn't lean on a free service
 WARM_S = 60             # how often the hub looks for a new scan
 IN_USE_S = 1800         # a wall tablet heard from this lately is in use
@@ -67,9 +75,14 @@ def pixel(lat: float, lon: float, z: int) -> tuple[float, float]:
     return (lon + 180) / 360 * size, (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * size
 
 
-def covering(lat: float, lon: float, z: int, w: int, h: int) -> list[tuple[int, int, int, int]]:
-    """The tiles behind a picture centred here: (x, y, left, top)."""
-    cx, cy = pixel(lat, lon, z)
+def place(x: float, y: float, z: int) -> tuple[float, float]:
+    """The place at a pixel of the whole web map: `pixel` the other way."""
+    size = TILE * 2 ** z
+    return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / size)))), x / size * 360 - 180
+
+
+def covering(cx: float, cy: float, z: int, w: int, h: int) -> list[tuple[int, int, int, int]]:
+    """The tiles behind a picture with this pixel in the middle: (x, y, left, top)."""
     left, top = round(cx - w / 2), round(cy - h / 2)
     n = 2 ** z
     return [(x % n, y, x * TILE - left, y * TILE - top)
@@ -89,19 +102,35 @@ def picture_size(tile: dict[str, Any]) -> tuple[int, int]:
     return fit(int(tile.get("w") or 6) * 106, MAX_W), fit(int(tile.get("h") or 4) * 100, MAX_H)
 
 
+def _size_ok(w: int, h: int) -> bool:
+    return not (w % STEP or h % STEP) and MIN_PX <= w <= MAX_W and MIN_PX <= h <= MAX_H
+
+
 def _font(px: int) -> Any:
     return ImageFont.load_default(px)
 
 
-def draw(base: Image.Image, tiles: list[tuple[bytes, int, int]], when: str, view: str, credit: str) -> bytes:
-    """One finished picture."""
+def rain_over(base: Image.Image, tiles: list[tuple[bytes, int, int]]) -> Image.Image:
     im = base.copy()
-    w, h = im.size
     for raw, left, top in tiles:
         with Image.open(io.BytesIO(raw)) as t:
             rain = t.convert("RGBA")
         rain.putalpha(rain.getchannel("A").point(lambda a: a * 85 // 100))
         im.paste(rain, (left, top), rain)
+    return im
+
+
+def plain(base: Image.Image, tiles: list[tuple[bytes, int, int]]) -> bytes:
+    """A picture for the map to move: no words and no house, which would move with it."""
+    out = io.BytesIO()
+    rain_over(base, tiles).save(out, "JPEG", quality=82)
+    return out.getvalue()
+
+
+def draw(base: Image.Image, tiles: list[tuple[bytes, int, int]], when: str, view: str, credit: str) -> bytes:
+    """One finished picture with the house in the middle."""
+    im = rain_over(base, tiles)
+    w, h = im.size
     d = ImageDraw.Draw(im, "RGBA")
     x, y = w // 2, h // 2
     d.ellipse((x - 9, y - 9, x + 9, y + 9), fill=(0, 0, 0, 150))
@@ -160,9 +189,10 @@ class WallRadar:
         self.hub = hub
         self.pictures = folder / "wall"          # pruned with the radar's own tiles
         self.maps = folder.parent / "basemap"    # kept: the land doesn't move
-        self._bases: dict[tuple[str, int, int, float, float], Image.Image] = {}
+        self._bases: dict[tuple[int, int, int, float, float], Image.Image] = {}
         self._gate = asyncio.Semaphore(AT_ONCE)
         self._locks: dict[Path, asyncio.Lock] = {}
+        self._sizes_asked: dict[tuple[int, int], float] = {}     # of the map to move, and when
         self._seen: tuple[float, tuple[float, float, dict[str, Any]]] | None = None
 
     async def _where(self) -> tuple[float, float, dict[str, Any]] | None:
@@ -211,13 +241,13 @@ class WallRadar:
         _keep(path, r.content)
         return bytes(r.content)
 
-    async def _base(self, view: str, w: int, h: int, lat: float, lon: float) -> tuple[Image.Image, bool]:
+    async def _base(self, z: int, cx: float, cy: float, w: int, h: int) -> tuple[Image.Image, bool]:
         """(the map, whether it is the real one)."""
-        key = (view, w, h, lat, lon)
+        key = (z, w, h, cx, cy)
         if key in self._bases:
             return self._bases[key], True
-        z = VIEWS[view][1]
-        spots = covering(lat, lon, z, w, h)
+        lat = place(cx, cy, z)[0]
+        spots = covering(cx, cy, z, w, h)
         try:
             raws = await self._all([self._map_tile(z, x, y) for x, y, _, _ in spots])
             tiles = [(raw, s[2], s[3]) for raw, s in zip(raws, spots, strict=True)]
@@ -233,7 +263,7 @@ class WallRadar:
     async def picture(self, view: str, at: str, w: int, h: int) -> bytes | None:
         """One picture, or None when that scan has passed or its radar didn't come: the tablet leaves it out rather than
         keep one with a hole in it."""
-        if view not in VIEWS or w % STEP or h % STEP or not (MIN_PX <= w <= MAX_W and MIN_PX <= h <= MAX_H):
+        if view not in VIEWS or not _size_ok(w, h):
             return None
         if (known := self._lately()) and any(stamp(f["t"]) == at for f in known[2]["frames"]) and \
                 (kept := _kept(self._path(view, at, w, h, known[0], known[1]))):
@@ -259,21 +289,102 @@ class WallRadar:
     async def _make(self, path: Path, view: str, frame: dict[str, Any], radar: dict[str, Any], w: int, h: int,
                     lat: float, lon: float) -> bytes | None:
         z = VIEWS[view][1]
-        spots = covering(lat, lon, z, w, h)
-        fc = self.hub.forecasts
-        (base, real), raws = await asyncio.gather(
-            self._base(view, w, h, lat, lon),
-            self._all([fc.tile(radar["provider"], frame["id"], z, x, y) for x, y, _, _ in spots]))
-        if any(r is None for r in raws):
+        got = await self._parts(radar["provider"], frame["id"], z, *pixel(lat, lon, z), w, h)
+        if got is None:
             return None
+        base, real, tiles = got
         at = datetime.fromisoformat(frame["t"].replace("Z", "+00:00")).astimezone(self.hub.policy.tz)
         credit = radar["attribution"] + (" · Map: USGS" if real else "")
-        tiles = [(raw, s[2], s[3]) for raw, s in zip(raws, spots, strict=True)]
         when = clock(at.hour * 60 + at.minute)
         out = await asyncio.to_thread(draw, base, tiles, when, VIEWS[view][0], credit)
         if real:
             await asyncio.to_thread(_keep, path, out)
         return out
+
+    async def _parts(self, provider: str, frame: str, z: int, cx: float, cy: float, w: int, h: int
+                     ) -> tuple[Image.Image, bool, list[tuple[bytes, int, int]]] | None:
+        """(the map, whether it is the real one, the rain's tiles), or None when some rain is missing."""
+        spots = covering(cx, cy, z, w, h)
+        (base, real), raws = await asyncio.gather(
+            self._base(z, cx, cy, w, h),
+            self._all([self.hub.forecasts.tile(provider, frame, z, x, y) for x, y, _, _ in spots]))
+        if any(r is None for r in raws):
+            return None
+        return base, real, [(raw, s[2], s[3]) for raw, s in zip(raws, spots, strict=True)]
+
+    # -- the map to move ---------------------------------------------------------
+    async def _ahead(self, provider: str) -> list[dict[str, Any]]:
+        if provider != "nexrad":
+            return []
+        try:
+            got: list[dict[str, Any]] = await self.hub.forecasts.radar_ahead()
+            return got
+        except Exception as exc:  # noqa: BLE001  the past is worth showing without the hours ahead
+            log.info("radar ahead: %s", type(exc).__name__)
+            return []
+
+    async def map(self) -> dict[str, Any] | None:
+        """What the tablet needs to move the radar and step through time. Places are parts of the whole web map, 0 to 1
+        from the left and from the top, the same at every zoom."""
+        where = self._lately() or await self._where()
+        if where is None:
+            return None
+        lat, lon, radar = where
+        ahead = await self._ahead(radar["provider"])
+        x, y = pixel(lat, lon, 0)
+        frames = []
+        tz = self.hub.policy.tz
+        for f, kind in [(f, "past") for f in radar["frames"] if not f.get("future")] + [(f, "ahead") for f in ahead]:
+            t = datetime.fromisoformat(f["t"].replace("Z", "+00:00"))
+            at = t.astimezone(tz)
+            frames.append({"id": f["id"] if kind == "ahead" else stamp(f["t"]), "at": int(t.timestamp()), "kind": kind,
+                           "label": clock(at.hour * 60 + at.minute)})
+        if past := [f for f in frames if f["kind"] == "past"]:
+            past[-1]["kind"] = "now"
+        shapes = [{"name": a["event"], "tone": "alert" if a.get("level") == "warning" else "warn",
+                   "points": [[round(v / TILE, 6) for v in pixel(la, lo, 0)] for lo, la in a["polygon"]]}
+                  for a in self.hub.forecasts.cached_home_alerts() if a.get("polygon")]
+        return {"home": [round(x / TILE, 6), round(y / TILE, 6)], "tile": TILE, "snap": SNAP, "step": STEP,
+                "max": [MAX_W, MAX_H], "zoom": {"min": ZOOM_MIN, "max": ZOOM_MAX, "start": ZOOM_START},
+                "picture": "/v1/wall/radar/map/{id}/{z}/{x}/{y}/{w}x{h}.jpg", "frames": frames, "shapes": shapes,
+                "ms": FRAME_MS, "hold_ms": HOLD_MS,
+                "credit": radar["attribution"] + " · Map: USGS" + (" · Ahead: NOAA HRRR model" if ahead else "")}
+
+    async def map_picture(self, at: str, z: int, x: int, y: int, w: int, h: int) -> bytes | None:
+        """One picture of the map to move, with pixel (x, y) x SNAP of the whole web map in its middle."""
+        if not ZOOM_MIN <= z <= ZOOM_MAX or not _size_ok(w, h):
+            return None
+        where = self._lately() or await self._where()
+        if where is None:
+            return None
+        lat, lon, radar = where
+        if miles((lat, lon), place(x * SNAP, y * SNAP, z)) > REACH_MILES:
+            return None
+        provider, frame = radar["provider"], next(
+            (f["id"] for f in radar["frames"] if not f.get("future") and stamp(f["t"]) == at), None)
+        if frame is None and any(f["id"] == at for f in await self._ahead(provider)):
+            provider, frame = "hrrr", at
+        if frame is None:
+            return None
+        self._sizes_asked[(w, h)] = time.monotonic()
+        path = self.pictures / at / f"map-{z}-{x}-{y}-{w}x{h}.jpg"
+        lock = self._locks.setdefault(path, asyncio.Lock())
+        try:
+            async with lock:
+                if kept := _kept(path):
+                    return kept
+                got = await self._parts(provider, frame, z, x * SNAP, y * SNAP, w, h)
+                if got is None:
+                    return None
+                # The rings of a missing map stand around the house, which is seldom the middle here.
+                base = got[0] if got[1] else Image.new("RGB", (w, h), GROUND)
+                out = await asyncio.to_thread(plain, base, got[2])
+                if got[1]:
+                    await asyncio.to_thread(_keep, path, out)
+                return out
+        finally:
+            if not lock.locked():
+                self._locks.pop(path, None)
 
     # -- ahead of time -----------------------------------------------------------
     def _in_use(self) -> bool:
@@ -300,6 +411,22 @@ class WallRadar:
                     at = stamp(f["t"])
                     if not self._path(view, at, w, h, where[0], where[1]).exists():
                         made += await self.picture(view, at, w, h) is not None
+        return made + await self._warm_map()
+
+    async def _warm_map(self) -> int:
+        """The map to move as it opens, for the screens it was opened on in the last day."""
+        sizes = [k for k, t in self._sizes_asked.items() if time.monotonic() - t < 86400]
+        m = await self.map() if sizes else None
+        if m is None:
+            return 0
+        made, z = 0, ZOOM_START
+        x, y = (round(v * TILE * 2 ** z / SNAP) for v in m["home"])
+        for f in sorted(m["frames"], key=lambda f: abs(f["at"] - time.time())):
+            for w, h in sizes:
+                asked = self._sizes_asked[(w, h)]
+                if not (self.pictures / f["id"] / f"map-{z}-{x}-{y}-{w}x{h}.jpg").exists():
+                    made += await self.map_picture(f["id"], z, x, y, w, h) is not None
+                self._sizes_asked[(w, h)] = asked      # the hub's own reads don't count as asking
         return made
 
     async def run(self) -> None:

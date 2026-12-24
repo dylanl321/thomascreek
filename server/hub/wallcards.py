@@ -275,7 +275,7 @@ class WallCards(WeatherCards, KitchenCards):
         for d in (fc.get("daily") or [])[:n]:
             day = _date(d.get("date"))
             cols.append({"top": _day(day, today) if day else "", "icon": icon(d.get("symbol")), "art": d.get("art"),
-                         "big": _deg(d.get("high")),
+                         "big": _deg(d.get("high")), "open": f"weather:day/{d.get('date')}",
                          "sub": " · ".join(x for x in (_deg(d.get("low")), _chance(d.get("rain_chance"))) if x)})
         return {"card": {"columns": cols}}
 
