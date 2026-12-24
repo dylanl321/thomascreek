@@ -215,7 +215,7 @@
      "tile": "room",
      "x": 4,
      "y": 3,
-     "w": 8,
+     "w": 5,
      "h": 4,
      "params": {
       "area": "Kitchen",
@@ -225,6 +225,16 @@
        "Dinner",
        "Off"
       ]
+     }
+    },
+    {
+     "tile": "music",
+     "x": 9,
+     "y": 3,
+     "w": 3,
+     "h": 4,
+     "params": {
+      "player": "Living Room"
      }
     },
     {
@@ -526,15 +536,11 @@
      "h": 2
     },
     {
-     "tile": "now_playing",
+     "tile": "music",
      "x": 3,
      "y": 1,
      "w": 6,
-     "h": 3,
-     "params": {
-      "player": "Basement Apple TV",
-      "volume": "Denon AVR-S730H"
-     }
+     "h": 3
     },
     {
      "tile": "weather",
@@ -1162,9 +1168,19 @@
      }
     },
     {
+     "tile": "music",
+     "x": 0,
+     "y": 5,
+     "w": 8,
+     "h": 2,
+     "params": {
+      "player": "Main Bedroom"
+     }
+    },
+    {
      "tile": "scenes",
      "x": 0,
-     "y": 6,
+     "y": 7,
      "w": 8,
      "h": 1,
      "params": {
@@ -1177,7 +1193,7 @@
     {
      "tile": "room",
      "x": 0,
-     "y": 7,
+     "y": 8,
      "w": 8,
      "h": 3,
      "params": {
@@ -1188,7 +1204,7 @@
     {
      "tile": "scenes",
      "x": 0,
-     "y": 10,
+     "y": 11,
      "w": 8,
      "h": 1,
      "params": {
@@ -1715,7 +1731,7 @@
      "h": 1
     },
     {
-     "tile": "now_playing",
+     "tile": "music",
      "x": 4,
      "y": 5,
      "w": 8,

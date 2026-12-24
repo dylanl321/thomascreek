@@ -68,4 +68,6 @@ Each answers `{ok, message?, dry_run?, now}` with `now` as the first read, so th
 ## The tile
 
 `music`, 4 x 3: what this room hears, else what plays elsewhere, with its buttons. `params.player` names the speaker by name
-or id; without it, the one in the tablet's room. A tap opens the page there.
+or id; without it, the one in the tablet's room. A tap opens the page there. The card has no picture and no rows, because the app then
+leaves out the words and the buttons; what else plays is its `line`. In the starter screens it stands on the first page of
+Basement and Any room (in place of `now_playing`), Kitchen and Master.
