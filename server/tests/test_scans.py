@@ -7,6 +7,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import types
 import zipfile
@@ -713,3 +714,85 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     assert rooms["Basement Bath"]["placed_by"] == "unplaced"
     kid = people["phones"]["Theo"]
     assert kid.client.put("/v1/scans/house/layout", headers=kid.h, json={"rooms": {}}).status_code == 403
+
+
+def test_corrections_by_hand_are_drawn_on_the_house_plan(hub, people, tmp_path, home_client):
+    """What a scan missed is drawn on the whole-house plan, in the plan's metres, and turns with its room. A new scan
+    of the room sets the corrections aside and says so. A child and a read-only agent can't correct anything."""
+    avery = people["phones"]["Avery"]
+    _one_room_scan(tmp_path, avery, "Basement Office", A, [DOOR], World(angle_deg=12, offset=(0.4, 2)),
+                   "20261115-090000-office")
+    url = "/v1/scans/house/fixes"
+
+    def svg():
+        return avery.client.get("/v1/scans/house/plan.svg", headers=avery.h).text
+
+    got = avery.client.get(url, headers=avery.h).json()
+    assert got["fixes"] == {} and [r["name"] for r in got["rooms"]] == ["Basement Office"]
+    room = got["rooms"][0]
+    door = next(o for o in room["openings"] if o["kind"] == "door")
+    xs, zs = [p[0] for p in room["outline"]], [p[1] for p in room["outline"]]
+    x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
+    plain = svg()
+    garage = [[x1 + 0.15, z0], [x1 + 4, z0], [x1 + 4, z1], [x1 + 0.15, z1]]
+    fix = {"hide": [door["id"]],
+           "openings": [{"a": door["a"], "b": door["b"], "leads_to": "Closet", "double": True}],
+           "stairs": [{"a": [x0 + 0.5, z0 + 0.3], "b": [x0 + 0.5, z0 + 2.3], "width": 0.8}],
+           "items": [{"name": "Desk & chair", "outline": [[x0, z0], [x0 + 1, z0], [x0 + 1, z0 + 1]]},
+                     {"name": "Riser", "outline": [[x0, z0], [x0 + 2, z0], [x0 + 2, z0 + 2]], "under": True}],
+           "spaces": [{"name": "Garage", "outline": garage}], "label": [x0 + 1, z1 - 0.5], "title": "Office"}
+    r = avery.client.put(url, headers=avery.h, json={"rooms": {"basement office": fix}})
+    assert r.status_code == 200, r.text
+    assert r.json()["house"]["rooms"][0]["corrected"] is True
+    drawn = svg()
+    for text in ("→ Closet", "Desk &amp; chair", "Riser", "Garage", "not scanned", ">UP<"):
+        assert text in drawn and text not in plain, text
+    assert drawn.index('fill="#ddd0bd"') < drawn.index('fill="#c9b79c"')  # the riser lies under the rest
+
+    assert ">Office<" in drawn and "Basement Office" not in drawn
+    r2 = avery.client.put(url, headers=avery.h, json={"rooms": {"Basement Office": {
+        **fix, "openings": [{**fix["openings"][0], "leads_to": "garage"}]}}})
+    assert r2.status_code == 200 and "→" not in svg()  # the garage is drawn with its name on it
+
+    def width(s):
+        return int(re.search(r'width="(\d+)"', s)[1])
+    assert abs(width(drawn) - width(plain) - 4 * 45) <= 1  # room for the garage beside it
+    kept = r.json()["fixes"]["Basement Office"]
+    for p, want in zip(kept["spaces"][0]["outline"], garage, strict=True):
+        assert p == pytest.approx(want, abs=0.002)
+
+    # Turning the room takes the corrections along: the garage is on its other side now.
+    assert avery.client.put("/v1/scans/house/layout", headers=avery.h,
+                            json={"rooms": {"Basement Office": {"turn": 180}}}).status_code == 200
+    turned = avery.client.get(url, headers=avery.h).json()
+    room = turned["rooms"][0]
+    space = turned["fixes"]["Basement Office"]["spaces"][0]["outline"]
+    assert max(p[0] for p in space) < min(p[0] for p in room["outline"])
+
+    # Mistakes are refused with a reason, and nothing changes.
+    far = {"openings": [{"a": [x1 + 9, z1 + 9], "b": [x1 + 10, z1 + 9]}]}
+    for bad, word in ((far, "walls"), ({"hide": ["sofa_9"]}, "sofa_9"), ({"label": [9999, 0]}, "metres"),
+                      ({"stairs": [{"a": [0, 0], "b": [0, 0.6], "width": 1}]}, "stairs")):
+        r = avery.client.put(url, headers=avery.h, json={"rooms": {"Basement Office": bad}})
+        assert r.status_code == 400 and word in r.text, r.text
+    assert avery.client.put(url, headers=avery.h, json={"rooms": {"Attic": {}}}).status_code == 400
+    assert "Garage" in svg()
+
+    kid = people["phones"]["Theo"]
+    assert kid.client.get(url, headers=kid.h).status_code == 403
+    assert kid.client.put(url, headers=kid.h, json={"rooms": {}}).status_code == 403
+    _, reader = agentlogins.create(hub.db, "reader", scopes=("scans.read",))
+    _, placer = agentlogins.create(hub.db, "placer", scopes=("scans.layout",))
+    agent = "/v1/agent/scans/house/fixes"
+    read = {"authorization": f"Bearer {reader}"}
+    assert "Basement Office" in home_client.get(agent, headers=read).json()["fixes"]
+    assert home_client.put(agent, headers=read, json={"rooms": {"Basement Office": None}}).status_code == 401
+
+    # Scanned again: the old corrections may not fit, so they are set aside and the plan says so.
+    _one_room_scan(tmp_path, avery, "Basement Office", A, [DOOR], World(angle_deg=30, offset=(1, 1)),
+                   "20261223-120000-office")
+    whole = avery.client.get("/v1/scans/house", headers=avery.h).json()["house"]
+    assert whole["rooms"][0]["corrected"] is False and any("set aside" in n for n in whole["notes"]), whole
+    assert "Garage" not in svg()
+    r = home_client.put(agent, headers={"authorization": f"Bearer {placer}"}, json={"rooms": {"Basement Office": None}})
+    assert r.status_code == 200 and r.json()["fixes"] == {} and r.json()["house"]["notes"] == []

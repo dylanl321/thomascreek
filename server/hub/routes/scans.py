@@ -13,13 +13,17 @@ GET    /v1/scans/house                 every ready scan joined into one house:
 GET    /v1/scans/house/plan.svg        the whole-house floor plan, 404 until a scan is ready
 PUT    /v1/scans/house/layout          {rooms: {name: {beside, side, align, turn} | null}} places rooms by
                                        hand -> {house}
+GET    /v1/scans/house/fixes           {fixes, rooms}: corrections made by hand, and what the scans put in each room
+PUT    /v1/scans/house/fixes           {rooms: {name: {hide, openings, stairs, items, spaces, label, title} | null}}:
+                                       what a scan missed or got wrong, in the plan's metres -> {house, fixes, rooms}
 
 The house app's device bearer; admins and adults only (a child, a guest, a pending device or a TV gets 403).
 
 GET /v1/agent/scans, /v1/agent/scans/{id}/zip, /v1/agent/scans/{id}/result.zip, /v1/agent/scans/house,
-/v1/agent/scans/house/plan.svg: an agent login with the
+/v1/agent/scans/house/plan.svg, /v1/agent/scans/house/fixes: an agent login with the
 `scans.read` scope (hub/agentlogins.py), home network only, every read logged. For the Mac tools.
-PUT /v1/agent/scans/house/layout, /v1/agent/scans/{id}/areas and /v1/agent/scans/{id}/doors: the same with the
+PUT /v1/agent/scans/house/layout, /v1/agent/scans/house/fixes, /v1/agent/scans/{id}/areas and
+/v1/agent/scans/{id}/doors: the same with the
 `scans.layout` scope (arranges and labels the plans only). Doors named this way never replace a person's own edits.
 
 GET /admin/scans/{id}/plan.svg and /admin/scans/house/plan.svg: the plans for the admin page's "Room scans" card
@@ -32,7 +36,7 @@ import asyncio
 import contextlib
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import FileResponse, Response
@@ -195,6 +199,76 @@ async def put_layout(body: LayoutBody, c: Caller = Depends(caller), h: Hub = Dep
     return out
 
 
+Point = tuple[float, float]
+
+
+class FixedOpening(BaseModel):
+    kind: Literal["door", "opening", "window"] = "door"
+    a: Point
+    b: Point
+    leads_to: str | None = Field(default=None, max_length=80)
+    double: bool = False
+
+
+class FixedStairs(BaseModel):
+    a: Point  # the foot of the flight
+    b: Point  # the top
+    width: float = Field(default=0.9, ge=0.4, le=5)
+
+
+class FixedItem(BaseModel):
+    name: str = Field(default="", max_length=40)
+    outline: list[Point] = Field(min_length=3, max_length=60)
+    under: bool = False  # drawn beneath the furniture: a riser, a rug
+
+
+class FixedSpace(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    outline: list[Point] = Field(min_length=3, max_length=60)
+
+
+class RoomFixes(BaseModel):
+    hide: list[str] = Field(default_factory=list, max_length=100)
+    openings: list[FixedOpening] = Field(default_factory=list, max_length=40)
+    stairs: list[FixedStairs] = Field(default_factory=list, max_length=6)
+    items: list[FixedItem] = Field(default_factory=list, max_length=80)
+    spaces: list[FixedSpace] = Field(default_factory=list, max_length=10)
+    label: Point | None = None  # where the room's name goes on the drawing
+    title: str | None = Field(default=None, max_length=40)  # a shorter name for the drawing; "" for none
+
+
+class FixesBody(BaseModel):
+    rooms: dict[str, RoomFixes | None] = Field(default_factory=dict, max_length=50)
+
+
+async def _set_fixes(h: Hub, body: FixesBody) -> dict[str, Any]:
+    await _house(h)
+    try:
+        checked = await asyncio.to_thread(scans.check_fixes, h,
+                                          {k: (v.model_dump() if v else None) for k, v in body.rooms.items()})
+    except scans.ScanError as exc:
+        raise _err(exc) from None
+    scans.keep_fixes(h, checked)
+    whole = await scans.rebuild_house(h)
+    return {"house": whole, **await asyncio.to_thread(scans.fixes, h)}
+
+
+@router.get("/v1/scans/house/fixes")
+async def get_fixes(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    await _house(h)
+    return await asyncio.to_thread(scans.fixes, h)
+
+
+@router.put("/v1/scans/house/fixes")
+async def put_fixes(body: FixesBody, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    _grown_up(c)
+    out = await _set_fixes(h, body)
+    h.db.log("scans.fixes", "ok", person_id=c.subject.person_id, device_id=c.device["id"],
+             params={"rooms": sorted(body.rooms)[:20]})
+    return out
+
+
 @router.get("/v1/scans/{sid}")
 async def one_scan(sid: str, background: BackgroundTasks, c: Caller = Depends(caller),
                    h: Hub = Depends(hub)) -> dict[str, Any]:
@@ -322,6 +396,13 @@ async def agent_house_svg(request: Request, h: Hub = Depends(hub)) -> Response:
     return await _house_svg(h)
 
 
+@router.get("/v1/agent/scans/house/fixes")
+async def agent_read_fixes(request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+    _agent(request, h)
+    await _house(h)
+    return await asyncio.to_thread(scans.fixes, h)
+
+
 def _placer(request: Request, h: Hub) -> dict[str, Any]:
     _home_only(request, h)
     row = agentlogins.check(h.db, agentlogins.bearer(request.headers), WRITE_SCOPE)
@@ -361,6 +442,15 @@ async def agent_layout(body: LayoutBody, request: Request, h: Hub = Depends(hub)
     row = _placer(request, h)
     out = await _set_layout(h, body)
     h.db.log("scans.layout", "ok", target="house", params={"agent": row["name"], "rooms": sorted(body.rooms)[:20]},
+             source="agent")
+    return out
+
+
+@router.put("/v1/agent/scans/house/fixes")
+async def agent_fixes(body: FixesBody, request: Request, h: Hub = Depends(hub)) -> dict[str, Any]:
+    row = _placer(request, h)
+    out = await _set_fixes(h, body)
+    h.db.log("scans.fixes", "ok", target="house", params={"agent": row["name"], "rooms": sorted(body.rooms)[:20]},
              source="agent")
     return out
 

@@ -69,7 +69,35 @@ def _stairs_parts(ob: Dict, place: Place, T: Screen) -> List[str]:
     return parts
 
 
-def _room_parts(plan: Dict, place: Place, T: Screen) -> List[str]:
+def _item_parts(item: Dict, place: Place, T: Screen, labels: List[str]) -> List[str]:
+    """Something a person drew in: a sofa, a counter, a platform. Its name goes on top with the other labels."""
+    pts = [T(place((p[0], p[1]))) for p in item["outline"]]
+    if item.get("name"):
+        c = T(place(g.centroid([(p[0], p[1]) for p in item["outline"]])))
+        if item.get("under"):  # by its top edge, clear of what stands on it
+            c = (c[0], min(p[1] for p in pts) + 10)
+        labels.append(_text(c, item["name"], 9, "#5b4a3a", 3))
+    return [_poly(pts, "#ddd0bd" if item.get("under") else "#c9b79c",
+                  "#6b5a49", 1, 0.85)]
+
+
+def _space_parts(plan: Dict, place: Place, T: Screen) -> List[str]:
+    """Places nobody scanned, dashed so they don't pass for measured rooms."""
+    parts: List[str] = []
+    for sp in plan.get("spaces") or []:
+        pts = [T(place((p[0], p[1]))) for p in sp["outline"]]
+        parts.append(_poly(pts, "#f3eee5"))
+        parts += [_line(pts[i], pts[(i + 1) % len(pts)], "#b9ab95", 1.5, ' stroke-dasharray="6 4"')
+                  for i in range(len(pts))]
+        c = T(place(g.centroid([(p[0], p[1]) for p in sp["outline"]])))
+        parts.append(_text(c, sp["name"], 12, "#6b5a49"))
+        if g.area([(p[0], p[1]) for p in sp["outline"]]) > 4:
+            parts.append(_text(c, "not scanned", 9, "#8a7763", 13))
+    return parts
+
+
+def _room_parts(plan: Dict, place: Place, T: Screen, labels: List[str]) -> List[str]:
+    """The room's drawing. Its words go in `labels`, to be drawn over every room."""
     parts: List[str] = []
     outline = [T(place((p[0], p[1]))) for p in plan["outline"]]
     parts.append(_poly(outline, "#f6f1e8"))
@@ -90,7 +118,6 @@ def _room_parts(plan: Dict, place: Place, T: Screen) -> List[str]:
             parts.append(_line(a, b, color, 5, ' stroke-linecap="square"'))
     for p in plan.get("partitions") or []:
         parts.append(_line(T(place((p["a"][0], p["a"][1]))), T(place((p["b"][0], p["b"][1]))), "#6b5a49", 3))
-    labels: List[str] = []
     for o in plan.get("openings") or []:
         w = walls.get(o["wall"])
         if not w:
@@ -105,11 +132,17 @@ def _room_parts(plan: Dict, place: Place, T: Screen) -> List[str]:
         parts.append(_line(A, B, color, 6))
         if o["kind"] == "door":
             parts.append(_line(A, B, "#a0784f", 1.5))
+            if o.get("double"):  # a pair of leaves meets in the middle
+                m0, m1 = (0.48 * A[0] + 0.52 * B[0], 0.48 * A[1] + 0.52 * B[1]), \
+                    (0.52 * A[0] + 0.48 * B[0], 0.52 * A[1] + 0.48 * B[1])
+                parts.append(_line(m0, m1, "#f6f1e8", 6))
         if o.get("leads_to") and not o.get("shared_with"):
             # a small label just inside the room, by the door
             n = w.get("normal") or g.outward_normal(a, b)
             mid = ((p0[0] + p1[0]) / 2 - n[0] * 0.35, (p0[1] + p1[1]) / 2 - n[1] * 0.35)
             labels.append(_text(T(place(mid)), f"→ {o['leads_to']}", 9, "#7a5a3a", 3))
+    items = plan.get("items") or []
+    parts += [p for it in items if it.get("under") for p in _item_parts(it, place, T, labels)]
     for ob in plan.get("objects") or []:
         if ob.get("category") == "stairs":
             parts += _stairs_parts(ob, place, T)
@@ -120,9 +153,12 @@ def _room_parts(plan: Dict, place: Place, T: Screen) -> List[str]:
         corners = [(-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2)]
         pts = [T(place((x + r[0], z + r[1]))) for r in (g.rot2(c, yaw) for c in corners)]
         parts.append(_poly(pts, ob.get("color") or "#c9b79c", "#6b5a49", 1, 0.85))
-    parts += labels
-    c = T(place(g.centroid([(p[0], p[1]) for p in plan["outline"]])))
-    parts.append(_text(c, plan["name"], 13, "#3b2f25"))
+    parts += [p for it in items if not it.get("under") for p in _item_parts(it, place, T, labels)]
+    at = plan.get("label_at") or g.centroid([(p[0], p[1]) for p in plan["outline"]])
+    c = T(place((at[0], at[1])))
+    title = plan["title"] if plan.get("title") is not None else plan["name"]
+    if title:
+        labels.append(_text(c, title, 13, "#3b2f25"))
     return parts
 
 
@@ -136,7 +172,9 @@ def room_svg(plan: Dict, scale: float = 60.0, pad: float = 30.0) -> str:
     pts += [(o["position"][0], o["position"][2]) for o in plan.get("objects", [])]
     x0, z0, x1, z1 = g.bbox(pts)
     T = _tf(scale, x0, z0, pad)
-    return _svg(_room_parts(plan, lambda p: p, T), (x1 - x0) * scale + 2 * pad, (z1 - z0) * scale + 2 * pad)
+    labels: List[str] = []
+    parts = _room_parts(plan, lambda p: p, T, labels)
+    return _svg(parts + labels, (x1 - x0) * scale + 2 * pad, (z1 - z0) * scale + 2 * pad)
 
 
 def _placer(pl: Dict) -> Place:
@@ -149,18 +187,28 @@ def _placer(pl: Dict) -> Place:
 
 
 def _story_parts(house: Dict, plans: Dict[str, Dict], story: int, T: Screen) -> List[str]:
-    parts: List[str] = []
-    for r in house["rooms"]:
-        if r["story"] == story and r["name"] in plans:
-            parts += _room_parts(plans[r["name"]], _placer(r["placement"]), T)
-    return parts
+    mine = [r for r in house["rooms"] if r["story"] == story and r["name"] in plans]
+    parts = [p for r in mine for p in _space_parts(plans[r["name"]], _placer(r["placement"]), T)]
+    labels: List[str] = []
+    for r in mine:
+        parts += _room_parts(plans[r["name"]], _placer(r["placement"]), T, labels)
+    return parts + labels
+
+
+def _extent(rooms: List[Dict], plans: Dict[str, Dict]) -> Tuple[float, float, float, float]:
+    """The box round the rooms and the unscanned places drawn beside them."""
+    pts = [(p[0], p[1]) for r in rooms for p in r["outline"]]
+    for r in rooms:
+        place = _placer(r["placement"])
+        pts += [place((p[0], p[1])) for sp in plans.get(r["name"], {}).get("spaces") or [] for p in sp["outline"]]
+    return g.bbox(pts)
 
 
 def house_svg(house: Dict, plans: Dict[str, Dict], story: int, scale: float = 45.0, pad: float = 30.0) -> str:
     rooms = [r for r in house["rooms"] if r["story"] == story]
     if not rooms:
         return _svg([], 100, 100)
-    x0, z0, x1, z1 = g.bbox([(p[0], p[1]) for r in rooms for p in r["outline"]])
+    x0, z0, x1, z1 = _extent(rooms, plans)
     T = _tf(scale, x0, z0, pad)
     return _svg(_story_parts(house, plans, story, T), (x1 - x0) * scale + 2 * pad, (z1 - z0) * scale + 2 * pad)
 
@@ -181,7 +229,7 @@ def house_svg_all(house: Dict, plans: Dict[str, Dict], scale: float = 45.0, pad:
         rooms = [r for r in house["rooms"] if r["story"] == s]
         if not rooms:
             continue
-        x0, z0, x1, z1 = g.bbox([(p[0], p[1]) for r in rooms for p in r["outline"]])
+        x0, z0, x1, z1 = _extent(rooms, plans)
         T = _tf(scale, x0, z0, pad, dx=cursor, dy=24)
         parts.append(f'<text x="{round(cursor + pad, 1)}" y="26" {FONT} font-size="15" font-weight="600" '
                      f'fill="#3b2f25">{html.escape(names.get(s, f"Level {s}"))}</text>')
