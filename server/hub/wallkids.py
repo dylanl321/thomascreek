@@ -33,6 +33,11 @@ EVERYONE = "everyone"
 KV_CALLS = "wall.kid_calls"         # {device id: when a grown-up was last called}
 CALL_AGAIN_S = 5 * 60
 CALL = "grownup.call"
+# Why a child calls: the button's picture and words, and what the phone says after their name.
+WHYS: dict[str, tuple[str, str, str]] = {
+    "help": ("🙋", "Please come", "is asking for a grown-up"), "ill": ("🤒", "I feel sick", "doesn't feel well"),
+    "dream": ("😨", "Bad dream", "had a bad dream"), "drink": ("💧", "I'm thirsty", "is thirsty")}
+ANSWERS = {"coming": "On my way", "soon": "In 5 minutes"}
 LITTLE_SCALE = 1.2                  # words for a child who is only starting to read
 
 
@@ -193,12 +198,18 @@ class WallKids:
 
     # ------------------------------------------------------------ a grown-up, please
 
-    def called(self, s: Subject) -> bool:
-        """Did this tablet call within the last minutes?"""
-        at = (self.hub.db.kv_get(KV_CALLS) or {}).get(s.device_id or "")
-        return isinstance(at, (int, float)) and time.time() - at < CALL_AGAIN_S
+    def called(self, s: Subject) -> dict[str, Any] | None:
+        """This tablet's call of the last minutes, with a grown-up's answer once there is one."""
+        row = (self.hub.db.kv_get(KV_CALLS) or {}).get(s.device_id or "")
+        return row if isinstance(row, dict) and time.time() - float(row.get("at") or 0) < CALL_AGAIN_S else None
 
-    async def call(self, s: Subject) -> str:
+    def _keep_call(self, device_id: str, row: dict[str, Any]) -> None:
+        calls = {k: v for k, v in (self.hub.db.kv_get(KV_CALLS) or {}).items()
+                 if isinstance(v, dict) and time.time() - float(v.get("at") or 0) < CALL_AGAIN_S}
+        self.hub.db.kv_set(KV_CALLS, {**calls, device_id: row})
+        self.hub.bus.publish({"type": "wall_data", "data": {}}, device_id=device_id)
+
+    async def call(self, s: Subject, why: str = "help") -> str:
         """Ask the grown-ups to come. Once every few minutes per tablet, so a favourite button stays a useful one."""
         if self.called(s):
             return "They already know. It is on their phones."
@@ -210,13 +221,23 @@ class WallKids:
         # act_now and time-sensitive: the calm of the evening and the night must never hold this one back
         # (hub/editor.py), since that is when a child in bed calls.
         sent = await self.hub.notify.send(
-            title=f"{who} is asking for a grown-up", ref="thomascreek://inbox",
+            title=f"{who} {WHYS[why][2]}", ref="thomascreek://inbox",
             body=f"From the tablet{f' in {room}' if room else ''}, {clock(now.hour * 60 + now.minute)}",
             cat="kids", level="act_now", roles=("admin", "adult"), sort=False, rollup=False,
+            actions=[{"id": k, "title": v} for k, v in ANSWERS.items()],
             group_key=f"{CALL}:{s.device_id}", interruption="time-sensitive")
         if not sent:
             return "No phone could be reached. Go and find a grown-up."
-        calls = {k: v for k, v in (self.hub.db.kv_get(KV_CALLS) or {}).items() if time.time() - v < CALL_AGAIN_S}
-        self.hub.db.kv_set(KV_CALLS, {**calls, s.device_id or "": time.time()})
-        self.hub.bus.publish({"type": "wall_data", "data": {}})
+        self._keep_call(s.device_id or "", {"at": time.time()})
         return "Asked. It is on the grown-ups' phones now."
+
+    def answer(self, s: Subject, device_id: str, answer: str) -> str | None:
+        """What a grown-up pressed on their phone, for the tablet to show. None when the call has run out."""
+        row = (self.hub.db.kv_get(KV_CALLS) or {}).get(device_id)
+        if s.role not in ("admin", "adult") or answer not in ANSWERS or not isinstance(row, dict) \
+                or time.time() - float(row.get("at") or 0) >= CALL_AGAIN_S:
+            return None
+        person = self.hub.db.person(s.person_id) if s.person_id else None
+        who = first(person["name"]) if person else "A grown-up"
+        self._keep_call(device_id, {**row, "answer": f"{who}: {ANSWERS[answer].lower()}"})
+        return "The tablet shows it now"

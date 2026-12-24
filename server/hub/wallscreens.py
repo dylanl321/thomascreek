@@ -79,6 +79,19 @@ VIEWERS = ("admin", "adult", "child", "tablet")
 CHILD_HIDDEN = ("doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on",
                 "ovens", "radar", "batteries", "music")
                 "ovens", "radar", "batteries", "timers")
+# The tiles a child-like caller gets (rule 9: kids first). A list of what is allowed, so a new tile stays off the
+# tablets in the children's rooms until somebody decides whether it belongs there: put it here, or in CHILD_NOT.
+CHILD_TILES = frozenset((
+    "clock", "weather", "outside", "rain", "hourly", "forecast", "warnings", "wear", "sun", "moon", "outlook",
+    "today", "calendar", "chores", "countdown", "days_until", "trips", "bedtimes", "people", "games", "note", "photo",
+    "question", "dinner", "meals", "shopping", "bins", "summary", "heads_up", "alerts", "room", "scenes",
+    "now_playing", "tree", "ask",
+    "my_day", "my_lights", "my_colors", "my_week", "sleep", "call_grownup",
+    "kid_stars", "kid_timer", "kid_quiz", "kid_joke", "kid_fact", "kid_move"))
+CHILD_NOT = frozenset((
+    "doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on", "ovens",
+    "radar", "batteries", "appliances", "console", "fridge", "house_mode", "media", "printer", "room_temps",
+    "rooms_bar"))
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
@@ -762,7 +775,7 @@ class WallScreens:
             kind = t["tile"]
             if kind in hidden:
                 continue
-            if s.is_child_like and kind in CHILD_HIDDEN:
+            if s.is_child_like and kind not in CHILD_TILES:
                 continue  # its cells stay empty: the tablet draws the theme's background there
             cap, narrowed = NARROWED.get(kind, (None, "full"))
             t = {**t, "access": "full" if cap is None or self.hub.policy.has(s, cap) else narrowed}

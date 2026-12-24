@@ -57,7 +57,8 @@ room or assigned to the tablet replaces the day one. A change sends `wall_screen
 
 Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
 push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
-`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores. The pages a child plays and reads on,
+the answers to a call and `choices` are in `wall-kids.md`.
 From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's light (leak, smoke, gas).
 
 ## Screen (what a design saves)
@@ -116,7 +117,7 @@ tree, energy, ask, steam, countdown, media`
   wall tablet away from home) gets `doors` as `look` (state only) and `cameras` as `doorbell` (doorbell picture while
   it rings). The app draws all three; designs need no special look-only variant.
 - A child-like caller never gets `doors`, `cameras`, `energy`, `steam` or the cards that run the house
-  (`CHILD_HIDDEN`); their cells stay empty.
+  (only what `CHILD_TILES` names, so a new tile stays off until somebody decides); their cells stay empty.
 - Tiles read the hub's existing bodies: `/v1/home`, `/v1/family/presence`, weather, `/v1/dinner`, `/v1/tree`.
   `source` is optional and only for a tile that needs a different list.
 

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from .. import sportfollow, walledit, walltiles
+from .. import sportfollow, wallkids, walltiles
 from ..home import iso
 from ..notify import Notifier, categories_for
 from ..policy import ROLES
@@ -173,6 +174,10 @@ async def inbox_act(item_id: str, body: InboxAct, request: Request, c: Caller = 
             raise error(exc.status, exc.code, exc.message) from None
         await h.notify.clear_group(group, reason="answered")
         return {"ok": True, "message": message}
+    if group.startswith(f"{wallkids.CALL}:"):
+        said = h.wall_kids.answer(c.subject, group.split(":", 1)[1], body.action)
+        await h.notify.clear_group(group, reason="answered")
+        return {"ok": bool(said), "message": said or "That was a while ago. Go and look."}
     if body.action == "recheck" and group.startswith("health:service:"):
         from .. import whybroken
 
