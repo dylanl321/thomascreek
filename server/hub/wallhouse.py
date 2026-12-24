@@ -67,8 +67,9 @@ SKY: list[tuple[float, Colour, Colour, Colour, Colour]] = [
     (28, (.72, .77, .84), (.270, .510, .760), (.760, .870, .920), (1, .93, .82)),
     (90, (.76, .81, .87), (.230, .480, .750), (.740, .860, .930), (1, .97, .91)),
 ]
+MOON: Colour = (.19, .23, .37)      # the least light in a room: with every lamp off it is still a room
 STEP = 4                            # one picture for every so many degrees
-DRAWING = "2"                       # goes up when `draw` puts the same pictures together differently: a new address
+DRAWING = "3"                       # goes up when `draw` puts the same pictures together differently: a new address
 
 
 def by_day(high: float, dull: bool, least: float) -> float:
@@ -252,8 +253,8 @@ def draw(name: str) -> bytes | None:
         grey = sum(low) / 3
         top = tuple(v * 0.35 + grey * 0.62 for v in top)  # type: ignore[assignment]
         low = tuple(v * 0.3 + grey * 0.66 for v in low)  # type: ignore[assignment]
-    if room:                        # indoors the night is darker than the garden: only the lamps count
-        sky = tuple(v * (0.62 if v < 0.45 else 1.2) for v in sky)  # type: ignore[assignment]
+    if room:                        # indoors the night is darker than the garden, but never black
+        sky = tuple(max(v * (0.62 if v < 0.45 else 1.2), m) for v, m in zip(sky, MOON, strict=True))  # type: ignore[assignment]
     day = Image.open(base).convert("RGBA")
     out = _tint(day, sky)
 
