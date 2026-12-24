@@ -392,3 +392,17 @@ def test_the_waiting_pairs_past_the_cap_are_still_counted(hub, monkeypatch):
     assert iptvcanon.settled(hub.db) is not None
     assert iptvcanon.fold_counts(hub.db) == {"titles": 4, "copies": 5, "left": 2}
     assert [i["title"] for i in iptvcanon.find_titles(hub.db, "FHD", "movie")] == ["Wolf"]
+
+
+def test_a_later_list_read_compares_known_copies_by_their_tmdb_id(hub):
+    """Dec 24 2026: known copies lost their ids on each read, so only a version bump folded or split them right."""
+    def film(provider, n, name, tmdb=None):
+        return {"provider": provider, "kind": "movie", "stream_id": str(n), "name": name, "tmdb": tmdb}
+
+    first = [film("alpha", 1, "Spider-Man (2002)", "557"), film("alpha", 2, "Leo (2023)", "1075794"),
+             film("beta", 3, "Leo (2023)", "1003596")]
+    observe(hub.db, first)
+    observe(hub.db, first + [film("beta", 4, "El Hombre Arana (2002)", "557"), film("gamma", 5, "Leo (2023)")])
+    held = {frozenset(s["stream_id"] for s in item["sources"]) for item in search(hub.db, "", "movie")["items"]}
+    assert frozenset({"1", "4"}) in held  # one id, another language's name
+    assert len(held) == 3 and not any({"2", "3"} <= group for group in held)  # two films called Leo stay two
