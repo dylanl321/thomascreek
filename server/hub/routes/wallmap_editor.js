@@ -51,17 +51,18 @@ function draw() {
   if (!f) return say(plan.message || '');
   const [x0, z0, x1, z1] = f.bounds, m = 2;
   svg.setAttribute('viewBox', `${x0 - m} ${z0 - m} ${x1 - x0 + 2 * m} ${z1 - z0 + 2 * m}`);
+  const big = Math.max(1, (z1 - z0) / 16, (x1 - x0) / 24);      // names and dots stay readable on a large floor
   for (const r of f.rooms) {
-    const g = el('g', {}, svg), poly = r.outline.map(p => p.join(',')).join(' '), scan = r.drawn === 'scan';
+    const g = el('g', {}, svg), poly = r.outline.map(p => p.join(',')).join(' '), real = r.drawn !== 'sketch' && r.drawn !== 'yard';
     const shape = el('polygon', {points: poly, fill: 'var(--card)', stroke: picked === r ? 'var(--acc)' : 'var(--dim)',
-      'stroke-width': picked === r ? .12 : .05, ...(scan || r.drawn === 'house' ? {} : {'stroke-dasharray': '.3 .2'})}, g);
+      'stroke-width': picked === r ? .12 : .05, ...(real ? {} : {'stroke-dasharray': '.3 .2'})}, g);
     for (const w of r.walls || []) el('line', {x1: w[0], y1: w[1], x2: w[2], y2: w[3], stroke: 'var(--fg)', 'stroke-width': .12}, g);
     for (const o of r.furniture || []) el('polygon', {points: o.map(p => p.join(',')).join(' '), fill: 'var(--line)'}, g);
-    el('text', {x: r.label[0], y: r.label[1], 'font-size': .42, 'text-anchor': 'middle', fill: 'var(--fg)', 'pointer-events': 'none'}, g, r.name);
-    const move = r.drawn === 'sketch';
+    el('text', {x: r.label[0], y: r.label[1], 'font-size': .5 * big, 'text-anchor': 'middle', fill: 'var(--fg)', 'pointer-events': 'none'}, g, r.name);
+    const move = r.drawn === 'sketch' || r.drawn === 'model';
     shape.style.cursor = move ? 'move' : 'pointer';
     shape.onpointerdown = e => start(e, {room: r, g, at: box(r), move});
-    if (move) {
+    if (r.drawn === 'sketch') {
       const b = box(r), h = el('rect', {x: b.x + b.w - .5, y: b.z + b.d - .5, width: .5, height: .5, fill: 'var(--acc)'}, g);
       h.style.cursor = 'nwse-resize';
       h.onpointerdown = e => start(e, {room: r, g, shape, h, at: b, size: true});
@@ -69,7 +70,7 @@ function draw() {
     r.g = g;
   }
   for (const r of f.rooms) for (const p of r.pins) {
-    const c = el('circle', {cx: p.at[0], cy: p.at[1], r: .24, stroke: 'var(--card)', 'stroke-width': .06,
+    const c = el('circle', {cx: p.at[0], cy: p.at[1], r: .24 * big, stroke: 'var(--card)', 'stroke-width': .06,
       fill: p.placed ? 'var(--acc)' : 'var(--warn)'}, r.g);
     el('title', {}, c, `${p.name} (${p.kind})`);
     c.style.cursor = 'grab';
@@ -78,6 +79,7 @@ function draw() {
   pick();
 }
 
+const r2 = v => Math.round(v * 10) / 10;
 const point = e => {
   const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
   return {x: p.x, z: p.y};
@@ -103,7 +105,7 @@ svg.onpointermove = e => {
 };
 svg.onpointercancel = () => { drag = null; draw(); };
 svg.onpointerup = () => {
-  const d = drag, r2 = v => Math.round(v * 10) / 10;
+  const d = drag;
   drag = null;
   if (!d) return;
   if (Math.hypot(d.dx, d.dz) < .1) { picked = d.pin || d.room; return draw(); }
@@ -115,7 +117,7 @@ svg.onpointerup = () => {
   }
   const a = d.at;
   if (d.size) return save({rooms: {[d.room.id]: {x: r2(a.x), z: r2(a.z), w: r2(Math.max(1, a.w + d.dx)), d: r2(Math.max(1, a.d + d.dz))}}});
-  if (d.move) return save({rooms: {[d.room.id]: {x: r2(a.x + d.dx), z: r2(a.z + d.dz), w: r2(a.w), d: r2(a.d)}}});
+  if (d.move) return save({rooms: {[d.room.id]: {x: r2(a.x + d.dx), z: r2(a.z + d.dz), ...(d.room.drawn === 'sketch' ? {w: r2(a.w), d: r2(a.d)} : {})}}});
   draw();
 };
 
@@ -135,7 +137,13 @@ function pick() {
   const undo = change => { b.onclick = () => { picked = null; save(change); }; bits.push(b); };
   if (p.at) {
     if (p.placed) undo(p.kind === 'camera' && floor === 'outside' ? {cameras: {[p.id]: null}} : {pins: {[p.id]: null}});
-  } else if (p.drawn === 'sketch') {
+  } else if (p.drawn === 'sketch' || p.drawn === 'model') {
+    if (p.drawn === 'model') {
+      const t = document.createElement('button'), at = box(p);
+      t.textContent = 'Turn';
+      t.onclick = () => { picked = null; save({rooms: {[p.id]: {x: r2(at.x), z: r2(at.z), turn: (p.model.turn * 90 + 90) % 360}}}); };
+      bits.push(t);
+    }
     bits.push(choice('Floor', [...plan.floors.map(f => [f.name, f.id]).filter(f => f[1] !== 'outside')], floor,
       v => { picked = null; floor = v; save({rooms: {[p.id]: {floor: v}}}); }));
     undo({rooms: {[p.id]: null}});

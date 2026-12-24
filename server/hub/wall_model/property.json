@@ -1,0 +1,37 @@
+{
+ "room": "property",
+ "floor": [
+  -55.83,
+  -101.56,
+  55.71,
+  101.45
+ ],
+ "height": 21.13,
+ "view": {
+  "position": [
+   -80,
+   240,
+   160
+  ],
+  "target": [
+   4,
+   -3,
+   8
+  ],
+  "fov": 30
+ },
+ "house": [
+  7.51,
+  56.94,
+  31.4,
+  92.48
+ ],
+ "spots": {},
+ "lamps": [
+  {
+   "name": "windows",
+   "entities": [],
+   "color": "#ffce92"
+  }
+ ]
+}

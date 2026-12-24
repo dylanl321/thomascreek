@@ -16,6 +16,12 @@ from tests.test_wall_screens import _tablet
 MAP, NOW = "/v1/wall/map", "/v1/wall/map/now"
 
 
+@pytest.fixture(autouse=True)
+def no_models(hub):
+    """These are about rooms without a 3D model; test_wall_model.py has the others."""
+    hub.wall_map.models.clear()
+
+
 @pytest.fixture
 def tablet(hub, home_client, people):
     return _tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall")

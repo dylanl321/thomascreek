@@ -3,7 +3,10 @@
 GET  /v1/wall/map            the drawing: floors, rooms, walls, where devices sit (ETag; 304 when unchanged)
 GET  /v1/wall/map/now        what is lit, open, playing, warm and moving in it (ETag; 304 when unchanged)
 
+GET  /v1/wall/map/model/...  a room's 3D mesh, by the name the drawing gave (kept for good: a new mesh has a new name)
+
 GET  /v1/agent/wall/map      the Mac tools: the rooms as drawn, without the devices (scans.read)
+PUT  /v1/agent/wall/map/model/{room}   the Mac tools: a model this hub keeps to itself (scans.layout)
 PUT  /v1/agent/wall/map      the Mac tools: move and size rooms on the drawing (scans.layout); never a device
 
 GET  /admin/wall/map         the hub's web page: drag rooms and devices to where they are
@@ -11,6 +14,7 @@ GET  /admin/wall/map         the hub's web page: drag rooms and devices to where
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -62,6 +66,19 @@ async def now(request: Request, c: Caller = Depends(caller), h: Hub = Depends(hu
     return _tagged(request, h.wall_map.now(c.subject))
 
 
+@router.get("/v1/wall/map/model/{name}")
+async def model(name: str, request: Request, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    _allowed(h, c)
+    mesh = h.wall_map.mesh(name)
+    if mesh is None:
+        raise error(404, "map_changed", "The house was redrawn. Open the map again.")
+    headers = {"Cache-Control": "private, max-age=31536000, immutable", "Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(await asyncio.to_thread(lambda: mesh.packed), media_type="application/octet-stream",
+                        headers={**headers, "Content-Encoding": "gzip"})
+    return Response(mesh.body, media_type="application/octet-stream", headers=headers)
+
+
 # -- agent logins (the Mac tools) ------------------------------------------------------------------------------------
 def _agent(request: Request, h: Hub, scope: str) -> dict[str, Any]:
     _home_only(request, h)
@@ -104,6 +121,19 @@ async def agent_arrange(request: Request, body: dict[str, Any] = Body(...), h: H
     return await _rooms(h)
 
 
+@router.put("/v1/agent/wall/map/model/{key}")
+async def agent_model(key: str, request: Request, body: dict[str, Any] = Body(...),
+                      h: Hub = Depends(hub)) -> dict[str, Any]:
+    row = _agent(request, h, WRITE)
+    try:
+        await asyncio.to_thread(h.wall_map.keep_model, key, body)
+    except MapError as exc:
+        raise error(exc.status, exc.code, exc.message) from None
+    got = h.wall_map.models[key]
+    h.db.log("wall.map", "model", source="agent", target=key, params={"agent": row["name"], "bytes": len(got.body)})
+    return {"key": key, "rev": got.rev, "bytes": len(got.body)}
+
+
 def _arrange(h: Hub, change: dict[str, Any]) -> None:
     try:
         h.wall_map.arrange(change)
@@ -119,9 +149,9 @@ async def page(request: Request, h: Hub = Depends(hub)) -> Response:
     if not claims:
         return HTMLResponse(_login_page(), headers=_headers())
     body = f"""{_nav(PATH)}<h1>Floor plan</h1>
-<p class=dim>What the wall tablets draw. Scanned rooms are real. Dashed rooms are a guess until somebody scans them:
-drag them to where they are, and drag a corner to size them. Drag a dot to where that device or camera hangs. This only
-changes the drawing.</p>
+<p class=dim>What the wall tablets draw. Scanned rooms and rooms with a 3D model are real. Dashed rooms are a guess
+until somebody scans them: drag them to where they are, and drag a corner to size them. Drag a dot to where that device
+or camera hangs. This only changes the drawing.</p>
 <style>#map{{width:100%;height:min(70vh,640px);touch-action:none;display:block;border-radius:10px}}
 #floors button{{margin:0 6px 6px 0}}#floors button:not(.on){{background:transparent;color:var(--acc)}}
 #pick{{min-height:44px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0}}</style>

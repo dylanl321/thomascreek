@@ -23,7 +23,7 @@ from collections import Counter
 from statistics import median
 from typing import Any
 
-from . import scans
+from . import scans, wallmodel
 from . import wallmapplan as shapes
 from .places import room_line
 from .policy import Subject
@@ -36,8 +36,10 @@ PARTS = ("rooms", "pins", "cameras", "links")
 MAX_PINS = 14       # a room's page shows the rest
 EVERY_S = 5         # how often a tablet with the map open asks what is going on
 KEPT = 8            # drawings remembered: one per kind of caller
+KEPT_MESHES = 400   # rooms raised into 3D: a house's worth for each of those
 FAR = 200.0         # metres; nothing on a plan is further out than this
 MOVED_S = 45 * 60
+LOT = wallmodel.LOT
 
 OUTSIDE, BASEMENT, REST = "outside", "basement", "house"
 OUT_WORDS = {"outside", "outdoor", "outdoors", "yard", "backyard", "patio", "driveway", "garden"}
@@ -83,6 +85,8 @@ class WallMap:
         self.hub = hub
         self._drawn: dict[str, dict[str, Any]] = {}
         self._measured: tuple[Any, list[dict[str, Any]]] | None = None
+        self.models = wallmodel.load(wallmodel.FOLDER, wallmodel.own_folder(hub))
+        self._raised: dict[str, wallmodel.Model] = {}       # by its file name: rooms without a model of their own
 
     # ------------------------------------------------------------ who, and what they may see
 
@@ -169,6 +173,10 @@ class WallMap:
                                                                     d=(1, 60))}
                     if raw.get("floor") is not None:
                         row["floor"] = raw["floor"]
+                    if raw.get("turn") is not None:
+                        if raw["turn"] not in (0, 90, 180, 270):
+                            raise MapError(400, "bad_map", "turn is 0, 90, 180 or 270")
+                        row["turn"] = raw["turn"]
                     if ("x" in row) != ("z" in row):
                         raise MapError(400, "bad_map", "x and z go together")
                     now[part][key] = row
@@ -298,12 +306,25 @@ class WallMap:
                  "name": areas[of]["name"] if of else sc["name"], "area": of})
         # everything else, as boxes
         boxes: dict[str, dict[str, tuple[float, float]]] = {}
+        unsure: list[str] = []      # modelled rooms whose place on their floor nobody has said
         for a, area in areas.items():
-            if a in linked or not (things[a] or saved.get(a)):
+            if a in linked or not (things[a] or saved.get(a) or a in self.models):
                 continue
             floor, row = floor_of(a), saved.get(a) or {}
             if floor == OUTSIDE:
                 floors.setdefault(OUTSIDE, []).append({"id": a, "name": area["name"], "area": a, "drawn": "yard"})
+                continue
+            if model := self.models.get(a):
+                x0, z0, x1, z1 = wallmodel.footprint(model.about["floor"], int(row.get("turn", 0)) // 90)
+                w, d = x1 - x0, z1 - z0
+                at = (row["x"], row["z"]) if "x" in row else (x0 + near[0], z0 + near[1]) \
+                    if (near := wallmodel.TOGETHER.get(a)) and not row.get("turn") else None
+                if at:
+                    floors.setdefault(floor, []).append({"id": a, "name": area["name"], "area": a, "drawn": "model",
+                                                         "outline": shapes.box(at[0], at[1], w, d)})
+                else:
+                    boxes.setdefault(floor, {})[a] = (w, d)
+                    unsure.append(a)
                 continue
             w, d = shapes.sketch_size(str(area["name"]))
             w, d = row.get("w", w), row.get("d", d)
@@ -315,11 +336,12 @@ class WallMap:
         for floor, sizes in boxes.items():
             rows = floors.setdefault(floor, [])
             for a, (x, z) in shapes.pack(sizes, shapes.bounds([r["outline"] for r in rows])).items():
-                rows.append({"id": a, "name": areas[a]["name"], "area": a, "drawn": "sketch",
+                rows.append({"id": a, "name": areas[a]["name"], "area": a,
+                             "drawn": "model" if a in self.models else "sketch",
                              "outline": shapes.box(x, z, *sizes[a])})
         indoors = {r["area"] for rows in floors.values() for r in rows if r["drawn"] != "yard"}
         out_cams = [c for c in cams if c["room_id"] not in indoors]
-        if out_cams:
+        if out_cams or (floors and LOT in self.models):
             floors.setdefault(OUTSIDE, [])
         out: list[dict[str, Any]] = []
         names = {REST: "The house" if len(floors) - (OUTSIDE in floors) == 1 else "Other rooms",
@@ -329,12 +351,16 @@ class WallMap:
                 rows = self._yard(rows)
             for r in rows:
                 self._fill(r, things, [c for c in cams if c["room_id"] == r.get("area") and c not in out_cams],
-                           layout["pins"])
+                           layout["pins"], next((h["outline"] for h in rows if h["drawn"] == "house"), None))
             if floor == OUTSIDE:
                 self._hang(rows, out_cams, layout["cameras"])
             bare = [r["name"] for r in rows if r["drawn"] == "sketch"]
+            adrift = [r["name"] for r in rows if r["area"] in unsure]
+            for r in rows:
+                self._raise(r, saved.get(r["area"]) or {})
             out.append({"id": floor, "name": names[floor], "level": level(names[floor]) if floor != OUTSIDE else -9,
-                        "rooms": rows, "note": self._note(floor, rows, bare),
+                        "rooms": rows, "note": self._note(floor, rows, bare, adrift),
+                        "model": self.models[LOT].placed(0, 0) if floor == OUTSIDE and LOT in self.models else None,
                         "bounds": [shapes.r2(v) for v in shapes.bounds([r["outline"] for r in rows]) or (0, 0, 1, 1)]})
         out.sort(key=lambda f: (-f["level"], f["id"] == REST, f["name"]))
         start = next((f["id"] for f in out if any(r["area"] == own for r in f["rooms"])), None) if own else None
@@ -344,37 +370,78 @@ class WallMap:
                 "message": None if out else "No rooms yet. They come from the areas in Home Assistant."}
 
     @staticmethod
-    def _note(floor: str, rows: list[dict[str, Any]], bare: list[str]) -> str | None:
+    def _note(floor: str, rows: list[dict[str, Any]], bare: list[str], adrift: list[str]) -> str | None:
         if floor == OUTSIDE:
             return "Not to scale. Cameras are placed by their names."
-        if not bare:
-            return None
-        if len(bare) == len(rows):
+        if bare and len(bare) == len(rows):
             return "Not scanned yet. Room sizes and places are a guess."
-        return f"{listing(sorted(bare))} {'is' if len(bare) == 1 else 'are'} not scanned yet, so " \
-               f"{'its' if len(bare) == 1 else 'their'} size and place are a guess."
+        said = []
+        if bare:
+            said.append(f"{listing(sorted(bare))} {'is' if len(bare) == 1 else 'are'} not scanned yet, so "
+                        f"{'its' if len(bare) == 1 else 'their'} size and place are a guess.")
+        if adrift and len(rows) > 1:
+            said.append(f"Where {listing(sorted(adrift))} {'sits' if len(adrift) == 1 else 'sit'} on this floor is a "
+                        "guess.")
+        return " ".join(said) or None
 
-    @staticmethod
-    def _yard(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The house as one plain box in its yard; more than one outside room share the yard side by side."""
+    def _raise(self, r: dict[str, Any], row: dict[str, Any]) -> None:
+        """The room in 3D: its own model, or its walls raised from the drawing."""
+        r["model"] = None
+        if r["drawn"] in ("yard", "house"):
+            return
+        x0, z0, _, _ = shapes.bounds([r["outline"]]) or (0, 0, 1, 1)
+        if r["drawn"] == "model":
+            model, turn = self.models[r["area"]], int(row.get("turn", 0)) // 90
+            fx, fz, _, _ = wallmodel.footprint(model.about["floor"], turn)
+            r["model"] = model.placed(x0 - fx, z0 - fz, turn)
+            for p in r["pins"]:
+                spot = model.spot(p["id"])
+                if spot and not p["placed"]:
+                    x, z = wallmodel.turned((spot[0], spot[2]), turn)
+                    p.update(at=[shapes.r2(x + x0 - fx), shapes.r2(z + z0 - fz)], up=shapes.r2(max(0, spot[1])),
+                             placed=True)
+            return
+        try:
+            mesh, x, z = wallmodel.raised(r)
+        except (ValueError, IndexError, ZeroDivisionError) as exc:
+            log.warning("wall map: a room can't be raised: %s", type(exc).__name__)
+            return
+        self._raised.setdefault(mesh.url, mesh)
+        while len(self._raised) > KEPT_MESHES:
+            self._raised.pop(next(iter(self._raised)))
+        r["model"] = mesh.placed(x, z)
+
+    def mesh(self, name: str) -> wallmodel.Model | None:
+        """The mesh a drawing named. An old name is gone: the tablet asks for the drawing again."""
+        url = f"/v1/wall/map/model/{name}"
+        return self._raised.get(url) or next((m for m in self.models.values() if m.url == url), None)
+
+    def _yard(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The house as one plain box in its yard; more than one outside room share the yard side by side. With a
+        model of the lot, the box is where the house stands on it."""
         w, d = shapes.YARD
-        house = shapes.box((w - shapes.HOUSE[0]) / 2, (d - shapes.HOUSE[1]) / 2, *shapes.HOUSE)
+        x, z = (w - shapes.HOUSE[0]) / 2, (d - shapes.HOUSE[1]) / 2
+        house = shapes.box(x, z, *shapes.HOUSE)
+        left, top = 0.0, 0.0
+        if LOT in self.models:
+            x0, z0, x1, z1 = self.models[LOT].about["house"]
+            house = shapes.box(x0, z0, x1 - x0, z1 - z0)
+            left, top, w, d = x0 - x, z0 - z, x1 - x0 + 2 * x, z1 - z0 + 2 * z
         rows = rows or [{"id": "scan:yard", "name": "Outside", "area": None, "drawn": "yard"}]
         for i, r in enumerate(rows):
-            r["outline"] = shapes.box(w / len(rows) * i, 0, w / len(rows), d)
+            r["outline"] = shapes.box(left + w / len(rows) * i, top, w / len(rows), d)
         return [*rows, {"id": "scan:house", "name": "House", "area": None, "drawn": "house", "outline": house}]
 
     @staticmethod
     def _fill(r: dict[str, Any], things: dict[str, list[dict[str, Any]]], cams: list[dict[str, Any]],
-              pins: dict[str, Any]) -> None:
+              pins: dict[str, Any], house: Any = None) -> None:
         """A room's name, its devices and what a press on it opens."""
         area = r["area"]
         hole = None
         x0, z0, x1, z1 = shapes.bounds([r["outline"]]) or (0, 0, 1, 1)
         label = shapes.label_spot(r["outline"])
         if r["drawn"] == "yard":
-            hx, hz = (shapes.YARD[0] - shapes.HOUSE[0]) / 2, (shapes.YARD[1] - shapes.HOUSE[1]) / 2
-            hole = shapes.box(hx, hz, *shapes.HOUSE)
+            hole = house
             label = ((x0 + x1) / 2, z0 + 1.6)
         r["label"] = [shapes.r2(v) for v in label]
         r["open"] = f"room:{area}" if area else None
@@ -519,7 +586,71 @@ class WallMap:
             pins[c["id"]] = {"line": seen or ("Nothing lately" if online else "No picture"), "on": active,
                              "tone": "warn" if active else None, "available": online,
                              "frame_url": f"/v1/wall/cameras/{c['id']}/frame.jpg"}
-        return {"rooms": rooms, "pins": pins, "line": self._house(rooms, areas)}
+        return {"rooms": rooms, "pins": pins, "line": self._house(rooms, areas), "lamps": self._lamps(s, rooms),
+                "sun": self._sun()}
+
+    def _lamps(self, s: Subject, rooms: dict[str, Any]) -> dict[str, list[list[Any]]]:
+        """How bright each lamp of each 3D room is, 0 to 1, and its colour where it isn't the model's own. A raised room
+        has one lamp, the room's glow. The lot's windows show how much of the house is lit."""
+        out: dict[str, list[list[Any]]] = {}
+        for a, r in rooms.items():
+            if model := self.models.get(a):
+                out[a] = [self._lamp(s, la["entities"]) for la in model.about["lamps"]]
+            else:
+                out[a] = [[r["glow"], r["color"]]]
+        if LOT in self.models:
+            on, all_ = (sum(r[k] for r in rooms.values()) for k in ("lights_on", "lights"))
+            whole = round(min(1.0, 0.4 + 1.2 * on / all_), 2) if on else 0
+            out[LOT] = [[self._behind(la["words"], rooms) if la.get("words") else whole, None]
+                        for la in self.models[LOT].about["lamps"]]
+        return out
+
+    def _behind(self, words: list[str], rooms: dict[str, Any]) -> float:
+        """How brightly a window of the house shines: as the brightest of the rooms its words name. "upstairs" is every
+        room on a floor above the main one."""
+        areas = self.hub.home.areas
+        high = {f["id"] for f in self.hub.home.floors if level(str(f["name"])) > 1} if "upstairs" in words else set()
+        return max((float(r["glow"]) for a, r in rooms.items()
+                    if a in areas and (areas[a].get("floor_id") in high
+                                       or set(words) & set(shapes.words(str(areas[a]["name"]))))), default=0.0)
+
+    def keep_model(self, key: str, doc: Any) -> None:
+        """A better model of a room or the lot, sent to this hub alone: the real house's shape is not in the
+        repository."""
+        if key != LOT and key not in self.hub.home.areas:
+            raise MapError(400, "bad_model", f"The hub has no room called {key}")
+        try:
+            self.models[key] = wallmodel.keep(wallmodel.own_folder(self.hub), key, doc)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MapError(400, "bad_model", f"That is not a model this hub can use ({exc})") from exc
+        self._drawn.clear()
+        self.hub.bus.publish({"type": "wall_page", "data": {"ref": "map:"}})
+
+    def _lamp(self, s: Subject, entities: list[str]) -> list[Any]:
+        levels, shade = [], None
+        for eid in entities:
+            st = self.hub.home.states.get(eid)
+            if st is None or not self.hub.home.listed(eid, s) or st.get("state") in ("unavailable", "unknown"):
+                continue
+            domain, state = eid.split(".", 1)[0], str(st.get("state")).lower()
+            if domain == "light":
+                d = self.hub.home.device(eid, s)
+                on = d["state"] if d else {}
+                levels.append(on.get("brightness", 100) / 100 if on.get("on") else 0.0)
+                shade = shade or (on.get("color") if on.get("on") else None)
+            elif domain == "media_player":
+                levels.append(1.0 if state in ("on", "playing", "paused") else 0.0)
+            else:       # a hood's Off, Dim, High; a switch
+                levels.append({"off": 0.0, "dim": 0.4, "low": 0.4}.get(state, 1.0))
+        return [round(sum(levels) / len(levels), 2) if levels else 0, shade]
+
+    def _sun(self) -> dict[str, int] | None:
+        """Where the sun is, in whole degrees, so the light over the lot is the light outside."""
+        at = (self.hub.home.states.get("sun.sun") or {}).get("attributes") or {}
+        try:
+            return {"up": round(float(at["elevation"])), "from": round(float(at["azimuth"])) % 360}
+        except (KeyError, TypeError, ValueError):
+            return None
 
     @staticmethod
     def _house(rooms: dict[str, Any], areas: dict[str, Any]) -> str:

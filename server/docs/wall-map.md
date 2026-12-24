@@ -18,13 +18,17 @@ a room is scanned, moved, renamed or gets a device, so keep the last one and dra
     "note": "Not scanned yet. Room sizes and places are a guess.",
     "rooms": [{
       "id": "kitchen", "area": "kitchen", "name": "Kitchen", "open": "room:kitchen",
-      "drawn": "scan | sketch | yard | house",
+      "drawn": "model | scan | sketch | yard | house",
       "outline": [[0, 0], [4.6, 0], [4.6, 5.2], [0, 5.2]], "label": [2.3, 2.6],
       "walls": [[0, 0, 1.2, 0]], "doors": [[1.2, 0, 2.1, 0]], "windows": [], "furniture": [[[1, 1], [2, 1], [2, 2]]],
       "stairs": [{"outline": [[0, 0], [1, 0], [1, 3], [0, 3]], "steps": [[0, 0.3, 1, 0.3]]}],
       "pins": [{"id": "light.sink", "kind": "light", "name": "Sink", "at": [1.1, 0.7], "placed": false,
-                "open": "device:light.sink"}]
-    }]
+                "open": "device:light.sink", "up": 1.4}],
+      "model": {"url": "/v1/wall/map/model/kitchen-1a2b3c4d5e6f.bin", "bytes": 714000, "x": 0, "z": 6.82, "turn": 0,
+                "height": 2.96, "lamps": [{"name": "dining_pendant", "color": "#ffce92"}],
+                "view": {"position": [-15.6, 10.9, 12.6], "target": [-2.3, 0.5, 5.0], "fov": 30}}
+    }],
+    "model": null
   }],
   "layers": [{"id": "lights", "name": "Lights", "kinds": ["light"]}],
   "start": "main", "here": "kitchen", "every_s": 5,
@@ -35,7 +39,7 @@ a room is scanned, moved, renamed or gets a device, so keep the last one and dra
 - `floors` come top floor first, then what has no floor, then outside. `start` is the floor to open on, `here` the
   tablet's own room (null on a phone).
 - `drawn`: `scan` is measured and has walls, doors, windows, furniture and stairs (all absent on the others).
-  `sketch` is a guess: draw it dashed. `yard` and `house` make the outside, which is never to scale.
+  `model` is a room the house app has a 3D model of. `sketch` is a guess: draw it dashed. `yard` and `house` make the outside, which is never to scale.
 - `open` null means a press does nothing: a scanned room with no room in the app, a contact, a movement sensor.
 - Pin kinds: `light lock garage door climate media speaker fan motion camera`. At most 14 a room; the room's page has
   the rest. `placed` false is the hub's own arrangement.
@@ -53,7 +57,9 @@ ETag. Ask every `every_s` while the map shows, and right after an action.
                         "open": ["Closet"], "playing": "Netflix"}},
   "pins": {"light.sink": {"line": "50%", "on": true, "tone": null, "available": true, "level": 50, "color": null,
                           "tap": {"title": "Turn off", "action": "light.set", "target": "light.sink",
-                                  "params": {"on": false}}}}
+                                  "params": {"on": false}}}},
+  "lamps": {"kitchen": [[0.5, null], [0, null]], "property": [[0.7, null]]},
+  "sun": {"up": -12, "from": 252}
 }
 ```
 
@@ -62,6 +68,39 @@ ETag. Ask every `every_s` while the map shows, and right after an action.
   (unlocking). The garage door has no `tap`: its page opens.
 - A room or pin missing here is drawn plain. A camera has `frame_url`.
 - Movement in a guest's own rooms is left out, and outside the cameras tell it.
+
+- `lamps`: for each 3D room (and `property`, the lot), one `[level 0 to 1, colour or null]` for each of its model's
+  `lamps`, in the same order. Null means the lamp's own colour. A room raised from the plan has one lamp, its `glow`.
+- `sun`: degrees above the horizon and compass direction, for the daylight. Null when the house doesn't know.
+
+## The 3D rooms
+
+Every room has a `model` (null only if it couldn't be made), and the outside floor has one for the whole lot. The mesh is
+at `url`, which is kept for good: a changed mesh has a new name. An old name answers 404 `map_changed`; ask for the map
+again. Turn the mesh a quarter `turn` times (x becomes z, z becomes -x), then move it to `x`, `z` on the floor. `view`
+is the camera the house app opens the room with, in the mesh's own metres. A pin with `up` is that far off the floor.
+
+The tablet works out no light. Every corner carries its shade and how much of each lamp reaches it, both traced ahead of
+time, so a room is one draw call without a texture. The file, little endian:
+
+| bytes | what |
+|---|---|
+| 4 | `TCH1` |
+| 4, 4, 4, 4 | corners (u32), indices (u32), scale (f32), bytes in an index: 2 or 4 (u32) |
+| 20 a corner | x, y, z (i16, times scale is metres), the lamp it belongs to or -1 (i16), colour r, g, b, 255 (u8, as shown on screen), shade (u8), 7 lamp shares (u8, stored as square roots) |
+| 2 or 4 an index | triangles, wound so the side to see is counter-clockwise; leave the backs out |
+
+The light on a corner is `sky * shade² + sum(lamp colour * level * share²)`, times the colour squared, then the tone curve
+`k / (k + 0.62) * 1.62` and a square root for the screen. Walls have no outside: whichever way the house is turned, no
+wall is in front of a room.
+
+- `tools/wall_model.py` makes `hub/wall_model/` from the house app's models (`ios/Rooms`). Run it again when one changes.
+- Other rooms are raised from the plan by `hub/wallmodel.py`: real walls and furniture for a scan, a low tray for a guess.
+- A model only this hub has wins over those, and lives in the data folder: `PUT /v1/agent/wall/map/model/<room or
+  property>` (`scans.layout`) with `{"about": the .json, "mesh": the .bin in base64}`. The real house's shape goes there
+  and never into the repository. Its lamps have `words`: the windows shine as the brightest room those words name.
+- The living room and the kitchen share an opening, so their places are known. The movie room and the basement bedroom sit
+  beside the scans until someone places them on the hub's web page; the floor's `note` says so.
 
 ## Where rooms and devices are
 
