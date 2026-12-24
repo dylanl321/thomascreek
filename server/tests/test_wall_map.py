@@ -310,7 +310,7 @@ def test_a_big_house_is_drawn_and_read_quickly(hub, tablet):
 def test_the_house_card_opens_each_floor(tablet, hub):
     s = hub.subject_for(hub.db.device(tablet.device_id), True)
     got = asyncio.run(hub.wall_tiles.cards.house_3d(s, {}))
-    assert got["line"] == _get(tablet, NOW)["line"] and got["card"]["rows"]
+    assert got["card"]["rows"] and len(got["line"]) < 20
     floors = {f"map:{f['id']}": f for f in _get(tablet, MAP)["floors"]}
     for row in got["card"]["rows"]:
         assert row["open"] in floors and floors[row["open"]]["id"] != "outside"
@@ -326,3 +326,16 @@ def test_a_room_leads_to_itself_in_the_house(tablet, people, hub):
     page = asyncio.run(hub.wall_devices.room(kid, "theo_room", None, None))
     assert "map:" not in json.dumps(page)
     assert asyncio.run(hub.wall_tiles.cards.house_3d(kid, {})) == {"hide": True}
+
+
+def test_a_contact_is_named_for_its_door_and_counted_once(tablet, hub):
+    for eid, state, name in (("binary_sensor.closet", "off", "Theos Closet Door Sensor"),
+                             ("binary_sensor.closet_2", "on", "Theos Closet Door Sensor Window/door is open")):
+        _state(hub, eid, state, "theo_room", device_class="door", friendly_name=name)
+    now = _get(tablet, NOW)
+    assert now["rooms"]["theo_room"]["open"] == ["Theos Closet"]
+    assert now["line"].startswith("Theos Closet open")
+    pins = {p["id"]: p["name"] for p in _rooms(_get(tablet, MAP))["theo_room"]["pins"] if p["kind"] == "door"}
+    assert pins == {"binary_sensor.closet": "Theos Closet"} and now["pins"]["binary_sensor.closet"]["on"]
+    s = hub.subject_for(hub.db.device(tablet.device_id), True)
+    assert asyncio.run(hub.wall_tiles.cards.house_3d(s, {}))["line"] == "1 open"
