@@ -13,10 +13,11 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from ..forecast import with_rain_seen
 from ..policy import Subject
 from ..smart import alert_when, clock
 from ..wallcards import _chance, _date, _day, _deg, icon
-from ..wallweather import hour_words
+from ..wallweather import hour_words, seen_card
 from . import Ask, PageError
 
 log = logging.getLogger("hub.wallpages.weather")
@@ -84,7 +85,7 @@ class WeatherPages:
             raise PageError(503, "weather", "There is no forecast just now. Try again in a minute.")
         hour = f"{self._now():%Y-%m-%dT%H}"     # a kept forecast can still list hours that are over
         fc = {**fc, "hourly": [h for h in fc["hourly"] if h["t"][:13] >= hour] or fc["hourly"]}
-        return fc, await self._text(home)
+        return with_rain_seen(fc, await self.hub.wall_radar.over_home()), await self._text(home)
 
     async def _text(self, home: tuple[float, float]) -> list[dict[str, Any]]:
         async def read() -> list[dict[str, Any]]:
@@ -228,7 +229,9 @@ class WeatherPages:
         rows, days, now = fc["hourly"], self._ahead(fc), fc.get("now") or {}
         soon = [m for m in fc.get("minutely") or [] if m.get("precip") is not None]
         out: list[dict[str, Any]] = []
-        if any(m["precip"] >= WET / 2 for m in soon):
+        if fc.get("seen"):
+            out.append({"card": seen_card(fc["seen"])})
+        elif any(m["precip"] >= WET / 2 for m in soon):
             pts = [[self._ts(m["t"]), round(m["precip"] * 4, 2)] for m in soon]
             out.append({"title": "The next two hours", "line": fc.get("next_hour") or None, "chart": {
                 "unit": " in/hr", "from": pts[0][0], "to": pts[-1][0] + 900, "min": 0,

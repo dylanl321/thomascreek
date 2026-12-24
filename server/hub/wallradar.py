@@ -55,6 +55,33 @@ GROUND = (18, 26, 30)
 RING_MILES = (25, 50, 100, 200, 400)
 
 
+OVER_HOME_WAIT_S = 0.4  # a tile has a second in all (hub/walltiles.py)
+OVER_HOME_OLD_S = 1200  # a scan older than this says nothing about now
+NEAR_PX = 2             # pixels each way around the house, about half a mile
+# The colors of IEM's N0Q pictures, every 2 dBZ from 0 (mesonet.agron.iastate.edu/GIS/rasters.php?rid=2).
+ECHOES = tuple((i * 2, tuple(bytes.fromhex(c))) for i, c in enumerate((
+    "9098b4 7c89af 6c7daa 5b70a6 4761a0 4568a6 4f84b6 5ba6cb 65c2dc 68d6d7 43d67e 11d117 0fbc15 0eab13 0c9911 0b840e "
+    "09730c 08620a 5b8807 adb205 ffe200 ffc900 ffb600 ffa200 ff8a00 f80000 d50000 b80000 9b0000 780000 ffeaff ffbeff "
+    "ff75ff f34bf4 e720e9 a400f7 8300e8 05ecf0 05dce0").split()))
+
+
+def echo(raw: bytes, x: int, y: int) -> int:
+    """The echo around a pixel of one radar picture, in dBZ: the middle value, so one stray pixel is no rain."""
+    with Image.open(io.BytesIO(raw)) as t:
+        near = t.convert("RGBA").crop((max(0, x - NEAR_PX), max(0, y - NEAR_PX),
+                                       min(TILE, x + NEAR_PX + 1), min(TILE, y + NEAR_PX + 1)))
+    data = near.tobytes()
+    found = sorted(0 if data[i + 3] < 128 else min(
+        ECHOES, key=lambda e: sum((a - b) ** 2 for a, b in zip(e[1], data[i:i + 3], strict=True)))[0]
+        for i in range(0, len(data), 4))
+    return found[len(found) // 2]
+
+
+def inches(dbz: int) -> float:
+    """Rain in 15 minutes from an echo, by the National Weather Service's usual relation Z = 300 R^1.4 (R in mm/h)."""
+    return float((10 ** (dbz / 10) / 300) ** (1 / 1.4) / 25.4 / 4) if dbz else 0.0
+
+
 def _dark() -> tuple[float, ...]:
     """The map with light and dark swapped and its hues kept, half as colorful, as one color matrix."""
     lum = (0.213, 0.715, 0.072)
@@ -198,6 +225,8 @@ class WallRadar:
         self._gate = asyncio.Semaphore(AT_ONCE)
         self._locks: dict[Path, asyncio.Lock] = {}
         self._sizes_asked: dict[tuple[int, int], float] = {}     # of the map to move, and when
+        self._over: tuple[datetime, tuple[float, float], float] | None = None    # the last scan read over the house
+        self._reading: asyncio.Task[None] | None = None
         self._seen: tuple[float, tuple[float, float, dict[str, Any]]] | None = None
 
     async def _where(self) -> tuple[float, float, dict[str, Any]] | None:
@@ -317,6 +346,38 @@ class WallRadar:
             return None
         return base, real, [(raw, s[2], s[3]) for raw, s in zip(raws, spots, strict=True)]
 
+    # -- rain over the house -------------------------------------------------------
+    async def over_home(self) -> dict[str, Any] | None:
+        """How hard the newest scan says it rains at the house: `{inches: in 15 minutes, at: "1:10 am"}`. None without a
+        fresh American scan: the forecast then stands alone. A tile waits only a moment for the read and has the last
+        one meanwhile; `warm` keeps it ready."""
+        if self._reading is None or self._reading.done():
+            self._reading = asyncio.create_task(self._read_over_home())
+        await asyncio.wait({self._reading}, timeout=OVER_HOME_WAIT_S)
+        if self._over is None or time.time() - self._over[0].timestamp() > OVER_HOME_OLD_S:
+            return None
+        at = self._over[0].astimezone(self.hub.policy.tz)
+        return {"inches": self._over[2], "at": clock(at.hour * 60 + at.minute)}
+
+    async def _read_over_home(self) -> None:
+        try:
+            where = self._lately() or await self._where()
+            if where is None or where[2]["provider"] != "nexrad" or not where[2]["frames"]:
+                return
+            lat, lon, radar = where
+            frame = radar["frames"][-1]
+            t = datetime.fromisoformat(frame["t"].replace("Z", "+00:00"))
+            if self._over and self._over[:2] == (t, (lat, lon)):
+                return
+            z = VIEWS["near"][1]        # the same pictures the radar tile is made of
+            x, y = pixel(lat, lon, z)
+            raw = await self.hub.forecasts.tile(radar["provider"], frame["id"], z, int(x // TILE), int(y // TILE))
+            if raw is not None:
+                dbz = await asyncio.to_thread(echo, raw, int(x % TILE), int(y % TILE))
+                self._over = t, (lat, lon), inches(dbz)
+        except Exception as exc:  # noqa: BLE001
+            log.info("radar over the house: %s", type(exc).__name__)
+
     # -- the map to move ---------------------------------------------------------
     async def _ahead(self, provider: str) -> list[dict[str, Any]]:
         if provider != "nexrad":
@@ -405,6 +466,8 @@ class WallRadar:
 
     async def warm(self) -> int:
         """Makes the pictures no tablet has asked for yet, one at a time; how many it made."""
+        if self._in_use():
+            await self.over_home()
         if not self._in_use() or not (sizes := self._sizes()):
             return 0
         where = await self._where()
