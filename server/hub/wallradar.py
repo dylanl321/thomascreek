@@ -354,6 +354,10 @@ class WallRadar:
         if self._reading is None or self._reading.done():
             self._reading = asyncio.create_task(self._read_over_home())
         await asyncio.wait({self._reading}, timeout=OVER_HOME_WAIT_S)
+        return self.last_over_home()
+
+    def last_over_home(self) -> dict[str, Any] | None:
+        """What [over_home] read last, without reading: for whoever can't wait."""
         if self._over is None or time.time() - self._over[0].timestamp() > OVER_HOME_OLD_S:
             return None
         at = self._over[0].astimezone(self.hub.policy.tz)

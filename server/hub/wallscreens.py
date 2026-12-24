@@ -92,6 +92,7 @@ CHILD_NOT = frozenset((
     "rooms_bar", "music", "timers", "glance", "house_3d"))
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
+SKY_FROM = (0, 8, 0)            # and the first that draws the weather behind the tiles without painting them again
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
 MAX_PAGES = 8                   # besides the first
 
@@ -251,6 +252,10 @@ def check_background(raw: Any, where: str) -> dict[str, Any] | None:
     return out
 
 
+def _live_sky(bg: Any) -> bool:
+    return isinstance(bg, dict) and bg.get("kind") == "sky" and bg.get("motion") == "weather"
+
+
 def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROWS, face: str = "digital",
                  middle: bool = False) -> list[dict[str, Any]]:
     """The screensaver's tiles for a ready-made look: the clock where the look puts it, the rest shared out evenly.
@@ -368,6 +373,8 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     background = check_background(raw.get("background"), "The screen")
     if background:
         screen["background"] = background
+    elif STARTERS.get(sid, {}).get("background"):
+        screen["background"] = None  # plain on purpose, where the starter isn't
     if raw.get("kids") is True:
         screen["kids"] = True
     if raw.get("bar") == "pictures":
@@ -503,7 +510,10 @@ class WallScreens:
     # Screens and themes: the saved ones over the starters (a saved one with a starter's id replaces it).
     def screens(self) -> dict[str, dict[str, Any]]:
         out = copy.deepcopy(STARTERS)
-        out.update(self.hub.db.kv_get(KV_SCREENS) or {})
+        for sid, saved in (self.hub.db.kv_get(KV_SCREENS) or {}).items():
+            behind = out.get(sid, {}).get("background")
+            # Saved before its starter had a sky behind it: it gets that too. One saved as plain since says so (None).
+            out[sid] = {**saved, "background": behind} if behind and "background" not in saved else saved
         return out
 
     def themes(self) -> dict[str, dict[str, Any]]:
@@ -759,6 +769,10 @@ class WallScreens:
                   if not self._draws(device_id, since)}
         screen["layout"] = self._for(s, screen["layout"], hidden)
         tall = (screen.get("grid") or {}).get("rows", ROWS) > (screen.get("grid") or {}).get("cols", COLS)
+        if not self._draws(device_id, SKY_FROM):
+            for part in (screen, *(screen.get("pages") or [])):
+                if _live_sky(part.get("background")):
+                    part.pop("background")
         self._pictures(screen, tall)
         if screen.get("idle"):
             night = screen["idle"].get("night") or {"layout": []}
