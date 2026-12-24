@@ -152,11 +152,14 @@ class WallEdit:
                 cams = [(str(c["id"]), str(c["name"])) for c in camera_list(self.hub)]
             except Exception:  # noqa: BLE001  the gallery opens without them
                 cams = []
-        cameras = [{"key": "cameras:grid", "tile": "cameras", "name": "All cameras", "params": {"style": "grid"}},
-                   {"key": "cameras:one_big", "tile": "cameras", "name": "One big camera, the rest small",
-                    "params": {"style": "one_big"}}] if cams else []
+        cameras: list[dict[str, Any]] = [
+            {"key": "cameras:grid", "tile": "cameras", "name": "All cameras", "params": {"style": "grid"}},
+            {"key": "cameras:one_big", "tile": "cameras", "name": "One big camera, the rest small",
+             "params": {"style": "one_big"}}]
         cameras += [{"key": f"cameras:one:{i}", "tile": "cameras", "name": n, "w": 4, "h": 3,
                      "params": {"style": "single", "cameras": [i]}} for i, n in cams]
+        if not cams:
+            cameras = []
         return {
             "Time and weather": [],
             "Family": [
