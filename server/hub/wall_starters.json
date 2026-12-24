@@ -43,7 +43,7 @@
     "muted": "#5b6a6e",
     "accent": "#1f7a66",
     "ok": "#1f7a66",
-    "warn": "#c98a1a",
+    "warn": "#8f6200",
     "alert": "#c2473b"
    },
    "radius": 24,
@@ -59,7 +59,7 @@
     "surface": "#1a1726",
     "text": "#e6e1f5",
     "muted": "#a79fc0",
-    "accent": "#5b4a9a",
+    "accent": "#a48ff0",
     "ok": "#62c96f",
     "warn": "#e8b04a",
     "alert": "#e5665a"
