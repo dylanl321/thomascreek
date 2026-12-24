@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -1182,6 +1183,7 @@ def _known(h: Hub, kind: str, item_id: str, kids_only: bool) -> None:
 # -- Plex in the TV library (hub/tvplex.py) -------------------------------------------------------------------------
 PLEX_FILE_AUD = "tv-plex-file"
 PLEX_FILE_TTL_S = 8 * 3600
+PLEX_FILE_WAIT = httpx.Timeout(10, read=60)
 
 
 def _plex_ok(h: Hub, c: Caller, rating: object, person: str | None = None) -> bool:
@@ -1315,7 +1317,10 @@ async def tv_plex_file(pass_token: str, request: Request, h: Hub = Depends(hub))
         headers["Range"] = request.headers["range"]
     try:
         client = h.plex.client()
-        upstream = await client.send(client.build_request("GET", part, headers=headers), stream=True)
+        # Plex's own calls give up after 8 s. A skip into a part of the file its disk has to wake up for takes longer,
+        # and giving up then froze the picture on the TV, so the file gets the wait the IPTV relays have.
+        asked = client.build_request("GET", part, headers=headers, timeout=PLEX_FILE_WAIT)
+        upstream = await client.send(asked, stream=True)
     except Exception as exc:  # noqa: BLE001  the TV is told the movie server didn't answer
         note("plex stream", exc)
         raise error(502, "unavailable", "The movie server didn't answer") from None

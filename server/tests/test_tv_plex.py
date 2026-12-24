@@ -78,6 +78,7 @@ def test_episodes_and_direct_play(plex, people):
     assert got.headers["content-type"] == "video/x-matroska"
     sent = plex.calls.last.request
     assert sent.headers.get("range") == "bytes=0-2"
+    assert sent.extensions["timeout"]["read"] == 60  # a skip into a part Plex's disk is slow to read
     assert dylan.client.get("/v1/tv/plex/file/nope").status_code == 401
     assert dylan.client.post("/v1/tv/plex/abc/play", headers=dylan.h).status_code == 400
 
