@@ -318,6 +318,8 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
         screen["background"] = background
     if raw.get("kids") is True:
         screen["kids"] = True
+    if raw.get("bar") == "pictures":
+        screen["bar"] = "pictures"  # large picture buttons for the pages, for children
     if raw.get("page_name"):
         screen["page_name"] = str(raw["page_name"])[:30]
     pages = raw.get("pages")
@@ -671,6 +673,8 @@ class WallScreens:
                                 # The house's time zone: the wall's clock, night window and Today times use it, not the
                                 # tablet's own setting (the first tablet came set to a European zone).
                                 "tz": self.hub.config.hub.timezone,
+                                # For what the tablet lists by itself from /v1/home: rooms, lamps.
+                                "opens": self.hub.wall_pages.kinds_for(s),
                                 **extra}
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
@@ -721,5 +725,7 @@ class WallScreens:
                 continue  # its cells stay empty: the tablet draws the theme's background there
             cap, narrowed = NARROWED.get(kind, (None, "full"))
             t = {**t, "access": "full" if cap is None or self.hub.policy.has(s, cap) else narrowed}
+            if ref := self.hub.wall_pages.opens(s, t):
+                t["open"] = ref
             out.append(t)
         return out
