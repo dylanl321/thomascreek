@@ -236,7 +236,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
 
         return sidecar.tally()
 
-    def _find() -> dict[str, float]:
+    def _find() -> dict[str, Any]:
         from . import tvfind
 
         return tvfind.tally()
