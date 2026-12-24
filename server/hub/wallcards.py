@@ -29,7 +29,7 @@ from typing import Any, Awaitable, Callable
 from . import kept, kidbedtime
 from .home import iso
 from .policy import Subject
-from .smart import clock
+from .smart import alert_when, clock
 from .wallweather import WeatherCards
 
 log = logging.getLogger("hub.wallcards")
@@ -569,8 +569,7 @@ class WallCards(WeatherCards):
         for a in self.hub.forecasts.cached_home_alerts():
             if a.get("level") not in ALERT_LEVELS and not a.get("urgent"):
                 continue
-            until = self._clock(a["ends"]) if a.get("ends") else ""
-            rows.append({"icon": "🌩️", "name": a["event"], "sub": f"Until {until}" if until else None,
+            rows.append({"icon": "🌩️", "name": a["event"], "sub": alert_when(a, self._now(), self.hub.policy.tz),
                          "tone": "alert" if a["level"] == "warning" else "warn"})
         rows += [{**r, "buttons": []} for r in self._open(s) if r["kind"] != "lights"]
         now = self._now()
