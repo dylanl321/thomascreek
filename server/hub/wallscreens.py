@@ -718,8 +718,10 @@ class WallScreens:
             return {**home, "_extra": extra}
         hm_body = extra.get("house_mode")
         mode_id = hm_body.get("id") if isinstance(hm_body, dict) else self.mode()
-        return {**other, "room": home.get("room") or other.get("room"), "moment": mode_id, "home_screen": home["id"],
-                "_extra": extra}
+        # The tablet's own pages stay a touch away: at dinner that is Cook (Dec 24 2026).
+        pages = {"pages": home["pages"]} if home.get("pages") and not other.get("pages") else {}
+        return {**other, **pages, "room": home.get("room") or other.get("room"), "moment": mode_id,
+                "home_screen": home["id"], "_extra": extra}
 
     @staticmethod
     def _fits_room(screen: dict[str, Any] | None, home: dict[str, Any]) -> bool:

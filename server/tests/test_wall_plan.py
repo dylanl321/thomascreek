@@ -123,3 +123,19 @@ def test_a_screen_someone_changed_stays_as_they_left_it(tablet, hub):
     for app in ("0.8.2", "0.9.0"):
         got = tablet.client.get(f"/v1/wall/screen?app={app}", headers=tablet.h).json()["screen"]["layout"]
         assert [t["tile"] for t in got] == ["clock"]
+
+
+def test_at_dinner_the_house_stays_with_dinner_beside_it(tablet, hub, monkeypatch):
+    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: {"screen": "dinner", "light": None})
+
+    def screen(app):
+        return tablet.client.get(f"/v1/wall/screen?app={app}", headers=tablet.h).json()["screen"]
+
+    own, now = ws.STARTERS["kitchen"], screen("0.9.0")
+    assert (now["id"], now["home_screen"]) == ("dinner", "kitchen")
+    assert [t["tile"] for t in now["layout"]] == ["clock", "dinner", "chores", "floor"]
+    where = {t["tile"]: [t[k] for k in "xywh"] for t in now["layout"]}
+    assert all(where[t["tile"]] == [t[k] for k in "xywh"] for t in own["layout"] if t["tile"] in where), \
+        "the clock and the house don't move"
+    assert [p["name"] for p in now["pages"]] == [p["name"] for p in own["pages"]], "Cook is still one touch away"
+    assert "floor" not in {t["tile"] for t in screen("0.8.2")["layout"]}
