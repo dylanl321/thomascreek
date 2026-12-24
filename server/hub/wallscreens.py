@@ -279,16 +279,18 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
 
 def _activities(raw: Any) -> list[dict[str, Any]]:
     """Which screen shows while something goes on in the room (hub/wallactivity.py), the most important first."""
-    names = {"playing": "player", "console": "console"}
+    names = {"playing": "player", "console": "console", "oven": None}
     if not isinstance(raw, list) or len(raw) > 6:
         raise WallError(400, "bad_screen", "activities is a list of at most 6")
     out = []
     for a in raw:
-        kind = names.get(str(a.get("when"))) if isinstance(a, dict) else None
-        if kind is None or not isinstance(a.get(kind), str) or not ID_RE.match(str(a.get("screen") or "")):
-            raise WallError(400, "bad_screen", "An activity is {when: playing, player, screen} or "
-                                               "{when: console, console, screen}")
-        out.append({"when": a["when"], kind: a[kind][:80], "screen": a["screen"]})
+        when = str(a.get("when")) if isinstance(a, dict) else ""
+        kind = names.get(when)
+        named = when in names and (kind is None or isinstance(a.get(kind), str))
+        if not named or not ID_RE.match(str(a.get("screen") or "")):
+            raise WallError(400, "bad_screen", "An activity is {when: playing, player, screen}, "
+                                               "{when: console, console, screen} or {when: oven, screen}")
+        out.append({"when": when, **({kind: a[kind][:80]} if kind else {}), "screen": a["screen"]})
     return out
 
 

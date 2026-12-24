@@ -30,6 +30,7 @@ from . import kept, kidbedtime
 from .home import iso
 from .policy import Subject
 from .smart import alert_when, clock
+from .wallkitchen import KitchenCards
 from .wallweather import WeatherCards
 
 log = logging.getLogger("hub.wallcards")
@@ -53,6 +54,8 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "moon": ("Moon", "Tonight's moon and the next full one", 3, 2),
     "sun": ("Sun and air", "Sunrise, sunset, UV and air quality", 3, 2),
     "calendar": ("This week", "What's on the family calendar", 4, 4),
+    "tonight": ("Dinner tonight", "What it is, how long it takes and when to start", 5, 2),
+    "recipe": ("Tonight's recipe", "The steps or the ingredients, to cook from", 5, 6),
     "meals": ("Meals this week", "The meal plan", 4, 3),
     "shopping": ("Shopping list", "Tick things off as you go", 3, 4),
     "appliances": ("Laundry and dishes", "Which machine is running or done", 4, 3),
@@ -194,7 +197,7 @@ class Unread(Exception):
     """A service behind a card didn't answer: its words are the card's line."""
 
 
-class WallCards(WeatherCards):
+class WallCards(WeatherCards, KitchenCards):
     def __init__(self, hub: Any):
         self.hub = hub
 
