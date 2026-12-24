@@ -136,7 +136,8 @@ async def now(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, A
     picked = body.get("picked") or {}
     going = body["screen"].get("moment") if picked.get("by") == "activity" else None
     timers = h.wall_timers.view(c.subject)  # a kitchen timer shows, and rings, over whatever is up
-    return {**h.wall_signals.now(c.subject, body.get("light"), going), **({"timers": timers} if timers else {})}
+    glow = h.wall.glow(c.subject, c.device.get("id"))
+    return {**h.wall_signals.now(c.subject, body.get("light"), going, glow), **({"timers": timers} if timers else {})}
 
 
 @router.get("/data")

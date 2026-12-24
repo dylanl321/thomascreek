@@ -293,6 +293,8 @@ on, and back when that is over. The tablet gets the other screen from the same `
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
 - A PlayStation is asked on the home network every 15 s while a tablet wants to know (UDP 9302 and 987, no sign-in): on or
   resting, and the game when it says so. No answer for a minute is off.
+- `glow` on a screen (`{"color": "#5FD0B2", "level": 0.5}`, or false) is the everyday colour of the tablets whose own screen
+  it is, when nothing above lights them. Off in quiet hours, at bedtime, while nobody is home and during a film.
 - During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.
 
 ## The app's own update

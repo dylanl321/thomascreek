@@ -70,8 +70,9 @@ class WallSignals:
     # ------------------------------------------------------------ what a tablet shows
 
     def now(self, s: Subject, mode_light: Light | None = None,
-            going: str | None = None) -> dict[str, Any]:
-        """`going` is what the room is at (hub/wallactivity.py): a film wants the dark, a game its own blue."""
+            going: str | None = None, glow: Light | None = None) -> dict[str, Any]:
+        """`going` is what the room is at (hub/wallactivity.py): a film wants the dark, a game its own blue. `glow` is
+        the tablet's everyday colour, for when nothing else lights it."""
         at = time.time()
         # A child is asleep beside this one: from bedtime to waking only an alarm lights it, with no camera over it.
         asleep = self.hub.wall_kids.on(s) and self.hub.wall_kids.moment(s) == "night"
@@ -87,7 +88,7 @@ class WallSignals:
             elif going == "console":
                 light = light or _light(GAME, 0.35, "The PlayStation is on")
             else:
-                light = light or mode_light or self._finished()
+                light = light or mode_light or self._finished() or self._everyday(glow)
             out["light"] = light
         except Exception as exc:  # noqa: BLE001  the light never costs a tablet its doorbell
             log.warning("wall light failed: %s", type(exc).__name__)
@@ -177,6 +178,12 @@ class WallSignals:
             return None
         row = next((x for x in self.hub.household.open_things() if x["kind"] in ("garage", "lock")), None)
         return _light(ORANGE, 0.12 if dim else 0.3, str(row["title"])) if row else None
+
+    def _everyday(self, glow: Light | None) -> Light | None:
+        """Off in quiet hours, at bedtime and while nobody is home."""
+        if glow is None or self.hub.home_alerts.quiet(None) or self.hub.wall.mode() in ("bedtime", "away"):
+            return None
+        return dict(glow)
 
     def _finished(self) -> Light | None:
         """Nothing else going on: the washer or the printer is waiting for somebody."""
