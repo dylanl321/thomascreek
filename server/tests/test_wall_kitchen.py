@@ -59,6 +59,35 @@ def test_the_recipe_is_there_to_cook_from(tablet, hub):
     assert _show(hub, tablet, STEPS)["recipe"]["line"] == "No recipe with tonight's dinner"
 
 
+def test_an_evening_with_nothing_planned_offers_ideas(tablet, hub, monkeypatch):
+    _at(hub, monkeypatch, "2026-12-01T15:00:00")
+    hub.home.dinner = None
+    hub.smart.dinner_ideas = {"day": "2026-12-01", "items": [{"title": "Lasagna", "slug": "lasagna"},
+                                                             {"title": "Tacos", "slug": "tacos"}]}
+    rows = _show(hub, tablet, {"tile": "tonight"})["tonight"]["card"]["rows"]
+    assert [(r["name"], r["open"]) for r in rows] == [("Lasagna", "recipe:lasagna"), ("Tacos", "recipe:tacos")]
+    steps = _show(hub, tablet, STEPS)["recipe"]
+    assert steps["title"] == "An idea for tonight: Lasagna" and steps["open"] == "recipe:lasagna"
+    assert _show(hub, tablet, PARTS)["recipe"]["card"]["rows"][0]["name"] == "12 noodles"
+    hub.home.dinner = {"title": "Pizza from Sal's", "slug": None}
+    assert _show(hub, tablet, STEPS)["recipe"]["line"] == "No recipe with tonight's dinner", "a plan ends the ideas"
+    hub.home.dinner = None
+    hub.smart.dinner_ideas["day"] = "2026-11-30"
+    assert _show(hub, tablet, {"tile": "tonight"})["tonight"]["line"] == "Nothing planned for tonight", "yesterday's"
+
+
+async def test_a_dessert_is_no_idea_for_dinner(tablet, hub, monkeypatch):
+    async def recipes(per_page):
+        return {"items": [{"title": "Sugar cookies", "slug": "sugar-cookies", "sections": ["Desserts"]},
+                          {"title": "Lasagna", "slug": "lasagna", "sections": ["Mains"]},
+                          {"title": "Tacos", "slug": "tacos", "sections": []}]}
+
+    monkeypatch.setattr(hub.mealie, "recipes", recipes, raising=False)
+    hub.home.dinner = None
+    await hub.smart._refresh_dinner()
+    assert {i["slug"] for i in hub.smart.dinner_ideas["items"]} == {"lasagna", "tacos"}
+
+
 def test_the_oven_brings_the_recipe_up_around_dinner_only(tablet, hub, monkeypatch):
     def shown():
         r = tablet.client.get("/v1/wall/screen", headers=tablet.h)

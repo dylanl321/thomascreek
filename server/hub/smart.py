@@ -26,6 +26,7 @@ import time
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Callable
 
+from .feasts import is_dinner
 from .home import kind_for
 from .kitchen import oven_state
 from .weather import Weather
@@ -230,7 +231,8 @@ class Smart:
         day = self.hub.policy.now().date().isoformat()
         if not d and self.dinner_ideas.get("day") != day:
             res = await self.hub.mealie.recipes(per_page=60)
-            items = [{"title": r.get("title") or r.get("name"), "slug": r.get("slug")} for r in res.get("items", [])]
+            items = [{"title": r.get("title") or r.get("name"), "slug": r.get("slug")} for r in res.get("items", [])
+                     if is_dinner(r.get("sections") or [])]
             items = [i for i in items if i["title"] and i["slug"]]
             random.Random(day).shuffle(items)
             self.dinner_ideas = {"day": day, "items": items[:3]}
