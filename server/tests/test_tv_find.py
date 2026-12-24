@@ -648,3 +648,19 @@ async def test_edge_of_my_seat_gets_no_cartoon_unless_nothing_else_is_there(hub,
     only = [c for c in _anime_heavy() if c["title"].startswith("Isekai")]
     got = await _find_in(hub, monkeypatch, only, {"mood": "thrill"})
     assert len(got["items"]) == 8
+
+
+def test_a_light_mystery_is_no_edge_of_my_seat_and_the_houses_language_comes_first():
+    """Dec 24 2026 live check: Monk and Psych for a tense show, Recep Ivedik 8 in Surprise me."""
+    from hub import tvfind
+
+    def card(title, genres, pop, lang="en"):
+        return {"kind": "series", "title": title, "year": 2020, "genres": genres, "rating": "7.5", "_pop": pop,
+                "_lang": lang, "backdrop_url": "/b"}
+
+    cards = [card("Light Detective", ["Crime", "Mystery", "Comedy"], 90), card("Tense One", ["Crime", "Thriller"], 20)]
+    assert [c["title"] for c, _w, _s in tvfind.rank(cards, {"mood": "thrill"}, {}, {}, set())][0] == "Tense One"
+    assert [c["title"] for c, _w, _s in tvfind.rank(cards, {}, {}, {}, set())][0] == "Light Detective"
+    cards = [card("Yabanci", ["Drama"], 60, "tr"), card("Homegrown", ["Drama"], 20),
+             card("Unasked", ["Drama"], 0, None)]
+    assert [c["title"] for c, _w, _s in tvfind.rank(cards, {}, {}, {}, set())][0] == "Homegrown"
