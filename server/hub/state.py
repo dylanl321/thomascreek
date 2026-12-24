@@ -34,7 +34,10 @@ from .projector import Projector
 from .wallmedia import WallMedia
 from .wallpages import WallPages
 from .wallsignals import WallSignals
+from .wallfamily import FamilyPages
+from .wallnotes import WallNotes
 from .walltiles import WallTiles
+from .walltimers import WallTimers
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
 from .adapters.trips import Trek
@@ -132,6 +135,9 @@ class Hub:
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
+        self.wall_timers = WallTimers(self)  # kitchen timers every shared tablet sees (hub/walltimers.py)
+        self.wall_notes = WallNotes(self)  # notes left on the wall (hub/wallnotes.py)
+        self.wall_family = FamilyPages(self)  # calendar, chores, dinner and the rest as pages (hub/wallfamily.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
         self.onepassword = OnePasswordSync(config.onepassword, vault)
