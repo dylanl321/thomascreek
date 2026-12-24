@@ -13,12 +13,20 @@ from PIL import Image
 from hub import forecast as F
 from hub import wallradar as R
 from hub import wallweather as W
+from hub import weather
 from hub.wallcards import QUESTIONS
 
 from .test_wall_cards import _at, _show, _state
 from .test_wall_screens import _tablet
 
 HOME = (40.0, -83.0)
+PICTURES = set("""
+clear-day clear-night cloudy drizzle extreme-rain extreme-snow fog fog-day fog-night hail moon-first-quarter
+moon-full moon-last-quarter moon-new moon-waning-crescent moon-waning-gibbous moon-waxing-crescent
+moon-waxing-gibbous mostly-clear-day mostly-clear-night overcast partly-cloudy-day partly-cloudy-day-rain
+partly-cloudy-day-snow partly-cloudy-night partly-cloudy-night-rain partly-cloudy-night-snow rain sleet snow
+thunderstorms thunderstorms-day-rain thunderstorms-night-rain thunderstorms-rain umbrella wind
+""".split())
 
 
 def _picture(color, kind="PNG", mode="RGBA"):
@@ -135,8 +143,9 @@ def _forecast(hub, monkeypatch, **more):
         return HOME
 
     async def forecast(lat, lon):
-        return {"now": {"temp": 34, "feels": 25, "condition": "overcast", "symbol": "cloud.fill", "wind": 9,
-                        "wind_dir": "NW", "gust": 22, "humidity": 61}, "hourly": [], "daily": [{"high": 36}], **more}
+        return {"now": {"temp": 34, "feels": 25, "condition": "overcast", "symbol": "cloud.fill", "art": "overcast",
+                        "wind": 9, "wind_dir": "NW", "gust": 22, "humidity": 61},
+            "hourly": [], "daily": [{"high": 36}], **more}
 
     monkeypatch.setattr(hub.forecasts, "home", home)
     monkeypatch.setattr(hub.forecasts, "forecast", forecast)
@@ -153,6 +162,7 @@ def test_rain_soon_shows_each_quarter_hour_or_when_it_is_next_likely(tablet, hub
     assert got["line"].startswith("Heavy rain")
     cols = got["card"]["columns"]
     assert [c["sub"] for c in cols][:5] == ["Dry", "Light", "Steady", "Heavy", "Dry"]
+    assert [c["art"] for c in cols][:5] == [None, "drizzle", "rain", "extreme-rain", None]
     assert [c["top"] for c in cols][:3] == ["Now", "6", "6:15"] and cols[3]["tone"] == "warn"
     _forecast(hub, monkeypatch, minutely=[{"t": "2026-12-23T17:45", "precip": 0}],
               hourly=[{"t": "2026-12-24T03:00", "rain_chance": 20}, {"t": "2026-12-24T16:00", "rain_chance": 70}])
@@ -169,7 +179,7 @@ def test_rain_soon_shows_each_quarter_hour_or_when_it_is_next_likely(tablet, hub
 def test_outside_and_what_to_wear(tablet, hub, monkeypatch):
     _forecast(hub, monkeypatch)
     got = _show(hub, tablet, {"tile": "outside"}, {"tile": "wear"})
-    assert got["outside"]["card"] == {"icon": "☁️", "big": "34°",
+    assert got["outside"]["card"] == {"icon": "☁️", "art": "overcast", "big": "34°",
                                       "sub": "Overcast · feels like 25° · wind NW 9 mph, gusts 22 · humidity 61%"}
     assert [c["sub"] for c in got["wear"]["card"]["columns"]] == ["Winter coat", "Gloves and hat", "Sneakers"]
 
@@ -204,6 +214,11 @@ def test_the_weeks_ahead_in_words(tablet, hub, monkeypatch, sky):
     assert [r["sub"] for r in rows] == ["60% chance warmer", "About normal for the time of year"]
 
 
+def test_every_moon_and_dry_weather_has_a_picture():
+    moons = {"moon-" + n.removesuffix(" moon").lower().replace(" ", "-") for n in W.PHASE_NAMES}
+    assert moons | {"umbrella"} <= PICTURES
+
+
 def test_the_moon(tablet, hub, monkeypatch):
     # A total eclipse is a new moon, and the December full moon of 2026 is at 01:28 UTC on the 24th.
     new = W.moon_angle(datetime(2026, 8, 12, 17, 37, tzinfo=timezone.utc))
@@ -212,6 +227,7 @@ def test_the_moon(tablet, hub, monkeypatch):
     assert abs(full - datetime(2026, 12, 24, 1, 28, tzinfo=timezone.utc)) < timedelta(hours=3)
     _at(hub, monkeypatch, "2026-12-16T21:00:00")
     card = _show(hub, tablet, {"tile": "moon"})["moon"]["card"]
+    assert card["art"] == "moon-first-quarter"
     assert card["big"] == "First quarter" and "full moon Wed, Dec 23" in card["sub"]
 
 
@@ -244,3 +260,23 @@ def test_a_new_question_every_day(tablet, hub, monkeypatch):
         _at(hub, monkeypatch, f"2026-12-{day:02d}T18:00:00")
         seen.add(hub.wall_tiles.cards.question(None, {})["card"]["text"])
     assert len(seen) == 28 and len(set(QUESTIONS)) == len(QUESTIONS)
+
+
+def test_every_kind_of_weather_has_a_picture_by_day_and_by_night():
+    names = {weather.art(code, day) for code in weather.WMO for day in (True, False)}
+    # The pictures in the TV repository, wall/src/main/assets/weather: a name that isn't there shows as an emoji.
+    assert names | set(weather.HA_ART.values()) <= PICTURES and None not in names
+    assert set(weather.HA_ART) == set(weather.HA_WORDS) - {"exceptional"}
+    assert (weather.art(0), weather.art(0, False), weather.art(63, False)) == ("clear-day", "clear-night", "rain")
+    assert weather.art(None) is None and weather.art(12345) is None
+
+
+def test_the_forecast_names_its_pictures():
+    fc = F.shape_forecast({
+        "current": {"time": "2026-12-23T19:15", "temperature_2m": 40, "weather_code": 80, "is_day": 0},
+        "hourly": {"time": ["2026-12-23T19:00", "2026-12-24T09:00"], "temperature_2m": [41, 45], "weather_code": [3, 1],
+                   "is_day": [0, 1]},
+        "daily": {"time": ["2026-12-23"], "weather_code": [75]}})
+    assert fc["now"]["art"] == "partly-cloudy-night-rain"
+    assert [h["art"] for h in fc["hourly"]] == ["partly-cloudy-night-rain", "mostly-clear-day"]
+    assert fc["daily"][0]["art"] == "extreme-snow"
