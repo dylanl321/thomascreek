@@ -12,6 +12,7 @@ GET    /v1/wall/data?id=            what the wall's own tiles on that screen sho
 POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
 POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
 GET    /v1/wall/photos/{id}         one of the family's pictures for backgrounds and photo frames (hub/wallphotos.py)
+GET    /v1/wall/scenes/{name}       the house by the creek, for backgrounds (hub/wallidle.py)
 GET    /v1/wall/radar/{view}/{time}/{w}x{h}.jpg   one radar picture, as `radar` lists them (hub/wallradar.py)
 GET    /v1/wall/update?version_code the wall app's own update (hub/phoneapp.py WallApp)
 GET    /v1/wall/update/apk
@@ -27,7 +28,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .. import wallphotos
+from .. import wallidle, wallphotos
 from ..faults import note
 from ..policy import WALL_PLATFORM
 from ..state import Hub
@@ -137,7 +138,8 @@ async def data(request: Request, id: str | None = None, c: Caller = Depends(call
         screen = h.wall.body(c.subject, c.device.get("id"), id)["screen"]
     except WallError as exc:
         raise _fail(exc) from None
-    layouts = [screen["layout"], (screen.get("idle") or {}).get("layout") or []]
+    idle = screen.get("idle") or {}
+    layouts = [screen["layout"], idle.get("layout") or [], (idle.get("night") or {}).get("layout") or []]
     layouts += [p["layout"] for p in screen.get("pages") or []]
     out: dict[str, Any] = {"tiles": await h.wall_tiles.data(request.app, c.subject, layouts)}
     if any(x["id"] == "steam_shower" for x in screen["links"]) and not c.subject.is_child_like:
@@ -188,6 +190,17 @@ async def photo(pid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) ->
     if path is None:
         raise error(404, "not_found", "That picture was removed")
     return FileResponse(path, media_type=wallphotos.TYPES[path.suffix[1:]],
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/scenes/{name}")
+async def scene(name: str, c: Caller = Depends(caller)) -> Response:
+    if c.subject.role not in VIEWERS:
+        raise error(403, "forbidden", "Wall pictures are for the household's own devices")
+    path = wallidle.scene_file(name)
+    if path is None:
+        raise error(404, "not_found", "No such picture")
+    return FileResponse(path, media_type="image/webp",
                         headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 

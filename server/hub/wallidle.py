@@ -1,0 +1,176 @@
+"""What a wall tablet shows while nobody uses it: the screensaver through the day, the house behind it, and the night.
+
+Dylan, Dec 23 2026, wants to choose what is on the screensaver, "like weather, alerts ect", and on Dec 24 more of it. The
+look itself is arranged by `wallscreens.compose_idle`; this is what changes by the hour, so a tablet with an old app
+gets most of it too. Three things:
+
+- `through_day`: the look stays, what is on it follows the hour (coats in the morning, dinner and bedtimes later on).
+- The `house` background: pictures of the house drawn for each season and time of day (tools/wall_scenes.py), sent to
+  the tablet as a photo it already knows how to show.
+- `night`: a dim clock on black, more of it only when somebody stands there. `at_night` picks it: `clock`, `same` or
+  `dark`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+FOLDER = Path(__file__).with_name("wall_scenes")
+SCENE_RE = re.compile(r"^([a-z]+-[a-z]+-(?:wide|tall))\.([0-9a-f]{10})\.webp$")
+AT_NIGHT = {"clock": "A dim clock", "same": "The same as by day", "dark": "Nothing, a dark screen"}
+NIGHT_BRIGHTNESS = 0.05
+SUNRISE, SUNSET = 7 * 60, 18 * 60 + 30      # until the forecast says better
+TWILIGHT = 45                               # minutes either side of the sun coming up or going down
+
+# What is worth a look when, for the looks that follow the day. In order: a look with room for two takes the first two.
+BY_PART: dict[str, tuple[str, ...]] = {
+    "morning": ("heads_up", "glance", "weather", "wear", "calendar"),
+    "day": ("heads_up", "glance", "weather", "calendar", "days_until"),
+    "evening": ("heads_up", "glance", "meals", "bedtimes", "forecast"),
+}
+
+
+def part_of_day(now: datetime) -> str:
+    return "morning" if 4 <= now.hour < 11 else "day" if 11 <= now.hour < 16 else "evening"
+
+
+# ---------------------------------------------------------------- the house, by season and light
+
+def season(now: datetime) -> str:
+    if now.month == 12:
+        return "christmas"
+    return ("winter", "spring", "summer", "autumn")[now.month % 12 // 3]
+
+
+def light(minute: int, sunrise: int = SUNRISE, sunset: int = SUNSET) -> str:
+    if abs(minute - sunrise) <= TWILIGHT:
+        return "dawn"
+    if abs(minute - sunset) <= TWILIGHT:
+        return "dusk"
+    return "day" if sunrise < minute < sunset else "night"
+
+
+def _sun(h: Any, key: str, default: int) -> int:
+    """Today's sunrise or sunset as minutes after midnight, from the forecast the hub already has."""
+    try:
+        at = datetime.fromisoformat(str((h.smart.weather.data or {}).get(key)))
+    except (AttributeError, ValueError):
+        return default
+    if at.tzinfo is not None:
+        at = at.astimezone(h.policy.tz)
+    return at.hour * 60 + at.minute
+
+
+@lru_cache(maxsize=64)
+def _path(name: str) -> str | None:
+    f = FOLDER / f"{name}.webp"
+    if not f.is_file():
+        return None
+    # The tablet keeps a picture for good under its address, so a redrawn one gets a new address.
+    return f"/v1/wall/scenes/{name}.{hashlib.sha256(f.read_bytes()).hexdigest()[:10]}.webp"
+
+
+def scene(h: Any, tall: bool) -> str | None:
+    now = h.policy.now()
+    lit = light(now.hour * 60 + now.minute, _sun(h, "sunrise", SUNRISE), _sun(h, "sunset", SUNSET))
+    return _path(f"{season(now)}-{lit}-{'tall' if tall else 'wide'}")
+
+
+def scene_file(name: str) -> Path | None:
+    """The picture behind an address from `scene`, or None for anything else."""
+    m = SCENE_RE.match(name)
+    f = FOLDER / f"{m[1]}.webp" if m else None
+    return f if f and f.is_file() else None
+
+
+def behind(h: Any, bg: dict[str, Any], tall: bool) -> dict[str, Any]:
+    """The house as a photo, and the sky in place of photos nobody has added yet: never an empty black screen."""
+    kind = bg.get("kind")
+    if kind == "house" and (path := scene(h, tall)):
+        return {**bg, "kind": "photo", "images": [path]}
+    if kind == "house" or kind in ("photo", "album") and not bg.get("images"):
+        return {**{k: v for k, v in bg.items() if k not in ("images", "every_s")}, "kind": "sky"}
+    return bg
+
+
+# ---------------------------------------------------------------- the screensaver for this hour
+
+def night_window(h: Any, screen: dict[str, Any]) -> dict[str, Any]:
+    """The screen's own night, else the house's quiet hours."""
+    if screen.get("night"):
+        return dict(screen["night"])
+    quiet = h.home_alerts.settings()["quiet"]
+    return {"from": quiet["from"], "to": quiet["to"], "brightness": NIGHT_BRIGHTNESS}
+
+
+def night(h: Any, screen: dict[str, Any], face: str) -> dict[str, Any] | None:
+    """The screensaver for the night, or None to keep the day's. Tiles with `near` wait until somebody stands there."""
+    idle = screen["idle"]
+    choice = idle.get("at_night") or ("clock" if idle.get("style") and not screen.get("kids") else "same")
+    if choice == "same":
+        return None
+    out = {**night_window(h, screen), "dim": 0.0, "layout": [], "background": {"kind": "color", "colors": ["#000000"]}}
+    if choice == "dark":
+        return {**out, "brightness": 0.01}
+    grid = screen.get("grid") or {}
+    cols, rows = int(grid.get("cols") or 12), int(grid.get("rows") or 8)
+    edge, mid = cols // 6, rows // 2
+    near = {"bare": True, "near": True}
+    out["layout"] = [
+        {"tile": "heads_up", "x": 0, "y": 0, "w": cols, "h": 1, "params": {"bare": True}},
+        {"tile": "clock", "x": edge, "y": mid - 2, "w": cols - 2 * edge, "h": 3,
+         "params": {"bare": True, "style": "hero", "face": face}},
+        {"tile": "glance", "x": 0, "y": mid + 1, "w": cols, "h": 1, "params": near},
+        {"tile": "weather", "x": edge, "y": mid + 2, "w": cols - 2 * edge, "h": 2, "params": near},
+    ]
+    return out
+
+
+def dress(h: Any, screen: dict[str, Any]) -> None:
+    """The screensaver of this copy of a screen, as it is at this hour."""
+    from .wallscreens import COLS, ROWS, compose_idle
+
+    idle = screen.get("idle")
+    if not idle:
+        return
+    grid = screen.get("grid") or {}
+    cols, rows = int(grid.get("cols") or COLS), int(grid.get("rows") or ROWS)
+    face = str(idle.get("face") or "digital")
+    if idle.get("through_day") and idle.get("style"):
+        idle["layout"] = compose_idle(idle["style"], list(BY_PART[part_of_day(h.policy.now())]), cols, rows, face) \
+            or idle["layout"]
+    if own := night(h, screen, face):
+        idle["night"] = own
+    for k in ("through_day", "at_night"):   # the page's own notes, not the tablet's
+        idle.pop(k, None)
+
+
+class WallHours:
+    """Tells the tablets when the hour changed what they should show. They read their screen again only now and then,
+    but ask for `/v1/wall/now` and the tiles all the time, and those go through the same body."""
+
+    def __init__(self, hub: Any):
+        self.hub = hub
+        self._was: dict[str, str] = {}
+
+    def seen(self, device_id: str | None, screen: dict[str, Any]) -> None:
+        if not device_id or not screen.get("idle"):
+            return
+        idle = screen["idle"]
+        now = repr((screen["id"], [(t["tile"], t["x"], t["y"]) for t in idle["layout"]],
+                    [(p.get("background") or {}).get("images") for p in (screen, idle)
+                     if (p.get("background") or {}).get("kind") == "photo"]))
+        was, self._was[device_id] = self._was.get(device_id), now
+        if was is None or was == now or was.split(",", 1)[0] != now.split(",", 1)[0]:
+            return          # the first look, nothing new, or another screen (which has its own event)
+        try:
+            for kind in ("wall_screen", "wall_data"):
+                self.hub.bus.publish({"type": kind, "data": {"id": screen["id"], "at": time.time()}})
+        except Exception:  # noqa: BLE001  a missed nudge only means the tablet picks it up on its next poll
+            pass

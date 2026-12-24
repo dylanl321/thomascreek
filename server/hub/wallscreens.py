@@ -23,7 +23,7 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
-from . import wallphotos
+from . import wallidle, wallphotos
 from .policy import WALL_PLATFORM, Subject
 from .wallcards import CARDS
 
@@ -82,6 +82,7 @@ MAX_PAGES = 8                   # besides the first
 # What may lie behind the tiles, for a screen, one of its pages or its screensaver. Without one, the theme's own.
 BACKGROUNDS: dict[str, str] = {
     "color": "One colour", "gradient": "Blended colours", "sky": "Sky, following the time of day and the weather",
+    "house": "The house by the creek, by season and time of day",
     "photo": "A photo", "album": "Photos, one after another",
 }
 MOTIONS: dict[str, str] = {
@@ -90,11 +91,15 @@ MOTIONS: dict[str, str] = {
 }
 # The screensaver's ready-made looks and what may be on it, arranged by compose_idle().
 IDLE_STYLES: dict[str, str] = {
-    "clock": "Big clock", "photo": "Photo frame", "dashboard": "Dashboard", "blank": "Only the background",
+    "clock": "Big clock", "scene": "Clock in the sky, the picture clear below",
+    "photo": "Photo frame", "dashboard": "Dashboard", "blank": "Only the background",
 }
-IDLE_SHOWS = ("heads_up", "weather", "hourly", "forecast", "calendar", "now_playing", "summary", "days_until", "trips",
-              "meals", "games", "bins", "appliances", "bedtimes", "sun", "people", "note", "photo")
-FACES = {"digital": "Digital", "bold": "Bold", "stacked": "Stacked", "analog": "Hands", "words": "In words"}
+IDLE_SHOWS = ("heads_up", "glance", "weather", "hourly", "forecast", "calendar", "now_playing", "summary", "days_until",
+              "trips", "meals", "games", "bins", "appliances", "bedtimes", "sun", "people", "note", "photo",
+              "wear", "rain", "chores", "moon", "question")
+# An app from before 0.7.0 draws the last two as Digital.
+FACES = {"digital": "Digital", "bold": "Bold", "stacked": "Stacked", "analog": "Hands", "words": "In words",
+         "ring": "Ring", "arc": "The sun's path"}
 
 THEME_COLORS = ("bg", "surface", "text", "muted", "accent", "ok", "warn", "alert")
 
@@ -248,12 +253,19 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
     if style == "blank":
         return out
     tall = rows > cols
+    glance = "glance" in shows          # one line of its own, never squeezed in beside the rest
+    shows = [k for k in shows if k != "glance"][:12]    # more than that is wallpaper
     clock: tuple[int, int, int, int]
     if style == "photo":  # everything low, so the picture stays clear
         half = cols if tall else cols // 2
-        clock = (0, rows - (6 if tall and shows else 3), half, 3)
+        clock = (0, rows - (6 if tall and (shows or glance) else 3), half, 3)
         area = (0, rows - 3, cols, 3) if tall else (half, rows - 3, cols - half, 3)
         shows = shows[:2]
+    elif style == "scene":  # everything high: the house stands in the lowest quarter
+        clock = (0, 1, cols, 3 if tall or not glance else 2)
+        top = clock[1] + clock[3]
+        area = (0, top, cols, rows - rows // 4 - top)
+        shows = shows[:4 if tall else 3]
     elif style == "dashboard" and not tall:
         side = cols // 3
         clock = (0, 1, side, 3)
@@ -263,10 +275,14 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
             shows.remove("weather")
     else:
         edge = cols // 6
-        clock = (edge, 1, cols - 2 * edge, 3) if shows else (edge, rows // 2 - 2, cols - 2 * edge, 4)
+        full = shows or glance
+        clock = (edge, 1, cols - 2 * edge, 3) if full else (edge, rows // 2 - 2, cols - 2 * edge, 4)
         area = (0, 4, cols, rows - 4)
     put("clock", *clock, style="hero", face=face)
     ax, ay, aw, ah = area
+    if glance:
+        put("glance", ax, ay, aw, 1)
+        ay, ah = ay + 1, ah - 1
     lines = max(1, min(ah // 2, -(-len(shows) // max(1, aw // 4))))
     for n in range(lines):
         row = shows[n::lines]
@@ -371,6 +387,13 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
             screen["idle"]["background"] = behind
         if style in IDLE_STYLES:
             screen["idle"].update(style=style, shows=shows, face=str(idle.get("face") or "digital")[:20])
+            if idle.get("through_day") is True:
+                screen["idle"]["through_day"] = True
+        at_night = idle.get("at_night")
+        if at_night is not None:
+            if at_night not in wallidle.AT_NIGHT:
+                raise WallError(400, "bad_screen", f"At night is one of {', '.join(wallidle.AT_NIGHT)}")
+            screen["idle"]["at_night"] = at_night
     night = raw.get("night")
     if night is not None:
         if not isinstance(night, dict) or not TIME_RE.match(str(night.get("from"))) \
@@ -433,6 +456,7 @@ def check_theme(tid: str, raw: Any) -> dict[str, Any]:
 class WallScreens:
     def __init__(self, hub: Any):
         self.hub = hub
+        self.hours = wallidle.WallHours(hub)
 
     # Screens and themes: the saved ones over the starters (a saved one with a starter's id replaces it).
     def screens(self) -> dict[str, dict[str, Any]]:
@@ -637,24 +661,30 @@ class WallScreens:
         extra = screen.pop("_extra", None) or {}
         themes = self.themes()
         theme = self.hub.wall_kids.theme(s, themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]])
+        wallidle.dress(self.hub, screen)
         screen.pop("kids", None)
         cards = self._draws(device_id, CARDS_FROM)
         hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM}.items()
                   if not self._draws(device_id, since)}
         screen["layout"] = self._for(s, screen["layout"], hidden)
-        self._pictures(screen)
+        tall = (screen.get("grid") or {}).get("rows", ROWS) > (screen.get("grid") or {}).get("cols", COLS)
+        self._pictures(screen, tall)
         if screen.get("idle"):
-            screen["idle"]["layout"] = self._for(s, screen["idle"]["layout"], hidden)
-            self._pictures(screen["idle"])
+            night = screen["idle"].get("night") or {"layout": []}
+            for part in (screen["idle"], night):
+                part["layout"] = self._for(s, part["layout"], hidden)
+            self._pictures(screen["idle"], tall)
             for k in ("style", "shows", "face"):  # the page's own notes, not the tablet's
                 screen["idle"].pop(k, None)
         pages = [{**p, "layout": self._for(s, p["layout"], hidden)} for p in screen.pop("pages", None) or []]
         for p in pages:
-            self._pictures(p)
+            self._pictures(p, tall)
         if cards and any(p["layout"] for p in pages):
             screen["pages"] = [p for p in pages if p["layout"]]
         self._data_keys([screen["layout"], (screen.get("idle") or {}).get("layout") or [],
+                         ((screen.get("idle") or {}).get("night") or {}).get("layout") or [],
                          *(p["layout"] for p in screen.get("pages") or [])])
+        self.hours.seen(device_id if not want else None, screen)
         screen.pop("updated_at", None)
         # What this screen opens (a pill on the top strip); a screen opened that way links nowhere, it goes back.
         names = self.screens()
@@ -702,14 +732,16 @@ class WallScreens:
                 if seen.setdefault(k, t.get("params") or {}) != (t.get("params") or {}):
                     t["data"] = f"{k}#{n}"
 
-    def _pictures(self, part: dict[str, Any]) -> None:
+    def _pictures(self, part: dict[str, Any], tall: bool = False) -> None:
         """Where the tablet reads a background's photos. An album with none chosen is every photo."""
         bg = part.get("background")
         if not isinstance(bg, dict):
             part.pop("background", None)
-        elif bg.get("kind") in ("photo", "album"):
+            return
+        if bg.get("kind") in ("photo", "album"):
             got = wallphotos.paths(self.hub, bg.pop("photos", None))
             bg["images"] = got[:1] if bg["kind"] == "photo" else got
+        part["background"] = wallidle.behind(self.hub, bg, tall)
 
     def _for(self, s: Subject, layout: list[dict[str, Any]], hidden: Collection[str] = ()) -> list[dict[str, Any]]:
         out = []

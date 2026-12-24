@@ -30,6 +30,7 @@ from . import kept, kidbedtime
 from .home import iso
 from .policy import Subject
 from .smart import alert_when, clock
+from .wallglance import glance
 from .wallweather import WeatherCards
 
 log = logging.getLogger("hub.wallcards")
@@ -62,6 +63,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "lights_on": ("Lights on", "Which lights are on, and a way to turn them off", 3, 3),
     "open_things": ("Left open or on", "Doors, garage, ovens and lights still on", 4, 2),
     "heads_up": ("Heads up", "Weather warnings and anything left open; gone when all is well", 6, 1),
+    "glance": ("At a glance", "The one thing worth knowing right now, in a line", 12, 1),
     "bins": ("Bins", "When trash and recycling go out", 3, 1),
     "trips": ("Next trip", "Days until the next trip", 3, 2),
     "days_until": ("Days until", "Your own countdown, or the next holiday", 3, 2),
@@ -200,6 +202,9 @@ class WallCards(WeatherCards):
 
     def makers(self) -> dict[str, Callable[[Subject, dict[str, Any]], Any]]:
         return {k: getattr(self, k) for k in CARDS}
+
+    async def glance(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return await glance(self, s, tile)
 
     async def make(self, kind: str, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         name = CARDS[kind][0]
