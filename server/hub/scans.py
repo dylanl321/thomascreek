@@ -46,6 +46,7 @@ KV_INDEX = "scans.index"
 CONVERTER = 2
 KV_HOUSE = "scans.house"
 KV_LAYOUT = "scans.layout"
+KV_FIXES = "scans.fixes"
 MAX_UPLOAD = 600 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 MAX_MEMBERS = 5000
@@ -690,7 +691,116 @@ def _house_config(plans: list[dict[str, Any]], spots: dict[str, Any]) -> dict[st
     return {"rooms": rooms}
 
 
-def _build_house(h: Any, ready: list[dict[str, Any]], spots: dict[str, Any] | None = None) -> dict[str, Any]:
+# -- corrections by hand ----------------------------------------------------------------------------------------------
+# What a scan missed or got wrong on the whole-house plan (hub/roomkit/fixes.py), room by room. Kept in the room's own
+# frame with the scan and outline they were made on: a new scan of the room, or its rooms drawn again, sets them aside.
+def _built(h: Any) -> dict[str, dict[str, Any]]:
+    """The rooms of the house plan as last drawn, by room key."""
+    try:
+        rooms = json.loads((house_dir(h) / "house.json").read_text())["rooms"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return {_room_key(str(r["name"])): r for r in rooms}
+
+
+def _saved_fixes(h: Any) -> dict[str, dict[str, Any]]:
+    raw = h.db.kv_get(KV_FIXES)
+    rooms = raw.get("rooms") if isinstance(raw, dict) else None
+    return rooms if isinstance(rooms, dict) else {}
+
+
+def _fits(plan: dict[str, Any], fix: dict[str, Any]) -> bool:
+    return bool(plan["scan_id"] == fix.get("scan_id") and [list(p) for p in plan["outline"]] == fix.get("outline"))
+
+
+def _ready(h: Any) -> list[dict[str, Any]]:
+    return [r for r in records(h) if r.get("status") == "ready"]
+
+
+def fixes(h: Any) -> dict[str, Any]:
+    """The corrections made, and what the scans put in each room with the ids to hide (house plan metres; sync)."""
+    fix_mod = __import__("hub.roomkit.fixes", fromlist=["contents"])
+    built, saved = _built(h), _saved_fixes(h)
+    made: dict[str, Any] = {}
+    rooms: list[dict[str, Any]] = []
+    for plan in _gather_plans(h, _ready(h)):
+        key = _room_key(str(plan["name"]))
+        if key not in built:
+            continue
+        move = fix_mod.to_house(built[key]["placement"])
+        rooms.append(fix_mod.contents(plan, move))
+        if key in saved and _fits(plan, saved[key]):
+            made[str(plan["name"])] = fix_mod.moved(saved[key]["fix"], move)
+    return {"fixes": made, "rooms": rooms}
+
+
+def check_fixes(h: Any, rooms: dict[str, dict[str, Any] | None]) -> dict[str, dict[str, Any] | None]:
+    """Corrections as sent (house plan metres) made ready to keep, by room key. Sync, reads the plans from disk."""
+    fix_mod = __import__("hub.roomkit.fixes", fromlist=["apply"])
+    built = _built(h)
+    plans = {_room_key(str(p["name"])): p for p in _gather_plans(h, _ready(h))}
+    names = {k: str(p["name"]) for k, p in plans.items()}
+    out: dict[str, dict[str, Any] | None] = {}
+    for name, fix in rooms.items():
+        key = _room_key(name)
+        if fix is None:
+            out[key] = None
+            continue
+        if key not in plans or key not in built:
+            raise ScanError(400, "bad_fixes", f"There's no room called {name[:80]} on the plan.")
+        points = [p for k in ("openings", "stairs") for part in fix[k] for p in (part["a"], part["b"])]
+        points += [p for k in ("items", "spaces") for part in fix[k] for p in part["outline"]]
+        points += [fix["label"]] if fix.get("label") else []
+        if any(not math.isfinite(v) or abs(v) > 500 for p in points for v in p):
+            raise ScanError(400, "bad_fixes", f"A correction to {name[:80]} is off the plan. Use the plan's metres.")
+        plan = plans[key]
+        local = fix_mod.moved(fix, fix_mod.to_room(built[key]["placement"]))
+        known = {str(x["id"]) for x in [*(plan.get("openings") or []), *(plan.get("objects") or [])]}
+        lost = [i for i in local["hide"] if i not in known]
+        if lost:
+            raise ScanError(400, "bad_fixes", f"{names[key]} has nothing called {lost[0][:60]} to hide.")
+        try:
+            fix_mod.apply(plan, local, names)
+        except fix_mod.FixError as exc:
+            raise ScanError(400, "bad_fixes", str(exc)) from None
+        out[key] = {"scan_id": plan["scan_id"], "outline": [list(p) for p in plan["outline"]], "fix": local}
+    return out
+
+
+def keep_fixes(h: Any, checked: dict[str, dict[str, Any] | None]) -> None:
+    """Replace the corrections of the rooms given; None takes a room's corrections away."""
+    now = {k: v for k, v in _saved_fixes(h).items() if k not in checked}
+    now.update({k: v for k, v in checked.items() if v is not None})
+    h.db.kv_set(KV_FIXES, {"rooms": now, "updated_at": time.time()})
+
+
+def _corrected(plans: list[dict[str, Any]], saved: dict[str, dict[str, Any]],
+               notes: list[str]) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    """The plans to draw, by name, and which of them carry corrections."""
+    fix_mod = __import__("hub.roomkit.fixes", fromlist=["apply"])
+    names = {_room_key(str(p["name"])): str(p["name"]) for p in plans}
+    drawn: dict[str, dict[str, Any]] = {}
+    done: set[str] = set()
+    for p in plans:
+        name = str(p["name"])
+        drawn[name] = p
+        rec = saved.get(_room_key(name))
+        if rec is None:
+            continue
+        if not _fits(p, rec):
+            notes.append(f"{name}: scanned or drawn again, so its corrections were set aside; make them again")
+            continue
+        try:
+            drawn[name] = fix_mod.apply(p, rec["fix"], names)
+            done.add(name)
+        except fix_mod.FixError as exc:
+            notes.append(f"{name}: {exc}")
+    fix_mod.unlabel(list(drawn.values()))
+    return drawn, done
+
+
+def _build_house(h: Any, ready: list[dict[str, Any]], spots: dict[str, Any] | None = None,
+                 saved: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Assemble and write scans/house (sync, in a worker thread). Returns the summary kept in the kv."""
     import importlib
 
@@ -710,7 +820,7 @@ def _build_house(h: Any, ready: list[dict[str, Any]], spots: dict[str, Any] | No
         if bs:
             p["story"] = story[bs["room"]]
     built = house_mod.assemble(plans, config)
-    by_name = {p["name"]: p for p in plans}
+    by_name, corrected = _corrected(plans, saved or {}, built["notes"])
     tmp = out.with_name(out.name + ".new")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -720,7 +830,8 @@ def _build_house(h: Any, ready: list[dict[str, Any]], spots: dict[str, Any] | No
     os.replace(tmp, out)
     scan_of = {p["name"]: p["scan_id"] for p in plans}
     rooms = [{"name": r.get("name"), "scan_id": scan_of.get(r.get("name")), "story": int(r.get("story") or 0),
-              "placed_by": r.get("method"), "joined_to": r.get("linked_to")} for r in built.get("rooms") or []]
+              "placed_by": r.get("method"), "joined_to": r.get("linked_to"),
+              "corrected": r.get("name") in corrected} for r in built.get("rooms") or []]
     stories = [{"level": int(s.get("level") or 0), "name": s.get("name")} for s in built.get("stories") or []]
     return {"rooms": rooms, "stories": stories, "notes": [str(n) for n in built.get("notes") or []][:30],
             "scans": len({p["scan_id"] for p in plans}), "built_at": time.time()}
@@ -730,9 +841,9 @@ async def rebuild_house(h: Any) -> dict[str, Any]:
     """Join every ready scan into one house. Never raises: a failure keeps the last house and is logged."""
     lock = _locks(h).setdefault("__house__", asyncio.Lock())
     async with lock:
-        ready = [r for r in records(h) if r.get("status") == "ready"]
+        ready = _ready(h)
         try:
-            summary = await asyncio.to_thread(_build_house, h, ready, layout(h)["rooms"])
+            summary = await asyncio.to_thread(_build_house, h, ready, layout(h)["rooms"], _saved_fixes(h))
         except Exception as exc:  # noqa: BLE001  the per-scan plans still stand
             log.warning("whole-house plan failed: %s", type(exc).__name__)
             return house(h)
