@@ -727,6 +727,21 @@ async def test_an_old_pool_answers_while_the_next_is_built(hub, monkeypatch):
     assert (await tvfind._pool_cached(hub, False))[1] == {"n": 3}
 
 
+async def test_an_old_kids_pool_is_never_served(hub, monkeypatch):
+    """A parent may have switched a category off since it was built."""
+    from hub import tvfind
+
+    tvfind.forget_answers()
+    built: list[int] = []
+    monkeypatch.setattr(tvfind, "_pool", lambda h, kids: built.append(1) or ([], {"n": len(built)}))
+    assert (await tvfind._pool_cached(hub, True))[1] == {"n": 1}
+    at, pool = tvfind._pools[True]
+    tvfind._pools[True] = (at - tvfind.POOL_TTL_S - 1, pool)
+    plain = await tvfind._plain_now(hub, {}, kids=True, viewer=None, who=None, skip_set=set(), allow=None, allow_key="")
+    assert "Still getting the library ready" in plain["reply"]
+    assert (await tvfind._pool_cached(hub, True))[1] == {"n": 2}
+
+
 async def test_the_ranking_somebody_waits_for_goes_before_the_guesses(hub, monkeypatch):
     """Dec 24 2026 stall log: a press shared the interpreter with the guesses for the other answers."""
     from hub import tvfind

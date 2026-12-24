@@ -465,7 +465,7 @@ async def _pool_cached(h: Any, kids: bool) -> tuple[list[dict[str, Any]], dict[s
         build = asyncio.get_running_loop().create_task(make())
         build.add_done_callback(lambda t: t.cancelled() or t.exception())  # looked at, also when nobody waits
         _pool_builds[kids] = build
-    if hit and age < POOL_KEEP_S:
+    if hit and age < POOL_KEEP_S and not kids:  # what a child may see can have changed since: kids get the new one
         return hit[1]  # type: ignore[no-any-return]
     return await asyncio.shield(build)  # type: ignore[no-any-return]
 
@@ -590,6 +590,8 @@ async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, viewer: str
     the full answer. With `build`, a library not read yet is waited for rather than answered "still loading"."""
     news = _news(h)
     hit = _pools.get(kids)
+    if hit and kids and time.time() - hit[0] >= POOL_TTL_S:
+        hit = None  # what a child may see can have changed since
     if not hit and build:
         hit = (time.time(), await _pool_cached(h, kids))
     if not hit:
