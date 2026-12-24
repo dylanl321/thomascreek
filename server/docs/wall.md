@@ -190,6 +190,10 @@ kids' one or a child is picked on it), and never the provider's grown-up section
   {id, title}` (with a `next` button), `audio[]` and `subtitles[]` `{id, name, detail?, on}` (from a TV app that lists its
   tracks), `pad[{key, title}]` (the arrows, OK, Back and Home of the TV's own remote, also for other apps). The skip buttons
   are `skip_back` (10 s) and `skip_forward` (30 s). A TV app that says it is paused gets one `play` or `pause` button and `state: paused`.
+- The projector itself (`hub/projector.py`, PJLink, its address and password on the admin page): a tile whose `params.name`
+  says "projector" gets `now.projector` (`on, off, warming, cooling`), a line that says when it and the TV disagree, and a
+  `power_on` or `power_off` button then. HDMI-CEC keeps switching it; the hub steps in 20 s after a start when it is still
+  off, and 45 s after a turn-off here when it is still on and shows the Apple TV's input.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
 picture last. `params.style` is `grid` (default), `one_big` (the `lead` large, the rest beside it) or `single` (only the
