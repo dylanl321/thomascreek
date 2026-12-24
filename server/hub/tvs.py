@@ -353,7 +353,7 @@ def _now_playing(h: Any, playing: Any) -> dict[str, Any] | None:
     if not isinstance(playing, dict):
         return None
     keys = ("kind", "title", "name", "number", "channel_key", "movie_id", "series_id", "episode_id", "position_s",
-            "duration_s")
+            "duration_s", "paused")
     out = {key: playing.get(key) for key in keys if playing.get(key) is not None}
     if not out:
         return None

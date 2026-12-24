@@ -66,6 +66,7 @@ from .tvapp_common import (  # noqa: F401  (re-exported: other modules import th
     INSTALL_TTL_S,
     IPTV_SECRETS,
     KV_BOXES,
+    _play_tracks,
     KV_BUILDS,
     KV_COMMANDS,
     KV_CONFIG_VERSION,
@@ -145,6 +146,7 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
 
     def record_state(self, install_id: str, body: dict[str, Any]) -> dict[str, Any]:
         playing = self._playing(body.get("playing"))
+        tracks = _play_tracks((body.get("playing") or {}).get("tracks")) if playing else []
         health = self._health(body.get("health"))
         foreground = bool(body.get("foreground", True))
         now = time.time()
@@ -154,6 +156,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
             raise TvAppError(401, "revoked", "This TV was removed on the hub")
         exits = health.pop("exits", None) or []
         tv.update(playing=playing, foreground=foreground, health=health, state_at=now, last_seen_at=now)
+        # Beside `playing`, which goes out to every phone and into the history: only a remote needs these.
+        tv["tracks"] = tracks
         if exits:
             from .tvweek import note_exits
 
@@ -277,6 +281,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         kind = raw.get("kind")
         if kind in ("live", "catchup", "movie", "episode"):
             out["kind"] = kind
+        if isinstance(raw.get("paused"), bool):
+            out["paused"] = raw["paused"]
         start = _play_start(raw.get("start"))
         if start is not None:
             out["start"] = start

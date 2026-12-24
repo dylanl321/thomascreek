@@ -156,7 +156,8 @@ def _now_playing(h: Any, tv: dict[str, Any], now: float) -> dict[str, Any] | Non
     a phone moves the bar on by that age instead of standing still between reports."""
     out = tvs._now_playing(h, tv.get("playing"))
     if out is not None and out.get("position_s") is not None and tv.get("state_at"):
-        out["position_age_s"] = int(min(max(now - float(tv["state_at"]), 0.0), POSITION_AGE_MAX_S))
+        age = 0.0 if out.get("paused") else now - float(tv["state_at"])     # a paused film stays where it is
+        out["position_age_s"] = int(min(max(age, 0.0), POSITION_AGE_MAX_S))
     return out
 
 

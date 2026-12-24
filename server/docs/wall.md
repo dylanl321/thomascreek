@@ -184,7 +184,12 @@ kids' one or a child is picked on it), and never the provider's grown-up section
 - `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
   hub turns the TV on, opens Thomas Creek TV from the Apple TV's list of apps (its link makes tvOS ask first) and hands it
   the title. A start that fails is taken back, so nothing plays later.
-- `POST /v1/wall/media/press` `{key}`: a key from `now.buttons`.
+- `POST /v1/wall/media/press` `{key, position_s?, track?}`: a key from `now.buttons` or `now.pad`, `seek` with `position_s`, or
+  `track` with an id from `now.audio` or `now.subtitles`. The answer's `now` already shows what the press changed.
+- The rest of the remote, in `now`, each only when it works right now: `seek: true` (the timeline can be dragged), `next
+  {id, title}` (with a `next` button), `audio[]` and `subtitles[]` `{id, name, detail?, on}` (from a TV app that lists its
+  tracks), `pad[{key, title}]` (the arrows, OK, Back and Home of the TV's own remote, also for other apps). The skip buttons
+  are `skip_back` (10 s) and `skip_forward` (30 s). A TV app that says it is paused gets one `play` or `pause` button and `state: paused`.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
 picture last. `params.style` is `grid` (default), `one_big` (the `lead` large, the rest beside it) or `single` (only the

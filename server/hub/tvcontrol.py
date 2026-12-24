@@ -18,7 +18,8 @@ from .state import Hub
 from .tvapp import TvAppError, _position
 from .tvlineup import valid_key
 
-COMMANDS = frozenset({"play", "pause", "seek", "channel_up", "channel_down", "tune", "text", "back", "home"})
+COMMANDS = frozenset({"play", "pause", "seek", "channel_up", "channel_down", "tune", "text", "back", "home",
+                      "track"})
 WINDOW_S = 5.0
 MAX_IN_WINDOW = 12
 
@@ -129,6 +130,12 @@ def _fields(h: Hub, subject: Subject, tv: dict[str, Any], command: str, body: di
             return {"position_s": _position(body.get("position_s"))}
         except TvAppError as exc:
             raise RemoteError(exc.status, exc.code, exc.message) from None
+    if command == "track":
+        # Only one the TV itself offers right now; a build that doesn't list its tracks is never sent this.
+        want = body.get("track_id")
+        if want not in [t["id"] for t in tv.get("tracks") or []]:
+            raise RemoteError(409, "not_now", "That language isn't there any more.")
+        return {"track_id": want}
     if command == "tune":
         key = body.get("channel_key")
         if not isinstance(key, str) or not valid_key(key):

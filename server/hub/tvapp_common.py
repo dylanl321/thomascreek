@@ -159,6 +159,26 @@ def _play_shuffle(value: object) -> dict[str, Any] | None:
     return out
 
 
+TRACK_ID = re.compile(r"(a\d{1,3}|s\d{1,3}|s-off)")
+TRACKS_MAX = 80
+
+
+def _play_tracks(value: object) -> list[dict[str, Any]]:
+    """The sound and subtitle tracks a TV's player offers, for a remote: {id, kind, name, detail?, on}. The TV's own ids
+    (`a0`, `s2`, `s-off`), good for as long as this title plays. Bad rows are dropped."""
+    out: list[dict[str, Any]] = []
+    for row in value[:TRACKS_MAX] if isinstance(value, list) else []:
+        ident, name = (row.get("id"), _clip(row.get("name"), 60)) if isinstance(row, dict) else (None, None)
+        if not isinstance(ident, str) or not TRACK_ID.fullmatch(ident) or not name:
+            continue
+        kind = "audio" if ident[0] == "a" else "subtitles"
+        track = {"id": ident, "kind": kind, "name": name, "on": bool(row.get("on"))}
+        if detail := _clip(row.get("detail"), 80):
+            track["detail"] = detail
+        out.append(track)
+    return out
+
+
 def _play_start(value: object) -> int | str | None:
     if value is None or isinstance(value, bool):
         return None
