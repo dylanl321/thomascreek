@@ -61,7 +61,7 @@ def _events(apns, token=None):
     return [(t, p["aps"]["event"]) for t, p, _ in apns.sent if token is None or t == token]
 
 
-def test_a_package_takes_the_lock_screen_from_now_playing(hub, home_client, people, monkeypatch):
+def test_a_package_takes_the_lock_screen_from_now_playing(hub, home_client, people, monkeypatch, no_bedtime_near):
     monkeypatch.setattr(nowplaying_live, "kick", lambda h: None)
     monkeypatch.setattr(lockscreen, "kick", lambda h: None)
     _, tv_headers = _tv(hub, home_client)
@@ -103,7 +103,7 @@ def test_a_package_takes_the_lock_screen_from_now_playing(hub, home_client, peop
     assert sorted(_events(apns)) == [("aa11", "start"), ("ff11", "end")]
 
 
-def test_a_leak_replaces_the_card_in_place_and_lights_it_up(hub, home_client, people, monkeypatch):
+def test_a_leak_replaces_the_card_in_place_and_lights_it_up(hub, home_client, people, monkeypatch, no_bedtime_near):
     monkeypatch.setattr(lockscreen, "kick", lambda h: None)
     apns = FakeApns()
     hub.apns = apns  # type: ignore[assignment]
@@ -132,7 +132,7 @@ def test_a_leak_replaces_the_card_in_place_and_lights_it_up(hub, home_client, pe
     assert apns.sent[0][1]["aps"]["content-state"]["kind"] == "package"
 
 
-def test_the_doorbell_ends_the_card_and_it_comes_back_after(hub, home_client, people, monkeypatch):
+def test_the_doorbell_ends_the_card_and_it_comes_back_after(hub, home_client, people, monkeypatch, no_bedtime_near):
     monkeypatch.setattr(lockscreen, "kick", lambda h: None)
     apns = FakeApns()
     hub.apns = apns  # type: ignore[assignment]
