@@ -1,7 +1,7 @@
 # Looking back on a wall tablet
 
 A camera's past, the visits on it, and zoom (Dec 24 2026). The tile itself and an opened camera are in `wall.md`, "Cameras";
-how pages open and close is the shell's (`wall.md`). Code: `hub/wallfootage.py`, `hub/routes/wallcameras.py`.
+how pages open and close is in `wall.md`, "Subpages". Code: `hub/wallfootage.py`, `hub/routes/wallcameras.py`.
 
 Only at home, only for who may see that camera. A child's tablet and a shared iPad get 403. Everything passes through the hub
 and nothing is written down: the small pictures live in the hub's memory, and every answer says `no-store`.

@@ -288,3 +288,8 @@ def test_nobody_else_looks_back(hub, tablet, people, frigate):
         _event(2, "street", "person", time.time() - 90),
     ]
     assert [v["camera"] for v in tablet.client.get(f"{V}/visits", headers=tablet.h).json()["visits"]] == ["street"]
+
+
+def test_a_child_is_never_offered_a_camera_or_its_visits(hub):
+    assert {"camera", "visits"} <= set(hub.wall_pages.kinds)
+    assert not {"camera", "visits"} & hub.wall_pages.children
