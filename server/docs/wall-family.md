@@ -21,15 +21,26 @@ show. **An event's own notes never leave the hub**, and a trip hidden from the c
 
 ## Beside the sections
 
-Every page is ordinary sections, so an app without the drawings below still shows it all. Three parts also come as
-data under `family`, for the app's own drawing:
+Every page is ordinary sections, so an app without the drawings below still shows it all. The same things also come as
+data under `family`, for the app's own drawing. The app shows little at once (today only, five dinners, one step of a
+recipe) and keeps the rest a tap away; what is left out there is still in the body.
+
+- `today`: `{events[], line, dinner{title, line, image, open, start}, dinner_line, notes[]}`. `events` are the ones still to
+  come, timed ones first. `start` ("Start at 5:15 pm") is there while beginning is still ahead, from the recipe's own time
+  and the house's dinner time. `line` and `dinner_line` say why there is nothing.
 
 - `calendar`: `{view: week|day, from_hour, to_hour, now_min, previous, next, views, days[]}`. A day is `{date, name,
   short, number, today, range, all_day[], events[]}`, an event `{id, ref, title, time, from_min, to_min, until, who[{name,
   color}], color, place, done, lane, lanes}`. Minutes count from midnight; events at the same time share the width as
   `lane` of `lanes`. One day also has `columns[{name, color, events[]}]`, a column for each person who has something on,
   with their own lanes. `previous`, `next` and `range` go back as `?range=` (`week:<date>`, `day:<date>`), up to 28 days
-  ahead.
+  ahead. One day also has `week[{name, short, number, today, on, range}]`, the seven days it lies among.
+- `chores`: `[{id, name, color, line, items[]}]`, one for each child; `items` are rows with a `tick`, as in the sections.
+- `person`: `{name, color, chores, days[], line}`, with only the days that have something on.
+- `meals`: `{days[{name, short, number, today, meals[{title, line, image, open}]}], ideas[{title, open}]}`: seven evenings,
+  planned or not, dinner first.
+- `shopping`: `{lists[{id, name}], shown[{name, line, items[]}]}`.
+- `timers`: `{running[], quick_min[]}`, the timers as `GET /v1/wall/now` tells them.
 - `recipe`: `{image, ingredients[], steps[{text, timers[{title, action, target, params}]}], add}`.
 - `notes`: `{items[], writers[], colors[], until[]}`.
 

@@ -37,6 +37,8 @@ Music Assistant's.
   `idle` (also what was paused over two hours ago). `line` is always there.
 - What a group can't do is left out: no `seek` is no dragging, no `shuffle` or `repeat` is no button.
 - The place now is `position_s + position_age_s` when it came, and runs on from there while playing.
+- `room_id`: the room it stands in, as in `GET /v1/wall/map`, so the page can offer the house itself to pick a room from.
+  None: no room is known for it.
 - `kind`: only speakers of the same kind can play together. None: this one can't at all.
 - `everywhere`: the question to ask before every quiet speaker joins. Missing when there is none.
 

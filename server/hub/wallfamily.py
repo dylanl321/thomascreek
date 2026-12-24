@@ -19,6 +19,7 @@ from typing import Any
 
 from . import walltimers
 from .policy import Subject
+from .smart import clock, hm
 from .wallcards import Unread, WallCards, _date, _day, _deg, icon
 
 AHEAD_DAYS = 28         # as far as the calendar goes
@@ -240,6 +241,9 @@ class FamilyPages:
         view, start = self._range(span, today)
         n = 7 if view == "week" else 1
         dates = [start + timedelta(days=i) for i in range(n)]
+        # One day comes with the seven around it to turn to, counted from today like the weeks are.
+        first = today + timedelta(days=(start - today).days // 7 * 7)
+        around = [first + timedelta(days=i) for i in range(7)] if view == "day" else []
         events = await self._events(dates[-1])
         days, sections = [], []
         lo, hi = DAY_FROM * 60, DAY_TO * 60
@@ -267,12 +271,20 @@ class FamilyPages:
                 "views": [{"id": f"day:{start}", "title": "Day", "on": view == "day"},
                           {"id": f"week:{start}", "title": "Week", "on": view == "week"}]}
         if view == "day":
+            body["week"] = [self._glance(d, today, start) for d in around
+                            if (d - today).days < AHEAD_DAYS]
             title = "Today" if start == today else _full(start)
         else:
             end = dates[-1]
             title = f"{start.strftime('%B')} {start.day} to " + \
                     (f"{end.day}" if end.month == start.month else f"{end.strftime('%B')} {end.day}")
         return {"title": title, "icon": "📅", "refresh_s": 300, "sections": sections, "family": {"calendar": body}}
+
+    @staticmethod
+    def _glance(d: date, today: date, shown: date) -> dict[str, Any]:
+        """A day to turn to."""
+        return {"name": _day(d, today), "short": d.strftime("%a"), "number": d.day, "today": d == today,
+                "on": d == shown, "range": f"day:{d}"}
 
     def _opens(self, s: Subject, ref: str) -> dict[str, str]:
         """`open` for a page another part of the hub offers, once it does."""
@@ -365,7 +377,12 @@ class FamilyPages:
                      "card": {"rows": p["items"]}} for i, p in enumerate(rows)]
         if not rows:
             sections = [{"line": "The family board hasn't answered yet", "card": {}}]
-        return {"title": "Chores", "icon": "🧹", "refresh_s": 60, "sections": sections}
+        return {"title": "Chores", "icon": "🧹", "refresh_s": 60, "sections": sections,
+                "family": {"chores": [self._board(p) for p in rows]}}
+
+    @staticmethod
+    def _board(p: dict[str, Any]) -> dict[str, Any]:
+        return {k: p[k] for k in ("id", "name", "color", "items", "line")}
 
     async def person(self, s: Subject, id: str) -> dict[str, Any]:
         p = next((x for x in self._people() if x["id"] == id), None)
@@ -373,8 +390,10 @@ class FamilyPages:
             raise FamilyError(404, "not_found", "Nobody by that name lives here")
         today = self.cards._now().date()
         sections: list[dict[str, Any]] = []
+        own: dict[str, Any] = {"name": p["name"], "color": p["color"]}
         mine = next((x for x in self._chores(s) if x["id"] == id), None)
         if mine:
+            own["chores"] = self._board(mine)
             total = len(mine["items"])
             head = [{"icon": "⭐", "name": self._points(mine["points"]) or "No points yet",
                      "sub": f"{mine['streak']} days in a row" if mine["streak"] > 1 else None,
@@ -384,11 +403,25 @@ class FamilyPages:
         try:
             events = [e for e in await self._events(today + timedelta(days=NEAR_DAYS - 1))
                       if any(w["name"] == p["name"] for w in e["who"])]
+            own["days"] = self._days(events, today)
             sections.append({"title": "This week", "side": bool(mine), "line": None if events else "Nothing planned",
                              "card": {"rows": self._agenda(events, today)}})
         except Unread as exc:
+            own["line"] = str(exc)
             sections.append({"title": "This week", "side": bool(mine), "line": str(exc), "card": {}})
-        return {"title": p["name"], "icon": "👤", "refresh_s": 60, "sections": sections}
+        return {"title": p["name"], "icon": "👤", "refresh_s": 60, "sections": sections, "family": {"person": own}}
+
+    @staticmethod
+    def _days(events: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+        """The days that have something on, in the calendar's own shape."""
+        out: list[dict[str, Any]] = []
+        for e in sorted(events, key=lambda e: (e["date"], not e["all_day"], e.get("from_min") or 0)):
+            d = date.fromisoformat(e["date"])
+            if not out or out[-1]["date"] != e["date"]:
+                out.append({"date": e["date"], "name": _day(d, today), "short": d.strftime("%a"), "number": d.day,
+                            "today": d == today, "range": f"day:{d}", "all_day": [], "events": []})
+            out[-1]["all_day" if e["all_day"] else "events"].append(e)
+        return out
 
     def _agenda(self, events: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
         rows, last = [], None
@@ -414,7 +447,7 @@ class FamilyPages:
             if day is None or day < today or not m.get("title"):
                 continue
             kind = str(m.get("meal") or "")
-            rows.append({"day": day, "slug": m.get("slug"), "image": m.get("image_url"), "row": {
+            rows.append({"day": day, "kind": "" if kind == "dinner" else kind, "image": m.get("image_url"), "row": {
                 "name": m["title"], "value": _day(day, today), "tone": "accent" if day == today else None,
                 "sub": " · ".join(x for x in ("" if kind in ("", "dinner") else kind.capitalize(),
                                               m.get("total_time") or "") if x) or None,
@@ -426,7 +459,18 @@ class FamilyPages:
                 "path": first["image"], "w": 1200, "h": 800, "caption": first["row"]["name"]}})
         sections.append({"line": None if rows else "Nothing planned this week",
                          "card": {"rows": [r["row"] for r in rows[:21]]}})
-        return {"title": "Dinner", "icon": "🍽️", "refresh_s": 300, "sections": sections}
+        dinners = {"days": [self._dinner_day(s, today + timedelta(days=i), today, rows) for i in range(7)],
+                   "ideas": [{"title": i["title"], **self._opens(s, f"recipe:{i['slug']}")}
+                             for i in self.cards._ideas() if SLUG.match(str(i["slug"]))]}
+        return {"title": "Dinner", "icon": "🍽️", "refresh_s": 300, "sections": sections,
+                "family": {"meals": dinners}}
+
+    def _dinner_day(self, s: Subject, d: date, today: date, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """One evening of the week, planned or not. Dinner leads where a day has several meals."""
+        mine = sorted((r for r in rows if r["day"] == d), key=lambda r: r["kind"] != "")
+        return {"name": _day(d, today), "short": d.strftime("%a"), "number": d.day, "today": d == today, "meals": [
+            {"title": r["row"]["name"], "line": r["row"]["sub"], "image": r["image"],
+             **({"open": r["row"]["open"]} if r["row"].get("open") else {})} for r in mine[:3]]}
 
     async def recipe(self, s: Subject, id: str) -> dict[str, Any]:
         if not SLUG.match(id):
@@ -479,7 +523,9 @@ class FamilyPages:
                 sec.update({"side": True} if i % 2 else {})
         return {"title": "Shopping list", "icon": "🛒", "refresh_s": 30,
                 "sections": sections or [{"line": "There is no shopping list yet", "card": {}}],
-                "family": {"shopping": {"lists": [{"id": x["id"], "name": x.get("name")} for x in lists if can]}}}
+                "family": {"shopping": {"lists": [{"id": x["id"], "name": x.get("name")} for x in lists if can],
+                                        "shown": [{"name": x["title"], "line": x["line"], "items": x["card"]["rows"]}
+                                                  for x in sections]}}}
 
     async def add_recipe(self, s: Subject, slug: str) -> str:
         """A recipe's ingredients onto the first shopping list (action `shopping.recipe`)."""
@@ -499,7 +545,8 @@ class FamilyPages:
     def timers(self, s: Subject) -> dict[str, Any]:
         got = self.hub.wall_timers.card(s)
         return {"title": "Timers", "icon": "⏲️", "refresh_s": 15, "hold_s": 600, "sections": [
-            {"line": got.get("line"), "card": got["card"]}]}
+            {"line": got.get("line"), "card": got["card"]}],
+            "family": {"timers": {"running": self.hub.wall_timers.view(s), "quick_min": list(walltimers.QUICK_MIN)}}}
 
     def notes(self, s: Subject) -> dict[str, Any]:
         from .wallnotes import COLORS, UNTIL
@@ -541,27 +588,38 @@ class FamilyPages:
         sections[0].setdefault("title", "Dinner this week")
         for x in shop["sections"]:
             sections.append({"title": "Shopping list", **x, "side": True})
+        own = {**meals.get("family", {}), **shop.get("family", {})}
         return {"title": "Food", "icon": "🍽️", "refresh_s": 60, "sections": sections,
-                **({"family": shop["family"]} if shop.get("family") else {})}
+                **({"family": own} if own else {})}
 
     async def _today(self, s: Subject) -> dict[str, Any]:
         now = self.cards._now()
         today = now.date()
+        minute = now.hour * 60 + now.minute
+        own: dict[str, Any] = {"events": [], "dinner": None}
 
         async def events() -> dict[str, Any]:
-            rows = [e for e in await self._events(today) if e["date"] == today.isoformat()
-                    and (e["all_day"] or e["to_min"] > now.hour * 60 + now.minute)]
+            day = [e for e in await self._events(today) if e["date"] == today.isoformat()]
+            rows = [e for e in day if e["all_day"] or e["to_min"] > minute]
+            rows.sort(key=lambda e: (e["all_day"], e.get("from_min") or 0))
+            own["events"] = rows
             return {"sections": [{"title": "Still to come today", "line": None if rows else "Nothing more today",
                                   "card": {"rows": [{**x, "group": None} for x in self._agenda(rows, today)]}}]}
 
         async def dinner() -> dict[str, Any]:
             rows = [m for m in await self._week() if m.get("title") and _date(m.get("date")) == today
                     and m.get("meal") in (None, "", "dinner")]
+            if rows:
+                own["dinner"] = {"title": rows[0]["title"], "line": rows[0].get("total_time") or None,
+                                 "image": rows[0].get("image_url"), **self._start(rows[0], minute),
+                                 **({"open": f"recipe:{rows[0]['slug']}"} if rows[0].get("slug") else {})}
             return {"sections": [{"title": "Dinner", "line": None if rows else "Nothing planned tonight", "card": {
                 "rows": [{"icon": "🍽️", "name": m["title"], "sub": m.get("total_time") or None,
                           **({"open": f"recipe:{m['slug']}"} if m.get("slug") else {})} for m in rows]}}]}
 
         plan, food = await asyncio.gather(self._part(events()), self._part(dinner()))
+        own["line"] = plan["sections"][0].get("line")
+        own["dinner_line"] = food["sections"][0].get("line")
         sections = [*plan["sections"], *food["sections"]]
         timers = self.hub.wall_timers.card(s, quick=False)["card"]
         if timers.get("rows"):
@@ -572,7 +630,15 @@ class FamilyPages:
         if kids:
             sections.append({"title": "Chores", "side": True, "card": {"rows": kids}})
         notes = self.hub.wall_notes.card(s)["card"]["rows"]
+        own["notes"] = self.hub.wall_notes.view(s)[:2]
         sections.append({"title": "Notes", "side": True, "line": None if notes else "No notes yet", "card": {
             "rows": [{**r, "open": "notes:"} for r in notes[:4]]
             or [{"icon": "✏️", "name": "Leave a note", "open": "notes:"}]}})
-        return {"title": _full(today), "icon": "🏡", "refresh_s": 60, "sections": sections}
+        return {"title": _full(today), "icon": "🏡", "refresh_s": 60, "sections": sections, "family": {"today": own}}
+
+    def _start(self, meal: dict[str, Any], minute: int) -> dict[str, Any]:
+        """When to begin so dinner is on the table in time, while that is still ahead."""
+        text = str(meal.get("total_time") or "").lower()
+        took = sum(int(n) * (60 if unit.startswith("h") else 1) for n, unit in re.findall(r"(\d+)\s*(h|m)", text))
+        at = hm(self.hub.config.smart.dinner_time, 1095) - took
+        return {"start": f"Start at {clock(at)}"} if 0 < took <= 360 and at > minute else {}
