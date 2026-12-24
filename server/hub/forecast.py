@@ -559,7 +559,11 @@ class Forecasts:
     # -- plumbing ------------------------------------------------------------
     def client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=20, headers=UA, follow_redirects=True)
+            # The radar's host often leaves a new connection hanging (up to 20 s, Dec 24 2026) and is quick on one
+            # that is open: 20 tiles in 0.8 s over four. So give up on a slow one early, try again, and keep them.
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(20, connect=4), headers=UA, follow_redirects=True,
+                transport=httpx.AsyncHTTPTransport(retries=2, limits=httpx.Limits(keepalive_expiry=90)))
         return self._client
 
     async def close(self) -> None:
