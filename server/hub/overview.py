@@ -58,6 +58,7 @@ CHANGE_WORDS: dict[str, str] = {
     "wallapp.update": "Updated a wall tablet",
     "wall.kids": "Changed who a room's wall tablet is for",
     "grownup.call": "Called a grown-up from a kids' tablet",
+    "wall.edit": "Asked to change a wall tablet's screen",
     "steam.ask": "Asked for the steam shower at a wall tablet",
     "steam.start": "Started the steam shower",
     "steam.stop": "Stopped the steam shower",

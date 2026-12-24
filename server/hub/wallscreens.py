@@ -24,17 +24,21 @@ from pathlib import Path
 from typing import Any
 
 from . import wallphotos
+from .db import new_id
 from .policy import WALL_PLATFORM, Subject
 from .wallcards import CARDS
 
 KV_SCREENS = "wall.screens"     # {id: screen}
 KV_THEMES = "wall.themes"       # {id: theme}
 KV_ASSIGN = "wall.assign"       # {device_id: screen id}
+KV_VERSIONS = "wall.versions:"  # + screen id: [{id, at, by, screen}], newest first; screen null is the hub's starter
 
 COLS = 12
 ROWS = 8
 MAX_TILES = 24
 MAX_SCREENS = 40
+MAX_VERSIONS = 10
+MAX_ICON = 8                    # one emoji, some of which are several characters
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -320,6 +324,8 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
         screen["kids"] = True
     if raw.get("page_name"):
         screen["page_name"] = str(raw["page_name"])[:30]
+    if raw.get("page_icon"):
+        screen["page_icon"] = str(raw["page_icon"])[:MAX_ICON]
     pages = raw.get("pages")
     if pages:
         if not isinstance(pages, list) or len(pages) > MAX_PAGES:
@@ -330,6 +336,8 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
                 raise WallError(400, "bad_screen", f"Page {i + 2} is an object")
             called = str(p.get("name") or f"Page {i + 2}")[:30]
             page: dict[str, Any] = {"name": called, "layout": _layout(p.get("layout"), called, cols, rows)}
+            if p.get("icon"):
+                page["icon"] = str(p["icon"])[:MAX_ICON]
             own = check_background(p.get("background"), called)
             if own:
                 page["background"] = own
@@ -449,21 +457,49 @@ class WallScreens:
     def assignments(self) -> dict[str, str]:
         return dict(self.hub.db.kv_get(KV_ASSIGN) or {})
 
-    def save_screen(self, sid: str, raw: Any) -> dict[str, Any]:
+    def versions(self, sid: str) -> list[dict[str, Any]]:
+        """How this screen was before each of its last changes, newest first."""
+        return list(self.hub.db.kv_get(KV_VERSIONS + sid) or [])
+
+    def _keep(self, sid: str, new: dict[str, Any] | None, by: str | None) -> None:
+        """Before a change: keep the screen as it is. `by` is where the change was made, never a person."""
+        old = (self.hub.db.kv_get(KV_SCREENS) or {}).get(sid)
+        if old is None and sid not in STARTERS:
+            return  # a new screen has nothing before it
+
+        def content(screen: dict[str, Any] | None) -> dict[str, Any] | None:
+            return {k: v for k, v in screen.items() if k != "updated_at"} if screen else None
+
+        if content(old) != content(new):
+            row = {"id": new_id("wsv"), "at": time.time(), "by": by, "screen": old}
+            self.hub.db.kv_set(KV_VERSIONS + sid, [row, *self.versions(sid)][:MAX_VERSIONS])
+
+    def restore(self, sid: str, version: str, by: str | None = None) -> None:
+        row = next((v for v in self.versions(sid) if v["id"] == version), None)
+        if row is None:
+            raise WallError(404, "not_found", "The hub doesn't keep that version any more")
+        if row["screen"] is not None:
+            self.save_screen(sid, row["screen"], by)
+        elif sid in (self.hub.db.kv_get(KV_SCREENS) or {}):
+            self.delete_screen(sid, by)
+
+    def save_screen(self, sid: str, raw: Any, by: str | None = None) -> dict[str, Any]:
         screen = check_screen(sid, raw)
         saved = dict(self.hub.db.kv_get(KV_SCREENS) or {})
         if sid not in saved and len(saved) >= MAX_SCREENS:
             raise WallError(400, "too_many", f"The hub keeps at most {MAX_SCREENS} wall screens")
+        self._keep(sid, screen, by)
         screen["updated_at"] = time.time()
         saved[sid] = screen
         self.hub.db.kv_set(KV_SCREENS, saved)
         self._changed(sid)
         return screen
 
-    def delete_screen(self, sid: str) -> None:
+    def delete_screen(self, sid: str, by: str | None = None) -> None:
         saved = dict(self.hub.db.kv_get(KV_SCREENS) or {})
         if sid not in saved:
             raise WallError(404, "not_found", "Only a saved screen can be removed (a starter comes back as it was)")
+        self._keep(sid, None, by)
         del saved[sid]
         self.hub.db.kv_set(KV_SCREENS, saved)
         self._changed(sid)
@@ -665,6 +701,8 @@ class WallScreens:
         screen["links"] = [{"id": i, "name": "Main screen" if i == home["id"] else names[i].get("name") or i}
                            for i in links
                            if i in names and i != screen["id"]]
+        if self.hub.wall_edit.can_ask(s):
+            screen["edit"] = True  # a press and hold may ask to change it here (hub/walledit.py)
         grid = screen.get("grid") or {"cols": COLS, "rows": ROWS}
         body: dict[str, Any] = {"screen": screen, "theme": theme, "grid": grid,
                                 "tiles": {k: {"label": v} for k, v in TILES.items()}, "behaviour": BEHAVIOUR,
