@@ -89,6 +89,51 @@ def test_a_broken_mesh_is_refused(break_it):
         wallmodel.checked("dylans", break_it(good.body), good.about)
 
 
+# ------------------------------------------------------------------------------- a model where the room was scanned
+
+@pytest.mark.parametrize("key", ["dylans", "basement_main_room"])
+@pytest.mark.parametrize("turn", [0, 1, 2, 3])
+def test_a_model_is_turned_the_way_the_scan_saw_its_furniture(key, turn):
+    m = wallmodel.load()[key]
+    x0, z0, x1, z1 = wallmodel.footprint(m.about["floor"], turn)
+    low, high = wallmodel.STANDS
+    a0, b0, a1, b1 = m.about["floor"]
+    free = wallmodel.FREE
+    spots = {tuple(round(v, 1) for v in wallmodel.turned((x, z), turn)) for x, y, z in _open(m.body)[0]
+             if low < y < high and a0 + free < x < a1 - free and b0 + free < z < b1 - free}
+    room = _room(shapes.box(x0, z0, x1 - x0, z1 - z0),
+                 furniture=[shapes.box(x - 0.15, z - 0.15, 0.3, 0.3) for x, z in spots])
+    assert wallmodel.likely_turn(m, room) == turn
+
+
+def test_a_model_is_stretched_to_the_scan_unless_it_is_another_room():
+    m = wallmodel.load()["dylans"]
+    x0, z0, x1, z1 = m.about["floor"]
+    size = (x1 - x0) * 1.1, (z1 - z0) * 0.9
+    got = wallmodel.fitted(m, size, 0)
+    assert wallmodel.footprint(got.about["floor"])[2:] == pytest.approx(
+        (got.about["floor"][0] + size[0], got.about["floor"][1] + size[1]))
+    was, now = _open(m.body)[0], _open(got.body)[0]
+    for old, new in list(zip(was, now, strict=True))[::97]:
+        assert new == pytest.approx((old[0] * 1.1, old[1], old[2] * 0.9), abs=0.01), "and no taller"
+    assert got.url != m.url, "a tablet that holds the old one reads the new one"
+    side = wallmodel.footprint(wallmodel.fitted(m, (size[1], size[0]), 1).about["floor"], 1)
+    assert (side[2] - side[0], side[3] - side[1]) == pytest.approx((size[1], size[0]))
+    assert wallmodel.fitted(m, (size[0] * 3, size[1]), 0) is m
+
+
+def test_a_new_scan_never_takes_the_place_of_a_hand_made_model(hub, tablet, monkeypatch):
+    hub.home.areas["dylans"] = {"id": "dylans", "name": "Basement Bedroom", "floor_id": None}
+    scan = {"outline": shapes.box(3, 2, 4, 4.4), "walls": [], "doors": [], "windows": [], "furniture": [], "stairs": [],
+            "name": "Basement Bedroom", "story": -1}
+    monkeypatch.setattr(hub.wall_map, "_scanned", lambda: [scan])
+    room = _rooms(_get(tablet, MAP))["dylans"]
+    assert room["drawn"] == "model" and room["scan"] == "Basement Bedroom"
+    assert shapes.bounds([room["outline"]]) == (3, 2, 7, 6.4), "it stands where it was scanned"
+    assert "dylans" in room["model"]["url"] and len(room["model"]["lamps"]) > 1, "with its own lamps, not one for the room"
+    assert tablet.client.get(room["model"]["url"], headers=tablet.h).status_code == 200
+
+
 # ------------------------------------------------------------------------------------------------- a room from its plan
 
 def _room(outline, **more):
