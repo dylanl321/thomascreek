@@ -122,6 +122,16 @@ def test_scanned_rooms_are_real_and_the_others_go_beside_them(hub, tablet, peopl
     assert rooms["bar"]["drawn"] == "scan" and rooms["basement_entry"]["drawn"] == "sketch"
 
 
+def test_a_scan_of_no_known_room_doesnt_take_the_cameras(hub, tablet, people, cams, tmp_path):
+    hub.home.entity_area.pop("camera.driveway")
+    _one_room_scan(tmp_path, people["phones"]["Avery"], "Wine Store", A, [DOOR], World(), "20261115-090000-wine")
+    got = _get(tablet, MAP)
+    wine = next(r for r in _rooms(got).values() if r["name"] == "Wine Store")
+    assert wine["drawn"] == "scan" and wine["area"] is None and wine["pins"] == []
+    house = next(r for r in got["floors"][-1]["rooms"] if r["drawn"] == "house")
+    assert {p["id"] for p in house["pins"]} == {"creek", "front_house", "porch"}
+
+
 def test_a_wall_is_cut_where_its_door_and_window_are():
     solid, gaps = shapes._pieces({"a": [0, 0], "b": [5, 0]}, [
         {"offset": 3.5, "width": 1, "kind": "window"}, {"offset": 1, "width": 0.9, "kind": "door"}])
