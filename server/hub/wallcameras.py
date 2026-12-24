@@ -114,7 +114,8 @@ class WallCameras:
         seen, active, _ = self._activity(c["id"], now)
         return {"id": c["id"], "name": short(c["name"]), "online": c["online"] is not False,
                 "snapshot_url": c["snapshot_url"], "frame_url": f"/v1/wall/cameras/{c['id']}/frame.jpg",
-                "seen": seen, "active": active, "every_s": EVERY_ACTIVE_S if active else EVERY_S}
+                "seen": seen, "active": active, "every_s": EVERY_ACTIVE_S if active else EVERY_S,
+                "open": f"camera:{c['id']}"}
 
     async def tile(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         from .routes.cameras import camera_list
@@ -191,11 +192,17 @@ class WallCameras:
                            "thumb_url": it["thumb_url"],
                            "clip_url": f"/v1/wall/cameras/{cam}/clips/{it['id']}" if ready else None})
         return {**self._row(c, time.time()), "every_s": OPEN_EVERY_S,
-                "live_url": f"/v1/wall/cameras/{cam}/stream" if live else None, "recent": recent}
+                "live_url": f"/v1/wall/cameras/{cam}/stream" if live else None,
+                "live_full_url": f"/v1/wall/cameras/{cam}/stream?full=1" if live else None,
+                "day_url": f"/v1/wall/cameras/{cam}/day",
+                "recent": recent}
 
-    async def playlist(self, cam: str) -> str | None:
+    async def playlist(self, cam: str, full: bool = False) -> str | None:
         """Live video for a wall: the camera's small stream when go2rtc has one (a wall is 1280x800, most cameras send
-        4K), else the full one. A small stream that doesn't answer never keeps the full one waiting long."""
+        4K), else the full one. A small stream that doesn't answer never keeps the full one waiting long.
+        `full`: somebody zoomed in, and wants every pixel the camera has."""
+        if full:
+            return await self.hub.frigate.hls_playlist(cam)
         try:
             small = await asyncio.wait_for(self.hub.frigate.hls_playlist(cam + SMALL), SMALL_WAIT_S)
         except TimeoutError:

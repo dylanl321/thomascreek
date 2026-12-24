@@ -8,6 +8,7 @@ credential stays in the hub.
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 from urllib.parse import parse_qsl, quote
@@ -15,7 +16,7 @@ from urllib.parse import parse_qsl, quote
 import httpx
 
 from ..config import FrigateConfig
-from .base import Adapter, AdapterError
+from .base import Adapter, AdapterError, ServiceError
 
 
 class Frigate(Adapter):
@@ -158,13 +159,12 @@ class Frigate(Adapter):
     async def event_clip(self, event_id: str) -> httpx.Response:
         return await self.request("GET", f"/api/events/{quote(event_id)}/clip.mp4")
 
-    async def open_event_clip(self, event_id: str) -> httpx.Response | None:
-        """An event's clip as Frigate writes it, unread: the caller passes it on and closes it. None without one."""
+    async def _open(self, path: str) -> httpx.Response | None:
+        """A file as Frigate sends it, unread: the caller passes it on and closes it. None when there is none."""
         await self._login()
         client = self.client()
         try:
-            resp = await client.send(client.build_request("GET", f"/api/events/{quote(event_id, safe='')}/clip.mp4",
-                                                          headers=self.auth_headers()), stream=True)
+            resp = await client.send(client.build_request("GET", path, headers=self.auth_headers()), stream=True)
         except httpx.HTTPError as exc:
             self._fail(f"no answer from {self.title}: {type(exc).__name__}")
             return None
@@ -172,6 +172,48 @@ class Frigate(Adapter):
             await resp.aclose()
             return None
         return resp
+
+    async def open_event_clip(self, event_id: str) -> httpx.Response | None:
+        """An event's clip as Frigate writes it."""
+        return await self._open(f"/api/events/{quote(event_id, safe='')}/clip.mp4")
+
+    # -- looking back (hub/wallfootage.py) ---------------------------------
+    async def open_vod(self, camera: str, start: int, end: int, name: str) -> httpx.Response | None:
+        """One file of a recording as HLS: `master.m3u8`, or a name out of a playlist it sent."""
+        return await self._open(f"/vod/{quote(camera, safe='')}/start/{start}/end/{end}/{quote(name, safe='')}")
+
+    async def recorded_jpg(self, camera: str, ts: float, height: int) -> bytes:
+        """The recording's picture at one moment."""
+        return (await self.request("GET", f"/api/{quote(camera, safe='')}/recordings/{ts:.0f}/snapshot.jpg",
+                                   params={"height": height})).content
+
+    async def previews(self, camera: str, start: float, end: float) -> list[dict[str, Any]]:
+        """Frigate's small preview of each hour that is over: [{src, start, end}]."""
+        try:
+            got = await self.get_json(f"/api/preview/{quote(camera, safe='')}/start/{start:.0f}/end/{end:.0f}")
+        except ServiceError as exc:
+            if exc.status == 404:
+                return []
+            raise
+        return [p for p in got if p.get("src") and p.get("start") and p.get("end")] if isinstance(got, list) else []
+
+    async def preview_file(self, src: str) -> bytes | None:
+        if not re.fullmatch(r"/clips/previews/[\w.\-]+/[\w.\-]+\.mp4", src) or ".." in src:
+            return None
+        return (await self.request("GET", src)).content
+
+    async def preview_frames(self, camera: str, start: float, end: float) -> list[tuple[float, str]]:
+        """The loose pictures of the hour that isn't over: (when, name), oldest first."""
+        got = await self.get_json(f"/api/preview/{quote(camera, safe='')}/start/{start:.0f}/end/{end:.0f}/frames")
+        out = []
+        for name in got if isinstance(got, list) else []:
+            m = re.fullmatch(r"preview_[\w\-]+?-(\d+\.\d+)\.(webp|jpg)", str(name))
+            if m and start <= float(m.group(1)) <= end:
+                out.append((float(m.group(1)), str(name)))
+        return sorted(out)
+
+    async def preview_frame(self, name: str) -> bytes:
+        return (await self.request("GET", f"/api/preview/{quote(name, safe='')}/thumbnail.webp")).content
 
     async def stats(self) -> dict[str, Any]:
         return await self.get_json("/api/stats")
