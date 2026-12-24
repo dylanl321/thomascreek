@@ -349,7 +349,9 @@ class WallTiles:
             return self._bedtime(now, kidbedtime.kids(self.hub, now))
         if p.get("target") == "my_bedtime":
             row = self.hub.wall_kids.bedtime(s)
-            return {**self._bedtime(now, [row] if row else []), "line": None}
+            if row and row["phase"] == "bedtime":
+                return {"title": "Bedtime", "line": "Time to sleep"}
+            return {**self._bedtime(now, [row] if row else []), "line": None if row else "No bedtime set"}
         return self._bus(now, p)
 
     def _bus(self, now: datetime, p: dict[str, Any]) -> dict[str, Any]:

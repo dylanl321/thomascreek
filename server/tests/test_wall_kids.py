@@ -336,3 +336,12 @@ def test_a_sleeping_child_is_only_lit_up_by_an_alarm(theo, hub, monkeypatch):
 
 def test_the_watch_page_is_not_on_a_childs_tablet(theo):
     _get(theo, "/v1/wall/media", 403)
+
+
+def test_the_bedtime_tile_is_never_blank(theo, hub, monkeypatch):
+    tile = {"tile": "countdown", "params": {"target": "my_bedtime"}}
+    s = hub.subject_for(hub.db.device(theo.device_id), True)
+    _at(hub, monkeypatch, "2026-12-09T20:10:00")
+    assert hub.wall_tiles.countdown(s, tile)["at"]
+    _at(hub, monkeypatch, "2026-12-09T21:10:00")
+    assert hub.wall_tiles.countdown(s, tile) == {"title": "Bedtime", "line": "Time to sleep"}
