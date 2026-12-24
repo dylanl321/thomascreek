@@ -53,7 +53,9 @@ def test_the_recipe_is_there_to_cook_from(tablet, hub):
     assert steps["title"] == "Lasagna" and steps["card"]["text"] == "1. Heat the oven to 375.\n\n2. Bake 45 minutes."
     parts = _show(hub, tablet, PARTS)["recipe"]
     assert parts["line"] == "For 6" and [r["name"] for r in parts["card"]["rows"]] == ["12 noodles", "1 jar of sauce"]
+    assert steps["open"] == parts["open"] == "recipe:lasagna", "a tap opens the whole recipe"
     hub.home.dinner = {"title": "Leftovers", "slug": None}
+    assert "open" not in _show(hub, tablet, STEPS)["recipe"]
     assert _show(hub, tablet, STEPS)["recipe"]["line"] == "No recipe with tonight's dinner"
 
 
@@ -69,7 +71,7 @@ def test_the_oven_brings_the_recipe_up_around_dinner_only(tablet, hub, monkeypat
     picked = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["picked"]
     assert picked["why"] == "Tonight: Lasagna" and picked["by"] == "activity"
     data = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]
-    assert {k.split("@")[0] for k in data} >= {"ovens", "recipe", "shopping", "ask"}
+    assert {k.split("@")[0] for k in data} >= {"ovens", "recipe", "timers", "shopping", "ask"}
     hub.home.states[UPPER] = oven(UPPER, "unavailable")
     assert shown() == "kitchen_cooking", "it dropped out for a moment"
     hub.wall_activity._was_on.clear()
