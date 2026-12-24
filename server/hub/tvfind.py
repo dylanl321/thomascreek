@@ -564,7 +564,7 @@ async def _rank_turn(rank_key: str) -> AsyncIterator[None]:
                 return
 
 
-_allowed_pools: dict[str, tuple[int, float, list[dict[str, Any]]]] = {}
+_allowed_pools: dict[str, tuple[list[dict[str, Any]], float, list[dict[str, Any]]]] = {}
 
 
 def _allowed_cards(cards: list[dict[str, Any]], allow: Callable[[dict[str, Any]], bool] | None,
@@ -573,12 +573,12 @@ def _allowed_cards(cards: list[dict[str, Any]], allow: Callable[[dict[str, Any]]
     if allow is None:
         return cards
     hit = _allowed_pools.get(allow_key)
-    if allow_key and hit and hit[0] == id(cards) and time.time() - hit[1] < POOL_TTL_S:
+    if allow_key and hit and hit[0] is cards and time.time() - hit[1] < POOL_TTL_S:
         return hit[2]
     out = [c for c in cards if allow(c)]
     if len(_allowed_pools) > 10:
         _allowed_pools.clear()
-    _allowed_pools[allow_key] = (id(cards), time.time(), out)
+    _allowed_pools[allow_key] = (cards, time.time(), out)  # the pool itself: an id is used again once it is gone
     return out
 
 
@@ -612,22 +612,21 @@ async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, viewer: str
 
 
 CARDS_KEEP_S = 3600.0
-_card_sets: dict[bool, tuple[Any, Any, float, list[dict[str, Any]]]] = {}
+_card_sets: dict[bool, tuple[Any, float, list[dict[str, Any]]]] = {}
 
 
 def _library_cards(h: Any, kids: bool) -> list[dict[str, Any]]:
     """The library as cards ready to rank. Kept while the provider lists haven't changed, for up to an hour (Plex and
-    recordings can add a title without them): walking the whole library takes seconds."""
+    recordings can add a title without them): walking the whole library takes seconds. A kids' library is always read
+    again: a parent can take a category or a title away without the lists changing."""
     from .tvask import _cards
-    from .tvexplore import _allowed
     from .tvpicks import genres_of
 
     catalog = getattr(h, "tv_catalog", None)
     doc = catalog.load() if catalog is not None else None
-    levels = frozenset(_allowed(h)) if kids else None
     hit = _card_sets.get(kids)
-    if hit and doc is not None and hit[0] is doc and hit[1] == levels and time.time() - hit[2] < CARDS_KEEP_S:
-        return hit[3]
+    if hit and doc is not None and hit[0] is doc and time.time() - hit[1] < CARDS_KEEP_S:
+        return hit[2]
     cards = _cards(h, kids)
     for card in cards:  # once per library read, not once per answer: the slow parts of ranking
         card["_norm"] = norm(str(card.get("title") or ""))
@@ -635,7 +634,8 @@ def _library_cards(h: Any, kids: bool) -> list[dict[str, Any]]:
         card["_foreign"] = _other_shelf(card)
         card["_gs"] = genres_of(card.get("genres"))
         _facts(card)
-    _card_sets[kids] = (doc, levels, time.time(), cards)
+    if not kids:
+        _card_sets[kids] = (doc, time.time(), cards)
     return cards
 
 
