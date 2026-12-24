@@ -117,7 +117,8 @@ box.append(set,row('At night',pick(W.atNight,i.at_night||(i.style?'clock':'same'
 slide('Dim',i.dim||0,0,.9,.05,v=>i.dim=v),el('h3',{},'Its background'),background(i,'Same as the first page'),
 el('p',{},el('button',{type:'button',className:'ghost',on:{click:()=>{delete D.idle;at=0;sel=-1;touch();tabs();draw();panel()}}},'No screensaver')));return box}
 function pagePanel(){const p=part(),box=el('div');
-box.append(el('h3',{},at===0?'First page':'Page '+(at+1)),row('Page name',text(at===0?D.page_name:p.name,v=>{if(at===0)D.page_name=v;else p.name=v;tabs()},{maxLength:30,placeholder:at===0?'Home':''})));
+box.append(el('h3',{},at===0?'First page':'Page '+(at+1)),row('Page name',text(at===0?D.page_name:p.name,v=>{if(at===0)D.page_name=v;else p.name=v;tabs()},{maxLength:30,placeholder:at===0?'Home':''})),
+row('Its emoji on the tablet',text(at===0?D.page_icon:p.icon,v=>{if(at===0)D.page_icon=v;else p.icon=v},{maxLength:8})));
 box.append(background(p,at===0?"The theme's own":'Same as the first page'));
 if(at>0)box.append(el('p',{},el('button',{type:'button',className:'ghost2',on:{click:()=>{if(at>1){const x=D.pages.splice(at-1,1)[0];D.pages.splice(at-2,0,x);at--;touch();tabs();draw();panel()}}}},'Move it left'),' ',
 el('button',{type:'button',className:'ghost',on:{click:()=>{D.pages.splice(at-1,1);at=0;sel=-1;touch();tabs();draw();panel()}}},'Remove this page')));

@@ -201,7 +201,7 @@ def draw(name: str) -> bytes | None:
         top = tuple(v * 0.35 + grey * 0.62 for v in top)  # type: ignore[assignment]
         low = tuple(v * 0.3 + grey * 0.66 for v in low)  # type: ignore[assignment]
     if room:                        # indoors the night is darker than the garden: only the lamps count
-        sky = tuple(v * (0.62 if v < 0.45 else 0.9) for v in sky)  # type: ignore[assignment]
+        sky = tuple(v * (0.62 if v < 0.45 else 1.2) for v in sky)  # type: ignore[assignment]
     day = Image.open(base).convert("RGBA")
     out = _tint(day, sky)
 

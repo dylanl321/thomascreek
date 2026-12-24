@@ -57,7 +57,8 @@ room or assigned to the tablet replaces the day one. A change sends `wall_screen
 
 Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
 push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
-`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores. The pages a child plays and reads on,
+the answers to a call and `choices` are in `wall-kids.md`.
 From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's light (leak, smoke, gas).
 
 ## Screen (what a design saves)
@@ -116,7 +117,7 @@ tree, energy, ask, steam, countdown, media`
   wall tablet away from home) gets `doors` as `look` (state only) and `cameras` as `doorbell` (doorbell picture while
   it rings). The app draws all three; designs need no special look-only variant.
 - A child-like caller never gets `doors`, `cameras`, `energy`, `steam` or the cards that run the house
-  (`CHILD_HIDDEN`); their cells stay empty.
+  (only what `CHILD_TILES` names, so a new tile stays off until somebody decides); their cells stay empty.
 - Tiles read the hub's existing bodies: `/v1/home`, `/v1/family/presence`, weather, `/v1/dinner`, `/v1/tree`.
   `source` is optional and only for a tile that needs a different list.
 
@@ -174,6 +175,8 @@ One thing in full (a lamp, a day, a recipe), opened over the page from a tile (a
 - What opens is a **ref**, `kind:id`: `device:light.kitchen`, `weather:days`, `page:1` (that page of the screen), `screen:<id>`
   (one of its `links`). The hub sends it as `open` on a tile of a layout, a tile's body in `/v1/wall/data` (wins), a card's
   row, column or button, and only when the caller may open it. Without `open` nothing opens. A button with `open` needs no `action`.
+  What the app lists itself from `/v1/home` (rooms, lamps) it opens as `room:<id>` and `device:<id>`, when that kind is in the
+  screen body's `opens`.
 - `GET /v1/wall/page?ref=&tab=&range=` answers `{ref, title, sub?, icon?, refresh_s, hold_s, tabs?[{id, title}], tab?, sections[]}`.
   `wall_page` on the events stream, `{"ref"}`, says to read it again. `hold_s` (up to 1800) keeps it open that long without a
   touch; otherwise it closes after two minutes.
@@ -184,7 +187,8 @@ One thing in full (a lamp, a day, a recipe), opened over the page from a tile (a
 - `chart`: `{unit?, from, to, min?, max?, series[{name, tone?, kind: line|step|bars|band, dash?, points[[t, value]]}],
   spans?[{name, items[[from, to, label, tone]]}], marks?[{at, label}], stats?[{name, value}], ranges?[{id, title}], range?, line?}`.
   Times are epoch seconds, a `band` has `[t, low, high]`, a null value is a gap, at most 300 points a series.
-- A new kind is a file in `hub/wallpages/` with `pages(hub)`, and `wallpages.check(body)` in its tests. No app build.
+- A new kind is a file in `hub/wallpages/` with `pages(hub)`, and `wallpages.check(body)` in its tests. No app build. A child's
+  tablet opens only the kinds the file names in `CHILDREN`.
 
 **Watch.** Films and shows, played on the room's TV (Dylan, Dec 23 2026: "press a show and have it play on the projector. Via
 Apple TV"). `params.player` is that TV's media player in Home Assistant (or the TV's own name), `params.name` what the room

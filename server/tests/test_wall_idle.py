@@ -162,9 +162,11 @@ def test_nothing_to_say_takes_no_room(tablet, hub, monkeypatch, quiet_house):
 def test_christmas_eve_and_dinner(tablet, hub, monkeypatch, quiet_house):
     _at(hub, monkeypatch, "2026-12-24T16:00:00")
     hub.home.dinner = {"title": "Roast chicken"}
+    monkeypatch.delitem(hub.wall_pages.kinds, "meals", raising=False)
+    monkeypatch.delitem(hub.wall_pages.kinds, "calendar", raising=False)
     rows = _glance(hub, tablet)["card"]["rows"]
     assert [r["name"] for r in rows] == ["Dinner: Roast chicken", "Christmas is tomorrow"]
-    assert all("open" not in r for r in rows)  # no page for those yet: nothing pretends to open
+    assert all("open" not in r for r in rows)  # without a page for it nothing pretends to open
     monkeypatch.setitem(hub.wall_pages.kinds, "meals", None)
     got = _glance(hub, tablet)
     assert got["open"] == got["card"]["rows"][0]["open"] == "meals:"

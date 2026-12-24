@@ -43,7 +43,7 @@
     "muted": "#5b6a6e",
     "accent": "#1f7a66",
     "ok": "#1f7a66",
-    "warn": "#c98a1a",
+    "warn": "#8f6200",
     "alert": "#c2473b"
    },
    "radius": 24,
@@ -59,7 +59,7 @@
     "surface": "#1a1726",
     "text": "#e6e1f5",
     "muted": "#a79fc0",
-    "accent": "#5b4a9a",
+    "accent": "#a48ff0",
     "ok": "#62c96f",
     "warn": "#e8b04a",
     "alert": "#e5665a"
@@ -162,61 +162,50 @@
      "tile": "clock",
      "x": 0,
      "y": 0,
-     "w": 4,
+     "w": 3,
      "h": 2
     },
     {
      "tile": "weather",
      "x": 0,
      "y": 2,
-     "w": 4,
+     "w": 3,
      "h": 2
     },
     {
      "tile": "summary",
      "x": 0,
      "y": 4,
-     "w": 4,
-     "h": 2
+     "w": 3,
+     "h": 1
     },
     {
      "tile": "people",
      "x": 0,
-     "y": 6,
-     "w": 4,
-     "h": 1
+     "y": 5,
+     "w": 3,
+     "h": 2
     },
     {
-     "tile": "dinner",
-     "x": 4,
+     "tile": "tonight",
+     "x": 3,
      "y": 0,
-     "w": 4,
-     "h": 3,
-     "params": {
-      "action": "preheat"
-     }
+     "w": 5,
+     "h": 2
     },
     {
-     "tile": "today",
-     "x": 8,
-     "y": 0,
-     "w": 4,
-     "h": 3,
-     "params": {
-      "rows": [
-       "chores",
-       "bedtimes",
-       "next_event",
-       "shopping"
-      ]
-     }
+     "tile": "ovens",
+     "x": 3,
+     "y": 2,
+     "w": 5,
+     "h": 2
     },
     {
      "tile": "room",
-     "x": 4,
-     "y": 3,
-     "w": 8,
-     "h": 4,
+     "x": 3,
+     "y": 4,
+     "w": 5,
+     "h": 3,
      "params": {
       "area": "Kitchen",
       "scenes": [
@@ -228,10 +217,24 @@
      }
     },
     {
+     "tile": "calendar",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 4
+    },
+    {
+     "tile": "shopping",
+     "x": 8,
+     "y": 4,
+     "w": 4,
+     "h": 3
+    },
+    {
      "tile": "rooms_bar",
      "x": 0,
      "y": 7,
-     "w": 10,
+     "w": 9,
      "h": 1,
      "params": {
       "areas": [
@@ -244,9 +247,9 @@
     },
     {
      "tile": "ask",
-     "x": 10,
+     "x": 9,
      "y": 7,
-     "w": 2,
+     "w": 3,
      "h": 1
     }
    ],
@@ -340,6 +343,46 @@
    "name": "Kitchen",
    "pages": [
     {
+     "name": "Cook",
+     "layout": [
+      {
+       "tile": "recipe",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 8,
+       "params": {
+        "part": "ingredients"
+       }
+      },
+      {
+       "tile": "recipe",
+       "x": 4,
+       "y": 0,
+       "w": 5,
+       "h": 8,
+       "params": {
+        "part": "steps"
+       }
+      },
+      {
+       "tile": "ovens",
+       "x": 9,
+       "y": 0,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "meals",
+       "x": 9,
+       "y": 2,
+       "w": 3,
+       "h": 6
+      }
+     ],
+     "icon": "🍳"
+    },
+    {
      "name": "This week",
      "layout": [
       {
@@ -384,7 +427,8 @@
        "w": 3,
        "h": 1
       }
-     ]
+     ],
+     "icon": "📅"
     },
     {
      "name": "House",
@@ -431,7 +475,8 @@
        "w": 4,
        "h": 3
       }
-     ]
+     ],
+     "icon": "🏠"
     },
     {
      "name": "Weather",
@@ -492,7 +537,8 @@
        "w": 5,
        "h": 2
       }
-     ]
+     ],
+     "icon": "🌤️"
     },
     {
      "name": "Cameras",
@@ -507,9 +553,150 @@
         "style": "grid"
        }
       }
-     ]
+     ],
+     "icon": "📷"
+    }
+   ],
+   "activities": [
+    {
+     "when": "oven",
+     "screen": "kitchen_cooking"
     }
    ]
+  },
+  "kitchen_cooking": {
+   "id": "kitchen_cooking",
+   "name": "Cooking",
+   "room": null,
+   "theme": "calm_dark",
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1
+    },
+    {
+     "tile": "ovens",
+     "x": 0,
+     "y": 1,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "recipe",
+     "x": 0,
+     "y": 3,
+     "w": 4,
+     "h": 5,
+     "params": {
+      "part": "ingredients"
+     }
+    },
+    {
+     "tile": "recipe",
+     "x": 4,
+     "y": 1,
+     "w": 5,
+     "h": 7,
+     "params": {
+      "part": "steps"
+     }
+    },
+    {
+     "tile": "clock",
+     "x": 9,
+     "y": 1,
+     "w": 3,
+     "h": 2
+    },
+    {
+     "tile": "shopping",
+     "x": 9,
+     "y": 3,
+     "w": 3,
+     "h": 4
+    },
+    {
+     "tile": "ask",
+     "x": 9,
+     "y": 7,
+     "w": 3,
+     "h": 1
+    }
+   ],
+   "idle": {
+    "after_s": 1800,
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.1
+    },
+    "style": "clock",
+    "shows": [
+     "heads_up",
+     "weather",
+     "hourly",
+     "calendar"
+    ],
+    "face": "digital",
+    "layout": [
+     {
+      "tile": "heads_up",
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 3,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "digital"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 0,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "hourly",
+      "x": 4,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "calendar",
+      "x": 8,
+      "y": 4,
+      "w": 4,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
   },
   "basement": {
    "id": "basement",
@@ -2575,47 +2762,124 @@
    "page_name": "Today",
    "pages": [
     {
-     "name": "This week",
+     "name": "My jobs",
+     "icon": "⭐",
      "layout": [
       {
-       "tile": "forecast",
+       "tile": "chores",
        "x": 0,
+       "y": 0,
+       "w": 5,
+       "h": 8,
+       "params": {
+        "person": "me",
+        "style": "big"
+       }
+      },
+      {
+       "tile": "kid_stars",
+       "x": 5,
        "y": 0,
        "w": 7,
        "h": 3
       },
       {
-       "tile": "meals",
+       "tile": "kid_timer",
+       "x": 5,
+       "y": 3,
+       "w": 7,
+       "h": 3
+      },
+      {
+       "tile": "countdown",
+       "x": 5,
+       "y": 6,
+       "w": 7,
+       "h": 2,
+       "params": {
+        "target": "my_bedtime"
+       }
+      }
+     ]
+    },
+    {
+     "name": "Fun",
+     "icon": "🎲",
+     "layout": [
+      {
+       "tile": "kid_quiz",
        "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 5
+      },
+      {
+       "tile": "kid_move",
+       "x": 0,
+       "y": 5,
+       "w": 7,
+       "h": 3
+      },
+      {
+       "tile": "kid_joke",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 4
+      },
+      {
+       "tile": "kid_fact",
+       "x": 7,
+       "y": 4,
+       "w": 5,
+       "h": 4
+      }
+     ]
+    },
+    {
+     "name": "My week",
+     "icon": "📅",
+     "layout": [
+      {
+       "tile": "my_week",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 8
+      },
+      {
+       "tile": "forecast",
+       "x": 4,
+       "y": 0,
+       "w": 8,
+       "h": 3
+      },
+      {
+       "tile": "meals",
+       "x": 4,
        "y": 3,
        "w": 4,
        "h": 5
       },
       {
-       "tile": "photo",
-       "x": 4,
-       "y": 3,
-       "w": 3,
-       "h": 5
-      },
-      {
        "tile": "games",
-       "x": 7,
-       "y": 0,
-       "w": 5,
-       "h": 5
+       "x": 8,
+       "y": 3,
+       "w": 4,
+       "h": 3
       },
       {
        "tile": "trips",
-       "x": 7,
-       "y": 5,
-       "w": 5,
-       "h": 3
+       "x": 8,
+       "y": 6,
+       "w": 4,
+       "h": 2
       }
      ]
     },
     {
      "name": "My room",
+     "icon": "🛏️",
      "layout": [
       {
        "tile": "room",
@@ -2625,18 +2889,25 @@
        "h": 8
       },
       {
-       "tile": "scenes",
+       "tile": "my_colors",
        "x": 6,
        "y": 0,
        "w": 6,
-       "h": 4
+       "h": 3
+      },
+      {
+       "tile": "scenes",
+       "x": 6,
+       "y": 3,
+       "w": 6,
+       "h": 2
       },
       {
        "tile": "now_playing",
        "x": 6,
-       "y": 4,
+       "y": 5,
        "w": 6,
-       "h": 4
+       "h": 3
       }
      ]
     }
@@ -2691,7 +2962,9 @@
       }
      }
     ]
-   }
+   },
+   "bar": "pictures",
+   "page_icon": "☀️"
   },
   "little_day": {
    "name": "Kids: day, for a little one",
@@ -2772,7 +3045,124 @@
    "page_name": "Today",
    "pages": [
     {
+     "name": "My jobs",
+     "icon": "⭐",
+     "layout": [
+      {
+       "tile": "chores",
+       "x": 0,
+       "y": 0,
+       "w": 6,
+       "h": 8,
+       "params": {
+        "person": "me",
+        "style": "big"
+       }
+      },
+      {
+       "tile": "kid_stars",
+       "x": 6,
+       "y": 0,
+       "w": 6,
+       "h": 4,
+       "params": {
+        "style": "today"
+       }
+      },
+      {
+       "tile": "kid_timer",
+       "x": 6,
+       "y": 4,
+       "w": 6,
+       "h": 4
+      }
+     ]
+    },
+    {
+     "name": "Play",
+     "icon": "🎲",
+     "layout": [
+      {
+       "tile": "kid_quiz",
+       "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 5
+      },
+      {
+       "tile": "kid_move",
+       "x": 0,
+       "y": 5,
+       "w": 7,
+       "h": 3
+      },
+      {
+       "tile": "kid_joke",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 4
+      },
+      {
+       "tile": "kid_fact",
+       "x": 7,
+       "y": 4,
+       "w": 5,
+       "h": 4
+      }
+     ]
+    },
+    {
+     "name": "Outside",
+     "icon": "🌦️",
+     "layout": [
+      {
+       "tile": "weather",
+       "x": 0,
+       "y": 0,
+       "w": 5,
+       "h": 3
+      },
+      {
+       "tile": "wear",
+       "x": 0,
+       "y": 3,
+       "w": 5,
+       "h": 5
+      },
+      {
+       "tile": "hourly",
+       "x": 5,
+       "y": 0,
+       "w": 7,
+       "h": 3
+      },
+      {
+       "tile": "sun",
+       "x": 5,
+       "y": 3,
+       "w": 4,
+       "h": 3
+      },
+      {
+       "tile": "moon",
+       "x": 9,
+       "y": 3,
+       "w": 3,
+       "h": 5
+      },
+      {
+       "tile": "rain",
+       "x": 5,
+       "y": 6,
+       "w": 4,
+       "h": 2
+      }
+     ]
+    },
+    {
      "name": "My room",
+     "icon": "🛏️",
      "layout": [
       {
        "tile": "room",
@@ -2782,18 +3172,25 @@
        "h": 8
       },
       {
-       "tile": "scenes",
+       "tile": "my_colors",
        "x": 6,
        "y": 0,
        "w": 6,
-       "h": 4
+       "h": 3
+      },
+      {
+       "tile": "scenes",
+       "x": 6,
+       "y": 3,
+       "w": 6,
+       "h": 2
       },
       {
        "tile": "now_playing",
        "x": 6,
-       "y": 4,
+       "y": 5,
        "w": 6,
-       "h": 4
+       "h": 3
       }
      ]
     }
@@ -2848,7 +3245,9 @@
       }
      }
     ]
-   }
+   },
+   "bar": "pictures",
+   "page_icon": "☀️"
   },
   "kid_morning": {
    "name": "Kids: school morning",
@@ -3035,17 +3434,20 @@
     },
     {
      "tile": "my_lights",
-     "x": 1,
+     "x": 0,
      "y": 5,
-     "w": 6,
+     "w": 5,
      "h": 3
     },
     {
      "tile": "call_grownup",
-     "x": 7,
+     "x": 5,
      "y": 5,
-     "w": 4,
-     "h": 3
+     "w": 7,
+     "h": 3,
+     "params": {
+      "reasons": true
+     }
     }
    ],
    "idle": {

@@ -4,8 +4,8 @@ Whatever opens is named by a ref, `kind:id` (`device:light.kitchen`, `weather:da
 with sections the app draws without knowing what they are about: a new kind of subpage is a new file here, no app build.
 
 A module in this package offers its kinds with `pages(hub) -> {kind: Page | None}`. None is a kind the app draws itself
-(the map). Kinds a child-like caller is never offered go in the module's `GROWN_UPS`; a page still checks who asks,
-since a ref can be sent by hand.
+(the map). A child-like caller opens only the kinds a module names in `CHILDREN`; whatever forgets to say is for the
+grown-ups. Such a page still checks what of it that child may see, since a ref can be sent by hand.
 """
 
 from __future__ import annotations
@@ -69,19 +69,22 @@ class WallPages:
     def __init__(self, hub: Any):
         self.hub = hub
         self.kinds: dict[str, Page | None] = {}
-        self.grown_ups: set[str] = set()
+        self.children: set[str] = set()
         for info in pkgutil.iter_modules(__path__):
             module = importlib.import_module(f"{__name__}.{info.name}")
             offered: dict[str, Page | None] = module.pages(hub)
             if twice := self.kinds.keys() & offered.keys():
                 raise RuntimeError(f"wall pages: {', '.join(sorted(twice))} is offered twice, again in {info.name}")
             self.kinds.update(offered)
-            self.grown_ups |= set(getattr(module, "GROWN_UPS", ()))
+            self.children |= set(getattr(module, "CHILDREN", ()))
+
+    def kinds_for(self, s: Subject) -> list[str]:
+        return sorted(k for k in self.kinds if not s.is_child_like or k in self.children)
 
     def may_open(self, s: Subject, ref: str | None) -> bool:
         """Whether a tile may offer this caller `ref`."""
         m = REF_RE.match(ref or "")
-        return m is not None and m.group(1) in self.kinds and not (s.is_child_like and m.group(1) in self.grown_ups)
+        return m is not None and m.group(1) in self.kinds_for(s)
 
     def opens(self, s: Subject, tile: dict[str, Any]) -> str | None:
         """What a tap on this tile of a layout opens for this caller, or None."""
@@ -95,7 +98,7 @@ class WallPages:
         make = self.kinds.get(kind)
         if make is None:
             raise PageError(404, "not_found", "The hub has no page for that yet")
-        if s.is_child_like and kind in self.grown_ups:
+        if s.is_child_like and kind not in self.children:
             raise PageError(403, "forbidden", "That page is for the grown-ups")
         began = time.monotonic()
         try:

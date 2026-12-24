@@ -1,0 +1,144 @@
+{
+ "room": "basement_main_room",
+ "lamps": [
+  {
+   "lamp": "projector",
+   "label": "Projector",
+   "at": [
+    [
+     0.609,
+     0.3043
+    ]
+   ],
+   "entities": []
+  },
+  {
+   "lamp": "screen_bias_light",
+   "label": "Screen bias light",
+   "at": [
+    [
+     0.7127,
+     0.1742
+    ]
+   ],
+   "entities": [
+    "light.dig_uno_v3"
+   ]
+  },
+  {
+   "lamp": "recessed_lights",
+   "label": "Recessed lights",
+   "at": [
+    [
+     0.6542,
+     0.1513
+    ],
+    [
+     0.4709,
+     0.3625
+    ]
+   ],
+   "entities": [
+    "light.basement_main_room_front_overhead",
+    "light.basement_main_room_fireplace_overhead",
+    "light.basement_main_room_partition_overhead"
+   ]
+  },
+  {
+   "lamp": "fireplace",
+   "label": "Fireplace",
+   "at": [
+    [
+     0.4442,
+     0.3435
+    ]
+   ],
+   "entities": []
+  },
+  {
+   "lamp": "rear_string_lights",
+   "label": "Rear string lights",
+   "at": [
+    [
+     0.2284,
+     0.4573
+    ],
+    [
+     0.4065,
+     0.5146
+    ],
+    [
+     0.6017,
+     0.5776
+    ]
+   ],
+   "entities": [
+    "light.basement_main_room_curtain_lights"
+   ]
+  },
+  {
+   "lamp": "table_lamps",
+   "label": "Table lamps",
+   "at": [
+    [
+     0.516,
+     0.4553
+    ],
+    [
+     0.4019,
+     0.563
+    ]
+   ],
+   "entities": [
+    "light.basement_main_room_couch_lamp",
+    "light.basement_main_room_fireplace_lamps"
+   ]
+  },
+  {
+   "lamp": "flower_light",
+   "label": "RGB flower light",
+   "at": [
+    [
+     0.9036,
+     0.2163
+    ]
+   ],
+   "entities": []
+  },
+  {
+   "lamp": "candy_shelf_backlight",
+   "label": "Candy shelf backlight",
+   "at": [
+    [
+     0.2067,
+     0.4191
+    ]
+   ],
+   "entities": [
+    "light.basement_main_room_candy_shelves",
+    "light.candy_wall_lamp"
+   ]
+  },
+  {
+   "lamp": "popcorn_machine",
+   "label": "Popcorn machine",
+   "at": [
+    [
+     0.148,
+     0.552
+    ]
+   ],
+   "entities": []
+  }
+ ],
+ "suns": [],
+ "windows": null,
+ "camera": {
+  "at": [
+   8.121,
+   9.347,
+   17.238
+  ],
+  "fov": 30.0
+ }
+}

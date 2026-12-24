@@ -29,13 +29,20 @@ from .wallscreens import WallScreens
 from .wallactivity import WallActivity
 from .wallcameras import WallCameras
 from .wallhouse import WallHouse
+from .wallfootage import WallFootage
+from .walldevices import WallDevices
+from .walledit import WallEdit
 from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
 from .wallmedia import WallMedia
+from .wallmusic import WallMusic
 from .wallpages import WallPages
 from .wallsignals import WallSignals
+from .wallfamily import FamilyPages
+from .wallnotes import WallNotes
 from .walltiles import WallTiles
+from .walltimers import WallTimers
 from .adapters.homeassistant import HomeAssistant
 from .adapters.media import Arr, Jellyseerr, Plex
 from .adapters.trips import Trek
@@ -126,14 +133,21 @@ class Hub:
         self.tree_lights = TreeLights(config.tree_lights, vault)
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_kids = WallKids(self)  # a wall tablet in a child's own room (hub/wallkids.py)
+        self.wall_footage = WallFootage(self)  # looking back on a wall (hub/wallfootage.py)
+        self.wall_edit = WallEdit(self)  # a screen changed on the tablet itself (hub/walledit.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
         self.projector = Projector(self)  # its real power state, next to HDMI-CEC (hub/projector.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
+        self.wall_music = WallMusic(self)  # the speakers and what to play on them (hub/wallmusic.py)
         self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
         self.wall_house = WallHouse(self)  # the house in 3D, lit as it is, on the wall (hub/wallhouse.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
+        self.wall_devices = WallDevices(self)  # a device, a room and their history on the wall (hub/walldevices.py)
+        self.wall_timers = WallTimers(self)  # kitchen timers every shared tablet sees (hub/walltimers.py)
+        self.wall_notes = WallNotes(self)  # notes left on the wall (hub/wallnotes.py)
+        self.wall_family = FamilyPages(self)  # calendar, chores, dinner and the rest as pages (hub/wallfamily.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)
         self.onepassword = OnePasswordSync(config.onepassword, vault)
@@ -890,6 +904,7 @@ class Hub:
         await self.home.stop()
         await self.devsweep.stop()
         await self.timers.stop()
+        await self.wall_music.close()
         await self.youtube.stop()
         await self.ambient.scenes.stop()
         await self.ambient.schedules.stop()

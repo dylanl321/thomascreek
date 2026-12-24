@@ -382,6 +382,21 @@ SCHEMA += [
     )""",
     "CREATE INDEX IF NOT EXISTS habit_log_ts ON habit_log(ts)",
 ]
+# What the family leaves on the wall tablets (hub/wallnotes.py): typed or drawn, kept a day after it is taken down.
+SCHEMA += [
+    """
+    CREATE TABLE IF NOT EXISTS wall_notes (
+        id TEXT PRIMARY KEY,
+        text TEXT NOT NULL DEFAULT '',
+        ink TEXT NOT NULL DEFAULT '',
+        color TEXT NOT NULL DEFAULT 'sun',
+        person_id TEXT,
+        device_id TEXT,
+        created_at REAL NOT NULL,
+        until REAL,
+        down_at REAL
+    )""",
+]
 WATCH_KINDS = ("channels", "series", "movies")
 WATCH_UPSERT = "INSERT OR REPLACE INTO watch_history (bucket, kind, key, data, last) VALUES (?,?,?,?,?)"
 DETAILS_PAGE = 300  # tv_details rows per read in `details_rows`

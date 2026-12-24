@@ -24,7 +24,7 @@ from .home import MP_PAUSE, MP_STOP, MP_TURN_OFF, MP_TURN_ON, iso, kind_for
 from .policy import TIERS, Decision, Subject, Target
 from .tvapp import TvAppError
 from .upnext import remember
-from . import tvwho
+from . import tvwho, wallkids, wallplay, walltimers
 
 if TYPE_CHECKING:
     from .state import Hub
@@ -138,8 +138,18 @@ class ActionRunner:
         if action == "grownup.call":
             if not s.wall:
                 raise ActionError(403, "forbidden", "That is for the tablet on a wall")
-            return Plan(action, Target(), {}, self.hub.policy.decide(s, action, Target(), {}),
+            why = str(params.get("why") or "help")
+            if why not in wallkids.WHYS:
+                raise ActionError(400, "bad_params", "Pick one of the buttons")
+            return Plan(action, Target(), {"why": why}, self.hub.policy.decide(s, action, Target(), {}),
                         custom={"grownup_call": True}, label="Call a grown-up")
+        if action in walltimers.ACTIONS or action == "shopping.recipe":
+            return self._plan_wall(s, action, target_id, params)
+        if action == wallplay.PLAY:
+            if not self.hub.wall_kids.on(s):
+                raise ActionError(403, "forbidden", "That is for the tablet in a child's room")
+            return Plan(action, Target(), params, self.hub.policy.decide(s, action, Target(), {}),
+                        custom={"play": True}, label="Play")
         if action.startswith("printer."):
             return self._plan_printer(s, action, target_id, params)
         if action == "system.app_restart":
@@ -178,6 +188,34 @@ class ActionRunner:
             if action in ("media.command", "media.play", "media.volume"):
                 plan.calls = self._with_tv(action, target_id, p, plan.calls)  # type: ignore[arg-type]
         return plan
+
+    def _plan_wall(self, s: Subject, action: str, target_id: str | None, params: dict[str, Any]) -> Plan:
+        """What the family's pages on the wall do (hub/wallfamily.py): kitchen timers, a recipe onto the list."""
+        if action == "shopping.recipe":
+            if params or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,200}", target_id or ""):
+                raise ActionError(400, "bad_target", "Name the recipe")
+            label = "the shopping list"
+        else:
+            try:
+                self.hub.wall_timers.check(s, action, target_id, params)
+            except walltimers.TimerError as exc:
+                raise ActionError(exc.status, exc.code, exc.message) from None
+            label = "the timer"
+        decision = self.hub.policy.decide(s, action, Target(), params)
+        return Plan(action, Target(), params, decision, custom={"wall_id": target_id}, label=label)
+
+    async def _run_wall(self, s: Subject, plan: Plan) -> str:
+        from .wallfamily import FamilyError
+
+        try:
+            if plan.action == "shopping.recipe":
+                return await self.hub.wall_family.add_recipe(s, plan.custom["wall_id"])
+            return self.hub.wall_timers.run(s, plan.action, plan.custom["wall_id"], plan.params)
+        except (walltimers.TimerError, FamilyError) as exc:
+            raise ActionError(exc.status, exc.code, exc.message) from None
+        except AdapterError as exc:
+            log.info("wall shopping: %s", type(exc).__name__)
+            raise ActionError(503, "unavailable", "The shopping list didn't answer. Try again.") from None
 
     def _plan_tv(self, s: Subject, action: str, target_id: str | None, params: dict[str, Any]) -> Plan:
         """Hand a title to the Thomas Creek TV app. The TV already has the provider login from config."""
@@ -885,6 +923,10 @@ class ActionRunner:
 
     # -- running ----------------------------------------------------------
     async def run(self, s: Subject, plan: Plan, *, source: str = "app") -> dict[str, Any]:
+        if plan.action == wallplay.PLAY:  # a quiz answer touches nothing in the house, so there is nothing to log
+            msg = self.hub.wall_tiles.cards.play(s, plan.params)
+            self.hub.bus.publish({"type": "wall_data", "data": {}}, device_id=s.device_id)
+            return {"ok": True, "message": msg, "dry_run": False, "celebrate": "🎉" in msg}
         db = self.hub.db
         live = self.is_live(plan.action)
         detail = None
@@ -1035,7 +1077,9 @@ class ActionRunner:
 
     async def _run_custom(self, s: Subject, plan: Plan) -> str:
         if plan.action == "grownup.call":
-            return await self.hub.wall_kids.call(s)
+            return await self.hub.wall_kids.call(s, plan.params["why"])
+        if plan.action in walltimers.ACTIONS or plan.action == "shopping.recipe":
+            return await self._run_wall(s, plan)
         if isinstance(plan.custom, dict) and plan.custom.get("tv_command"):
             return self._deliver_tv(plan, s)
         if plan.action.startswith("printer."):
