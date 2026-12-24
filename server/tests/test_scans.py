@@ -543,6 +543,31 @@ def test_a_scan_drawn_into_rooms_by_hand(hub, people, tmp_path, home_client):
     assert "user_areas" not in scans.get(hub, sid)
 
 
+def test_an_agent_names_doors_and_the_persons_own_edits_win(hub, people, tmp_path, fake_convert, home_client):
+    avery = people["phones"]["Avery"]
+    package = {"links": [{"roomIndex": 0, "doorId": "D1", "leadsTo": "Another room", "source": "user"},
+                         {"roomIndex": 0, "doorId": "D2", "leadsTo": "Hall", "source": "user"}]}
+    data, _ = _package(tmp_path, links=package["links"])
+    sid = _up(avery, data).json()["scan"]["id"]
+    _, reader = agentlogins.create(hub.db, "reader", scopes=("scans.read",))
+    _, placer = agentlogins.create(hub.db, "placer", scopes=("scans.layout",))
+    url, auth = f"/v1/agent/scans/{sid}/doors", {"authorization": f"Bearer {placer}"}
+
+    def names():
+        return {x["door_id"]: x["leads_to"] for x in fake_convert[-1]["door_links"]}
+
+    assert home_client.put(url, headers={"authorization": f"Bearer {reader}"}, json={"links": []}).status_code == 401
+    assert home_client.put(url, headers=auth, json={"links": [{"leads_to": "Closet"}]}).status_code == 400
+    r = home_client.put(url, headers=auth, json={"links": [{"door_id": "D1", "leads_to": "Library"}]})
+    assert r.status_code == 200 and names() == {"D1": "Library", "D2": "Hall"}, r.text
+    home_client.put(url, headers=auth, json={"links": [{"door_id": "D3", "leads_to": "Closet"}]})
+    assert names() == {"D1": "Library", "D2": "Hall", "D3": "Closet"}   # adds, door by door
+    avery.client.put(f"/v1/scans/{sid}/doors", headers=avery.h, json={"links": [{"door_id": "D1", "leads_to": "Den"}]})
+    assert names()["D1"] == "Den" and names()["D3"] == "Closet"
+    home_client.put(url, headers=auth, json={"links": [{"door_id": "D3"}]})
+    assert "D3" not in names()
+
+
 def test_scans_from_an_older_converter_are_converted_again(hub, people, tmp_path, fake_convert):
     avery = people["phones"]["Avery"]
     data, _ = _package(tmp_path)

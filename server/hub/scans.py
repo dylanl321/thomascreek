@@ -249,6 +249,7 @@ def accept(h: Any, tmp: Path, size: int, checked: dict[str, Any], *, client_id: 
         rec.pop("voice", None)
         rec.pop("voice_ai", None)
         rec.pop("user_areas", None)  # drawn on the old scan's own metres
+        rec.pop("told_links", None)
     _put(h, rec)
     return rec
 
@@ -311,14 +312,16 @@ def file_links(raw: Any) -> list[dict[str, Any]]:
 
 
 def merge_links(user: list[dict[str, Any]] | None, from_file: list[dict[str, Any]],
-                voice: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One link per door: the person's edits win, then the package's own links, then spoken notes. Once the person
+                voice: list[dict[str, Any]],
+                told: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """One link per door: the person's edits win, then what an agent login wrote down for them (`told`), then the
+    package's own links, then spoken notes. Once the person
     edited the doors in the app, the package's "user" links are replaced by the edits (marked and voice links stay
     unless the same door is given). An edit with no place clears that door."""
     pkg = [x for x in from_file if user is None or x.get("source") != "user"]
     chosen: dict[tuple[int, str], dict[str, Any]] = {}
     loose: list[dict[str, Any]] = []
-    for group in (user or [], pkg, voice):
+    for group in (user or [], told or [], pkg, voice):
         for link in group:
             door = link.get("door_id")
             if not door:
@@ -450,7 +453,7 @@ async def convert(h: Any, sid: str) -> dict[str, Any] | None:
             links_file, notes, doors = await asyncio.to_thread(_read_inputs, path)
             reading = await _voice(h, rec, notes, doors)
             rec = get(h, sid) or rec
-            links = merge_links(rec.get("user_links"), links_file, reading.links)
+            links = merge_links(rec.get("user_links"), links_file, reading.links, rec.get("told_links"))
             summary = await asyncio.to_thread(_run_convert, path, result_dir(h, sid), links, reading.names,
                                               rec.get("user_areas"))
             fields: dict[str, Any] = {
@@ -496,6 +499,25 @@ def set_user_links(h: Any, sid: str, links: list[dict[str, Any]]) -> dict[str, A
     if rec is None:
         return None
     return _update(h, sid, user_links=clean, status="converting", message=None, gen=int(rec.get("gen") or 0) + 1)
+
+
+def add_told_links(h: Any, sid: str, links: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Where doors lead, as a person told an agent. Adds to what was told before, door by door (no place: forgotten).
+    The person's own edits in the app are kept apart and win."""
+    rec = get(h, sid)
+    if rec is None:
+        return None
+    by_door = {(x["room_index"], x["door_id"]): x for x in rec.get("told_links") or []}
+    for raw in links:
+        link = _link({**raw, "source": "user"}, "user")
+        if link is None or not link["door_id"]:
+            raise ScanError(400, "bad_door", "Say which door by its id.")
+        key = (link["room_index"], link["door_id"])
+        by_door.pop(key, None)
+        if link["leads_to"]:
+            by_door[key] = link
+    return _update(h, sid, told_links=list(by_door.values())[:500], status="converting", message=None,
+                   gen=int(rec.get("gen") or 0) + 1)
 
 
 def set_user_areas(h: Any, sid: str, areas: list[dict[str, Any]]) -> dict[str, Any] | None:
