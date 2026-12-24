@@ -36,6 +36,7 @@ from typing import Any
 
 from PIL import Image, ImageChops
 
+from . import wallidle
 from .config import data_dir
 from .policy import Subject
 
@@ -328,7 +329,7 @@ class WallHouse:
 
     def sky(self) -> Row:
         """The sun and the weather, coarse enough that the picture changes a few times an hour, not every minute."""
-        now = self.hub.policy.now()
+        now = wallidle.clock(self.hub)
         here = self._place()
         if here:
             turn, high = sun_at(now, *here)
@@ -433,7 +434,7 @@ class WallHouse:
         room = next((a for a in mine if a in rooms()), mine[0] if mine else None)
         if device_id:
             self._asked[device_id] = (room, time.time())
-        hour = self.hub.policy.now().hour
+        hour = wallidle.clock(self.hub).hour
         hello = "Good morning" if 4 <= hour < 12 else "Good afternoon" if 12 <= hour < 17 else "Good evening"
         out: Row = {"hello": hello, "again_s": AGAIN_S, "empty_s": EMPTY_S, "arrive": not self.quiet(screen)}
         if seen := self.outside(room):
@@ -446,12 +447,7 @@ class WallHouse:
 
     def quiet(self, screen: Row) -> bool:
         """No show at night: the screen's own night, else the house's quiet hours."""
-        from .wallidle import night_window
-
-        w = night_window(self.hub, screen)
-        now = self.hub.policy.now().strftime("%H:%M")
-        a, b = str(w["from"]), str(w["to"])
-        return a <= now < b if a <= b else now >= a or now < b
+        return wallidle.covers(wallidle.night_window(self.hub, screen), wallidle.clock(self.hub))
 
     async def _look_at_eaves(self) -> None:
         """The lights along the roof, once a minute at most. Not knowing means off."""
