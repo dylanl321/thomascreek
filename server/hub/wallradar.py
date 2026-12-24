@@ -47,7 +47,7 @@ MIN_PX, MAX_W, MAX_H, STEP = 160, 1280, 1280, 20
 FRAME_MS, HOLD_MS = 400, 2500
 STAMP = "%Y%m%d%H%M"
 KEEP_BASES = 16
-AT_ONCE = 8             # tiles read together, so a first loop doesn't lean on a free service
+AT_ONCE = 5             # tiles read together: a few open connections beat many new ones on a free service
 WARM_S = 60             # how often the hub looks for a new scan
 IN_USE_S = 1800         # a wall tablet heard from this lately is in use
 SEEN_S = 180            # how long the last list of scans answers a tablet without asking the radar again
@@ -79,6 +79,11 @@ def place(x: float, y: float, z: int) -> tuple[float, float]:
     """The place at a pixel of the whole web map: `pixel` the other way."""
     size = TILE * 2 ** z
     return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / size)))), x / size * 360 - 180
+
+
+def miles_wide(far: float, lat: float) -> float:
+    """Miles at this height of the web map, as a part of the whole map."""
+    return far / (24_901 * math.cos(math.radians(lat)))
 
 
 def covering(cx: float, cy: float, z: int, w: int, h: int) -> list[tuple[int, int, int, int]]:
@@ -345,7 +350,8 @@ class WallRadar:
                    "points": [[round(v / TILE, 6) for v in pixel(la, lo, 0)] for lo, la in a["polygon"]]}
                   for a in self.hub.forecasts.cached_home_alerts() if a.get("polygon")]
         return {"home": [round(x / TILE, 6), round(y / TILE, 6)], "tile": TILE, "snap": SNAP, "step": STEP,
-                "max": [MAX_W, MAX_H], "zoom": {"min": ZOOM_MIN, "max": ZOOM_MAX, "start": ZOOM_START},
+                "max": [MAX_W, MAX_H], "reach": round(miles_wide(REACH_MILES * 0.6, lat), 6),
+                "zoom": {"min": ZOOM_MIN, "max": ZOOM_MAX, "start": ZOOM_START},
                 "picture": "/v1/wall/radar/map/{id}/{z}/{x}/{y}/{w}x{h}.jpg", "frames": frames, "shapes": shapes,
                 "ms": FRAME_MS, "hold_ms": HOLD_MS,
                 "credit": radar["attribution"] + " · Map: USGS" + (" · Ahead: NOAA HRRR model" if ahead else "")}

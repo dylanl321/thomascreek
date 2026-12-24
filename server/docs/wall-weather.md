@@ -29,7 +29,7 @@ The app draws this one. Grown-ups only (403 for a child). Code: `hub/wallradar.p
 `GET /v1/wall/radar/map`
 
 ```json
-{"home": [0.27, 0.38], "tile": 256, "snap": 64, "step": 20, "max": [1280, 1280],
+{"home": [0.27, 0.38], "tile": 256, "snap": 64, "step": 20, "max": [1280, 1280], "reach": 0.022,
  "zoom": {"min": 5, "max": 10, "start": 8},
  "picture": "/v1/wall/radar/map/{id}/{z}/{x}/{y}/{w}x{h}.jpg",
  "frames": [{"id": "202612240150", "at": 1782265800, "kind": "past", "label": "8:50 PM"}],
@@ -45,7 +45,7 @@ The app draws this one. Grown-ups only (403 for a child). Code: `hub/wallradar.p
   hours). The app says that a frame ahead is a forecast.
 - A picture has no words, no house and no outlines: the app draws those, since they must not move with an old picture.
 - 404 for a picture means the scan has passed or its radar didn't come. The app leaves it out.
-- The middle may go 700 miles from the house.
+- The middle may go `reach` from the house, as a part of the whole web map (the hub draws up to 700 miles away).
 - Read `map` again every five minutes while the radar is on screen, and nothing when it is not.
 
 Pictures for the zoom the map opens at are made ahead of time, for the sizes a tablet asked for in the last day.

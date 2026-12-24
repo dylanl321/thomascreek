@@ -12,6 +12,7 @@ from PIL import Image
 
 from hub import forecast as F
 from hub import wallradar as R
+from hub.forecast import miles
 from hub.wallpages import check
 from hub.wallpages.weather import TABS
 
@@ -215,6 +216,8 @@ def test_the_map_lists_the_past_and_the_hours_ahead(tablet, hub, ahead, monkeypa
     x, y = m["home"]
     lat, lon = R.place(x * 256, y * 256, 0)
     assert abs(lat - HOME[0]) < 0.001 and abs(lon - HOME[1]) < 0.001
+    for dx, dy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):       # as far as the tablet lets a hand go, the hub still draws
+        assert miles(HOME, R.place((x + dx * m["reach"]) * 256, (y + dy * m["reach"]) * 256, 0)) < R.REACH_MILES
     assert m["shapes"][0]["name"] == "Flood Watch" and abs(m["shapes"][0]["points"][0][0] - x) < 0.001
 
 
