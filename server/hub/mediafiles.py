@@ -50,6 +50,8 @@ http {{
     server_tokens off;
     sendfile on;
     tcp_nopush on;
+    # A paused TV stops reading once its buffer is full; nginx's own limit (60 s) would then cut the stream
+    send_timeout 8h;
     default_type application/octet-stream;
     types {{ video/x-matroska mkv; video/mp4 mp4 m4v; video/quicktime mov; video/mp2t ts m2ts; video/x-msvideo avi; }}
     client_body_temp_path /tmp/body;
