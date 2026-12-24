@@ -58,6 +58,7 @@ room or assigned to the tablet replaces the day one. A change sends `wall_screen
 Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
 push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
 `target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's light (leak, smoke, gas).
 
 ## Screen (what a design saves)
 
@@ -192,6 +193,8 @@ while something is happening; a tablet asks less when idle and not at all for a 
   more than the camera has), shared between tablets for 0.8 s. 404 while the camera sends no picture.
 - `GET /v1/wall/cameras/{id}`: an opened camera: the row above plus `live_url` (HLS, or null: use pictures every
   `every_s`) and `recent[{id, what, at, thumb_url, clip_url}]`.
+- `GET /v1/wall/cameras/{id}/clips/{event}`: a `clip_url` from `recent`, passed on as it is written, so it starts before
+  all of it has arrived. 404 when it is gone or is another camera's.
 - Live video is one camera, opened by hand, and stops when it is closed. It is the camera's small stream when
   go2rtc has one under the camera's name with `_sub` added, else the full one.
 

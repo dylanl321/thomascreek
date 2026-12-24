@@ -4,6 +4,7 @@ GET /v1/wall/cameras/{cam}                an opened camera: its live video and w
 GET /v1/wall/cameras/{cam}/frame.jpg?h=   the latest picture, about `h` pixels tall; 404 while the camera sends none
 GET /v1/wall/cameras/{cam}/stream         HLS through go2rtc, every line pointing back at the hub
 GET /v1/wall/cameras/{cam}/media?src=     one go2rtc playlist or segment; `src` is a go2rtc path, never a URL
+GET /v1/wall/cameras/{cam}/clips/{event}  one recorded clip, passed on as Frigate writes it
 
 For whoever may see that camera (hub/policy.py: our wall app at home, and grown-ups at home). The tablet never sees
 go2rtc, Frigate or the cameras' logins.
@@ -11,6 +12,7 @@ go2rtc, Frigate or the cameras' logins.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -63,6 +65,25 @@ async def stream(cam: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -
     h.db.log("camera.view", "ok", person_id=c.subject.person_id, device_id=c.device["id"], target=f"camera.{cam}")
     return Response(rewrite_playlist(playlist, cam, "api/", route=f"/v1/wall/cameras/{cam}/media"),
                     media_type=PLAYLIST, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{cam}/clips/{event_id}")
+async def clip(cam: str, event_id: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> Response:
+    """A clip starts on the tablet while the rest is still coming: half a minute of a 4K camera is about 40 MB, and
+    waiting for all of it (/v1/cameras/events/{id}/clip.mp4) took longer than a tablet waits."""
+    _see(h, c, cam)
+    if not re.fullmatch(r"[0-9A-Za-z.\-_]{1,80}", event_id) or ".." in event_id:
+        raise error(404, "not_found", "No such clip")
+    try:
+        event = await h.frigate.event(event_id)
+    except AdapterError:
+        event = {}
+    if event.get("camera") != cam:
+        raise error(404, "not_found", "No such clip")
+    upstream = await h.frigate.open_event_clip(event_id)
+    if upstream is None:
+        raise error(404, "gone", "That clip isn't there any more")
+    return _relay(upstream)
 
 
 @router.get("/{cam}/media")

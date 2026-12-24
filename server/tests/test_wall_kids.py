@@ -308,3 +308,22 @@ def test_the_page_says_whose_tablet_it_is_and_changes_it(theo, hub, people, home
     who("")
     assert hub.subject_for(hub.db.device(theo.device_id), True).role == "child"
     assert "one%20of%20the%20children" in who("nobody")
+
+
+def test_a_sleeping_child_is_only_lit_up_by_an_alarm(theo, hub, monkeypatch):
+    monkeypatch.setattr(hub.home, "appliances", lambda: [
+        {"name": "Washer", "type": "washer", "available": True, "status": "Finished"}])
+    hub.home_alerts.set_settings({"kids": True})
+    hub.home_alerts.note_doorbell("event.front_door", "front_door")
+    got = _get(theo, "/v1/wall/now")
+    assert got["alert"]["kind"] == "doorbell" and got["light"], "by day, once a grown-up switched it on for kids"
+    _at(hub, monkeypatch, "2026-12-10T02:00:00")
+    assert _get(theo, "/v1/wall/now") == {"alert": None, "light": None}
+    hub.home.states["binary_sensor.sink_leak"] = {"state": "on", "attributes": {
+        "device_class": "moisture", "friendly_name": "Kitchen sink"}}
+    monkeypatch.setattr(hub.alerts, "hazards", lambda: ["binary_sensor.sink_leak"])
+    assert _get(theo, "/v1/wall/now")["light"]["pulse"] is True
+
+
+def test_the_watch_page_is_not_on_a_childs_tablet(theo):
+    _get(theo, "/v1/wall/media", 403)
