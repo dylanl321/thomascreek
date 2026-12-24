@@ -122,6 +122,29 @@ def test_scanned_rooms_are_real_and_the_others_go_beside_them(hub, tablet, peopl
     assert rooms["bar"]["drawn"] == "scan" and rooms["basement_entry"]["drawn"] == "sketch"
 
 
+def test_a_cameras_name_says_which_corner_of_the_house():
+    house = shapes.box(0, 0, 40, 16)
+    at = {n: shapes.around(n, [tuple(p) for p in house]) for n in (
+        "Back Drive", "Backyard", "Front House", "Front Right", "Driveway", "Side Gate", "Mailbox")}
+    assert at["Back Drive"][0] > 40 and at["Back Drive"][1] < 0
+    assert 0 < at["Backyard"][0] < 40 and at["Backyard"][1] < 0
+    assert 0 < at["Front House"][0] < 40 and at["Front House"][1] > 16
+    assert at["Front Right"][0] > 40 and at["Front Right"][1] > 16
+    assert at["Driveway"][0] > 40 and 0 < at["Driveway"][1] < 16
+    assert at["Side Gate"][0] < 0 and at["Mailbox"][1] > 20
+
+
+def test_many_cameras_on_one_side_stand_apart(hub, tablet, monkeypatch):
+    hub.home.entity_area.pop("camera.driveway")
+    hub.frigate._info = {f"back{i}": {"name": f"Back {i}", "enabled": True, "online": True, "order": i}
+                         for i in range(5)}
+    monkeypatch.setattr(hub.camera_sense, "cameras", lambda: list(hub.frigate._info))
+    house = next(r for r in _get(tablet, MAP)["floors"][-1]["rooms"] if r["drawn"] == "house")
+    x0, _, x1, _ = shapes.bounds([house["outline"]])
+    xs = sorted(p["at"][0] for p in house["pins"])
+    assert x0 < xs[0] and xs[-1] < x1 and min(b - a for a, b in zip(xs, xs[1:], strict=False)) > (x1 - x0) / 6
+
+
 def test_a_scan_of_no_known_room_doesnt_take_the_cameras(hub, tablet, people, cams, tmp_path):
     hub.home.entity_area.pop("camera.driveway")
     _one_room_scan(tmp_path, people["phones"]["Avery"], "Wine Store", A, [DOOR], World(), "20261115-090000-wine")
