@@ -30,6 +30,7 @@ from .wallactivity import WallActivity
 from .wallcameras import WallCameras
 from .wallfootage import WallFootage
 from .walldevices import WallDevices
+from .walledit import WallEdit
 from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
@@ -129,6 +130,7 @@ class Hub:
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_kids = WallKids(self)  # a wall tablet in a child's own room (hub/wallkids.py)
         self.wall_footage = WallFootage(self)  # looking back on a wall (hub/wallfootage.py)
+        self.wall_edit = WallEdit(self)  # a screen changed on the tablet itself (hub/walledit.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
         self.projector = Projector(self)  # its real power state, next to HDMI-CEC (hub/projector.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)

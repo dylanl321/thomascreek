@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -94,6 +95,10 @@ def _js(v: Any) -> str:
     return json.dumps(v).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
+def _when(h: Hub, at: float) -> str:
+    return datetime.fromtimestamp(at, h.policy.tz).strftime("%a %b %-d, %-I:%M %p")
+
+
 def editor(h: Hub, sid: str, csrf: str, screens: dict[str, dict[str, Any]], room_list: list[tuple[str, str]],
            cameras: list[tuple[str, str]]) -> str:
     e = html.escape
@@ -107,8 +112,8 @@ def editor(h: Hub, sid: str, csrf: str, screens: dict[str, dict[str, Any]], room
     groups = [*GROUPS, ("More", tuple(k for k in ws.TILES if k not in placed))]
     data = {
         "id": sid, "csrf": csrf, "path": PATH, "cols": int(grid["cols"]), "rows": int(grid["rows"]),
-        "doc": {k: sc.get(k) for k in ("name", "room", "theme", "page_name", "background", "layout", "pages", "night",
-                                       "idle")},
+        "doc": {k: sc.get(k) for k in ("name", "room", "theme", "page_name", "page_icon", "background", "layout",
+                                       "pages", "night", "idle")},
         "tiles": ws.TILES, "about": {k: v[1] for k, v in CARDS.items()},
         "sizes": {**{k: list(v) for k, v in SIZES.items()}, **{k: [v[2], v[3]] for k, v in CARDS.items()}},
         "groups": [[name, list(ks)] for name, ks in groups if ks],
@@ -124,6 +129,13 @@ def editor(h: Hub, sid: str, csrf: str, screens: dict[str, dict[str, Any]], room
         word = "Put the starter back" if sid in ws.STARTERS else "Remove this screen"
         remove = (f"<form method=post action={PATH}/remove><input type=hidden name=csrf value={csrf}>"
                   f"<input type=hidden name=id value='{e(sid)}'><button class=ghost>{word}</button></form>")
+    versions = "".join(
+        f"<li><form method=post action={PATH}/restore><input type=hidden name=csrf value={csrf}>"
+        f"<input type=hidden name=id value='{e(sid)}'><input type=hidden name=version value='{e(v['id'])}'>"
+        f"Until {_when(h, v['at'])}, changed {'on ' + e(str(v['by'])) if v.get('by') else 'here'} "
+        f"<button class=ghost2>Put this back</button></form></li>" for v in h.wall.versions(sid))
+    if versions:
+        remove += f"<details><summary>Earlier versions</summary><ul>{versions}</ul></details>"
     note = ("Starter screen: saving keeps your version over it, and you can put the starter back any time."
             if sid not in saved else "Saved on the hub.")
     return f"""{STYLE}
@@ -179,7 +191,7 @@ def screen_from_doc(raw: str, base: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(doc, dict):
         raise ws.WallError(400, "bad_screen", "The page sent something the hub can't read. Reload it and try again.")
     out = {k: v for k, v in base.items() if k not in ("id", "updated_at")}
-    for k in ("name", "room", "theme", "page_name", "background", "layout", "pages", "night", "idle"):
+    for k in ("name", "room", "theme", "page_name", "page_icon", "background", "layout", "pages", "night", "idle"):
         v = doc.get(k)
         if v in (None, "", []):
             out.pop(k, None)
