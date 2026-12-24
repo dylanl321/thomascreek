@@ -115,7 +115,9 @@ def test_home_card_is_for_admins_only_and_lists_each_problem(hub, people, home_c
     _netflix_only(hub, people, home_client)
     hub.needs_you.checked_at = None
     dylan = subj(hub, people["dylan"], people["phones"]["Dylan"])
-    card = next(c for c in hub.smart.cards(dylan) if c["rule"] == "needs_you")
+    # Mid-morning: Home shows one red card at a time, and from 9:30 PM "Lights still on" is it (Dec 23 2026).
+    morning = hub.policy.now().replace(hour=11, minute=0)
+    card = next(c for c in hub.smart.cards(dylan, now=morning) if c["rule"] == "needs_you")
     assert card["eyebrow"] == "Needs you" and card["tint"] == "bad" and card["id"].startswith("needs_you:")
     found = hub.needs_you.current()
     if len(found) == 1:
