@@ -251,6 +251,10 @@ def test_the_forecast_cards_read_the_houses_forecast(tablet, hub, monkeypatch):
     async def air(lat, lon):
         return {"aqi": 40, "words": "Good"}
 
+    async def dry():
+        return None     # the real radar isn't asked: when it rains at the made-up place, the first column says so
+
+    monkeypatch.setattr(hub.wall_radar, "over_home", dry)
     monkeypatch.setattr(hub.forecasts, "home", home)
     monkeypatch.setattr(hub.forecasts, "forecast", forecast)
     monkeypatch.setattr(hub.forecasts, "air", air)
