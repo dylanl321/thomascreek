@@ -73,7 +73,7 @@ NARROWED: dict[str, tuple[str, str]] = {"doors": ("doors", "look"), "cameras": (
 VIEWERS = ("admin", "adult", "child", "tablet")
 # Tiles a child-like caller never gets, whatever the screen says (rule 9: kids first).
 CHILD_HIDDEN = ("doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on",
-                "ovens")
+                "ovens", "radar", "batteries")
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
@@ -137,6 +137,11 @@ LIGHT_LANGUAGE: dict[str, Any] = _STARTER_RAW.get("light_language") or {}
 def _slug(name: str) -> str:
     """"Basement Main Room" and "basement_main_room" are the same room."""
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def is_kids(screen: dict[str, Any]) -> bool:
+    """One of the kids' screens: no shared room gets it by itself. A saved one keeps its starter's word."""
+    return bool(screen.get("kids") or STARTERS.get(str(screen.get("id")), {}).get("kids"))
 
 
 class WallError(Exception):
@@ -311,6 +316,8 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     background = check_background(raw.get("background"), "The screen")
     if background:
         screen["background"] = background
+    if raw.get("kids") is True:
+        screen["kids"] = True
     if raw.get("page_name"):
         screen["page_name"] = str(raw["page_name"])[:30]
     pages = raw.get("pages")
@@ -495,12 +502,17 @@ class WallScreens:
         screens = self.screens()
         if want:
             own = self._home_screen(s, device_id, screens)
+            if self.hub.wall_kids.on(s) and want == own.get("id"):
+                return self.hub.wall_kids.screen(s, screens, own)  # asking for the day's screen never beats bedtime
             if s.role != "admin" and want != own.get("id") and want not in self._links(own):
                 raise WallError(403, "forbidden", "Only an admin can preview another screen")
             if want not in screens:
                 raise WallError(404, "not_found", "No such wall screen")
             return screens[want]  # a preview shows the screen asked for, never a moment's swap
         home = self._home_screen(s, device_id, screens)
+        if self.hub.wall_kids.on(s):
+            # In a child's room the child's own bedtime and school morning swap the screen, not the house's moments.
+            return self.hub.wall_kids.screen(s, screens, home)
         return self._active(s, screens, home, self._moment(screens, home))
 
     @staticmethod
@@ -536,6 +548,8 @@ class WallScreens:
             for screen in screens.values():
                 if screen.get("room") and _slug(screen["room"]) == _slug(area):
                     return screen
+        if self.hub.wall_kids.on(s):
+            return screens[self.hub.wall_kids.screen_id(s, "day")]
         return screens["default"] if "default" in screens else next(iter(screens.values()))
 
     def _moment(self, screens: dict[str, dict[str, Any]], home: dict[str, Any]) -> dict[str, Any]:
@@ -552,7 +566,7 @@ class WallScreens:
             views = {a["screen"] for sc in screens.values() for a in self._activities_of(sc)}
             listing = [{"id": sid, "name": sc.get("name"), "room": sc.get("room"),
                         "tiles": sorted({t["tile"] for t in sc.get("layout", [])})} for sid, sc in screens.items()
-                       if sid != TEST_SCREEN and sid not in views]
+                       if sid != TEST_SCREEN and sid not in views and not is_kids(sc)]
             try:
                 ans = wall_for(home.get("room"), listing, own=home["id"])
             except Exception:  # noqa: BLE001  house mode failing never blanks a wall
@@ -611,7 +625,8 @@ class WallScreens:
         screen = copy.deepcopy(self.pick(s, device_id, want))
         extra = screen.pop("_extra", None) or {}
         themes = self.themes()
-        theme = themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]]
+        theme = self.hub.wall_kids.theme(s, themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]])
+        screen.pop("kids", None)
         cards = self._draws(device_id, CARDS_FROM)
         hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM}.items()
                   if not self._draws(device_id, since)}

@@ -346,7 +346,10 @@ class WallTiles:
         p = tile.get("params") or {}
         now = self.hub.policy.now()
         if p.get("target") == "first_kid_bedtime":
-            return self._bedtime(now)
+            return self._bedtime(now, kidbedtime.kids(self.hub, now))
+        if p.get("target") == "my_bedtime":
+            row = self.hub.wall_kids.bedtime(s)
+            return {**self._bedtime(now, [row] if row else []), "line": None}
         return self._bus(now, p)
 
     def _bus(self, now: datetime, p: dict[str, Any]) -> dict[str, Any]:
@@ -362,8 +365,8 @@ class WallTiles:
         return {"title": "Out the door", "at": iso(at.timestamp()), "warn_min": warn, "alert_min": alert,
                 "line": f"Shoes on by {clock(m - warn)}"}
 
-    def _bedtime(self, now: datetime) -> dict[str, Any]:
-        rows = [r for r in kidbedtime.kids(self.hub, now) if r["phase"] != "bedtime"]
+    def _bedtime(self, now: datetime, kids: list[dict[str, Any]]) -> dict[str, Any]:
+        rows = [r for r in kids if r["phase"] != "bedtime"]
         if not rows:
             return {"title": "Bedtime", "line": "Everyone's in bed"}
         first = min(rows, key=lambda r: self._bed_at(now, r))
@@ -384,7 +387,9 @@ class WallTiles:
 
     # ------------------------------------------------------------ chores
 
-    def _child(self, want: Any) -> dict[str, Any] | None:
+    def _child(self, want: Any, s: Subject | None = None) -> dict[str, Any] | None:
+        if want == "me" and s is not None:
+            return self.hub.wall_kids.child(s)
         kids = self.hub.db.people_with_role("child")
         if want == "next_to_bed":
             now = self.hub.policy.now()
@@ -407,7 +412,7 @@ class WallTiles:
         p = tile.get("params") or {}
         steps = p.get("steps")
         if isinstance(steps, list) and steps:
-            child = self._child(p.get("person"))
+            child = self._child(p.get("person"), s)
             if child is None:
                 return {"title": "Bedtime" if p.get("list") == "bedtime" else "Get ready", "items": [],
                         "line": "Everyone's in bed" if p.get("person") == "next_to_bed" else "Nobody by that name"}
@@ -417,17 +422,19 @@ class WallTiles:
             left = sum(1 for x in items if not x["done"])
             return {"title": _first(child["name"]), "items": items,
                     "line": "All done" if not left else f"{left} to go"}
-        only = self._child(p["person"]) if p.get("person") else None
+        only = self._child(p["person"], s) if p.get("person") else None
         items = []
         linked = False
         for k in self.hub.db.people_with_role("child"):
             today = self.hub.smart.chores.get(k["id"])
-            if today is None or (only is not None and k["id"] != only["id"]):
+            if today is None or only is not None and k["id"] != only["id"] or not self._own(s, k["id"]):
                 continue
             linked = True
             items += [{"id": str(x["id"]), "title": x["title"], "done": bool(x["done"] or x["waiting"]),
-                       "kind": "chore", "person": k["id"], "who": _first(k["name"]), "locked": bool(x.get("locked")),
-                       "waiting": bool(x["waiting"])} for x in today.get("items") or []]
+                       "kind": "chore", "person": k["id"],
+                       "who": None if p.get("person") == "me" else _first(k["name"]),
+                       "locked": bool(x.get("locked")), "waiting": bool(x["waiting"])}
+                      for x in today.get("items") or []]
         items.sort(key=lambda x: x["done"])
         left = sum(1 for x in items if not x["done"])
         if not items:
@@ -436,15 +443,22 @@ class WallTiles:
             line = "All done" if not left else f"{left} left"
         return {"title": "Chores", "items": items[:20], "line": line}
 
+    def _own(self, s: Subject, person_id: str) -> bool:
+        """A child's tablet ticks and shows that child's list only, never a brother's or sister's."""
+        if not self.hub.wall_kids.on(s):
+            return not s.is_child_like or s.person_id == person_id
+        return person_id in {k["id"] for k in self.hub.wall_kids.kids_in(s.areas) or []}
+
     async def tick(self, s: Subject, body: dict[str, Any]) -> dict[str, Any]:
         """Tick (or untick) one step, or say one of a child's chores is done."""
-        if s.role not in ("admin", "adult", "tablet") or s.tv:
+        kids = self.hub.wall_kids.on(s)
+        if s.role not in ("admin", "adult", "tablet") and not kids or s.tv or kids and body.get("kind") == "shopping":
             raise TileError(403, "forbidden", "Not available")
         if body.get("kind") == "shopping":
             return await self._tick_shopping(s, str(body.get("id") or ""), body.get("done") is not False)
         child = next((k for k in self.hub.db.people_with_role("child") if k["id"] == body.get("person")), None)
         what = str(body.get("id") or "")[:80]
-        if child is None or not what:
+        if child is None or not what or not self._own(s, child["id"]):
             raise TileError(404, "not_found", "That isn't on the list any more")
         if body.get("kind") == "step":
             name = f"{child['id']}:{str(body.get('list') or 'steps')[:30]}"

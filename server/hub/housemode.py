@@ -252,6 +252,7 @@ class HouseMode:
     async def tick(self, now: datetime | None = None) -> dict[str, Any]:
         """Work the mode out afresh; tell screens when it changed; ask the model about school when it's unclear."""
         self._cache = None
+        self.hub.wall_kids.tick()
         cur = self.current(now)
         if cur["id"] != self.last_id:
             if self.last_id is not None:

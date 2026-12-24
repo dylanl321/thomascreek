@@ -43,6 +43,22 @@ RGB strip, never a house light.
 When an admin saves a screen or theme, `/v1/events` sends `{"type":"wall_screen","data":{"id":..}}` and the tablet
 asks again with `If-None-Match`. It also asks again on every `house_mode` event, since the mode can swap the screen.
 
+## A child's own room: the kids' version
+
+The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is a child's own area, or is called after a
+child, acts as that child in that room only: `role` child, no locks, garage, cameras, steam, whole-house lights or other
+rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. The
+Wall tablets page says who each tablet is for and can choose otherwise ("Who it is for", kv `wall.kid_rooms`).
+
+Its screens carry `kids: true` in the store, are never offered to a shared room, and ignore the house's moments. The
+child's own bedtime and the school morning pick one: `kid_morning`, `kid_day` (or `little_day` for a little one, whose
+words are a fifth larger), `kid_bedtime` in the wind-down, `kid_night` until the wake-up time. A screen saved for the
+room or assigned to the tablet replaces the day one. A change sends `wall_screen`; `?id=` never gets around bedtime.
+
+Cards for it: `my_day`, `wear`, `my_lights` (`area`), `sleep`, `call_grownup` (action `grownup.call`: a time-sensitive
+push to the grown-ups, once per five minutes and tablet). `chores` takes `person: "me"`, `countdown` takes
+`target: "my_bedtime"`. A child's tablet ticks only that child's steps and chores.
+
 ## Screen (what a design saves)
 
 `PUT /v1/wall/screens/{id}` (admin) with:
@@ -112,7 +128,7 @@ plain words to show when there is nothing else (one that fails never takes the o
 | tile | body | presses |
 |---|---|---|
 | `steam` | `available, on, temp, target, ends_at, lengths_min, temp_range, start_temp, can_start, can_ask, asking` | `POST /v1/wall/steam` `{on: true, minutes, temp}` after a press and hold; `{on: false}` |
-| `countdown` | `title, at, warn_min, alert_min` (`params.target`: `school_bus` or `first_kid_bedtime`) | |
+| `countdown` | `title, at, warn_min, alert_min` (`params.target`: `school_bus`, `first_kid_bedtime` or `my_bedtime`) | |
 | `chores` | `title, items[{id, title, done, kind, person, who, list, locked, waiting}]` | `POST /v1/wall/tick` with the item's `kind, id, person, list` and `done`; a chore can't be unticked |
 | `cameras` | `style, lead, cameras[{id, name, online, snapshot_url, frame_url, every_s, active, seen}]` | see Cameras |
 | `tree` | `available, on, brightness, vibe, vibes[{id, name}]` | the phone's `/v1/tree/power`, `/v1/tree/vibe` |
@@ -126,13 +142,19 @@ Every other tile the hub fills (`hub/wallcards.py`, `CARDS`) is a card: `{title,
 card and doesn't know what it is about, so **a new kind of tile is a function on the hub and no app build**. A card has any
 of `icon, big, sub, tone, progress` · `text` · `columns[{top, icon, big, sub, tone}]` ·
 `rows[{group, icon, name, value, sub, tone, at, progress, done, tick, buttons}]` · `buttons[{title, action, target, params, confirm}]` (`confirm`: the first tap only shows these words; a second one within a few seconds sends it)
-(sent to `POST /v1/actions` as they stand) · `images[path], every_s`. `tone` is `ok, warn, alert, accent`; `at` counts down;
+(sent to `POST /v1/actions` as they stand) · `images[path], every_s` · `loop{ms, hold_ms, views[{name, frames[path]}]}`. `tone` is `ok, warn, alert, accent`; `at` counts down;
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 
-`hourly, forecast, sun, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
-bins, trips, days_until, games, bedtimes, house_mode, activity, systems, note, photo`
+`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, lights_on, open_things, heads_up,
+bins, trips, days_until, games, bedtimes, house_mode, activity, systems, room_temps, fridge, batteries, question, note, photo,
+my_day, my_lights, sleep, call_grownup`
 
-- Settings: `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
+- `loop` is pictures played as a film: one every `ms`, the last held `hold_ms`, and a tap shows the next of its `views`. An
+  app that can't play one shows `images`, the newest picture. Each picture's address holds its time and never changes.
+- **Radar** (`hub/wallradar.py`): `GET /v1/wall/radar/{near|region}/{UTC time}/{w}x{h}.jpg`, the Weather page's radar over a
+  U.S. Geological Survey map with the house in the middle, made to the tile's size. 404 when that scan has passed (a loop
+  leaves it out). Never for a child-like caller, whose Weather page has no radar either.
+- Settings: `radar.view` (near, region), `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
   `photo.photos/every_s`, and `title` on any card.
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
 - A trip kept from the children never shows on a wall. `activity` is words only, and only what the children are told too.

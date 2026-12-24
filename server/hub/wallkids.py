@@ -1,0 +1,219 @@
+"""The kids' version of the wall tablet: the same app, in a child's own room (Dylan, Dec 23 2026).
+
+A wall tablet belongs to the house and a room, and anyone at a shared one has full control. One that hangs in a child's
+room acts with that child's limits instead: their own room's lights, their chores, their bedtime, their ratings, and
+nothing of the locks, the garage, the cameras or the rest of the house. The room decides, so there is nothing to
+remember when a tablet is approved or moved; the Wall tablets page can say otherwise for a room (`choose`).
+
+- `kids_in`: whose room it is. A room that is a child's own area, or is called after them, is theirs.
+- `subject`: the rights of a tablet there (hub/state.py `subject_for`). Two children sharing a room get the stricter
+  one's bedtime and ratings.
+- `moment` and `screen_id`: which of the kids' screens it shows. It follows the child's own bedtime
+  (hub/kidbedtime.py) and the school morning, never the house's moments.
+- `call`: "Call a grown-up", a push to the grown-ups' phones.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from datetime import datetime
+from typing import Any
+
+from . import kidbedtime
+from .policy import WALL_PLATFORM, Subject
+from .smart import clock, hm
+
+log = logging.getLogger("hub.wallkids")
+
+KV_ROOMS = "wall.kid_rooms"         # {room: EVERYONE | person id}, only where someone chose
+EVERYONE = "everyone"
+KV_CALLS = "wall.kid_calls"         # {device id: when a grown-up was last called}
+CALL_AGAIN_S = 5 * 60
+CALL = "grownup.call"
+LITTLE_SCALE = 1.2                  # words for a child who is only starting to read
+
+
+def slug(name: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(name or "").lower()).strip("_")
+
+
+def first(name: Any) -> str:
+    return (str(name or "").split() or [""])[0]
+
+
+class WallKids:
+    def __init__(self, hub: Any):
+        self.hub = hub
+        self._last: dict[str, str] | None = None
+
+    # ------------------------------------------------------------ whose room
+
+    def children(self) -> list[dict[str, Any]]:
+        return self.hub.db.people_with_role("child")
+
+    def choice(self, area: str) -> str | None:
+        """What someone chose for this room, or None while the room itself decides."""
+        got = (self.hub.db.kv_get(KV_ROOMS) or {}).get(slug(area))
+        return got if isinstance(got, str) else None
+
+    def choose(self, area: str, who: str | None) -> None:
+        """`who` is EVERYONE, a child's id, or None to let the room decide again."""
+        if who not in (None, EVERYONE) and who not in {k["id"] for k in self.children()}:
+            raise ValueError("That isn't one of the children")
+        rows = dict(self.hub.db.kv_get(KV_ROOMS) or {})
+        rows.pop(slug(area), None)
+        if who:
+            rows[slug(area)] = who
+        self.hub.db.kv_set(KV_ROOMS, rows)
+
+    def owners(self, area: str) -> list[dict[str, Any]]:
+        """The children whose own room this is, before anyone chose otherwise."""
+        room = slug(area)
+        out = []
+        for k in self.children():
+            name = slug(first(k["name"]))
+            if room in {slug(a) for a in k.get("areas") or []} or \
+                    name and re.fullmatch(rf"{re.escape(name)}(s|_s)?(_.*)?", room):
+                out.append(k)
+        return out
+
+    def kids_in(self, areas: list[str]) -> list[dict[str, Any]] | None:
+        """The children a tablet in these rooms is for, or None for everyone's tablet."""
+        for area in areas:
+            who = self.choice(area)
+            if who == EVERYONE:
+                continue
+            if who:
+                # A child who was since removed leaves the room a kids' room: nobody asked for full control there.
+                return [k for k in self.children() if k["id"] == who]
+            own = self.owners(area)
+            if own:
+                return own
+        return None
+
+    def subject(self, person: dict[str, Any], device: dict[str, Any], at_home: bool) -> Subject | None:
+        """The rights of a wall tablet in a child's room, or None for any other device."""
+        if person["role"] != "tablet" or device.get("platform") != WALL_PLATFORM:
+            return None
+        areas = person.get("areas") or []
+        kids = self.kids_in(areas)
+        if kids is None:
+            return None
+        one = kids[0] if len(kids) == 1 else None
+        return Subject(
+            person_id=one["id"] if one else None, role="child", areas=list(areas),
+            # Only the room it hangs in: what a parent granted the child elsewhere stays on the child's own phone.
+            denies=[d for k in kids for d in k.get("denies") or []], tv_device=one.get("tv_device") if one else None,
+            at_home=at_home, device_id=device["id"], name=person["name"], wall=at_home)
+
+    @staticmethod
+    def on(s: Subject) -> bool:
+        """Is this caller a kids' wall tablet?"""
+        return s.wall and s.role == "child"
+
+    def child(self, s: Subject) -> dict[str, Any] | None:
+        """The one child a tile is about: the tablet's own, else the strictest of those in the room (of all of them on
+        an admin's preview)."""
+        kids = self.children()
+        if s.role == "child" and s.person_id:
+            return next((k for k in kids if k["id"] == s.person_id), None)
+        here = (self.kids_in(s.areas) if self.on(s) else None) or kids
+        row = self._strictest(here, self.hub.policy.now())
+        return next((k for k in here if row and k["id"] == row["person_id"]), here[0] if here else None)
+
+    def _strictest(self, kids: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
+        ids = {k["id"] for k in kids}
+        rows = [r for r in kidbedtime.kids(self.hub, now) if r["person_id"] in ids]
+        return min(rows, key=lambda r: hm(r["bedtime"], 1230)) if rows else None
+
+    def bedtime(self, s: Subject) -> dict[str, Any] | None:
+        return kidbedtime.phase(self.hub, self.child(s), self.hub.policy.now()) if self.child(s) else None
+
+    def little(self, s: Subject) -> bool:
+        kids = (self.kids_in(s.areas) if self.on(s) else None) or []
+        return any(k.get("ui_style") == "little" for k in kids)
+
+    # ------------------------------------------------------------ which screen
+
+    def moment(self, s: Subject) -> str:
+        """night, wind_down, morning (a school morning, up to going out of the door) or day."""
+        row = self.bedtime(s)
+        if row and row["phase"] == "bedtime":
+            return "night"
+        if row and row["phase"] == "wind_down":
+            return "wind_down"
+        now = self.hub.policy.now()
+        try:
+            school, _ = self.hub.housemode.school_day(now.date())
+            out = hm(self.hub.config.house_mode.out_the_door, 495)
+        except Exception:  # noqa: BLE001  without house mode it is an ordinary day
+            return "day"
+        return "morning" if school and 4 * 60 <= now.hour * 60 + now.minute < out else "day"
+
+    def screen_id(self, s: Subject, moment: str) -> str:
+        if moment == "day":
+            return "little_day" if self.little(s) else "kid_day"
+        return {"night": "kid_night", "wind_down": "kid_bedtime", "morning": "kid_morning"}[moment]
+
+    def screen(self, s: Subject, screens: dict[str, dict[str, Any]], home: dict[str, Any]) -> dict[str, Any]:
+        """The kids' screen for now. `home` is the room's day screen, the hub's or one saved for it."""
+        moment = self.moment(s)
+        got = home if moment == "day" else screens.get(self.screen_id(s, moment)) or home
+        square = {"cols": 12, "rows": 8}
+        if (got.get("grid") or square) != (home.get("grid") or square):
+            got = home  # a landscape screen never lands on a portrait panel
+        out = {**got, "room": s.areas[0] if s.areas else got.get("room"), "_extra": {}}
+        row = self.bedtime(s)
+        if moment == "night" and row and row.get("wake"):
+            out["night"] = {"from": row["bedtime"], "to": row["wake"], "brightness": 0.04, **(got.get("night") or {})}
+        return out
+
+    def theme(self, s: Subject, theme: dict[str, Any]) -> dict[str, Any]:
+        """The same look with larger words for a little one."""
+        if not (self.on(s) and self.little(s)):
+            return theme
+        kind = theme.get("type") or {}
+        return {**theme, "type": {**kind, "scale": round(min(2.0, float(kind.get("scale") or 1.0) * LITTLE_SCALE), 2)}}
+
+    def tick(self) -> None:
+        """Tell the kids' tablets when their screen changes: one asks again only when told, or every few minutes."""
+        now: dict[str, str] = {}
+        for d in self.hub.db.all("SELECT * FROM devices WHERE status='active' AND platform=?", [WALL_PLATFORM]):
+            s = self.hub.subject_for(self.hub.db.device(d["id"]) or d, True)
+            if self.on(s):
+                now[d["id"]] = self.moment(s)
+        if self._last is not None and any(self._last.get(k) != v for k, v in now.items()):
+            self.hub.bus.publish({"type": "wall_screen", "data": {"reason": "kids"}})
+        self._last = now
+
+    # ------------------------------------------------------------ a grown-up, please
+
+    def called(self, s: Subject) -> bool:
+        """Did this tablet call within the last minutes?"""
+        at = (self.hub.db.kv_get(KV_CALLS) or {}).get(s.device_id or "")
+        return isinstance(at, (int, float)) and time.time() - at < CALL_AGAIN_S
+
+    async def call(self, s: Subject) -> str:
+        """Ask the grown-ups to come. Once every few minutes per tablet, so a favourite button stays a useful one."""
+        if self.called(s):
+            return "They already know. It is on their phones."
+        child = self.child(s) if s.person_id or not self.on(s) else None
+        who = first(child["name"]) if child else "One of the kids"
+        area = s.areas[0] if s.areas else ""
+        room = (self.hub.home.areas.get(area) or {}).get("name") or area.replace("_", " ")
+        now = self.hub.policy.now()
+        # act_now and time-sensitive: the calm of the evening and the night must never hold this one back
+        # (hub/editor.py), since that is when a child in bed calls.
+        sent = await self.hub.notify.send(
+            title=f"{who} is asking for a grown-up", ref="thomascreek://inbox",
+            body=f"From the tablet{f' in {room}' if room else ''}, {clock(now.hour * 60 + now.minute)}",
+            cat="kids", level="act_now", roles=("admin", "adult"), sort=False, rollup=False,
+            group_key=f"{CALL}:{s.device_id}", interruption="time-sensitive")
+        if not sent:
+            return "No phone could be reached. Go and find a grown-up."
+        calls = {k: v for k, v in (self.hub.db.kv_get(KV_CALLS) or {}).items() if time.time() - v < CALL_AGAIN_S}
+        self.hub.db.kv_set(KV_CALLS, {**calls, s.device_id or "": time.time()})
+        self.hub.bus.publish({"type": "wall_data", "data": {}})
+        return "Asked. It is on the grown-ups' phones now."

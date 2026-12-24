@@ -84,6 +84,72 @@
      "alert": "#e5665a"
     }
    }
+  },
+  "kid_day": {
+   "name": "Kids' day",
+   "colors": {
+    "bg": "#bfe6ff",
+    "surface": "#ffffff",
+    "text": "#17324d",
+    "muted": "#4b6780",
+    "accent": "#0b62b8",
+    "ok": "#167a3e",
+    "warn": "#b45309",
+    "alert": "#c2362b"
+   },
+   "radius": 36,
+   "type": {
+    "scale": 1.15,
+    "family": "rounded"
+   },
+   "background": {
+    "dim": 0
+   },
+   "night": {
+    "colors": {
+     "bg": "#05060d",
+     "surface": "#0d1020",
+     "text": "#c9a27e",
+     "muted": "#8a7260",
+     "accent": "#b98a5e",
+     "ok": "#b98a5e",
+     "warn": "#c98d60",
+     "alert": "#e5665a"
+    }
+   }
+  },
+  "kid_dusk": {
+   "name": "Kids' evening",
+   "colors": {
+    "bg": "#1b1740",
+    "surface": "#2c2660",
+    "text": "#f3efff",
+    "muted": "#bdb4e6",
+    "accent": "#a99bff",
+    "ok": "#7ee0a0",
+    "warn": "#ffc56b",
+    "alert": "#ff8f86"
+   },
+   "radius": 36,
+   "type": {
+    "scale": 1.15,
+    "family": "rounded"
+   },
+   "background": {
+    "dim": 0
+   },
+   "night": {
+    "colors": {
+     "bg": "#05060d",
+     "surface": "#0d1020",
+     "text": "#c9a27e",
+     "muted": "#8a7260",
+     "accent": "#b98a5e",
+     "ok": "#b98a5e",
+     "warn": "#c98d60",
+     "alert": "#e5665a"
+    }
+   }
   }
  },
  "screens": {
@@ -353,6 +419,67 @@
        "y": 5,
        "w": 4,
        "h": 3
+      }
+     ]
+    },
+    {
+     "name": "Weather",
+     "layout": [
+      {
+       "tile": "radar",
+       "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 5
+      },
+      {
+       "tile": "warnings",
+       "x": 0,
+       "y": 5,
+       "w": 7,
+       "h": 1
+      },
+      {
+       "tile": "rain",
+       "x": 0,
+       "y": 6,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "moon",
+       "x": 4,
+       "y": 6,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "outside",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "wear",
+       "x": 7,
+       "y": 2,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "hourly",
+       "x": 7,
+       "y": 4,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "forecast",
+       "x": 7,
+       "y": 6,
+       "w": 5,
+       "h": 2
       }
      ]
     },
@@ -644,6 +771,67 @@
        "y": 5,
        "w": 6,
        "h": 3
+      }
+     ]
+    },
+    {
+     "name": "Weather",
+     "layout": [
+      {
+       "tile": "radar",
+       "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 5
+      },
+      {
+       "tile": "warnings",
+       "x": 0,
+       "y": 5,
+       "w": 7,
+       "h": 1
+      },
+      {
+       "tile": "rain",
+       "x": 0,
+       "y": 6,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "moon",
+       "x": 4,
+       "y": 6,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "outside",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "wear",
+       "x": 7,
+       "y": 2,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "hourly",
+       "x": 7,
+       "y": 4,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "forecast",
+       "x": 7,
+       "y": 6,
+       "w": 5,
+       "h": 2
       }
      ]
     },
@@ -1061,6 +1249,53 @@
       },
       {
        "tile": "thermostats",
+       "x": 0,
+       "y": 10,
+       "w": 8,
+       "h": 2
+      }
+     ]
+    },
+    {
+     "name": "Weather",
+     "layout": [
+      {
+       "tile": "radar",
+       "x": 0,
+       "y": 0,
+       "w": 8,
+       "h": 5
+      },
+      {
+       "tile": "warnings",
+       "x": 0,
+       "y": 5,
+       "w": 8,
+       "h": 1
+      },
+      {
+       "tile": "outside",
+       "x": 0,
+       "y": 6,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "moon",
+       "x": 4,
+       "y": 6,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "rain",
+       "x": 0,
+       "y": 8,
+       "w": 8,
+       "h": 2
+      },
+      {
+       "tile": "hourly",
        "x": 0,
        "y": 10,
        "w": 8,
@@ -1660,6 +1895,67 @@
      ]
     },
     {
+     "name": "Weather",
+     "layout": [
+      {
+       "tile": "radar",
+       "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 5
+      },
+      {
+       "tile": "warnings",
+       "x": 0,
+       "y": 5,
+       "w": 7,
+       "h": 1
+      },
+      {
+       "tile": "rain",
+       "x": 0,
+       "y": 6,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "moon",
+       "x": 4,
+       "y": 6,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "outside",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "wear",
+       "x": 7,
+       "y": 2,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "hourly",
+       "x": 7,
+       "y": 4,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "forecast",
+       "x": 7,
+       "y": 6,
+       "w": 5,
+       "h": 2
+      }
+     ]
+    },
+    {
      "name": "Cameras",
      "layout": [
       {
@@ -1989,6 +2285,81 @@
      ]
     },
     {
+     "name": "Weather and more",
+     "layout": [
+      {
+       "tile": "radar",
+       "x": 0,
+       "y": 0,
+       "w": 5,
+       "h": 4
+      },
+      {
+       "tile": "outside",
+       "x": 5,
+       "y": 0,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "wear",
+       "x": 5,
+       "y": 2,
+       "w": 4,
+       "h": 2
+      },
+      {
+       "tile": "outlook",
+       "x": 9,
+       "y": 0,
+       "w": 3,
+       "h": 4
+      },
+      {
+       "tile": "rain",
+       "x": 0,
+       "y": 4,
+       "w": 5,
+       "h": 2
+      },
+      {
+       "tile": "moon",
+       "x": 0,
+       "y": 6,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "warnings",
+       "x": 3,
+       "y": 6,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "room_temps",
+       "x": 6,
+       "y": 4,
+       "w": 3,
+       "h": 4
+      },
+      {
+       "tile": "fridge",
+       "x": 9,
+       "y": 4,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "batteries",
+       "x": 9,
+       "y": 6,
+       "w": 3,
+       "h": 2
+      }
+     ]
+    },
+    {
      "name": "Cameras",
      "layout": [
       {
@@ -2080,6 +2451,606 @@
       "y": 4,
       "w": 8,
       "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
+  },
+  "kid_day": {
+   "name": "Kids: day",
+   "room": null,
+   "kids": true,
+   "theme": "kid_day",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#8fd3ff",
+     "#d9f3ff",
+     "#fff3cf"
+    ],
+    "angle": 180,
+    "motion": "bubbles",
+    "dim": 0,
+    "blur": 0,
+    "glass": 0.9
+   },
+   "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 2,
+     "params": {
+      "face": "bold"
+     }
+    },
+    {
+     "tile": "weather",
+     "x": 0,
+     "y": 2,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "my_lights",
+     "x": 0,
+     "y": 4,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "call_grownup",
+     "x": 0,
+     "y": 6,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "my_day",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 5
+    },
+    {
+     "tile": "chores",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 5,
+     "params": {
+      "person": "me",
+      "style": "big"
+     }
+    },
+    {
+     "tile": "days_until",
+     "x": 4,
+     "y": 5,
+     "w": 4,
+     "h": 3
+    },
+    {
+     "tile": "ask",
+     "x": 8,
+     "y": 5,
+     "w": 4,
+     "h": 3
+    }
+   ],
+   "page_name": "Today",
+   "pages": [
+    {
+     "name": "This week",
+     "layout": [
+      {
+       "tile": "forecast",
+       "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 3
+      },
+      {
+       "tile": "meals",
+       "x": 0,
+       "y": 3,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "photo",
+       "x": 4,
+       "y": 3,
+       "w": 3,
+       "h": 5
+      },
+      {
+       "tile": "games",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 5
+      },
+      {
+       "tile": "trips",
+       "x": 7,
+       "y": 5,
+       "w": 5,
+       "h": 3
+      }
+     ]
+    },
+    {
+     "name": "My room",
+     "layout": [
+      {
+       "tile": "room",
+       "x": 0,
+       "y": 0,
+       "w": 6,
+       "h": 8
+      },
+      {
+       "tile": "scenes",
+       "x": 6,
+       "y": 0,
+       "w": 6,
+       "h": 4
+      },
+      {
+       "tile": "now_playing",
+       "x": 6,
+       "y": 4,
+       "w": 6,
+       "h": 4
+      }
+     ]
+    }
+   ],
+   "idle": {
+    "after_s": 180,
+    "dim": 0,
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.05,
+     "blur": 0
+    },
+    "style": "clock",
+    "shows": [
+     "weather",
+     "days_until"
+    ],
+    "face": "bold",
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 3,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "bold"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 0,
+      "y": 4,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "days_until",
+      "x": 6,
+      "y": 4,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
+  },
+  "little_day": {
+   "name": "Kids: day, for a little one",
+   "room": null,
+   "kids": true,
+   "theme": "kid_day",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#8fd3ff",
+     "#d9f3ff",
+     "#fff3cf"
+    ],
+    "angle": 180,
+    "motion": "bubbles",
+    "dim": 0,
+    "blur": 0,
+    "glass": 0.9
+   },
+   "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 3,
+     "params": {
+      "face": "bold"
+     }
+    },
+    {
+     "tile": "wear",
+     "x": 0,
+     "y": 3,
+     "w": 4,
+     "h": 3
+    },
+    {
+     "tile": "call_grownup",
+     "x": 0,
+     "y": 6,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "my_day",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 5
+    },
+    {
+     "tile": "my_lights",
+     "x": 4,
+     "y": 5,
+     "w": 4,
+     "h": 3
+    },
+    {
+     "tile": "chores",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 5,
+     "params": {
+      "person": "me",
+      "style": "big"
+     }
+    },
+    {
+     "tile": "days_until",
+     "x": 8,
+     "y": 5,
+     "w": 4,
+     "h": 3
+    }
+   ],
+   "page_name": "Today",
+   "pages": [
+    {
+     "name": "My room",
+     "layout": [
+      {
+       "tile": "room",
+       "x": 0,
+       "y": 0,
+       "w": 6,
+       "h": 8
+      },
+      {
+       "tile": "scenes",
+       "x": 6,
+       "y": 0,
+       "w": 6,
+       "h": 4
+      },
+      {
+       "tile": "now_playing",
+       "x": 6,
+       "y": 4,
+       "w": 6,
+       "h": 4
+      }
+     ]
+    }
+   ],
+   "idle": {
+    "after_s": 180,
+    "dim": 0,
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.05,
+     "blur": 0
+    },
+    "style": "clock",
+    "shows": [
+     "weather",
+     "days_until"
+    ],
+    "face": "bold",
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 3,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "bold"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 0,
+      "y": 4,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "days_until",
+      "x": 6,
+      "y": 4,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   }
+  },
+  "kid_morning": {
+   "name": "Kids: school morning",
+   "room": null,
+   "kids": true,
+   "theme": "kid_day",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#ffd9a0",
+     "#ffeccb",
+     "#cfeeff"
+    ],
+    "angle": 180,
+    "motion": "none",
+    "dim": 0,
+    "blur": 0,
+    "glass": 0.92
+   },
+   "layout": [
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 3,
+     "params": {
+      "target": "school_bus",
+      "warn_min": 10,
+      "alert_min": 3
+     }
+    },
+    {
+     "tile": "wear",
+     "x": 0,
+     "y": 3,
+     "w": 4,
+     "h": 3
+    },
+    {
+     "tile": "my_lights",
+     "x": 0,
+     "y": 6,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "chores",
+     "x": 4,
+     "y": 0,
+     "w": 5,
+     "h": 8,
+     "params": {
+      "person": "me",
+      "list": "get_ready",
+      "steps": [
+       "👕 Dressed",
+       "🥣 Breakfast",
+       "🪥 Teeth",
+       "🎒 Backpack",
+       "👟 Shoes and coat"
+      ],
+      "style": "big"
+     }
+    },
+    {
+     "tile": "my_day",
+     "x": 9,
+     "y": 0,
+     "w": 3,
+     "h": 5
+    },
+    {
+     "tile": "call_grownup",
+     "x": 9,
+     "y": 5,
+     "w": 3,
+     "h": 3
+    }
+   ]
+  },
+  "kid_bedtime": {
+   "name": "Kids: getting ready for bed",
+   "room": null,
+   "kids": true,
+   "theme": "kid_dusk",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#15123a",
+     "#3a2f7a"
+    ],
+    "angle": 180,
+    "motion": "stars",
+    "dim": 0,
+    "blur": 0,
+    "glass": 0.75
+   },
+   "layout": [
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 0,
+     "w": 5,
+     "h": 3,
+     "params": {
+      "target": "my_bedtime"
+     }
+    },
+    {
+     "tile": "my_lights",
+     "x": 0,
+     "y": 3,
+     "w": 5,
+     "h": 3
+    },
+    {
+     "tile": "call_grownup",
+     "x": 0,
+     "y": 6,
+     "w": 5,
+     "h": 2
+    },
+    {
+     "tile": "chores",
+     "x": 5,
+     "y": 0,
+     "w": 7,
+     "h": 8,
+     "params": {
+      "person": "me",
+      "list": "bedtime",
+      "steps": [
+       "👚 Pyjamas",
+       "🪥 Teeth",
+       "🚽 Bathroom",
+       "📖 Pick a book",
+       "🤗 Say goodnight"
+      ],
+      "style": "big"
+     }
+    }
+   ]
+  },
+  "kid_night": {
+   "name": "Kids: night",
+   "room": null,
+   "kids": true,
+   "theme": "kid_dusk",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#02030a",
+     "#0a0d22"
+    ],
+    "angle": 180,
+    "motion": "stars",
+    "dim": 0.2,
+    "blur": 0,
+    "glass": 0.5
+   },
+   "layout": [
+    {
+     "tile": "clock",
+     "x": 2,
+     "y": 0,
+     "w": 8,
+     "h": 3,
+     "params": {
+      "bare": true,
+      "style": "hero",
+      "face": "bold"
+     }
+    },
+    {
+     "tile": "sleep",
+     "x": 2,
+     "y": 3,
+     "w": 8,
+     "h": 2,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "my_lights",
+     "x": 1,
+     "y": 5,
+     "w": 6,
+     "h": 3
+    },
+    {
+     "tile": "call_grownup",
+     "x": 7,
+     "y": 5,
+     "w": 4,
+     "h": 3
+    }
+   ],
+   "idle": {
+    "after_s": 30,
+    "dim": 0.5,
+    "background": {
+     "kind": "gradient",
+     "colors": [
+      "#02030a",
+      "#0a0d22"
+     ],
+     "angle": 180,
+     "motion": "stars",
+     "dim": 0.2,
+     "blur": 0,
+     "glass": 0.5
+    },
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 4,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "bold"
+      }
+     },
+     {
+      "tile": "sleep",
+      "x": 2,
+      "y": 5,
+      "w": 8,
+      "h": 2,
       "params": {
        "bare": true
       }

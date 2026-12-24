@@ -28,6 +28,8 @@ from .adapters.firewalla import Firewalla
 from .wallscreens import WallScreens
 from .wallactivity import WallActivity
 from .wallcameras import WallCameras
+from .wallkids import WallKids
+from .wallradar import WallRadar
 from .wallmedia import WallMedia
 from .wallsignals import WallSignals
 from .walltiles import WallTiles
@@ -120,6 +122,7 @@ class Hub:
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
+        self.wall_kids = WallKids(self)  # a wall tablet in a child's own room (hub/wallkids.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
         self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
@@ -253,6 +256,7 @@ class Hub:
         from .forecast import AlertWatch, Forecasts
 
         self.forecasts = Forecasts(self, data / "radar")
+        self.wall_radar = WallRadar(self, data / "radar")  # radar pictures for the wall (hub/wallradar.py)
         self.wx_watch = AlertWatch(self.forecasts)
         self.settings = PersonSettings(self)
         self.assistant = Assistant(self)
@@ -400,6 +404,9 @@ class Hub:
             return Subject(person_id=None, role="pending", at_home=at_home, device_id=device["id"], name=device.get("name"))
         if person.get("expires_at") and person["expires_at"] < time.time():
             return Subject(person_id=None, role="pending", at_home=at_home, device_id=device["id"])
+        kid = self.wall_kids.subject(person, device, at_home)
+        if kid is not None:
+            return kid
         return Subject(
             person_id=person["id"], role=person["role"], areas=person.get("areas") or [],
             shared_areas=person.get("shared_areas") or [], grants=person.get("grants") or [],
