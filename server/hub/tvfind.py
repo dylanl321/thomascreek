@@ -52,8 +52,8 @@ PRESS_DEADLINE_S = 6.0
 # A screen that already shows the plain picks waits longer for the model's: nobody is looking at a blank screen, and
 # giving up early left the plain picks there for good (Dec 24 2026 live check: two of three asks).
 BEHIND_PLAIN_S = 14.0
-# An answer the model should have given but didn't is kept only this long, so the next press asks it again.
-MISSED_TTL_S = 45.0
+# A model call that failed at once is tried again when this much of its time is left.
+RETRY_LEFT_S = 4.0
 # With film or series left open, at least this many of each among LIMIT picks, and among the model's candidates
 # (Dec 24 2026 live check: "Big action" came back as eight series).
 EACH_KIND = 2
@@ -77,6 +77,16 @@ OFF_MOOD: dict[str, frozenset[str]] = {
     "laugh": frozenset({"horror", "war", "documentary", "thriller", "crime"}),
 }
 OFF_MOOD_STEP = 5.0
+# For grown-ups these leave the list altogether while KEEP_TRUE others are left: marked down, a title on this week's
+# trending list still came back (Dec 24 2026 live check: Club Kid, a drama, for "A good laugh"; The Cat In The Hat for
+# "Big action"). An action comedy stays, only marked down.
+NOT_THE_MOOD: dict[str, frozenset[str]] = {
+    **OFF_MOOD,
+    "action": frozenset({"family", "kids", "romance", "soap", "reality", "talk", "music"}),
+}
+# As a title's first genre this says the mood is only a touch of it.
+NOT_FIRST: dict[str, frozenset[str]] = {"laugh": frozenset({"drama"})}
+KEEP_TRUE = 24
 # TMDB says the title was made in another language: it can still win on being a hit, but not over the house's own.
 OTHER_LANGUAGE_STEP = 4.0
 # A title offered lately steps back in the next answers, so asking again brings something else (Dec 24 2026 live
@@ -356,17 +366,22 @@ async def _find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
 # When the plain picks for an answer set were asked for, by memo key: that screen is not blank while it waits.
 _plain_shown: dict[str, float] = {}
 
-# How the model did since the start, for /v1/ping/timings: counts and times only.
-_tally: dict[str, float] = {"answered": 0, "missed": 0, "last_ms": 0, "max_ms": 0}
+# How the model did since the start, for /v1/ping/timings: counts, times and why it missed, nothing of the answers.
+_tally: dict[str, Any] = {"answered": 0, "missed": 0, "retried": 0, "last_ms": 0, "max_ms": 0, "why": {}}
 
 
-def _count(ok: bool, ms: float) -> None:
-    _tally["answered" if ok else "missed"] += 1
+def _count(miss: str | None, ms: int) -> None:
+    _tally["answered" if miss is None else "missed"] += 1
     _tally["last_ms"], _tally["max_ms"] = ms, max(ms, _tally["max_ms"])
+    if miss is not None:
+        why = re.sub(r"[^A-Za-z0-9 _]", "", miss)[:40] or "unknown"
+        if why in _tally["why"] or len(_tally["why"]) < 12:
+            _tally["why"][why] = _tally["why"].get(why, 0) + 1
+        log.info("find: no picks from the model after %d ms: %s", ms, why)
 
 
-def tally() -> dict[str, float]:
-    return dict(_tally)
+def tally() -> dict[str, Any]:
+    return {**_tally, "why": dict(_tally["why"])}
 
 
 def prefetch(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
@@ -416,7 +431,7 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
     caps = _caps(answers, kids=kids, person=person)
     scored = [row for row in best if key_of(row[0]) not in skip_set] if skip_set else best
     # A mood asked for is kept to when enough titles fit it: a crime drama is no answer to "a good laugh".
-    scored = _untired(_keep_mood(scored, answers), who, answers)
+    scored = _untired(_keep_mood(scored, answers, kids=kids), who, answers)
     t2 = time.monotonic()
     timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
     _warm_art(h, scored[:WARM_ART])
@@ -428,7 +443,6 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
         pool = _both_kinds(scored[:CANDIDATES], scored, answers, EACH_KIND_CANDIDATES, kids=kids)
         answer = await _ask_model(h, answers, pool, who=who, person=person, caps=caps)
         timing["model"] = round((time.monotonic() - t2) * 1000)
-        _count(answer is not None, timing["model"])
         if answer is not None and len(answer["items"]) < FILL_TO:
             have = {key_of(i) for i in answer["items"]}
             chosen = [row for row in scored if key_of(row[0]) in have]
@@ -455,8 +469,10 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
              sum(map(_known, best)))
     if len(_answers) > 200:
         _answers.clear()
-    missed = asked and answer["by"] != "ai"
-    _answers[memo_key] = (time.time() - (ANSWER_TTL_S - MISSED_TTL_S if missed else 0), answer)
+    # A miss is not kept: the press asks the model again rather than finding a guess's plain picks (Dec 24 2026 live
+    # check: that screen never got the model's answer).
+    if not asked or answer["by"] == "ai":
+        _answers[memo_key] = (time.time(), answer)
     return answer
 
 
@@ -643,7 +659,7 @@ async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, viewer: str
     best, total, relaxed = await _ranked(h, cards, fresh, news, answers, kids=kids, allow=allow, allow_key=allow_key,
                                          viewer=viewer)
     scored = [row for row in best if key_of(row[0]) not in skip_set]
-    scored = _untired(_keep_mood(scored, answers), who, answers)
+    scored = _untired(_keep_mood(scored, answers, kids=kids), who, answers)
     person = _viewers.get(viewer or "", (0.0, NOBODY))[1]
     picked = _both_kinds(_mixed(scored, _caps(answers, kids=kids, person=person), LIMIT), scored, answers, EACH_KIND,
                          kids=kids)
@@ -1157,11 +1173,26 @@ def _tie(day: str, key: str) -> float:
     return int.from_bytes(hashlib.blake2b(f"{day}|{key}".encode(), digest_size=4).digest(), "big") / 2**32 * 1e-6
 
 
-def _keep_mood(scored: list[Any], answers: dict[str, str]) -> list[Any]:
+def _keep_mood(scored: list[Any], answers: dict[str, str], *, kids: bool = False) -> list[Any]:
     """Only titles of the mood asked for, whenever any fit it, also when the length was widened (QA, Dec 12: a good
-    laugh under 30 minutes came back as The Hunger Games). A shorter row beats one that ignores the answer."""
+    laugh under 30 minutes came back as The Hunger Games). A shorter row beats one that ignores the answer. For
+    grown-ups only the ones that are that mood through and through, when enough are."""
     fitting = [row for row in scored if _fits_mood(row[0], answers)]
+    if fitting and not kids:
+        true = [row for row in fitting if _is_the_mood(row[0], answers.get("mood") or "")]
+        if len(true) >= KEEP_TRUE:
+            return true
     return fitting or scored
+
+
+def _is_the_mood(card: dict[str, Any], mood: str) -> bool:
+    """The mood is among its first two genres and none of them says otherwise. A title with no genres passes."""
+    if mood not in MOODS:
+        return True
+    own = _facts(card).genres
+    if own and own[0] in NOT_FIRST.get(mood, ()):
+        return False
+    return NOT_THE_MOOD.get(mood, frozenset()).isdisjoint(own) and _lead(card, own, MOODS[mood][1]) < 2
 
 
 def fits_time(card: dict[str, Any], time_id: str | None) -> bool:
@@ -1285,7 +1316,6 @@ def _answers_in_words(answers: dict[str, str]) -> dict[str, str]:
 async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str, Any], str, dict[str, Any]]], *,
                      who: str | None, budget: float = MODEL_TIMEOUT_S, person: Viewer = NOBODY,
                      caps: tuple[int, int] = (LIMIT, LIMIT)) -> dict[str, Any] | None:
-    brain = h.brain
     payload = {"answers": _answers_in_words(answers),
                "today": time.strftime("%A %d %B %Y, %H:%M", time.localtime(h.policy.now().timestamp())),
                "candidates": [_brief(c, sig, i) for i, (c, _why, sig) in enumerate(pool)]}
@@ -1293,15 +1323,32 @@ async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str,
         payload["likes"] = likes
     if person.recent:
         payload["watched"] = list(person.recent)
+    ends = time.monotonic() + budget
+    got, why = await _one_try(h, payload, answers, pool, who=who, budget=budget, caps=caps)
+    left = ends - time.monotonic()
+    if got is None and left >= RETRY_LEFT_S and why not in ("capped", "off"):
+        _tally["retried"] += 1
+        got, why = await _one_try(h, payload, answers, pool, who=who, budget=left, caps=caps)
+    return got
+
+
+async def _one_try(h: Any, payload: dict[str, Any], answers: dict[str, str], pool: list[Any], *, who: str | None,
+                   budget: float, caps: tuple[int, int]) -> tuple[dict[str, Any] | None, str]:
+    """(the answer, "") or (None, why there is none), counted either way."""
+    brain, t0 = h.brain, time.monotonic()
+
+    def miss(why: str) -> tuple[None, str]:
+        _count(why, round((time.monotonic() - t0) * 1000))
+        return None, why
+
     tier = str(getattr(h.config.brain, "find_tier", "cheap") or "cheap")
     try:
         thought = await asyncio.wait_for(
             brain.router.think(system=SYSTEM, payload=payload, schema=SCHEMA, tier=tier, escalate=False,
                                feature="tv_find", record=False,
-                               max_tokens=900), budget)
+                               max_tokens=1600), budget)
     except Exception as exc:  # noqa: BLE001  timeouts and anything else: plain picks stand in
-        log.warning("find model run failed: %s", type(exc).__name__)
-        return None
+        return miss(type(exc).__name__)
     data = thought.data if isinstance(thought.data, dict) else {}
     chosen: list[Any] = []
     used: set[int] = set()
@@ -1326,9 +1373,11 @@ async def _ask_model(h: Any, answers: dict[str, str], pool: list[tuple[dict[str,
                       action="find", outcome="answered" if items else "fallback")
     except Exception:  # noqa: BLE001  the log is not worth the answer
         pass
-    if not items or not reply:
-        return None
-    return {"reply": reply, "items": items, "by": "ai"}
+    if not items:
+        return miss(str(thought.error or ("no picks" if thought.data is not None else "no answer")))
+    _count(None, round((time.monotonic() - t0) * 1000))
+    # Good picks without a line of their own are still the model's picks.
+    return {"reply": reply or _plain_reply(answers, items), "items": items, "by": "ai"}, ""
 
 
 # ---- the week's news, from the web ----------------------------------------------------------------------------

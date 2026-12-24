@@ -875,23 +875,60 @@ async def test_the_models_answer_is_waited_for_behind_the_plain_picks(hub, monke
     assert quick["pending"] and full["by"] == "ai" and not full["pending"]
 
 
-async def test_a_model_miss_is_asked_again_soon(hub, monkeypatch):
+async def test_a_model_miss_is_tried_again_and_never_kept(hub, monkeypatch):
+    """Dec 24 2026 live check: three quick misses of ten, and the press found the guess's kept plain picks."""
     from hub import tvfind
 
-    calls: list = []
-    brain = _counting_brain(calls)
-    real = brain.router.think
+    brain = _counting_brain([])
+    real, tries = brain.router.think, []
 
     async def broken(**kw):
-        raise RuntimeError("busy")
+        tries.append(1)
+        raise ConnectionError("busy")
 
     brain.router.think = broken
     monkeypatch.setattr(hub, "brain", brain, raising=False)
-    before = tvfind.tally()["missed"]
+    before = tvfind.tally()
     missed = await _find_in(hub, monkeypatch, _shelf("movie", 40, 9.0), {"mood": "action"}, who="person:x")
-    assert missed["by"] == "rules" and tvfind.tally()["missed"] == before + 1
+    after = tvfind.tally()
+    assert missed["by"] == "rules" and len(tries) == 2
+    assert after["missed"] == before["missed"] + 2 and after["why"]["ConnectionError"] >= 2
     brain.router.think = real
-    later = time.time() + tvfind.MISSED_TTL_S + 1
-    monkeypatch.setattr(tvfind.time, "time", lambda: later)
     again = await tvfind.find(hub, {"mood": "action"}, kids=False, child=False, who="person:x", ahead=False)
     assert again["by"] == "ai"
+
+
+async def test_picks_without_a_line_are_still_the_models(hub, monkeypatch):
+    brain = _counting_brain([])
+    real = brain.router.think
+
+    async def silent(**kw):
+        thought = await real(**kw)
+        thought.data = {**thought.data, "reply": ""}
+        return thought
+
+    brain.router.think = silent
+    monkeypatch.setattr(hub, "brain", brain, raising=False)
+    body = await _find_in(hub, monkeypatch, _shelf("movie", 40, 9.0), {"mood": "action"})
+    assert body["by"] == "ai" and body["reply"]
+
+
+async def test_a_trending_drama_is_no_good_laugh_and_a_family_cartoon_no_big_action(hub, monkeypatch):
+    """Dec 24 2026 live check: Club Kid and The Cat In The Hat came through on the trending list's points."""
+    from hub import tvfind
+
+    def fill(genre):
+        return [{"kind": k, "title": f"{genre} {k} {chr(97 + i)}", "year": 2024, "genres": [genre], "_pop": 5.0,
+                 f"{k}_id": f"{genre}{k}{i}"} for k in ("movie", "series") for i in range(20)]
+
+    hits = [{"kind": "movie", "title": "Big Drama", "year": 2026, "genres": ["Drama, Comedy"], "_pop": 90.0,
+             "movie_id": "d"},
+            {"kind": "movie", "title": "Hat Cartoon", "year": 2026, "genres": ["Animation, Family, Adventure"],
+             "_pop": 90.0, "movie_id": "h"}]
+    cards = hits + fill("Comedy") + fill("Action")
+    for mood, out in (("laugh", "Big Drama"), ("action", "Hat Cartoon")):
+        body = await _find_in(hub, monkeypatch, cards, {"mood": mood})
+        assert len(body["items"]) == 8 and out not in _titles(body)
+    # A child's big action may well be a family cartoon.
+    rows = [(c, "", {}) for c in cards]
+    assert "Hat Cartoon" in {c["title"] for c, _w, _s in tvfind._keep_mood(rows, {"mood": "action"}, kids=True)}
