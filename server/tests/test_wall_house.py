@@ -298,3 +298,21 @@ def test_an_admins_test_device_sees_the_day_at_night_and_nobody_else_does(tablet
     for path in ("screen", "data", "house"):
         assert get(f"/v1/wall/{path}?id=test--13", tablet).status_code == 403
     assert get("/v1/wall/screen?id=test--25").status_code == 404
+
+
+def test_a_room_named_in_words_is_the_drawn_one_also_for_an_admins_device(people, hub, home_client, pictures):
+    _lamp(hub, "on", brightness=255)
+    ph = people["phones"]["Dylan"]
+    got = ph.client.get("/v1/wall/house?id=kitchen", headers=ph.h).json()      # the starter says "Kitchen"
+    assert got["room"]["id"] == "kitchen" and got["outside"]["closer"]
+
+
+def test_daylight_outshines_the_lamps_seen_from_the_garden(pictures):
+    version = wh.meta(pictures)["version"]
+
+    def lit(tone, bits, eaves="n"):
+        raw = wh.draw(f"far-{tone}-n-0-{bits}-{eaves}-d.{version}.webp")
+        return Image.open(io.BytesIO(raw)).convert("L").getpixel((32, 20))
+    night, noon = lit(0, "1") - lit(0, "0"), lit(12, "1") - lit(12, "0")
+    assert 0 < noon < night / 2
+    assert lit(12, "0", "ffd9a0") - lit(12, "0") < (lit(0, "0", "ffd9a0") - lit(0, "0")) / 3

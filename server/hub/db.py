@@ -730,7 +730,8 @@ class DB:
 
     # -- devices ---------------------------------------------------------
     def device(self, device_id: str) -> dict[str, Any] | None:
-        return self.one("SELECT * FROM devices WHERE id=?", [device_id])
+        return self._kept_read(("device", device_id),  # type: ignore[no-any-return]
+                               lambda: self.one("SELECT * FROM devices WHERE id=?", [device_id]))
 
     def devices(self, person_id: str | None = None) -> list[dict[str, Any]]:
         if person_id:

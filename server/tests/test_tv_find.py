@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
+
 from tests.test_tv_api import _library
 
 
@@ -664,3 +666,12 @@ def test_a_light_mystery_is_no_edge_of_my_seat_and_the_houses_language_comes_fir
     cards = [card("Yabanci", ["Drama"], 60, "tr"), card("Homegrown", ["Drama"], 20),
              card("Unasked", ["Drama"], 0, None)]
     assert [c["title"] for c, _w, _s in tvfind.rank(cards, {}, {}, {}, set())][0] == "Homegrown"
+
+
+def test_a_title_with_nothing_left_is_cleaned_once(monkeypatch):
+    """A title in another alphabet normalizes to nothing; ranking cleaned it again on every pass (Dec 24 2026)."""
+    from hub import tvfind
+
+    monkeypatch.setattr(tvfind, "norm", lambda title: pytest.fail("cleaned again"))
+    assert tvfind.key_of({"title": "東京", "_norm": ""}) == "title:"
+    assert tvfind.key_of({"title": "Up", "_norm": "up"}) == "title:up"

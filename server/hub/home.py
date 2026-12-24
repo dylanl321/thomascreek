@@ -12,6 +12,7 @@ import logging
 import re
 import time
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from .policy import Subject, Target
@@ -67,8 +68,11 @@ NOT_A_ZONE = re.compile(r"schedule|rain ?delay|standby|enabled?$", re.I)
 
 
 def is_irrigation_zone(state: dict[str, Any]) -> bool:
-    name = str(state.get("attributes", {}).get("friendly_name") or "")
-    eid = state["entity_id"]
+    return _names_a_zone(state["entity_id"], str(state.get("attributes", {}).get("friendly_name") or ""))
+
+
+@lru_cache(maxsize=4096)
+def _names_a_zone(eid: str, name: str) -> bool:
     return bool(IRRIGATION.search(eid) or IRRIGATION.search(name)) and not (
         NOT_A_ZONE.search(name) or NOT_A_ZONE.search(eid.replace("_", " ")))
 

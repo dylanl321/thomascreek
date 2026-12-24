@@ -720,6 +720,8 @@ class WallScreens:
 
     def hour(self, want: str | None) -> datetime | None:
         """The hour a preview asked for (`basement--13`), or None. `pick` lets only an admin's device ask."""
+        if not want:
+            return None
         return None if want in self.screens() else wallidle.asked_hour(self.hub, want)[1]
 
     def body(self, s: Subject, device_id: str | None, want: str | None = None) -> dict[str, Any]:
