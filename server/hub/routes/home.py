@@ -91,6 +91,8 @@ def shape_event(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | None
         return {"type": "device", "data": device} if device else None
     if ev.get("type") == "status":
         return {"type": "status", "data": h.home.status(s, [])}
+    if ev.get("type") == "wall_page" and not h.wall_pages.may_open(s, str((ev.get("data") or {}).get("ref"))):
+        return None  # a ref names a thing in the house
     return ev
 
 
