@@ -7,6 +7,8 @@ import asyncio
 import time
 import types
 
+import pytest
+
 from hub import kept
 from hub.forecast import Forecasts, TTL
 
@@ -118,3 +120,32 @@ def test_the_slow_pages_are_read_without_anyone_asking_and_a_failed_read_stops_n
         assert "nas" not in await keeper.once()
 
     asyncio.run(run())
+
+
+def test_a_read_slower_than_its_callers_patience_is_kept_and_read_once():
+    """A wall tile waits 4 s. Given up on, the read used to be thrown away, so a slow board never got through."""
+    async def go():
+        h, reads = types.SimpleNamespace(), []
+
+        async def slow():
+            reads.append(1)
+            await asyncio.sleep(0.05)
+            return {"n": 1}
+
+        async def hurried():
+            return await asyncio.wait_for(kept.answer(h, "wall:x", 60, 600, slow), 0.01)
+
+        got = await asyncio.gather(hurried(), hurried(), return_exceptions=True)
+        assert all(isinstance(g, asyncio.TimeoutError) for g in got)
+        await asyncio.sleep(0.08)
+        assert await hurried() == {"n": 1} and reads == [1]
+
+        async def broken():
+            await asyncio.sleep(0.01)
+            raise RuntimeError("down")
+
+        for _ in range(2):  # a failed read is asked again, not kept
+            with pytest.raises(RuntimeError):
+                await kept.answer(h, "wall:y", 60, 600, broken)
+
+    asyncio.run(go())
