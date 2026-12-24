@@ -301,6 +301,11 @@ class WallDevices:
         """What a row about this device opens, or None where this caller may not open it."""
         return f"device:{eid}" if self.may(s, eid) else None
 
+    def room_ref(self, s: Subject, area: str) -> str | None:
+        seen = self.hub.home.visible_areas(s)
+        room = self.hub.home.areas.get(area)
+        return f"room:{area}" if room and not room.get("hidden") and (seen is None or area in seen) else None
+
     # ------------------------------------------------------------ words
 
     def name(self, eid: str) -> str:

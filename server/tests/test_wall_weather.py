@@ -266,9 +266,11 @@ def test_rooms_batteries_and_the_fridge(tablet, hub):
     sensor("Motion Battery", "80", "battery")
     sensor("Somebody's Phone Battery", "3", "battery", room=None)
     got = _show(hub, tablet, {"tile": "room_temps"}, {"tile": "batteries"}, {"tile": "fridge"})
-    assert got["room_temps"]["card"]["rows"] == [{"name": "Kitchen", "value": "71°", "sub": "Humidity 42%"}]
+    assert got["room_temps"]["card"]["rows"] == [{"name": "Kitchen", "value": "71°", "sub": "Humidity 42%",
+                                                  "open": "room:kitchen"}]
     assert got["batteries"]["card"]["rows"] == [
-        {"icon": "🪫", "name": "Back Door", "value": "8%", "sub": "Kitchen", "tone": "alert"}]
+        {"icon": "🪫", "name": "Back Door", "value": "8%", "sub": "Kitchen", "tone": "alert",
+         "open": "device:sensor.back_door_battery_level"}]
     assert got["fridge"]["line"] == "The fridge isn't answering"
 
 

@@ -20,6 +20,9 @@ One rule decides, `WallDevices.may`, for rows, pages, charts and buttons alike.
 - Reading a page never calls a service. A button or control is sent only when `actions.plan` allows it for this caller,
   so there are no dead ones. Unlocking and moving the garage door carry `confirm`.
 
+The rows of the batteries, thermostats, lights and left-open tiles open their device; a row of the room temperatures
+opens its room.
+
 ## One row a device
 
 Home Assistant has several entities per device, and some devices twice through two integrations. `rows_of` picks one: what
