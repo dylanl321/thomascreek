@@ -711,6 +711,8 @@ class WallScreens:
                                 # The house's time zone: the wall's clock, night window and Today times use it, not the
                                 # tablet's own setting (the first tablet came set to a European zone).
                                 "tz": self.hub.config.hub.timezone,
+                                # For what the tablet lists by itself from /v1/home: rooms, lamps.
+                                "opens": self.hub.wall_pages.kinds_for(s),
                                 **extra}
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
