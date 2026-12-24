@@ -121,6 +121,10 @@ class WallPages:
 # ---------------------------------------------------------------- what a page may hold
 
 CONTROLS = {"toggle", "slider", "stepper", "choice"}
+LOOKS = {"lamp": ("toggle", "slider"), "dial": ("stepper",), "slide": ("toggle",)}
+HUES = {"light", "heat", "cool", "shut", "open", "doors", "camera", "water", "media", "music", "food", "family", "weather",
+        "energy", "chores", "game"}
+PLANS = {"all", "light", "heat", "doors"}
 SERIES = {"line", "step", "bars", "band"}
 POINTS_MAX = 300
 HOLD_MAX_S = 1800
@@ -139,6 +143,7 @@ def check(body: dict[str, Any]) -> dict[str, Any]:
     tabs = body.get("tabs") or []
     need(len(tabs) <= TABS_MAX and all(t.get("id") and t.get("title") for t in tabs), "tabs are up to nine {id, title}")
     need(not tabs or body.get("tab") in [t["id"] for t in tabs], "tab is one of the tabs")
+    need("plan" not in body or body["plan"].get("show") in PLANS, f"plan shows one of {sorted(PLANS)}")
     need(isinstance(body.get("sections"), list), "sections is a list")
     for i, section in enumerate(body["sections"]):
         at = f"section {i + 1}"
@@ -147,6 +152,10 @@ def check(body: dict[str, Any]) -> dict[str, Any]:
         for c in section.get("controls") or []:
             need(c.get("kind") in CONTROLS and c.get("id") and c.get("title") and c.get("action") and c.get("param"),
                  f"{at}: control {c.get('id')}")
+            if look := c.get("look"):
+                need(c["kind"] in LOOKS.get(look, ()), f"{at}: a {c['kind']} can't look like a {look}")
+                need(look != "slide" or bool(c.get("slide")) != bool(c.get("press")), f"{at}: {c['id']} slides or is pressed")
+            need(c.get("hue") is None or c["hue"] in HUES, f"{at}: {c['id']} has the colour of nothing: {c.get('hue')}")
             if c["kind"] in ("slider", "stepper"):
                 need(c["min"] < c["max"] and c["step"] > 0, f"{at}: {c['id']} needs min below max and a step")
             if c["kind"] == "choice":

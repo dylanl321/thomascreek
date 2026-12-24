@@ -91,6 +91,11 @@ NAS_JOB_POLL_S = 5.0
 NAS_APP_OPS = {"start": "Start", "stop": "Stop", "restart": "Restart", "update": "Update"}
 
 
+def can_dim(st: dict[str, Any]) -> bool:
+    a = st.get("attributes") or {}
+    return a.get("brightness") is not None or any(m not in ("onoff", "unknown") for m in a.get("supported_color_modes") or [])
+
+
 class ActionRunner:
     def _valve_timers(self, eid: str) -> list[dict[str, Any]]:
         return [t for t in self.hub.timers.pending("ha_call")
@@ -120,6 +125,8 @@ class ActionRunner:
             return self._plan_mode(s, target_id, params)
         if action == "steps.run":
             return self._plan_steps(s, params)
+        if action == "room.lights":
+            return self._plan_room_lights(s, target_id, params)
         if action == "scene.run":
             if not target_id or not target_id.startswith("scene.") or target_id not in home.states:
                 raise ActionError(404, "not_found", "That scene isn't in the house")
@@ -671,6 +678,36 @@ class ActionRunner:
             calls.extend(sub.calls)
         return Plan("steps.run", Target(), {"label": label, "steps": steps}, Decision(True, tier, "steps"), calls,
                     label=label)
+
+    def _plan_room_lights(self, s: Subject, area: str | None, params: dict[str, Any]) -> Plan:
+        """All lamps of a room as one: on, off, or as bright as asked. Every lamp is a `light.set` of its own to the policy;
+        one that is offline or not this person's is left out. A brightness goes to the lamps that are on, so a dimmed evening
+        doesn't light the whole room; with none on it goes to all that can be dimmed."""
+        home = self.hub.home
+        lamps = {e: home.states[e] for e, a in home.entity_area.items()
+                 if a == area and area and e.startswith("light.") and home.states.get(e, {}).get("state") in ("on", "off")}
+        if area not in home.areas or not lamps:
+            raise ActionError(404, "not_found", "No light in that room is answering")
+        want: dict[str, Any]
+        if "brightness" in params:
+            try:
+                level = max(0, min(100, int(params["brightness"])))
+            except (TypeError, ValueError):
+                raise ActionError(400, "bad_params", "brightness is 0 to 100") from None
+            want = {"on": True, "brightness": level} if level else {"on": False}
+        elif isinstance(params.get("on"), bool):
+            want = {"on": params["on"]}
+        else:
+            raise ActionError(400, "bad_params", "Say on, off or how bright")
+        chosen = list(lamps)
+        if "brightness" in want:
+            dims = [e for e, st in lamps.items() if can_dim(st)]
+            if not dims:
+                raise ActionError(400, "bad_params", "No light in that room can be dimmed")
+            chosen = [e for e in dims if lamps[e]["state"] == "on"] or dims
+        plans = [self.plan(s, "light.set", e, dict(want)) for e in chosen]
+        allowed = [p for p in plans if p.decision.allowed]
+        return self.combine(allowed) if allowed else plans[0]
 
     def _plan_nas(self, s: Subject, action: str, target_id: str | None, params: dict[str, Any]) -> Plan:
         """NAS changes: app start/stop/restart/update, alert dismiss, scrub, snapshot, sharing services."""
