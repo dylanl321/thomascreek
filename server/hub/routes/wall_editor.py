@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .. import wallphotos
+from .. import wallidle, wallphotos
 from .. import wallscreens as ws
 from ..state import Hub
 from ..wallcards import CARDS
@@ -33,8 +33,8 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Kitchen", ("dinner", "tonight", "recipe", "meals", "shopping", "timers", "ovens", "appliances", "fridge",
                  "bins")),
     ("The house", ("summary", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats", "room_temps",
-                   "lights_on", "open_things", "doors", "cameras", "activity", "house_mode", "systems", "energy",
-                   "batteries", "printer", "console")),
+                   "lights_on", "open_things", "glance", "doors", "cameras", "activity", "house_mode", "systems",
+                   "energy", "batteries", "printer", "console")),
     ("Fun and more", ("media", "music", "now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),
@@ -74,6 +74,7 @@ TILE_OPTIONS: dict[str, tuple[Option, ...]] = {
 }
 
 PRESETS: dict[str, dict[str, Any]] = {
+    "The house": {"kind": "house", "motion": "weather", "glass": 0.6},
     "Sky and weather": {"kind": "sky", "motion": "weather", "glass": 0.55},
     "Creek at dusk": {"kind": "gradient", "colors": ["#0b1d2a", "#14424a", "#c9805a"], "angle": 200,
                       "motion": "fireflies", "glass": 0.6},
@@ -127,6 +128,7 @@ def editor(h: Hub, sid: str, csrf: str, screens: dict[str, dict[str, Any]], room
         "rooms": room_list, "cameras": cameras, "photos": list(wallphotos.files(h)),
         "backgrounds": ws.BACKGROUNDS, "motions": ws.MOTIONS, "presets": PRESETS,
         "styles": ws.IDLE_STYLES, "shows": {k: ws.TILES[k] for k in ws.IDLE_SHOWS}, "faces": ws.FACES,
+        "atNight": wallidle.AT_NIGHT, "scene": wallidle.scene(h, int(grid["rows"]) > int(grid["cols"])),
         "maxPages": ws.MAX_PAGES + 1,
     }
     remove = ""

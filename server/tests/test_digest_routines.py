@@ -197,8 +197,8 @@ def test_digest_only_has_what_each_person_may_see(keyed, people, home_client):
     hub = keyed
     now = time.time()
     dylan, avery, theo = people["dylan"], people["avery"], people["theo"]
-    hub.alerts.record("camera", "Someone at the front door", "Front door camera", [dylan, avery], now=now - 600)
-    hub.alerts.record("weather", "Wind advisory tonight", None, [dylan, avery, theo], now=now - 300)
+    hub.alerts.record("camera", "Someone at the front door", "Front door camera", [dylan, avery], now=now - 3)
+    hub.alerts.record("weather", "Wind advisory tonight", None, [dylan, avery, theo], now=now - 2)
     when = hub.policy.now()
     kid = hub.digests.facts(theo, when)
     grown = hub.digests.facts(avery, when)

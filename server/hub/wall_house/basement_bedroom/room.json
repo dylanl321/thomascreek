@@ -1,0 +1,114 @@
+{
+ "room": "dylans",
+ "lamps": [
+  {
+   "lamp": "sconce_left",
+   "label": "Sconce (left)",
+   "at": [
+    [
+     0.1382,
+     0.3912
+    ],
+    [
+     0.1638,
+     0.4206
+    ]
+   ],
+   "entities": [
+    "light.dylans_bedroom_up_light_left"
+   ]
+  },
+  {
+   "lamp": "sconce_right",
+   "label": "Sconce (right)",
+   "at": [
+    [
+     0.3761,
+     0.2612
+    ],
+    [
+     0.4017,
+     0.2868
+    ]
+   ],
+   "entities": [
+    "light.dylans_bedroom_up_light_right"
+   ]
+  },
+  {
+   "lamp": "recessed_lights",
+   "label": "Recessed lights",
+   "at": [
+    [
+     0.2857,
+     0.2495
+    ],
+    [
+     0.6612,
+     0.3103
+    ]
+   ],
+   "entities": [
+    "light.dylans_overhead"
+   ]
+  },
+  {
+   "lamp": "ceiling_fan",
+   "label": "Ceiling fan + light",
+   "at": [
+    [
+     0.4846,
+     0.3498
+    ]
+   ],
+   "entities": []
+  },
+  {
+   "lamp": "skylight_glow",
+   "label": "Skylight glow",
+   "at": [
+    [
+     0.5313,
+     0.1879
+    ]
+   ],
+   "entities": [
+    "light.dylans_room_skylight"
+   ]
+  },
+  {
+   "lamp": "dresser_lamp",
+   "label": "Dresser lamp",
+   "at": [
+    [
+     0.6017,
+     0.6458
+    ]
+   ],
+   "entities": [
+    "light.dylans_lamp"
+   ]
+  },
+  {
+   "lamp": "tv",
+   "label": "TV",
+   "at": [
+    [
+     0.6191,
+     0.5212
+    ]
+   ],
+   "entities": []
+  }
+ ],
+ "suns": [],
+ "windows": null,
+ "camera": {
+  "at": [
+   -4.367,
+   8.781,
+   9.186
+  ],
+  "fov": 31.0
+ }
+}

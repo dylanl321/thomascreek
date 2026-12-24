@@ -347,5 +347,6 @@ def test_the_small_tile_opens_the_page(hub, house):
     hub.wall.save_screen("tunes", {"layout": [{"tile": "music", "x": 0, "y": 0, "w": 4, "h": 3}]})
     hub.wall.assign(house.device_id, "tunes")
     t = house.client.get("/v1/wall/data", headers=house.h).json()["tiles"]["music@0,0"]
+    assert "images" not in t["card"] and "rows" not in t["card"], "the app would drop the words"
     assert t["card"]["big"] == "Zoo" and t["card"]["sub"] == "Snow · Office" and t["open"] == f"music:{OFFICE}"
     assert {b["params"]["command"] for b in t["card"]["buttons"]} == {"prev", "pause", "next"}

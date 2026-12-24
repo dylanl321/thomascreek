@@ -182,7 +182,7 @@ class WallActivity:
                     on, why = c is not None, f"The {c['words']} is on" if c else None
                 elif a["when"] == "oven":
                     dish = cooking(self.hub)
-                    on, why = dish is not None, f"Cooking {dish}"
+                    on, why = dish is not None, f"Tonight: {dish}"
                 else:
                     on, title = self._plays(s, str(a.get("player") or ""))
                     why = f"Playing {title}" if title else "Something is playing"

@@ -189,9 +189,9 @@ class WeatherPages:
         if text and text[0].get("text"):
             out.append({"title": str(text[0].get("name") or "Today"), "card": {"text": text[0]["text"]}})
         return [*out, self._temps(rows, fc), self._chances(rows, fc),
+                *({**r, "side": True} for r in self._radar(s)),
                 {"title": "Right now", "side": True,
-                 "card": {"rows": [{"icon": i, "name": k, "value": v} for i, k, v in facts if v]}},
-                *({**r, "side": True} for r in self._radar(s))]
+                 "card": {"rows": [{"icon": i, "name": k, "value": v} for i, k, v in facts if v]}}]
 
     def _day_row(self, d: dict[str, Any]) -> dict[str, Any]:
         day = _date(d.get("date"))
