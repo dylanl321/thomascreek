@@ -27,7 +27,8 @@ data under `family`, for the app's own drawing:
 - `calendar`: `{view: week|day, from_hour, to_hour, now_min, previous, next, views, days[]}`. A day is `{date, name,
   short, number, today, range, all_day[], events[]}`, an event `{id, ref, title, time, from_min, to_min, until, who[{name,
   color}], color, place, done, lane, lanes}`. Minutes count from midnight; events at the same time share the width as
-  `lane` of `lanes`. `previous`, `next` and `range` go back as `?range=` (`week:<date>`, `day:<date>`), up to 28 days
+  `lane` of `lanes`. One day also has `columns[{name, color, events[]}]`, a column for each person who has something on,
+  with their own lanes. `previous`, `next` and `range` go back as `?range=` (`week:<date>`, `day:<date>`), up to 28 days
   ahead.
 - `recipe`: `{image, ingredients[], steps[{text, timers[{title, action, target, params}]}], add}`.
 - `notes`: `{items[], writers[], colors[], until[]}`.

@@ -91,6 +91,19 @@ def lanes(events: list[dict[str, Any]]) -> None:
     close()
 
 
+def columns(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One day with a column per person who has something on, and one in front for what is everybody's."""
+    names: dict[str | None, dict[str, Any]] = {}
+    for e in events:
+        for w in e["who"] or [{"name": None, "color": EVERYONE}]:
+            col = names.setdefault(w["name"], {"name": w["name"] or "Everyone", "color": w["color"], "events": []})
+            col["events"].append({**e, "color": w["color"]})
+    out = sorted(names.items(), key=lambda kv: kv[0] is not None)
+    for _, col in out:
+        lanes(col["events"])
+    return [col for _, col in out]
+
+
 def _full(d: date) -> str:
     return f"{d.strftime('%A, %B')} {d.day}"
 
@@ -238,7 +251,8 @@ class FamilyPages:
             for e in timed:
                 lo, hi = min(lo, e["from_min"]), max(hi, e["to_min"])
             days.append({"date": d.isoformat(), "name": _day(d, today), "short": d.strftime("%a"), "number": d.day,
-                         "today": d == today, "range": f"day:{d}", "all_day": whole, "events": timed})
+                         "today": d == today, "range": f"day:{d}", "all_day": whole, "events": timed,
+                         **({"columns": columns(timed)} if view == "day" else {})})
             if n == 1 or whole or timed:
                 sections.append({"title": None if n == 1 else _day(d, today), "card": {
                     "rows": [self._row(e) for e in whole + timed]},

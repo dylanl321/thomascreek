@@ -10,7 +10,7 @@ from datetime import datetime
 import pytest
 
 from hub.adapters.base import Unreachable
-from hub.wallfamily import FamilyError, lanes, step_timers
+from hub.wallfamily import FamilyError, columns, lanes, step_timers
 from hub.wallpages import check
 
 from .test_wall_screens import _tablet
@@ -146,6 +146,15 @@ def test_a_trip_kept_from_the_children_never_shows(tablet, hub):
     hub.config.trek.hidden_from_children = [2]
     text = json.dumps(_page(hub, tablet, "calendar"))
     assert text.count("Cabin") == 4 and "Surprise" not in text  # two days, in both shapes
+
+
+def test_a_day_has_a_column_for_each_who_has_something_on():
+    ann, ben = {"name": "Ann", "color": "#111111"}, {"name": "Ben", "color": "#222222"}
+    got = columns([{"title": "Swim", "who": [ann], "color": "#111111", "from_min": 540, "to_min": 600},
+                   {"title": "Party", "who": [ann, ben], "color": "#000000", "from_min": 570, "to_min": 660},
+                   {"title": "Dinner", "who": [], "color": "#000000", "from_min": 1080, "to_min": 1140}])
+    assert [(c["name"], [(e["title"], e["lane"], e["lanes"]) for e in c["events"]]) for c in got] == [
+        ("Everyone", [("Dinner", 0, 1)]), ("Ann", [("Swim", 0, 2), ("Party", 1, 2)]), ("Ben", [("Party", 0, 1)])]
 
 
 def test_lanes_start_over_after_a_gap():
