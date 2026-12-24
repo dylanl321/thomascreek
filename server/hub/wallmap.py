@@ -1,0 +1,534 @@
+"""The house as a floor plan on the wall tablets: rooms where they are, and what is going on in them.
+
+Two reads, because one hardly ever changes: `plan` is the drawing (rooms, walls, where each device sits) and `now` is
+what is lit, open, playing, warm or moving. The tablet draws; which room is on which floor, what counts as a sketch,
+what a tap does and every word are decided here.
+
+A room the Room Scanner measured (hub/scans.py) is drawn as it is. A room nobody scanned is a plain box of a likely
+size, `drawn: "sketch"`, and the floor's note says so by name: a guess is never passed off as a plan. Someone can move
+and size those boxes, and put devices where they hang, on the hub's web page (hub/routes/wallmap.py); that is a
+drawing only, it moves no device to another room.
+
+For grown-ups and shared wall tablets at home. A child, a child's tablet, a guest and a TV don't get it: it shows
+every room. Doors and cameras keep their own rights within it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections import Counter
+from statistics import median
+from typing import Any
+
+from . import scans
+from . import wallmapplan as shapes
+from .places import room_line
+from .policy import Subject
+
+log = logging.getLogger("hub.wallmap")
+
+KV = "wall.map"     # {"rooms": {area: {floor?, x?, z?, w?, d?}}, "pins": {entity: {fx, fz}},
+#                      "cameras": {camera: {x, z}}, "links": {scanned room: area or ""}, "updated_at"}
+PARTS = ("rooms", "pins", "cameras", "links")
+MAX_PINS = 14       # a room's page shows the rest
+EVERY_S = 5         # how often a tablet with the map open asks what is going on
+KEPT = 8            # drawings remembered: one per kind of caller
+FAR = 200.0         # metres; nothing on a plan is further out than this
+MOVED_S = 45 * 60
+
+OUTSIDE, BASEMENT, REST = "outside", "basement", "house"
+OUT_WORDS = {"outside", "outdoor", "outdoors", "yard", "backyard", "patio", "driveway", "garden"}
+LEVELS = (("attic", 3), ("third", 3), ("upstairs", 2), ("second", 2), ("upper", 2), ("main", 1), ("first", 1),
+          ("ground", 1), ("downstairs", 0), ("basement", -1), ("cellar", -1), ("outside", -9))
+
+KINDS = ("lock", "garage", "door", "climate", "light", "media", "speaker", "fan", "motion")     # most wanted first
+DOOR_CLASSES = {"door", "window", "opening", "garage_door"}
+MOTION_CLASSES = {"motion", "occupancy", "presence", "moving"}
+LAYERS = [
+    {"id": "all", "name": "Everything", "kinds": [*KINDS, "camera"]},
+    {"id": "lights", "name": "Lights", "kinds": ["light"]},
+    {"id": "climate", "name": "Climate", "kinds": ["climate", "fan"]},
+    {"id": "doors", "name": "Doors", "kinds": ["lock", "garage", "door"]},
+    {"id": "motion", "name": "Movement", "kinds": ["motion", "camera"]},
+    {"id": "media", "name": "Playing", "kinds": ["media", "speaker"]},
+]
+
+
+class MapError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def level(name: str) -> int:
+    low = name.lower()
+    return next((n for word, n in LEVELS if word in low), 1)
+
+
+def listing(names: list[str], most: int = 4) -> str:
+    if len(names) > most:
+        names = [*names[:most], f"{len(names) - most} more"]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _ago(seconds: float) -> str:
+    return "just now" if seconds < 60 else f"{round(seconds / 60)} min ago"
+
+
+class WallMap:
+    def __init__(self, hub: Any):
+        self.hub = hub
+        self._drawn: dict[str, dict[str, Any]] = {}
+        self._measured: tuple[Any, list[dict[str, Any]]] | None = None
+
+    # ------------------------------------------------------------ who, and what they may see
+
+    @staticmethod
+    def allowed(s: Subject) -> bool:
+        return s.at_home and not s.tv and s.role in ("admin", "adult", "tablet")
+
+    def _areas(self, s: Subject) -> dict[str, dict[str, Any]]:
+        seen = self.hub.home.visible_areas(s)
+        return {a["id"]: a for a in self.hub.home.areas.values()
+                if not a.get("hidden") and (seen is None or a["id"] in seen)}
+
+    def _sensor_kind(self, eid: str, st: dict[str, Any]) -> str | None:
+        if not eid.startswith("binary_sensor."):
+            return None
+        cls = (st.get("attributes") or {}).get("device_class")
+        return "door" if cls in DOOR_CLASSES else "motion" if cls in MOTION_CLASSES else None
+
+    def _things(self, s: Subject, areas: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+        """{room: its devices}. Contacts and movement sensors come as kinds of their own."""
+        home = self.hub.home
+        out: dict[str, list[dict[str, Any]]] = {a: [] for a in areas}
+        doors = self.hub.policy.has(s, "doors")
+        # A guest's own rooms say nothing about whether somebody is moving in them.
+        private = {a for p in self.hub.db.people_with_role("guest") for a in p.get("areas") or []}
+        for eid, st in list(home.states.items()):
+            area = home.entity_area.get(eid)
+            if area not in areas:
+                continue
+            kind = self._sensor_kind(eid, st)
+            if kind is None:
+                d = home.device(eid, s)
+                if d is not None and d["kind"] in KINDS:
+                    out[area].append(d)
+                continue
+            if not home.listed(eid, s) or (kind == "door" and not doors):
+                continue
+            if kind == "motion" and (area in private or self._outside(areas[area])):
+                continue    # the cameras say what moves outside
+            out[area].append({"id": eid, "kind": kind, "name": (st.get("attributes") or {}).get("friendly_name", eid),
+                              "state": {"on": st.get("state") == "on"}, "since": st.get("last_changed"),
+                              "available": st.get("state") not in ("unavailable", "unknown"), "actions": []})
+        return out
+
+    def _cameras(self, s: Subject) -> list[dict[str, Any]]:
+        from .routes.cameras import camera_list
+
+        may = self.hub.camera_sense.allowed_cameras(s)
+        return [c for c in camera_list(self.hub) if c["id"] in may] if may else []
+
+    # ------------------------------------------------------------ what somebody arranged
+
+    def layout(self) -> dict[str, Any]:
+        raw = self.hub.db.kv_get(KV)
+        raw = raw if isinstance(raw, dict) else {}
+        return {**{k: raw[k] if isinstance(raw.get(k), dict) else {} for k in PARTS},
+                "updated_at": raw.get("updated_at")}
+
+    def arrange(self, change: dict[str, Any]) -> dict[str, Any]:
+        """Merge a change in. None for a room, device or camera puts it back where the hub would draw it."""
+        now, areas = self.layout(), self.hub.home.areas
+        unknown = set(change) - set(PARTS)
+        if unknown or not all(isinstance(change[k], dict) for k in change):
+            raise MapError(400, "bad_map", "Send rooms, pins, cameras or links")
+        floors = {f["id"] for f in self.hub.home.floors} | {OUTSIDE, BASEMENT, REST}
+        for part, rows in change.items():
+            for key, raw in list(rows.items())[:300]:
+                if raw is None:
+                    now[part].pop(key, None)
+                    continue
+                if part == "links":
+                    if raw != "" and raw not in areas:
+                        raise MapError(400, "bad_map", f"The hub has no room called {raw}")
+                    now[part][scans._room_key(str(key))] = raw
+                    continue
+                if not isinstance(raw, dict):
+                    raise MapError(400, "bad_map", "Each place is x and z")
+                if part == "rooms":
+                    if key not in areas:
+                        raise MapError(400, "bad_map", f"The hub has no room called {key}")
+                    if raw.get("floor") is not None and raw["floor"] not in floors:
+                        raise MapError(400, "bad_map", "The hub doesn't know that floor")
+                    row = {**now[part].get(key, {}), **self._numbers(raw, x=(-FAR, FAR), z=(-FAR, FAR), w=(1, 60),
+                                                                    d=(1, 60))}
+                    if raw.get("floor") is not None:
+                        row["floor"] = raw["floor"]
+                    if ("x" in row) != ("z" in row):
+                        raise MapError(400, "bad_map", "x and z go together")
+                    now[part][key] = row
+                elif part == "pins":
+                    if key not in self.hub.home.states:
+                        raise MapError(400, "bad_map", "That device isn't in the house")
+                    now[part][key] = self._both(self._numbers(raw, fx=(0, 1), fz=(0, 1)), "fx", "fz")
+                else:
+                    now[part][str(key)[:80]] = self._both(self._numbers(raw, x=(-FAR, FAR), z=(-FAR, FAR)), "x", "z")
+        now["updated_at"] = time.time()
+        self.hub.db.kv_set(KV, now)
+        self.hub.bus.publish({"type": "wall_page", "data": {"ref": "map:"}})
+        return now
+
+    @staticmethod
+    def _both(row: dict[str, float], a: str, b: str) -> dict[str, float]:
+        if a not in row or b not in row:
+            raise MapError(400, "bad_map", f"{a} and {b} go together")
+        return row
+
+    @staticmethod
+    def _numbers(raw: dict[str, Any], **ranges: tuple[float, float]) -> dict[str, float]:
+        out = {}
+        for key, (low, high) in ranges.items():
+            v = raw.get(key)
+            if v is None:
+                continue
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
+                raise MapError(400, "bad_map", f"{key} is a number from {low:g} to {high:g}")
+            out[key] = round(float(v), 3)
+        return out
+
+    # ------------------------------------------------------------ the drawing
+
+    def _scanned(self) -> list[dict[str, Any]]:
+        """Every measured room, in its place in the house. Read again only once the house was joined anew."""
+        stamp = scans.house(self.hub).get("built_at")
+        if self._measured and self._measured[0] == stamp:
+            return self._measured[1]
+        out: list[dict[str, Any]] = []
+        try:
+            built = json.loads((scans.house_dir(self.hub) / "house.json").read_text())
+            ready = [r for r in scans.records(self.hub) if r.get("status") == "ready"]
+            plans = {p["slug"]: p for p in scans._gather_plans(self.hub, ready)}
+        except (OSError, ValueError):
+            built, plans = {}, {}       # nothing scanned yet
+        for row in built.get("rooms") or []:
+            try:
+                out.append({**shapes.scanned(plans[row["slug"]], row), "name": str(row["name"]),
+                            "story": int(row.get("story") or 0)})
+            except (KeyError, TypeError, ValueError, IndexError) as exc:
+                log.warning("wall map: a scanned room can't be drawn: %s", type(exc).__name__)
+        self._measured = (stamp, out)
+        return out
+
+    @staticmethod
+    def _outside(area: dict[str, Any]) -> bool:
+        return bool(OUT_WORDS & set(shapes.words(str(area.get("name") or ""))))
+
+    def _link(self, name: str, areas: dict[str, Any], links: dict[str, str], taken: set[str]) -> str | None:
+        """The room in the house a scan is of: "Basement Bath" is Basement Bathroom, not another Bathroom."""
+        said = links.get(scans._room_key(name))
+        if said is not None:
+            return said if said in areas else None
+        mine = set(shapes.words(name))
+        fits = [(len(got), a) for a, row in areas.items()
+                if a not in taken and (got := set(shapes.words(str(row["name"])))) and got <= mine]
+        return max(fits)[1] if fits else None
+
+    async def plan(self, s: Subject) -> dict[str, Any]:
+        areas = self._areas(s)
+        things = self._things(s, areas)
+        cams = [{"id": c["id"], "name": c["name"], "room_id": c.get("room_id")} for c in self._cameras(s)]
+        rooms = {a: [{k: d[k] for k in ("id", "kind", "name")} for d in sorted(
+            things[a], key=lambda d: (KINDS.index(d["kind"]), d["id"]))] for a in areas}
+        own = next((a for a in s.areas if a in areas), None)
+        key = json.dumps([scans.house(self.hub).get("built_at"), self.layout(), self.hub.home.floors,
+                          [[a["id"], a["name"], a.get("floor_id")] for a in areas.values()], rooms, cams, own])
+        if key not in self._drawn:
+            got = await asyncio.to_thread(self._draw, areas, rooms, cams, own)
+            while len(self._drawn) >= KEPT:
+                self._drawn.pop(next(iter(self._drawn)))
+            self._drawn[key] = got
+        return self._drawn[key]
+
+    def _draw(self, areas: dict[str, dict[str, Any]], things: dict[str, list[dict[str, Any]]],
+              cams: list[dict[str, Any]], own: str | None) -> dict[str, Any]:
+        layout, home = self.layout(), self.hub.home
+        saved = layout["rooms"]
+        names = {str(f["id"]): str(f["name"]) for f in home.floors}
+        cellar = next((f for f, n in names.items() if level(n) == -1), BASEMENT)
+
+        def floor_of(a: str) -> str:
+            area, said = areas[a], (saved.get(a) or {}).get("floor")
+            if said in names or said in (OUTSIDE, BASEMENT, REST):
+                return str(said)
+            if self._outside(area):
+                return OUTSIDE
+            if area.get("floor_id") in names:
+                return str(area["floor_id"])
+            return cellar if level(str(area["name"])) == -1 else REST
+
+        # the measured rooms, each on the floor its room in the house is on
+        measured: list[tuple[dict[str, Any], str | None]] = []
+        linked: set[str] = set()
+        for sc in sorted(self._scanned(), key=lambda r: (-len(shapes.words(r["name"])), r["name"])):
+            of = self._link(sc["name"], areas, layout["links"], linked)
+            if of:
+                linked.add(of)
+            measured.append((sc, of))
+        votes: dict[int, Counter[str]] = {}
+        for sc, of in measured:
+            if of and floor_of(of) != REST:
+                votes.setdefault(sc["story"], Counter())[floor_of(of)] += 1
+        by_level = {level(n): f for f, n in reversed(names.items())}
+
+        def floor_for(story: int) -> str:
+            if votes.get(story):
+                return votes[story].most_common(1)[0][0]
+            return cellar if story < 0 else by_level.get(story + 1, REST)
+
+        floors: dict[str, list[dict[str, Any]]] = {}
+        for sc, of in measured:
+            shape = {k: v for k, v in sc.items() if k not in ("name", "story")}
+            floors.setdefault(floor_for(sc["story"]), []).append(
+                {**shape, "id": of or "scan:" + scans._room_key(sc["name"]), "drawn": "scan", "scan": sc["name"],
+                 "name": areas[of]["name"] if of else sc["name"], "area": of})
+        # everything else, as boxes
+        boxes: dict[str, dict[str, tuple[float, float]]] = {}
+        for a, area in areas.items():
+            if a in linked or not (things[a] or saved.get(a)):
+                continue
+            floor, row = floor_of(a), saved.get(a) or {}
+            if floor == OUTSIDE:
+                floors.setdefault(OUTSIDE, []).append({"id": a, "name": area["name"], "area": a, "drawn": "yard"})
+                continue
+            w, d = shapes.sketch_size(str(area["name"]))
+            w, d = row.get("w", w), row.get("d", d)
+            if "x" in row:
+                floors.setdefault(floor, []).append({"id": a, "name": area["name"], "area": a, "drawn": "sketch",
+                                                     "outline": shapes.box(row["x"], row["z"], w, d)})
+            else:
+                boxes.setdefault(floor, {})[a] = (w, d)
+        for floor, sizes in boxes.items():
+            rows = floors.setdefault(floor, [])
+            for a, (x, z) in shapes.pack(sizes, shapes.bounds([r["outline"] for r in rows])).items():
+                rows.append({"id": a, "name": areas[a]["name"], "area": a, "drawn": "sketch",
+                             "outline": shapes.box(x, z, *sizes[a])})
+        indoors = {r["area"] for rows in floors.values() for r in rows if r["drawn"] != "yard"}
+        out_cams = [c for c in cams if c["room_id"] not in indoors]
+        if out_cams:
+            floors.setdefault(OUTSIDE, [])
+        out: list[dict[str, Any]] = []
+        names = {REST: "The house" if len(floors) - (OUTSIDE in floors) == 1 else "Other rooms",
+                 BASEMENT: "Basement", OUTSIDE: "Outside", **names}
+        for floor, rows in floors.items():
+            if floor == OUTSIDE:
+                rows = self._yard(rows)
+            for r in rows:
+                self._fill(r, things, [c for c in cams if c["room_id"] == r.get("area") and c not in out_cams],
+                           layout["pins"])
+            if floor == OUTSIDE:
+                self._hang(rows, out_cams, layout["cameras"])
+            bare = [r["name"] for r in rows if r["drawn"] == "sketch"]
+            out.append({"id": floor, "name": names[floor], "level": level(names[floor]) if floor != OUTSIDE else -9,
+                        "rooms": rows, "note": self._note(floor, rows, bare),
+                        "bounds": [shapes.r2(v) for v in shapes.bounds([r["outline"] for r in rows]) or (0, 0, 1, 1)]})
+        out.sort(key=lambda f: (-f["level"], f["id"] == REST, f["name"]))
+        start = next((f["id"] for f in out if any(r["area"] == own for r in f["rooms"])), None) if own else None
+        return {"floors": out, "layers": LAYERS, "every_s": EVERY_S, "here": own if start else None,
+                "start": start or next((f["id"] for f in out if f["level"] == 1), out[0]["id"] if out else None),
+                "not_scanned": sorted(r["name"] for f in out for r in f["rooms"] if r["drawn"] == "sketch"),
+                "message": None if out else "No rooms yet. They come from the areas in Home Assistant."}
+
+    @staticmethod
+    def _note(floor: str, rows: list[dict[str, Any]], bare: list[str]) -> str | None:
+        if floor == OUTSIDE:
+            return "Not to scale. Cameras are placed by their names."
+        if not bare:
+            return None
+        if len(bare) == len(rows):
+            return "Not scanned yet. Room sizes and places are a guess."
+        return f"{listing(sorted(bare))} {'is' if len(bare) == 1 else 'are'} not scanned yet, so " \
+               f"{'its' if len(bare) == 1 else 'their'} size and place are a guess."
+
+    @staticmethod
+    def _yard(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The house as one plain box in its yard; more than one outside room share the yard side by side."""
+        w, d = shapes.YARD
+        house = shapes.box((w - shapes.HOUSE[0]) / 2, (d - shapes.HOUSE[1]) / 2, *shapes.HOUSE)
+        rows = rows or [{"id": "scan:yard", "name": "Outside", "area": None, "drawn": "yard"}]
+        for i, r in enumerate(rows):
+            r["outline"] = shapes.box(w / len(rows) * i, 0, w / len(rows), d)
+        return [*rows, {"id": "scan:house", "name": "House", "area": None, "drawn": "house", "outline": house}]
+
+    @staticmethod
+    def _fill(r: dict[str, Any], things: dict[str, list[dict[str, Any]]], cams: list[dict[str, Any]],
+              pins: dict[str, Any]) -> None:
+        """A room's name, its devices and what a press on it opens."""
+        area = r["area"]
+        hole = None
+        x0, z0, x1, z1 = shapes.bounds([r["outline"]]) or (0, 0, 1, 1)
+        label = shapes.label_spot(r["outline"])
+        if r["drawn"] == "yard":
+            hx, hz = (shapes.YARD[0] - shapes.HOUSE[0]) / 2, (shapes.YARD[1] - shapes.HOUSE[1]) / 2
+            hole = shapes.box(hx, hz, *shapes.HOUSE)
+            label = ((x0 + x1) / 2, z0 + 1.6)
+        r["label"] = [shapes.r2(v) for v in label]
+        r["open"] = f"room:{area}" if area else None
+        rows = [*(things.get(area) or [] if area else []), *({**c, "kind": "camera"} for c in cams)][:MAX_PINS]
+        loose = [d for d in rows if d["id"] not in pins]
+        spots = dict(zip([d["id"] for d in loose], shapes.spread(r["outline"], len(loose), label, hole), strict=True))
+        r["pins"] = []
+        for d in rows:
+            said = pins.get(d["id"])
+            at = (x0 + said["fx"] * (x1 - x0), z0 + said["fz"] * (z1 - z0)) if said else spots[d["id"]]
+            r["pins"].append({"id": d["id"], "kind": d["kind"], "name": WallMap._short(d["name"], r["name"]),
+                              "at": [shapes.r2(at[0]), shapes.r2(at[1])], "placed": bool(said),
+                              "open": f"{'camera' if d['kind'] == 'camera' else 'device'}:{d['id']}"
+                              if d["kind"] not in ("door", "motion") else None})
+
+    @staticmethod
+    def _short(name: str, room: str) -> str:
+        """"Kitchen Under Counter" in the kitchen is the Under Counter."""
+        from .wallcameras import short
+
+        name = short(name)
+        rest = name[len(room):].strip(" -:") if name.lower().startswith(room.lower() + " ") else ""
+        return rest or name
+
+    @staticmethod
+    def _hang(rows: list[dict[str, Any]], cams: list[dict[str, Any]], saved: dict[str, Any]) -> None:
+        """The outside cameras: where somebody put them, else around the house by their names."""
+        house = next(r for r in rows if r["drawn"] == "house")
+        sides: dict[tuple[float, float], list[dict[str, Any]]] = {}
+        for c in cams:
+            if c["id"] not in saved:
+                sides.setdefault(shapes.around(c["name"], house["outline"]), []).append(c)
+        at: dict[str, tuple[float, float]] = {k: (v["x"], v["z"]) for k, v in saved.items()}
+        x0, _, x1, _ = shapes.bounds([house["outline"]]) or (0, 0, 1, 1)
+        for (x, z), group in sides.items():
+            across = x0 < x < x1        # in front of or behind the house: side by side, else one below the other
+            for i, c in enumerate(group):
+                off = (i - (len(group) - 1) / 2) * 2.6
+                at[c["id"]] = (x + off, z) if across else (x, z + off)
+        house["pins"] = [{"id": c["id"], "kind": "camera", "name": WallMap._short(c["name"], house["name"]),
+                          "at": [shapes.r2(v) for v in at[c["id"]]], "placed": c["id"] in saved,
+                          "open": f"camera:{c['id']}"} for c in cams]
+
+    # ------------------------------------------------------------ what is going on
+
+    def _tap(self, s: Subject, d: dict[str, Any]) -> dict[str, Any] | None:
+        """What a press does, for the few things that are safe to switch from a drawing. The garage is not one of
+        them, and a lock only opens on a second press. Everything else opens its page."""
+        if not d["available"]:
+            return None
+        on, button = bool(d["state"].get("on")), self.hub.wall_tiles.cards._button
+        got: dict[str, Any] | None = None
+        if d["kind"] in ("light", "fan"):
+            got = button(s, "Turn off" if on else "Turn on", f"{d['kind']}.set", d["id"], {"on": not on})
+        elif d["kind"] == "lock":
+            shut = bool(d["state"].get("locked"))
+            got = button(s, "Unlock" if shut else "Lock", "lock.set", d["id"], {"locked": not shut})
+            if got and shut:
+                got = {**got, "confirm": f"Tap again to unlock {d['name']}"}
+        return got
+
+    @staticmethod
+    def _line(d: dict[str, Any], now: float) -> tuple[str, bool, str | None]:
+        """(words, lit, tone) of one device."""
+        st, kind = d["state"], d["kind"]
+        if not d["available"]:
+            return "Not answering", False, None
+        if kind == "light":
+            level_ = st.get("brightness")
+            return (f"{level_}%" if level_ is not None else "On") if st.get("on") else "Off", bool(st.get("on")), None
+        if kind == "lock":
+            return ("Locked", False, None) if st.get("locked") else ("Unlocked", True, "warn")
+        if kind in ("garage", "door"):
+            up = bool(st.get("open") if kind == "garage" else st.get("on"))
+            return ("Open", True, "warn") if up else ("Closed", False, None)
+        if kind == "climate":
+            t, does = st.get("current_temp"), st.get("hvac_action")
+            return f"{round(t)}°" if t is not None else "No reading", does in ("heating", "cooling"), \
+                {"heating": "heat", "cooling": "cool"}.get(str(does))
+        if kind in ("media", "speaker"):
+            return (str(st.get("source") or "Playing"), True, None) if st.get("playing") else \
+                ("On" if st.get("on") else "Off", False, None)
+        if kind == "motion":
+            if st.get("on"):
+                return "Moving now", True, None
+            since = WallMap._seconds(d.get("since"), now)
+            return f"Moved {_ago(since)}" if since is not None and since < MOVED_S else "Nobody lately", False, None
+        return "On" if st.get("on") else "Off", bool(st.get("on")), None
+
+    @staticmethod
+    def _seconds(since: Any, now: float) -> float | None:
+        from .wallcameras import _ts
+
+        at = _ts(since)
+        return None if at is None else max(0.0, now - at)
+
+    def now(self, s: Subject) -> dict[str, Any]:
+        now, areas = time.time(), self._areas(s)
+        temps: dict[str, list[float]] = {}
+        for _, v, area in self.hub.wall_tiles.cards._sensors("temperature"):
+            if area in areas and 40 <= v <= 100:
+                temps.setdefault(str(area), []).append(v)
+        rooms, pins = {}, {}
+        for a, things in self._things(s, areas).items():
+            if not things and a not in temps:
+                continue
+            lines = {}
+            for d in things:
+                line, lit, tone = lines[d["id"]] = self._line(d, now)
+                row: dict[str, Any] = {"line": line, "on": lit, "tone": tone, "available": d["available"]}
+                if d["kind"] == "light" and lit:
+                    row.update(level=d["state"].get("brightness", 100), color=d["state"].get("color"))
+                if tap := self._tap(s, d):
+                    row["tap"] = tap
+                pins[d["id"]] = row
+            lights = [d for d in things if d["kind"] == "light" and d["available"]]
+            lit_ = [d for d in lights if d["state"].get("on")]
+            shades = [d["state"]["color"] for d in lit_ if d["state"].get("color")]
+            stat = next((d["state"]["current_temp"] for d in things if d["kind"] == "climate"
+                         and d["available"] and d["state"].get("current_temp") is not None), None)
+            temp = stat if stat is not None else median(temps[a]) if a in temps else None
+            moves = [d for d in things if d["kind"] == "motion" and d["available"]]
+            moving = any(d["state"]["on"] for d in moves)
+            ago = min((x for d in moves if (x := self._seconds(d.get("since"), now)) is not None), default=MOVED_S)
+            open_ = [self._short(d["name"], str(areas[a]["name"])) for d in things
+                     if d["kind"] in ("door", "garage", "lock") and lines[d["id"]][2] == "warn"]
+            line, _, tone = room_line([d for d in things if d["kind"] not in ("door", "motion")])
+            rooms[a] = {"line": line, "tone": "warn" if open_ else tone, "lights": len(lights), "lights_on": len(lit_),
+                        # how brightly the room glows: its lights' average, never so dim that one lamp is missed
+                        "glow": round(max(0.25, sum(d["state"].get("brightness", 100) for d in lit_)
+                                          / 100 / len(lights)), 2) if lit_ else 0,
+                        "color": shades[0] if shades and len(shades) * 2 >= len(lit_) else None,
+                        "temp": f"{round(temp)}°" if temp is not None else None,
+                        "moving": moving, "moved": "Moving now" if moving else
+                        f"Moved {_ago(ago)}" if ago < MOVED_S else None,
+                        "open": open_, "playing": next((lines[d["id"]][0] for d in things if d["kind"] in
+                                                        ("media", "speaker") and lines[d["id"]][1]), None)}
+        cards = self.hub.wall_cameras
+        for c in self._cameras(s):
+            seen, active, _ = cards._activity(c["id"], now)
+            online = c["online"] is not False
+            pins[c["id"]] = {"line": seen or ("Nothing lately" if online else "No picture"), "on": active,
+                             "tone": "warn" if active else None, "available": online,
+                             "frame_url": f"/v1/wall/cameras/{c['id']}/frame.jpg"}
+        return {"rooms": rooms, "pins": pins, "line": self._house(rooms, areas)}
+
+    @staticmethod
+    def _house(rooms: dict[str, Any], areas: dict[str, Any]) -> str:
+        """One line for the whole house, what matters first."""
+        on = sum(r["lights_on"] for r in rooms.values())
+        open_ = [f"{n} ({areas[a]['name']})" if n in ("Door", "Window") else n
+                 for a, r in rooms.items() for n in r["open"]]
+        moving = [str(areas[a]["name"]) for a, r in rooms.items() if r["moving"]]
+        facts = [f"{listing(open_, 2)} open" if open_ else "",
+                 f"{on} light{'s' if on != 1 else ''} on" if on else "All lights off",
+                 f"Movement in {listing(moving, 2)}" if moving else ""]
+        return ". ".join(f for f in facts if f)
