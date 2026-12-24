@@ -56,6 +56,17 @@ CARTOON_MOODS = ("feelgood", "cozy", "adventure")
 # Moods a cartoon doesn't answer, unless the person watches them (Dec 24 2026 live check: Twisted-Wonderland for "Edge
 # of my seat").
 NO_CARTOON_MOODS = ("thrill", "scary", "romance", "learn")
+# Genres that say a title is not really the mood, whatever else it carries (Dec 24 2026 live check: Monk, Psych and
+# Desperate Housewives for "Edge of my seat", a comedy game show for "Big action"): crime with jokes is not tense.
+OFF_MOOD: dict[str, frozenset[str]] = {
+    "thrill": frozenset({"comedy", "romance", "family", "soap", "reality", "talk", "kids", "music"}),
+    "action": frozenset({"comedy", "romance", "soap", "reality", "talk", "music"}),
+    "scary": frozenset({"comedy", "family", "kids", "romance", "reality"}),
+    "laugh": frozenset({"horror", "war", "documentary"}),
+}
+OFF_MOOD_STEP = 5.0
+# TMDB says the title was made in another language: it can still win on being a hit, but not over the house's own.
+OTHER_LANGUAGE_STEP = 4.0
 # A title offered lately steps back in the next answers, so asking again brings something else (Dec 24 2026 live
 # check: three titles were in three of four answers).
 OFFERED_S = 24 * 3600.0
@@ -781,10 +792,12 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
     time_id = answers.get("time")
     want = answers.get("fresh")
     from .taste import avoided
+    from .tvexplore import HOUSE_LANGUAGES
     from .tvpicks import genres_of
 
     # Someone who wants less of a genre in general but asks for that mood now gets it; "Not for me" always holds.
     prefs = person.prefs if mood not in MOODS else {"hidden": (person.prefs or {}).get("hidden")}
+    off = OFF_MOOD.get(mood or "")
     picky = bool(prefs and (prefs.get("hidden") or prefs.get("less")))
     out = []
     seen: set[str] = set()
@@ -860,14 +873,17 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
             score -= 2
         if card.get("_foreign"):
             score -= 8
+        elif card.get("_lang") and card["_lang"] not in HOUSE_LANGUAGES and not person.anime:
+            score -= OTHER_LANGUAGE_STEP
+        own = card.get("_gs")
+        if own is None:
+            own = genres_of(card.get("genres"))
+        if off and not off.isdisjoint(own):
+            score -= OFF_MOOD_STEP
         if tired and name in tired:
             score -= OFFERED_STEP
-        if person.weights:
-            own = card.get("_gs")
-            if own is None:
-                own = genres_of(card.get("genres"))
-            if own:
-                score += 3 * sum(person.weights.get(g, 0.0) for g in own[:3]) / len(own[:3])
+        if person.weights and own:
+            score += 3 * sum(person.weights.get(g, 0.0) for g in own[:3]) / len(own[:3])
         if year:
             score += max(0, year - (this_year - 30)) / 60
         out.append((score, card, _why(card, sig, lead, mood), sig))

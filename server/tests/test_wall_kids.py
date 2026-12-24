@@ -348,10 +348,13 @@ def test_the_bedtime_tile_is_never_blank(theo, hub, monkeypatch):
 
 
 def test_the_house_line_opens_the_3d_house_for_the_grown_ups_only(theo, hub, home_client):
-    line = {"tile": "summary", "x": 0, "y": 0, "w": 4, "h": 1}
-    hub.wall.save_screen("kid_day", {"layout": [line]})
+    ways = [{"tile": "summary", "x": 0, "y": 0, "w": 4, "h": 1}, {"tile": "house_3d", "x": 0, "y": 1, "w": 4, "h": 2}]
+    hub.wall.save_screen("kid_day", {"layout": ways})
     kid = _get(theo)
     assert kid["screen"]["id"] == "kid_day" and "map" not in kid["opens"]
     assert not [t for t in kid["screen"]["layout"] if t.get("open")]
     kitchen = _get(_tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall"))
-    assert "map:" in [t.get("open") for t in kitchen["screen"]["layout"] if t["tile"] == "summary"]
+    screen = kitchen["screen"]
+    assert "map" in kitchen["opens"]
+    for t, tiles in (("summary", screen["layout"]), ("house_3d", [t for p in screen["pages"] for t in p["layout"]])):
+        assert "map:" in [x.get("open") for x in tiles if x["tile"] == t], t

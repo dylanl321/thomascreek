@@ -20,6 +20,7 @@ import json
 import re
 import time
 from collections.abc import Collection
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +89,7 @@ CHILD_TILES = frozenset((
 CHILD_NOT = frozenset((
     "doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on", "ovens",
     "radar", "batteries", "appliances", "console", "fridge", "house_mode", "media", "printer", "room_temps",
-    "rooms_bar", "music", "timers", "glance"))
+    "rooms_bar", "music", "timers", "glance", "house_3d"))
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
@@ -584,6 +585,9 @@ class WallScreens:
         it, else the one for its room, else the default. A tablet may ask for its own home screen by id ("Stay on
         home" while a moment would swap it), or one its own screen links to (the basement's steam shower)."""
         screens = self.screens()
+        want, when = wallidle.asked_hour(self.hub, want) if want not in screens else (want, None)
+        if when and s.role != "admin":
+            raise WallError(403, "forbidden", "Only an admin's own device can look at another hour")
         if want:
             own = self._home_screen(s, device_id, screens)
             if self.hub.wall_kids.on(s) and want == own.get("id"):
@@ -714,7 +718,15 @@ class WallScreens:
             return None
         return cur.get("id") if isinstance(cur, dict) else None
 
+    def hour(self, want: str | None) -> datetime | None:
+        """The hour a preview asked for (`basement--13`), or None. `pick` lets only an admin's device ask."""
+        return None if want in self.screens() else wallidle.asked_hour(self.hub, want)[1]
+
     def body(self, s: Subject, device_id: str | None, want: str | None = None) -> dict[str, Any]:
+        with wallidle.as_if(self.hour(want)):
+            return self._body(s, device_id, want)
+
+    def _body(self, s: Subject, device_id: str | None, want: str | None) -> dict[str, Any]:
         if s.role not in VIEWERS:
             raise WallError(403, "forbidden", "Wall screens are for the household's own devices")
         screen = copy.deepcopy(self.pick(s, device_id, want))

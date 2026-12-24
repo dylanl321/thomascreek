@@ -66,6 +66,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "ovens": ("Ovens", "Oven temperatures and timers", 4, 2),
     "printer": ("3D printer", "The print and how long is left", 3, 2),
     "thermostats": ("Thermostats", "Every room's temperature, with a degree up or down", 4, 3),
+    "house_3d": ("The house in 3D", "Every floor with its lights as they are; a tap opens the house", 4, 2),
     "lights_on": ("Lights on", "Which lights are on, and a way to turn them off", 3, 3),
     "open_things": ("Left open or on", "Doors, garage, ovens and lights still on", 4, 2),
     "heads_up": ("Heads up", "Weather warnings and anything left open; gone when all is well", 6, 1),
@@ -538,6 +539,19 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
 
     def question(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         return {"card": {"text": QUESTIONS[self._now().date().toordinal() % len(QUESTIONS)]}}
+
+    async def house_3d(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        """The way into the house in 3D: a line for the whole house, and each floor opens on its own."""
+        house = self.hub.wall_map
+        if not house.allowed(s):
+            return {"hide": True}
+        now, rows = house.now(s), []
+        for f in (await house.plan(s))["floors"]:
+            if f["id"] != "outside":
+                on = sum(now["rooms"].get(r["id"], {}).get("lights_on", 0) for r in f["rooms"])
+                rows.append({"name": f["name"], "value": f"{on} light{'s' if on != 1 else ''} on" if on else "Dark",
+                             "open": f"map:{f['id']}"})
+        return {"line": now["line"], "card": {"rows": rows}}
 
     def lights_on(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         home = self.hub.home
