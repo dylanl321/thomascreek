@@ -21,7 +21,7 @@ MEDIA_LINKS_TEMPLATE = """
 {%- set ns = namespace(out=[]) -%}
 {%- for mp in states.media_player -%}
   {%- set d = device_id(mp.entity_id) -%}
-  {%- set r = (device_entities(d) | select('match', 'remote\\.') | list | first) if d else none -%}
+  {%- set r = (device_entities(d) | select('match', 'remote\\.') | list | first | default(none)) if d else none -%}
   {%- set ids = (device_attr(d, 'identifiers') | list) if d else [] -%}
   {%- set ns.out = ns.out + [{'entity_id': mp.entity_id, 'remote': r, 'platform': (ids[0][0] if ids else none)}] -%}
 {%- endfor -%}
@@ -43,7 +43,8 @@ DEVICES_TEMPLATE = """
     {%- set ns.plat = ns.plat + [[e, dom]] -%}
   {%- endfor -%}
 {%- endfor -%}
-{%- for d in states | map(attribute='entity_id') | map('device_id') | reject('none') | unique -%}
+{%- set ids = states | map(attribute='entity_id') | map('device_id') | reject('none') | unique | list -%}
+{%- for d in ids[%(part)s::%(parts)s] -%}
   {%- set ids = device_attr(d, 'identifiers') | list -%}
   {%- set ns.dev = ns.dev + [{'id': d, 'name': device_attr(d, 'name_by_user') or device_attr(d, 'name'),
       'manufacturer': device_attr(d, 'manufacturer'), 'model': device_attr(d, 'model'),
@@ -51,6 +52,7 @@ DEVICES_TEMPLATE = """
 {%- endfor -%}
 {{ {'devices': ns.dev, 'platforms': ns.plat} | tojson }}
 """.replace("%(doms)s", "[" + ", ".join(f"'{d}'" for d in MEDIA_INTEGRATIONS) + "]")
+DEVICE_PARTS = 4        # Home Assistant refuses a template that answers with more than 256 KB
 
 AREAS_TEMPLATE = """
 {%- set ns = namespace(out=[]) -%}
@@ -99,8 +101,9 @@ class HomeAssistant(Adapter):
     async def devices(self) -> dict[str, Any]:
         """Device registry facts ({devices, platforms}); empty if the template engine can't give them."""
         try:
-            out = json.loads(await self.render(DEVICES_TEMPLATE))
-            return out if isinstance(out, dict) else {}
+            parts = [json.loads(await self.render(DEVICES_TEMPLATE.replace("%(parts)s", str(DEVICE_PARTS))
+                                                  .replace("%(part)s", str(i)))) for i in range(DEVICE_PARTS)]
+            return {"devices": [d for p in parts for d in p["devices"]], "platforms": parts[0]["platforms"]}
         except Exception:  # noqa: BLE001
             return {}
 
