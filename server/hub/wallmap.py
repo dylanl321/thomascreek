@@ -346,7 +346,7 @@ class WallMap:
                 rows.append({"id": a, "name": areas[a]["name"], "area": a,
                              "drawn": "model" if a in self.models else "sketch",
                              "outline": shapes.box(x, z, *sizes[a])})
-        indoors = {r["area"] for rows in floors.values() for r in rows if r["drawn"] != "yard"}
+        indoors = {r["area"] for rows in floors.values() for r in rows if r["drawn"] != "yard" and r["area"]}
         out_cams = [c for c in cams if c["room_id"] not in indoors]
         if out_cams or (floors and LOT in self.models):
             floors.setdefault(OUTSIDE, [])
