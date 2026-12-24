@@ -119,7 +119,7 @@ class Household:
     def open_things(self) -> list[dict[str, Any]]:
         """Doors, garages, ovens and lights still on, each with the action that fixes it."""
         out: list[dict[str, Any]] = []
-        lights = 0
+        lights: list[str] = []
         for eid, st in sorted(self.hub.home.states.items()):
             k = kind_for(st)
             s = st.get("state")
@@ -134,17 +134,16 @@ class Household:
                 out.append({"id": eid, "kind": "oven", "title": f"{name} is on", "fix": "Turn off",
                             "action": "oven.set", "target": eid, "params": {"on": False}})
             elif k == "light" and s == "on" and eid in self.hub.home.entity_area:
-                lights += 1
+                lights.append(eid)
         if lights:
-            out.append({"id": "lights", "kind": "lights", "title": f"{lights} light{'s' if lights != 1 else ''} on",
+            out.append({"id": "lights", "kind": "lights", "title": f"{len(lights)} light{'s' if len(lights) != 1 else ''} on",
                         "fix": "All off", "action": "steps.run", "target": None,
-                        "params": {"label": "Lights off", "steps": self._lights_off_steps()}})
+                        "params": {"label": "Lights off", "steps": self._lights_off_steps(lights)}})
         return out
 
-    def _lights_off_steps(self) -> list[dict[str, Any]]:
-        return [{"action": "light.set", "target": eid, "params": {"on": False}}
-                for eid, st in self.hub.home.states.items()
-                if kind_for(st) == "light" and st.get("state") == "on" and eid in self.hub.home.entity_area]
+    @staticmethod
+    def _lights_off_steps(lights: list[str]) -> list[dict[str, Any]]:
+        return [{"action": "light.set", "target": eid, "params": {"on": False}} for eid in lights]
 
     def departure(self, s: "Subject") -> dict[str, Any]:
         others = self.anyone_else_home(s.person_id)

@@ -342,3 +342,15 @@ def test_switch_wired_to_a_garage_door_is_secure():
     assert p.decide(adult, "switch.set", Target(entity_id="switch.garage_fan", kind="switch"), {"on": True}).tier == "everyday"
     kid = Subject(person_id="k", role="child", areas=["garage"], grants=[{"action": "switch.set"}])
     assert not p.decide(kid, "switch.set", door, {"on": True}).allowed
+
+
+def test_a_kept_device_row_follows_its_changes(hub, people):
+    """The row is kept between writes (a wall screen reads it several times a request) and never goes stale."""
+    row = hub.db.all("SELECT * FROM devices")[0]
+    assert hub.db.device(row["id"]) == row
+    hub.db.device(row["id"])["name"] = "someone's own copy"
+    assert hub.db.device(row["id"]) == row
+    hub.db.update("devices", "id", row["id"], {"app_version": "9.9.9"})
+    assert hub.db.device(row["id"])["app_version"] == "9.9.9"
+    hub.db.execute("DELETE FROM devices WHERE id=?", [row["id"]])
+    assert hub.db.device(row["id"]) is None

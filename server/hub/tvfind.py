@@ -570,11 +570,18 @@ def _genre_text(card: dict[str, Any]) -> str:
     return " ".join([*(str(g) for g in card.get("genres") or []), str(card.get("_category") or "")]).casefold()
 
 
+def _plain_name(card: dict[str, Any]) -> str:
+    """The title as the pool normalized it. An empty one counts too: a title with nothing left (another alphabet) was
+    cleaned again on every pass, and the hub stood still meanwhile (Dec 24 2026, /v1/ping/stalls)."""
+    kept = card.get("_norm")
+    return kept if kept is not None else norm(str(card.get("title") or ""))
+
+
 def key_of(card: dict[str, Any]) -> str:
     for k in ("movie_id", "series_id", "plex_id", "recording_id"):
         if card.get(k):
             return f"{k}:{card[k]}"
-    return f"title:{card.get('_norm') or norm(str(card.get('title') or ''))}"
+    return f"title:{_plain_name(card)}"
 
 
 # ---- what a title is, who is watching, and the mix ------------------------------------------------------------
@@ -810,7 +817,7 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
         seen.add(key)
         if by_time and not fits_time(card, time_id):
             continue
-        name = card.get("_norm") or norm(str(card.get("title") or ""))
+        name = _plain_name(card)
         if name in person.seen and want != "classic":
             continue  # Continue watching has it; an old favorite may come back
         if picky and avoided(card, prefs):
@@ -896,7 +903,7 @@ def rank(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[str, 
     named: set[str] = set()
     kept = []
     for _s, card, why, sig in out:
-        same = f"{card.get('kind')}|{card.get('_norm') or norm(str(card.get('title') or ''))}"
+        same = f"{card.get('kind')}|{_plain_name(card)}"
         if same in named:
             continue
         named.add(same)
