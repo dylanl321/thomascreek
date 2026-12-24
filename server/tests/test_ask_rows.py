@@ -133,7 +133,7 @@ def test_a_row_made_by_asking_shows_on_the_home(hub, people):
     assert dylan.client.get("/v1/tv/rows", headers=dylan.h).json()["rows"] == []
 
 
-def test_a_childs_row_holds_only_kids_titles(hub, people):
+def test_a_childs_row_holds_only_kids_titles(hub, people, before_bedtime):
     _library(hub)
     dylan, theo = people["phones"]["Dylan"], people["phones"]["Theo"]
     child = people["theo"]["id"]
