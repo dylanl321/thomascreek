@@ -32,6 +32,7 @@ from .wallkids import WallKids
 from .wallradar import WallRadar
 from .projector import Projector
 from .wallmedia import WallMedia
+from .wallpages import WallPages
 from .wallsignals import WallSignals
 from .walltiles import WallTiles
 from .adapters.homeassistant import HomeAssistant
@@ -129,6 +130,7 @@ class Hub:
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
         self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
+        self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
         self.firewalla = Firewalla(config.firewalla, vault, db)
         self.apns = APNs(config.apns, vault)

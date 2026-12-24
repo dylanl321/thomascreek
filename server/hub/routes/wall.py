@@ -9,6 +9,7 @@ PUT    /v1/wall/devices/{device_id} admin: {screen: id|null} which screen a tabl
 
 GET    /v1/wall/now                 a camera to show over the page and the tablet's own light (hub/wallsignals.py)
 GET    /v1/wall/data?id=            what the wall's own tiles on that screen show (hub/walltiles.py)
+GET    /v1/wall/page?ref=&tab=&range=  one thing in full, opened from a tile (hub/wallpages)
 POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
 POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
 GET    /v1/wall/photos/{id}         one of the family's pictures for backgrounds and photo frames (hub/wallphotos.py)
@@ -31,6 +32,7 @@ from .. import wallphotos
 from ..faults import note
 from ..policy import WALL_PLATFORM
 from ..state import Hub
+from ..wallpages import Ask, PageError
 from ..wallscreens import VIEWERS, WallError
 from ..walltiles import TileError
 from .deps import Caller, caller, error, hub, need
@@ -38,7 +40,7 @@ from .deps import Caller, caller, error, hub, need
 router = APIRouter(prefix="/v1/wall", tags=["wall tablets"])
 
 
-def _fail(exc: WallError | TileError):
+def _fail(exc: WallError | TileError | PageError):
     return error(exc.status, exc.code, exc.message)
 
 
@@ -143,6 +145,19 @@ async def data(request: Request, id: str | None = None, c: Caller = Depends(call
     if any(x["id"] == "steam_shower" for x in screen["links"]) and not c.subject.is_child_like:
         out["steam"] = h.wall_tiles.steam(c.subject)  # the pill that opens the screen says how long is left
     return out
+
+
+@router.get("/page")
+async def page(ref: str = Query(max_length=200), tab: str | None = Query(None, max_length=60),
+               range: str | None = Query(None, max_length=20), c: Caller = Depends(caller),
+               h: Hub = Depends(hub)) -> dict[str, Any]:
+    """A subpage as sections the tablet draws. Every kind decides for itself what this caller may see."""
+    if c.subject.role not in VIEWERS or c.subject.tv:
+        raise error(403, "forbidden", "Wall pages are for the household's own devices")
+    try:
+        return await h.wall_pages.page(c.subject, ref, Ask(tab=tab, range=range))
+    except PageError as exc:
+        raise _fail(exc) from None
 
 
 class Steam(BaseModel):
