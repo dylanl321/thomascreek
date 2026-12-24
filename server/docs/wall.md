@@ -155,7 +155,8 @@ my_day, my_lights, sleep, call_grownup`
   app that can't play one shows `images`, the newest picture. Each picture's address holds its time and never changes.
 - **Radar** (`hub/wallradar.py`): `GET /v1/wall/radar/{near|region}/{UTC time}/{w}x{h}.jpg`, the Weather page's radar over a
   U.S. Geological Survey map with the house in the middle, made to the tile's size. 404 when that scan has passed (a loop
-  leaves it out). Never for a child-like caller, whose Weather page has no radar either.
+  leaves it out). Never for a child-like caller, whose Weather page has no radar either. While a
+  wall tablet is in use the hub makes these pictures as each scan arrives, for every radar tile on the wall screens.
 - Settings: `radar.view` (near, region), `hourly.step` (1, 2), `shopping.list`, `days_until.title/date/yearly/icon`, `note.text`,
   `photo.photos/every_s`, and `title` on any card.
 - `heads_up` is hidden unless there is a weather warning or watch, a door, garage or oven left open, or bins tonight.
