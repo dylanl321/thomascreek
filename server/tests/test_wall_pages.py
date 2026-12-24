@@ -60,7 +60,9 @@ def test_a_tile_offers_only_a_page_that_is_there_and_allowed(tablet, hub, lamp, 
     layout = [{"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}, {"tile": "bins", "x": 4, "y": 0, "w": 4, "h": 2}]
     hub.wall.save_screen("test", {"layout": layout, "idle": {"layout": layout[:1]}})
     hub.wall.assign(tablet.device_id, "test")
-    screen = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]
+    body = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
+    assert "lamp" in body["opens"] and "unheard_of" not in body["opens"]
+    screen = body["screen"]
     assert [t.get("open") for t in screen["layout"]] == ["lamp:light.sofa", None]
     assert screen["idle"]["layout"][0]["open"] == "lamp:light.sofa"
 
