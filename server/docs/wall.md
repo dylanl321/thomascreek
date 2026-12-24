@@ -179,11 +179,19 @@ kids' one or a child is picked on it), and never the provider's grown-up section
   1 to 2 s) or `failed` (`line` says what to do). Draw only the buttons sent.
 - `GET /v1/wall/media`: `{title, now, rows[{id, title, items}]}`. `GET /v1/wall/media/now`: `now`.
 - `GET /v1/wall/media/title?ref=<id>`: `{id, kind: movie|series, title, line?, plot?, poster_url?, note?, play?{id, label},
-  seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}]}`.
+  seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}], shuffle?{id, label}}`.
 - `GET /v1/wall/media/search?q=`: `{q, items[]}`, two letters or more.
 - `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
   hub turns the TV on, opens Thomas Creek TV from the Apple TV's list of apps (its link makes tvOS ask first) and hands it
-  the title. A start that fails is taken back, so nothing plays later.
+  the title. A start that fails is taken back, so nothing plays later. With `shuffle: true` and the title's `shuffle.id` a
+  show plays in a random order, each episode once (specials left out). The TV app gets the order with the title
+  (`shuffle {order, seasons}` on the `tv_command`); one that doesn't know it plays the first and then goes on as usual.
+- `POST /v1/wall/media/pick` `{skip?, wait?}` ("Pick for me"): `{title, line, items[{…an item, why?, key}], more, pending}`,
+  up to 8 titles, each with its reason. The first answer comes at once; when it says `pending`, ask the same again with
+  `wait: true` for the model's own picks (up to 6 s). `skip` holds the `key` of what was shown, for others.
+- `POST /v1/wall/media/something` ("Put something on"): the hub picks one title from what it chose for that TV's viewer
+  and starts it, a show where they stopped. Answers like `play`. It doesn't repeat what it put on lately. While its pick
+  starts or plays, `now` has `why` and an `another` button ("Something else"), which picks and starts the next one.
 - `POST /v1/wall/media/press` `{key, position_s?, track?}`: a key from `now.buttons` or `now.pad`, `seek` with `position_s`, or
   `track` with an id from `now.audio` or `now.subtitles`. The answer's `now` already shows what the press changed.
 - The rest of the remote, in `now`, each only when it works right now: `seek: true` (the timeline can be dragged), `next

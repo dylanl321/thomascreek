@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from hub import upnext
+from hub import tvfind, upnext
 
 from .test_tv_api import Key, _enroll
 from .test_wall_screens import _tablet
@@ -350,3 +350,125 @@ def test_live_tv_has_no_timeline(hub, tablet):
 def test_phones_do_not_get_the_tracks_in_every_event(hub, tablet):
     _reports(hub, tablet, title="Dune", kind="movie", movie_id=FILM, position_s=600, duration_s=7200, tracks=TRACKS)
     assert "tracks" not in hub.tv_app.watch_event(ATV)["playing"]
+
+
+def _post(ph, path, **body):
+    return ph.client.post(f"/v1/wall/media{path}", headers=ph.h, json=body)
+
+
+def test_a_show_is_shuffled_and_stays_shuffled(hub, tablet, monkeypatch):
+    monkeypatch.setattr("hub.wallmedia.random.shuffle", lambda order: order.reverse())
+    page = _get(tablet, "/title", ref=SHOW).json()
+    assert page["shuffle"] == {"id": SHOW, "label": "Shuffle"}
+    ids = [e["id"] for e in page["seasons"][0]["episodes"]]
+    r = _post(tablet, "/play", ref=SHOW, shuffle=True)
+    assert r.status_code == 200, r.text
+    order = {"order": ids[::-1], "seasons": [1]}
+    for _ in range(200):
+        if sent := hub.tv_app.pending_commands(ATV):
+            break
+        time.sleep(0.01)
+    assert sent[0]["episode_id"] == ids[1] and sent[0]["shuffle"] == order
+    assert "shuffle" not in hub.tv_app.tvs()[ATV]["last_play"]
+    hub.tv_app.ack_commands(ATV, [sent[0]["id"]])
+    _plays(hub, title="Monk", kind="episode", series_id=SHOW, episode_id=ids[1], shuffle=order)
+    _until(tablet, "playing")
+    for _ in range(100):
+        now = _get(tablet, "/now").json()
+        if now.get("next"):
+            break
+        time.sleep(0.01)
+    assert now["next"] == {"id": ids[0], "title": "Shuffle · S1 E1"}
+    _press(tablet, "next")
+    for _ in range(200):
+        if sent := hub.tv_app.pending_commands(ATV):
+            break
+        time.sleep(0.01)
+    assert sent[0]["episode_id"] == ids[0] and sent[0]["shuffle"] == order, "Next doesn't end the shuffle"
+
+
+def test_only_a_show_can_be_shuffled(hub, tablet):
+    assert _post(tablet, "/play", ref=FILM, shuffle=True).json()["error"] == "bad_request"
+    assert "shuffle" not in _get(tablet, "/title", ref=FILM).json()
+
+
+def _feed(hub, monkeypatch, *cards):
+    monkeypatch.setattr("hub.wallmedia.tvpicks.personal_feed",
+                        lambda _h, _p, _w: {"rows": [{"id": "picks", "title": "Picked for you", "items": list(cards)}]})
+
+
+DUNE = {"kind": "movie", "title": "Dune", "movie_id": FILM, "reason": "A big one for tonight"}
+MONK = {"kind": "series", "title": "Monk", "series_id": SHOW, "reason": "You like a mystery"}
+GONE = {"kind": "movie", "title": "Gone", "movie_id": "vod:thomas-creek:404", "reason": "Not there any more"}
+
+
+def test_put_something_on_starts_one_and_something_else_the_next(hub, tablet, monkeypatch):
+    _box(hub)
+    _feed(hub, monkeypatch, GONE, DUNE, MONK)
+    r = _post(tablet, "/something")
+    assert r.status_code == 200, r.text
+    now = r.json()["now"]
+    assert now["state"] == "working" and now["title"] == "Dune" and now["why"] == "A big one for tonight"
+    now = _until(tablet, "playing")
+    assert now["why"] == "A big one for tonight"
+    assert {"key": "another", "title": "Something else"} in now["buttons"]
+    out = _press(tablet, "another").json()
+    assert out["now"]["title"].startswith("Monk") and out["now"]["why"] == "You like a mystery"
+    for c in hub.tv_app.pending_commands(ATV):
+        hub.tv_app.ack_commands(ATV, [c["id"]])
+    # Both had their turn: the one put on longest ago is next, not the one that is on.
+    assert _press(tablet, "another").json()["now"]["title"] in ("Dune", "Monk · S1E1")
+
+
+def test_what_someone_picked_has_no_something_else(hub, tablet):
+    _box(hub)
+    _play(tablet, FILM)
+    now = _until(tablet, "playing")
+    assert "why" not in now and "another" not in [b["key"] for b in now["buttons"]]
+
+
+def test_nothing_to_put_on_says_so(hub, tablet, monkeypatch):
+    _feed(hub, monkeypatch, GONE)
+    r = _post(tablet, "/something")
+    assert r.status_code == 503 and "Pick something" in r.json()["message"]
+
+
+def test_pick_for_me_gives_reasons_at_once_and_the_models_after(hub, tablet, monkeypatch):
+    asked = []
+
+    async def find(_h, answers, **more):
+        asked.append(more)
+        return {"reply": "Two for tonight", "items": [{**DUNE, "key": "dune"}], "more": True, "pending": more["plain"]}
+
+    monkeypatch.setattr("hub.wallmedia.tvfind.find", find)
+    out = _post(tablet, "/pick").json()
+    assert out["pending"] and out["line"] == "Two for tonight" and out["more"]
+    assert out["items"] == [{"id": FILM, "title": "Dune", "why": "A big one for tonight", "key": "dune"}]
+    assert not _post(tablet, "/pick", wait=True, skip=["x"]).json()["pending"]
+    assert asked[1]["skip"] == ["x"] and not asked[1]["child"]
+
+
+def test_a_childs_tv_is_only_given_what_a_child_may_have(hub, tablet, monkeypatch):
+    rows = hub.tv_app.tvs()
+    rows[ATV]["profile"] = "kids"
+    hub.tv_app._save_tvs(rows)
+    heat = {"kind": "movie", "title": "Heat", "movie_id": "vod:plex:71", "rating": "R", "reason": "Loud"}
+    _feed(hub, monkeypatch, heat, DUNE)
+    assert _post(tablet, "/something").status_code == 503
+    asked = []
+
+    async def find(_h, _answers, **more):
+        asked.append(more)
+        return {"reply": "x", "items": [heat], "more": False, "pending": False}
+
+    monkeypatch.setattr("hub.wallmedia.tvfind.find", find)
+    assert _post(tablet, "/pick").json()["items"] == []
+    assert asked[0]["child"] and not asked[0]["allow"](heat)
+
+
+def test_pick_for_me_from_the_library_itself(hub, tablet, request):
+    request.addfinalizer(tvfind.forget_answers)     # its library is kept for minutes: not for the next test
+    tvfind.forget_answers()
+    out = _post(tablet, "/pick", wait=True).json()
+    assert not out["pending"] and {i["title"] for i in out["items"]} <= {"Dune", "Dune Buggies", "Monk"}
+    assert all(i["key"] and i["id"] for i in out["items"])
