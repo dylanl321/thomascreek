@@ -174,6 +174,8 @@ One thing in full (a lamp, a day, a recipe), opened over the page from a tile (a
 - What opens is a **ref**, `kind:id`: `device:light.kitchen`, `weather:days`, `page:1` (that page of the screen), `screen:<id>`
   (one of its `links`). The hub sends it as `open` on a tile of a layout, a tile's body in `/v1/wall/data` (wins), a card's
   row, column or button, and only when the caller may open it. Without `open` nothing opens. A button with `open` needs no `action`.
+  What the app lists itself from `/v1/home` (rooms, lamps) it opens as `room:<id>` and `device:<id>`, when that kind is in the
+  screen body's `opens`.
 - `GET /v1/wall/page?ref=&tab=&range=` answers `{ref, title, sub?, icon?, refresh_s, hold_s, tabs?[{id, title}], tab?, sections[]}`.
   `wall_page` on the events stream, `{"ref"}`, says to read it again. `hold_s` (up to 1800) keeps it open that long without a
   touch; otherwise it closes after two minutes.
