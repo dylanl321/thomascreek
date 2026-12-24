@@ -37,6 +37,7 @@ from . import (
 from .actions import ActionError
 from .adapters.base import AdapterError
 from .policy import Subject, Target
+from .projector import ProjectorError
 from .tvapp_common import TvAppError
 from .walltiles import TileError
 
@@ -66,13 +67,13 @@ BACK_S, FORWARD_S = 10, 30     # as the TV apps' own buttons
 BUTTONS = (("rewind", "Back a bit"), ("skip_back", f"Back {BACK_S} s"), ("play_pause", "Play or pause"),
            ("pause", "Pause"), ("play", "Play"), ("skip_forward", f"Forward {FORWARD_S} s"),
            ("fast_forward", "Forward a bit"), ("next", "Next episode"), ("stop", "Stop"), ("volume_down", "Quieter"),
-           ("mute", "Mute"), ("volume_up", "Louder"), ("power_off", "Turn off"))
+           ("mute", "Mute"), ("volume_up", "Louder"), ("power_on", "Turn on"), ("power_off", "Turn off"))
 # The TV's own remote, for its menus and for another app on the same box.
 PAD = (("up", "Up"), ("left", "Left"), ("select", "OK"), ("right", "Right"), ("down", "Down"), ("back", "Back"),
        ("home", "Home"))
 PRESSES = frozenset(key for key, _ in (*BUTTONS, *PAD)) | {"seek", "track"}
 # What these do shows by itself, on the wall or on the TV: the answer needs no words.
-QUIET = PRESSES - {"stop", "power_off", "next"}
+QUIET = PRESSES - {"stop", "power_on", "power_off", "next"}
 OFF = ("off", "standby", "unavailable", "unknown")
 
 
@@ -93,6 +94,11 @@ class Screen:
     kids: bool = False
     allowed: set[str] | None = None     # a child's ratings; None for grown-ups
     why_not: str | None = None
+
+    @property
+    def projector(self) -> bool:
+        """The tile's own name for its screen says whether that is the house's projector."""
+        return "projector" in self.name.casefold()
 
     @property
     def tv_name(self) -> str:
@@ -453,6 +459,8 @@ class WallMedia:
             self.hub.tv_app.ack_commands(tv_id, [old.command])
 
     async def _run(self, s: Subject, sc: Screen, job: Job, command: dict[str, Any]) -> None:
+        if sc.projector:
+            self.hub.projector.want(True, lambda: self._player(sc).get("state") not in OFF)
         try:
             job.line = await self._start(s, sc, job, command)
             job.phase = "playing"
@@ -634,6 +642,20 @@ class WallMedia:
             out.pop("pad")
         if "play_pause" in controls:
             controls -= {"play", "pause"}
+        controls.discard("power_on")
+        if sc.projector and (lamp := h.projector.shown()):
+            out["projector"] = lamp
+            if out["state"] == "off":
+                if lamp in ("on", "warming"):
+                    out["line"] = "The projector is still on"
+                    controls.add("power_off")
+            elif lamp == "warming":
+                out["line"] = "The projector is warming up"
+            elif lamp in ("off", "cooling"):
+                out["line"] = f"{out['line']}, but the projector is off"
+                controls.add("power_on")
+            elif on and tv.get("foreground"):
+                h.projector.learn()
         out["buttons"] = [{"key": k, "title": t} for k, t in BUTTONS if k in controls]
         job = self.jobs.get(sc.tv_id)
         if job is not None and (job.phase == "working" or job.phase == "failed" and now - job.at < KEEP_S):
@@ -702,6 +724,10 @@ class WallMedia:
         assert sc.tv_id
         if key in ("stop", "power_off"):
             self._drop(sc.tv_id)    # stop also means: don't start what was still on its way
+        if sc.projector and key in ("power_on", "power_off"):
+            off = self._player(sc).get("state") in OFF
+            if key == "power_on" or off and self.hub.projector.shown() in ("on", "warming"):
+                return await self._lamp(s, sc, key == "power_on")
         if key == "next":
             after = self.now(s, sc).get("next")
             if not after:
@@ -725,8 +751,30 @@ class WallMedia:
             raise TileError(exc.status, exc.code, exc.message) from None
         if out.get("ok"):
             self._note(sc.tv_id, key, place, track)
+            if key == "power_off" and sc.projector and self.hub.actions.is_live("media.command"):
+                self.hub.projector.want(False, lambda: self._player(sc).get("state") in OFF)
         said = None if out.get("ok") and key in QUIET else out.get("message")
         return {"ok": bool(out.get("ok")), "message": said, "now": self.now(s, sc)}
+
+    async def _lamp(self, s: Subject, sc: Screen, on: bool) -> dict[str, Any]:
+        """The projector alone, when it and its Apple TV disagree. Whoever may switch the TV may switch it."""
+        h = self.hub
+        try:
+            plan = h.actions.plan(s, "media.command", sc.entity, {"command": "power", "on": on})
+        except ActionError as exc:
+            raise TileError(409, "not_now", exc.message) from None
+        if not plan.decision.allowed:
+            raise TileError(403, "forbidden", "This tablet can't switch the projector")
+        if not h.actions.is_live("media.command"):
+            return {"ok": True, "dry_run": True, "message": "Practice mode: the projector was left as it is",
+                    "now": self.now(s, sc)}
+        h.projector.forget_wish()
+        try:
+            await h.projector.turn(on)
+        except ProjectorError as exc:
+            raise TileError(503, "unavailable", str(exc)) from None
+        said = "Turning on the projector. It takes about half a minute" if on else "Turning off the projector"
+        return {"ok": True, "message": said, "now": self.now(s, sc)}
 
     @staticmethod
     def _place(now: dict[str, Any], key: str, want: int | None) -> int:

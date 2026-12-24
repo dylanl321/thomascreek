@@ -84,6 +84,8 @@ DESCRIPTIONS = {
     "homebox.password": "Homebox password",
     "family_board.admin_token": "Family Command Center admin token",
     "show_player.app_token": "Christmas show player app token",
+    "projector.host": "Projector IP address",
+    "projector.password": "Projector PJLink password",
     "firewalla.msp_token": "Firewalla MSP personal access token",
     "frigate.password": "Frigate password (only for the login port)",
     "apns.auth_key_p8": "Apple push key (.p8 file)",
@@ -750,6 +752,12 @@ SECTIONS: list[dict[str, Any]] = [
     ]},
     {"title": "Kids' internet (Firewalla)", "service": "firewalla", "fields": [
         ("firewalla.msp_token", "Firewalla MSP token", "text", "Firewalla MSP: Account Settings, Create New Token."),
+    ]},
+    {"title": "Projector", "always": True, "optional": True, "fields": [
+        ("projector.host", "IP address", "text",
+         "On the projector: Menu, Network, wired or wireless LAN, IP. Best reserved in the Firewalla."),
+        ("projector.password", "PJLink password", "text",
+         "The one set on the projector: Menu, Network, Projector Control (PJLink)."),
     ]},
     {"title": "Christmas show", "service": "show_player", "fields": [
         ("show_player.app_token", "Show player app token", "text",
