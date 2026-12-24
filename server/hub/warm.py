@@ -99,6 +99,9 @@ def _from_disk(h: Any, plex: bool = True) -> None:
     cat = getattr(h, "tv_catalog", None)
     if cat is not None:
         steps.append(("catalog", cat.load))
+        # The saved pages while nothing else competes: behind the open port they took a minute beside the other
+        # start-up work, and the first Home waited 61 s for them (Dec 24 2026 live).
+        steps.append(("saved pages", cat._details))
         from .routes.tvguide import names_reply
 
         steps += [("names", lambda: names_reply(h, False)), ("kids names", lambda: names_reply(h, True))]
