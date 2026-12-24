@@ -47,6 +47,10 @@ STEAM_MAX_TEMP = 115
 BUS_WARN, BUS_ALERT = 10, 3
 UPSTAIRS_BEFORE_MIN = 15
 OUTSIDE_WAIT_S = 4.0
+TILE_WAIT_S = 0.7                # a slower tile answers with what it last showed, while its read goes on
+LAST_KEEP_S = 10 * 60            # and never with anything older than this
+SLOW_S = 1.0
+ALWAYS_READ = ("steam", "countdown", "chores", "shopping")  # these answer a press, or must be right to the minute
 # A meter for the whole house, by name; anything else that reports watts is one appliance.
 WHOLE_HOUSE = ("whole house", "whole home", "house power", "home power", "mains", "main panel", "total power", "grid")
 # How a power meter's name ends in Home Assistant (Emporia, TP-Link and others): the wall says what it measures.
@@ -77,6 +81,8 @@ class WallTiles:
     def __init__(self, hub: Any):
         self.hub = hub
         self.cards = WallCards(hub)
+        self._last: dict[str, tuple[float, dict[str, Any]]] = {}    # what a tile showed, per caller, tile and settings
+        self._reading: dict[str, asyncio.Task[dict[str, Any]]] = {}
 
     # ------------------------------------------------------------ the tiles on one screen
 
@@ -86,18 +92,46 @@ class WallTiles:
                   "ask": self.ask, "tree": self.tree}
         wanted = {key(t): t for layout in layouts for t in layout if t["tile"] in makers or t["tile"] in CARDS}
 
-        async def one(t: dict[str, Any]) -> dict[str, Any]:
+        async def read(t: dict[str, Any], name: str | None) -> dict[str, Any]:
+            began = time.monotonic()
             try:
                 make = makers.get(t["tile"])
                 got: Any = make(s, t) if make else self.cards.make(t["tile"], s, t)
-                return dict(await got if asyncio.iscoroutine(got) else got)
+                out = dict(await got if asyncio.iscoroutine(got) else got)
             except Exception as exc:  # noqa: BLE001  one tile failing never takes the others down
                 log.warning("wall tile %s failed: %s", t["tile"], type(exc).__name__)
                 return {"line": "The hub couldn't read this just now"}
+            if (took := time.monotonic() - began) > SLOW_S:
+                log.info("wall tile %s took %.1f s", t["tile"], took)
+            if name:
+                self._last[name] = (time.monotonic(), out)
+            return out
 
-        # All at once: a screen with several pages asks many services, and the slowest one sets the wait.
-        out = dict(zip(wanted, await asyncio.gather(*(one(t) for t in wanted.values())), strict=True))
-        return out
+        async def one(t: dict[str, Any]) -> dict[str, Any]:
+            if t["tile"] in ALWAYS_READ or (t["tile"] == "media" and (t.get("params") or {}).get("style") == "now"):
+                return await read(t, None)
+            try:
+                viewer = self.hub.wall_media.viewer(s, t) if t["tile"] == "media" else None
+            except Exception:  # noqa: BLE001  the read itself says what is wrong
+                return await read(t, None)
+            name = repr((s, t["tile"], t.get("params"), t["w"], t["h"], viewer))
+            task = self._reading.get(name)
+            if task is None:
+                task = self._reading[name] = asyncio.create_task(read(t, name))
+                task.add_done_callback(lambda _t: self._reading.pop(name, None))
+            at, last = self._last.get(name, (0.0, None))
+            if last is None or time.monotonic() - at > LAST_KEEP_S:
+                return await asyncio.shield(task)
+            done, _ = await asyncio.wait({task}, timeout=TILE_WAIT_S)
+            if done:
+                return task.result()
+            return self.hub.wall_media.renewed(s, t, last) if t["tile"] == "media" else last
+
+        for name in [n for n, (at, _) in self._last.items() if time.monotonic() - at > LAST_KEEP_S]:
+            del self._last[name]
+        # All at once. The slowest one doesn't set the wait: what it showed a moment ago stands in for it, and its read
+        # goes on for the next time.
+        return dict(zip(wanted, await asyncio.gather(*(one(t) for t in wanted.values())), strict=True))
 
     # ------------------------------------------------------------ steam shower
 

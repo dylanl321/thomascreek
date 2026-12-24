@@ -622,10 +622,21 @@ class WallMedia:
                 if card["id"] not in seen and card.get("poster_url"):
                     seen.add(card["id"])
                     items.append(card)
-        out: dict[str, Any] = {"title": f"Watch on {_the(sc.name)}", "media": {"now": now, "items": items[:TILE_ITEMS]}}
+        out: dict[str, Any] = {"title": f"Watch on {_the(sc.name)}",
+                               "media": {"now": now, "items": items[:TILE_ITEMS]}}
         if not items:
             out["line"] = "Nothing to watch has come in yet"
         return out
+
+    def viewer(self, s: Subject, tile: dict[str, Any]) -> str:
+        """Whose picks a tile shows: one person's kept posters never stand in for another's, or a child's."""
+        sc = self.screen(s, dict(tile.get("params") or {}))
+        return repr((sc.tv_id, sc.who, sc.kids, None if sc.allowed is None else sorted(sc.allowed), sc.why_not))
+
+    def renewed(self, s: Subject, tile: dict[str, Any], last: dict[str, Any]) -> dict[str, Any]:
+        """The same posters, with what the TV does this second."""
+        now = self.now(s, self.screen(s, dict(tile.get("params") or {})))
+        return {**last, "media": {**(last.get("media") or {}), "now": now}}
 
 
 def _the(name: str) -> str:
