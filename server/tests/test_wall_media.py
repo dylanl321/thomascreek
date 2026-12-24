@@ -472,3 +472,15 @@ def test_pick_for_me_from_the_library_itself(hub, tablet, request):
     out = _post(tablet, "/pick", wait=True).json()
     assert not out["pending"] and {i["title"] for i in out["items"]} <= {"Dune", "Dune Buggies", "Monk"}
     assert all(i["key"] and i["id"] for i in out["items"])
+
+
+def test_continue_watching_has_a_show_once(hub, tablet, monkeypatch):
+    def item(ep, title, show="Monk", series=SHOW):
+        return {"kind": "episode", "title": title, "subtitle": show, "series_id": series, "episode_id": ep}
+
+    monkeypatch.setattr("hub.wallmedia.upnext.shelf", lambda *_a, **_k: {"rows": [
+        {"id": "continue", "items": [item("ep:thomas-creek:501", "Pilot")]},
+        {"id": "next", "items": [item("ep:thomas-creek:502", "Two"),
+                                 item("ep:thomas-creek:9", "One", "Other", "series:thomas-creek:3")]}]})
+    row = next(r for r in _get(tablet, "").json()["rows"] if r["id"] == "continue")
+    assert [i["play"] for i in row["items"]] == ["ep:thomas-creek:501", "ep:thomas-creek:9"]
