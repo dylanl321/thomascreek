@@ -178,7 +178,8 @@ kids' one or a child is picked on it), and never the provider's grown-up section
   seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}]}`.
 - `GET /v1/wall/media/search?q=`: `{q, items[]}`, two letters or more.
 - `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
-  hub turns the TV on, opens Thomas Creek TV and hands it the title. A start that fails is taken back, so nothing plays later.
+  hub turns the TV on, opens Thomas Creek TV from the Apple TV's list of apps (its link makes tvOS ask first) and hands it
+  the title. A start that fails is taken back, so nothing plays later.
 - `POST /v1/wall/media/press` `{key}`: a key from `now.buttons`.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
