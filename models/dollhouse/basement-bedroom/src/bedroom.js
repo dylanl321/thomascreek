@@ -81,7 +81,7 @@ export function buildBedroom() {
   // BoxGeometry face order: +x, -x, +y, -y, +z, -z
   B('wall_bed', arch, M.wall, -WT, W + WT, 0, H, -WT, 0).material = [M.cut, M.cut, M.cut, M.wall, M.wall, M.wall];
   B('wall_prints', arch, M.wall, W, W + WT, 0, H, 0, L + WT).material = [M.wall, M.wall, M.cut, M.wall, M.cut, M.wall];
-  const DZ0 = 1.3, DZ1 = 2.2, DHt = 2.05;                        // closet doors on the left wall, the nook-side leaf standing open
+  const DZ0 = 0.56, DZ1 = 2.2, DHt = 2.05;                        // closet doors on the left wall, the nook-side leaf standing open
   const HX0 = -0.8, HX1 = -0.02;                                 // hall door at the end of the nook, in the front wall
   const topCut = (mat) => [mat, mat, M.cut, mat, mat, mat], endCut = [M.wall, M.wall, M.cut, M.wall, M.cut, M.cut];
   const leftWall = (n, z0, z1, y0, y1) => B(n, arch, M.wall, -WT, 0, y0, y1, z0, z1);
