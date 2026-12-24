@@ -8,6 +8,9 @@ changes and a tablet reads each one once; a loop costs one new picture every fiv
 - Map: the U.S. Geological Survey's National Map (public domain), turned dark here. Outside its reach, or when it
   doesn't answer, the radar is drawn on a plain ground with distance rings.
 
+- Ahead of time: while a wall tablet is in use, `warm` makes the pictures of every radar tile on the wall screens, the
+  newest first. Made only when asked for, the first look at the Weather page waited up to 12 seconds (Dec 24 2026).
+
 A picture shows where the house is. Only the house's own grown-up devices and wall tablets read it (routes/wall.py).
 """
 
@@ -17,6 +20,7 @@ import asyncio
 import io
 import logging
 import math
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,6 +40,9 @@ FRAME_MS, HOLD_MS = 400, 2500
 STAMP = "%Y%m%d%H%M"
 KEEP_BASES = 8
 AT_ONCE = 8             # tiles read together, so a first loop doesn't lean on a free service
+WARM_S = 60             # how often the hub looks for a new scan
+IN_USE_S = 1800         # a wall tablet heard from this lately is in use
+SEEN_S = 180            # how long the last list of scans answers a tablet without asking the radar again
 GROUND = (18, 26, 30)
 RING_MILES = (25, 50, 100, 200, 400)
 
@@ -156,6 +163,7 @@ class WallRadar:
         self._bases: dict[tuple[str, int, int, float, float], Image.Image] = {}
         self._gate = asyncio.Semaphore(AT_ONCE)
         self._locks: dict[Path, asyncio.Lock] = {}
+        self._seen: tuple[float, tuple[float, float, dict[str, Any]]] | None = None
 
     async def _where(self) -> tuple[float, float, dict[str, Any]] | None:
         fc = self.hub.forecasts
@@ -164,11 +172,20 @@ class WallRadar:
             return None
         pt = await fc.nws_point(*home)
         country = "US" if pt else "DE" if fc.in_germany(*home) else "other"
-        return home[0], home[1], await fc.radar(country)
+        where = home[0], home[1], await fc.radar(country)
+        self._seen = time.monotonic(), where
+        return where
+
+    def _lately(self) -> tuple[float, float, dict[str, Any]] | None:
+        """The last answer while it is fresh, so a tablet never waits for the radar's list. Pictures say their time."""
+        return self._seen[1] if self._seen and time.monotonic() - self._seen[0] < SEEN_S else None
+
+    def _path(self, view: str, at: str, w: int, h: int, lat: float, lon: float) -> Path:
+        return self.pictures / at / f"{view}-{w}x{h}-{lat:.3f},{lon:.3f}.jpg"
 
     async def loop(self, w: int, h: int, first: str = "near") -> dict[str, Any] | None:
         """The views a tablet can play, oldest scan first. None when the hub doesn't know where the house is."""
-        where = await self._where()
+        where = self._lately() or await self._where()
         if where is None:
             return None
         stamps = [stamp(f["t"]) for f in where[2]["frames"]]
@@ -218,6 +235,9 @@ class WallRadar:
         keep one with a hole in it."""
         if view not in VIEWS or w % STEP or h % STEP or not (MIN_PX <= w <= MAX_W and MIN_PX <= h <= MAX_H):
             return None
+        if (known := self._lately()) and any(stamp(f["t"]) == at for f in known[2]["frames"]) and \
+                (kept := _kept(self._path(view, at, w, h, known[0], known[1]))):
+            return kept
         where = await self._where()
         if where is None:
             return None
@@ -225,7 +245,7 @@ class WallRadar:
         frame = next((f for f in radar["frames"] if stamp(f["t"]) == at), None)
         if frame is None:
             return None
-        path = self.pictures / at / f"{view}-{w}x{h}-{lat:.3f},{lon:.3f}.jpg"
+        path = self._path(view, at, w, h, lat, lon)
         lock = self._locks.setdefault(path, asyncio.Lock())
         try:
             async with lock:  # two tablets asking at once make one picture
@@ -254,3 +274,38 @@ class WallRadar:
         if real:
             await asyncio.to_thread(_keep, path, out)
         return out
+
+    # -- ahead of time -----------------------------------------------------------
+    def _in_use(self) -> bool:
+        return self.hub.db.one("SELECT 1 FROM devices WHERE platform='android-wall' AND status='active' "
+                               "AND last_seen_at > ?", (time.time() - IN_USE_S,)) is not None
+
+    def _sizes(self) -> list[tuple[int, int]]:
+        """The picture sizes of the radar tiles on every wall screen."""
+        return sorted({picture_size(t) for screen in self.hub.wall.screens().values()
+                       for part in (screen, screen.get("idle") or {}, *(screen.get("pages") or []))
+                       for t in part.get("layout") or [] if t.get("tile") == "radar"})
+
+    async def warm(self) -> int:
+        """Makes the pictures no tablet has asked for yet, one at a time; how many it made."""
+        if not self._in_use() or not (sizes := self._sizes()):
+            return 0
+        where = await self._where()
+        if where is None:
+            return 0
+        made = 0
+        for f in reversed(where[2]["frames"]):
+            for w, h in sizes:
+                for view in VIEWS:
+                    at = stamp(f["t"])
+                    if not self._path(view, at, w, h, where[0], where[1]).exists():
+                        made += await self.picture(view, at, w, h) is not None
+        return made
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await self.warm()
+            except Exception as exc:  # noqa: BLE001  a bad minute never stops the hub; a tablet can still ask
+                log.info("wall radar ahead of time: %s", type(exc).__name__)
+            await asyncio.sleep(WARM_S)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -52,7 +53,7 @@ def sky(hub, monkeypatch):
     monkeypatch.setattr(hub.forecasts, "home", home)
     monkeypatch.setattr(hub.forecasts, "nws_point", point)
     with respx.mock(assert_all_called=False) as mock:
-        mock.get(F.IEM_TMS).mock(return_value=httpx.Response(200, json={"services": [
+        mock.list = mock.get(F.IEM_TMS).mock(return_value=httpx.Response(200, json={"services": [
             {"id": "ridge_uscomp_n0q", "utc_valid": "2026-12-23T23:20:00Z"}]}))
         mock.radar = mock.get(url__regex=r".*USCOMP-N0Q-\d{12}/.*").mock(return_value=httpx.Response(
             200, content=_picture((0, 200, 0, 255)), headers={"content-type": "image/png"}))
@@ -106,6 +107,23 @@ def test_a_radar_picture_with_a_hole_in_it_is_not_sent_and_one_without_a_map_is(
                                   "near/202612232320/9000x500", "near/../740x500"])
 def test_a_picture_nobody_listed_is_refused(tablet, hub, sky, path):
     assert tablet.client.get(f"/v1/wall/radar/{path}.jpg", headers=tablet.h).status_code == 404
+
+
+async def test_the_radar_is_made_before_a_tablet_asks(tablet, hub, sky, monkeypatch):
+    hub.db.execute("UPDATE devices SET last_seen_at=0")
+    assert await hub.wall_radar.warm() == 0 and sky.radar.call_count == 0   # nobody is looking
+    hub.db.execute("UPDATE devices SET last_seen_at=?", (time.time(),))
+    monkeypatch.setattr(hub.wall, "screens", lambda: {"a": {"layout": [], "pages": [
+        {"layout": [{"tile": "radar", "w": 7, "h": 5}]}, {"layout": [{"tile": "radar", "w": 7, "h": 5}]}]}})
+    assert await hub.wall_radar.warm() == 22        # eleven scans, near and region
+    assert "202612232320" in str(sky.radar.calls[0].request.url)    # the newest first
+    reads = sky.radar.call_count, sky.list.call_count
+    assert await hub.wall_radar.warm() == 0
+    hub.forecasts._c.clear()    # the radar's list has aged out, and the radar is slow: a tablet doesn't wait for it
+    loop = await hub.wall_radar.loop(740, 500)
+    path = loop["views"][0]["frames"][-1]
+    assert (await hub.wall_radar.picture("near", path.split("/")[5], 740, 500))[:2] == b"\xff\xd8"
+    assert (sky.radar.call_count, sky.list.call_count) == reads
 
 
 def test_a_child_never_gets_the_radar(hub, people, sky):
