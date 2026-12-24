@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from . import wallradar
 from .forecast import wear
 from .policy import Subject
+from .smart import alert_when
 
 log = logging.getLogger("hub.wallweather")
 
@@ -95,8 +96,11 @@ class WeatherCards:
                              "tone": "warn" if words == "Heavy" else None})
             return {"line": fc.get("next_hour") or None, "card": {"columns": cols}}
         now = self._now()
-        wet = next((h for h in fc.get("hourly") or [] if (h.get("rain_chance") or 0) >= LIKELY), None)
-        later = f"{round(wet['rain_chance'])}% chance around {hour_words(wet['t'], now)}" if wet else \
+        hour = f"{now:%Y-%m-%dT%H}"  # a kept forecast can still list the hour before this one
+        wet = next((h for h in fc.get("hourly") or []
+                    if h["t"][:13] >= hour and (h.get("rain_chance") or 0) >= LIKELY), None)
+        later = f"{round(wet['rain_chance'])}% chance " + (
+            "this hour" if wet["t"][:13] == hour else f"around {hour_words(wet['t'], now)}") if wet else \
             "None likely in the next two days"
         return {"card": {"icon": "☂️" if wet else "🌤️", "big": "Dry for now" if wet else "Dry", "sub": later}}
 
@@ -127,11 +131,11 @@ class WeatherCards:
     def warnings(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         rows = []
         for a in self.hub.forecasts.cached_home_alerts():
-            until = self._clock(a["ends"]) if a.get("ends") else ""
+            when = alert_when(a, self._now(), self.hub.policy.tz)
             level = a.get("level")
             if s.is_child_like and level != "warning":
                 continue  # the Weather page's own rule for children: warnings, by name only
-            rows.append({"icon": "🌩️", "name": a["event"], "value": f"until {until}" if until else None,
+            rows.append({"icon": "🌩️", "name": a["event"], "value": when[0].lower() + when[1:] if when else None,
                          "sub": None if s.is_child_like else a.get("headline"),
                          "tone": "alert" if level == "warning" else "warn" if level == "watch" else None})
         return {"line": None if rows else "No weather warnings", "card": {"rows": rows[:6]}}
