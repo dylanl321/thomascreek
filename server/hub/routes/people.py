@@ -13,12 +13,13 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from .. import sportfollow, walltiles
+from .. import sportfollow, walledit, wallkids, walltiles
 from ..home import iso
 from ..notify import Notifier, categories_for
 from ..policy import ROLES
 from ..state import Hub
 from ..vpn import VpnError, valid_wg_key
+from ..wallscreens import WallError
 from ..vpn_pia import PiaError
 from .deps import Caller, caller, error, hub, need, require_confirm
 from ..faults import note
@@ -165,6 +166,17 @@ async def inbox_act(item_id: str, body: InboxAct, request: Request, c: Caller = 
             raise error(exc.status, exc.code, exc.message) from None
         await h.notify.clear_group(group, reason="answered")
         return {"ok": True, "message": out.get("message")}
+    if group.startswith(walledit.ASK):
+        try:
+            message = h.wall_edit.answer(c.subject, group[len(walledit.ASK):], body.action == "approve")
+        except WallError as exc:
+            raise error(exc.status, exc.code, exc.message) from None
+        await h.notify.clear_group(group, reason="answered")
+        return {"ok": True, "message": message}
+    if group.startswith(f"{wallkids.CALL}:"):
+        said = h.wall_kids.answer(c.subject, group.split(":", 1)[1], body.action)
+        await h.notify.clear_group(group, reason="answered")
+        return {"ok": bool(said), "message": said or "That was a while ago. Go and look."}
     if body.action == "recheck" and group.startswith("health:service:"):
         from .. import whybroken
 

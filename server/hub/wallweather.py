@@ -141,7 +141,8 @@ class WeatherCards:
                 continue  # the Weather page's own rule for children: warnings, by name only
             rows.append({"icon": "🌩️", "name": a["event"], "value": when[0].lower() + when[1:] if when else None,
                          "sub": None if s.is_child_like else a.get("headline"),
-                         "tone": "alert" if level == "warning" else "warn" if level == "watch" else None})
+                         "tone": "alert" if level == "warning" else "warn" if level == "watch" else None,
+                         **({} if s.is_child_like or not a.get("id") else {"open": f"weather:warning/{a['id']}"})})
         return {"line": None if rows else "No weather warnings", "card": {"rows": rows[:6]}}
 
     async def outlook(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:

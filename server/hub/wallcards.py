@@ -26,10 +26,12 @@ from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any, Awaitable, Callable
 
-from . import kept, kidbedtime
+from . import kept, kidbedtime, wallkids
 from .home import iso
 from .policy import Subject
 from .smart import alert_when, clock
+from .wallkitchen import KitchenCards
+from .wallplay import PlayCards
 from .wallweather import WeatherCards
 
 log = logging.getLogger("hub.wallcards")
@@ -52,7 +54,10 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "outlook": ("Weeks ahead", "Warmer, colder, wetter or drier than usual, up to three months", 4, 4),
     "moon": ("Moon", "Tonight's moon and the next full one", 3, 2),
     "sun": ("Sun and air", "Sunrise, sunset, UV and air quality", 3, 2),
+    "music": ("Music", "What the speakers play; a tap opens every room and the library", 4, 3),
     "calendar": ("This week", "What's on the family calendar", 4, 4),
+    "tonight": ("Dinner tonight", "What it is, how long it takes and when to start", 5, 2),
+    "recipe": ("Tonight's recipe", "The steps or the ingredients, to cook from", 5, 6),
     "meals": ("Meals this week", "The meal plan", 4, 3),
     "shopping": ("Shopping list", "Tick things off as you go", 3, 4),
     "appliances": ("Laundry and dishes", "Which machine is running or done", 4, 3),
@@ -75,7 +80,17 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "my_lights": ("My lights", "The room's lights: on, a night light, or off", 4, 3),
     "sleep": ("Time to get up?", "A moon until the child's wake-up time, then a sun", 4, 3),
     "call_grownup": ("Call a grown-up", "A child's tablet asks the grown-ups' phones for help", 4, 2),
+    "my_colors": ("Light colors", "The room's lights in a color, where they can", 6, 3),
+    "my_week": ("My week", "School or not, and what is on for this child", 5, 8),
+    "kid_stars": ("My stars", "A star for each step or chore ticked off", 7, 3),
+    "kid_timer": ("Timer", "Teeth, tidying up, reading or playing", 7, 3),
+    "kid_quiz": ("Number quiz", "Counting or sums that follow how the child is doing", 7, 5),
+    "kid_joke": ("Joke", "The question first, then the answer", 5, 4),
+    "kid_fact": ("Did you know?", "Something true and surprising", 5, 4),
+    "kid_move": ("Can you…", "Something to do with arms and legs", 7, 3),
     "note": ("Note", "Your own words", 3, 2),
+    "notes": ("Family notes", "What the family left each other on the wall", 4, 3),
+    "timers": ("Kitchen timers", "Timers running now, and one tap to start another", 4, 3),
     "room_temps": ("Room by room", "Temperature and humidity where there is a sensor", 4, 3),
     "fridge": ("Fridge and freezer", "How cold they are, and a door left open", 3, 2),
     "batteries": ("Low batteries", "Locks and sensors that need a new battery soon", 4, 2),
@@ -194,7 +209,7 @@ class Unread(Exception):
     """A service behind a card didn't answer: its words are the card's line."""
 
 
-class WallCards(WeatherCards):
+class WallCards(WeatherCards, KitchenCards, PlayCards):
     def __init__(self, hub: Any):
         self.hub = hub
 
@@ -235,6 +250,9 @@ class WallCards(WeatherCards):
             at = at.astimezone(self.hub.policy.tz)
         return clock(at.hour * 60 + at.minute)
 
+    def music(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return self.hub.wall_music.tile(s, tile)
+
     # ------------------------------------------------------------ weather
 
     async def _forecast(self) -> dict[str, Any]:
@@ -272,7 +290,7 @@ class WallCards(WeatherCards):
         for d in (fc.get("daily") or [])[:n]:
             day = _date(d.get("date"))
             cols.append({"top": _day(day, today) if day else "", "icon": icon(d.get("symbol")), "art": d.get("art"),
-                         "big": _deg(d.get("high")),
+                         "big": _deg(d.get("high")), "open": f"weather:day/{d.get('date')}",
                          "sub": " · ".join(x for x in (_deg(d.get("low")), _chance(d.get("rain_chance"))) if x)})
         return {"card": {"columns": cols}}
 
@@ -452,15 +470,16 @@ class WallCards(WeatherCards):
                            for sign, d in (("−", -1), ("+", 1))]
             does = str(a.get("hvac_action") or "")
             rows.append({"name": name, "value": _deg(a["current_temperature"]), "sub": sub, "buttons": buttons,
-                         "icon": {"heating": "🔥", "cooling": "❄️"}.get(does)})
+                         "icon": {"heating": "🔥", "cooling": "❄️"}.get(does),
+                         "open": self.hub.wall_devices.ref(s, eid)})
         return {"line": None if rows else "No thermostats are answering", "card": {"rows": rows[:MAX_ROWS]}}
 
     @staticmethod
     def _warmer(eid: str, title: str, params: dict[str, float]) -> dict[str, Any]:
         return {"title": title, "action": "climate.set", "target": eid, "params": params}
 
-    def _sensors(self, kind: str) -> list[tuple[str, float, str | None]]:
-        """(name, number, room) of every sensor of this kind that is answering."""
+    def _sensors(self, kind: str) -> list[tuple[str, float, str | None, str]]:
+        """(name, number, room, id) of every sensor of this kind that is answering."""
         out = []
         for eid, st in self.hub.home.states.items():
             a = st.get("attributes") or {}
@@ -471,7 +490,7 @@ class WallCards(WeatherCards):
             except (TypeError, ValueError):
                 continue
             if math.isfinite(v):
-                out.append((str(a.get("friendly_name") or eid).strip(), v, self.hub.home.entity_area.get(eid)))
+                out.append((str(a.get("friendly_name") or eid).strip(), v, self.hub.home.entity_area.get(eid), eid))
         return out
 
     def room_temps(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
@@ -480,11 +499,12 @@ class WallCards(WeatherCards):
         temps: dict[str, list[float]] = {}
         damp: dict[str, list[float]] = {}
         for kind, into, low, high in (("temperature", temps, 40, 100), ("humidity", damp, 5, 100)):
-            for _, v, area in self._sensors(kind):
+            for _, v, area, _eid in self._sensors(kind):
                 if area is not None and area in areas and low <= v <= high:
                     into.setdefault(area, []).append(v)
         rows = [{"name": areas[r].get("name") or r, "value": _deg(median(v)),
-                 "sub": f"Humidity {round(median(damp[r]))}%" if r in damp else None} for r, v in temps.items()]
+                 "sub": f"Humidity {round(median(damp[r]))}%" if r in damp else None,
+                 "open": self.hub.wall_devices.room_ref(s, r)} for r, v in temps.items()]
         rows.sort(key=lambda r: str(r["name"]))
         return {"line": None if rows else "No room has a temperature sensor", "card": {"rows": rows[:MAX_ROWS]}}
 
@@ -502,10 +522,11 @@ class WallCards(WeatherCards):
 
     def batteries(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         # A phone's or a tablet's own charge is its owner's business; only what is in a room of the house counts.
-        low = sorted((v, name, area) for name, v, area in self._sensors("battery") if area and v <= LOW_BATTERY)
+        low = sorted((v, name, area, eid) for name, v, area, eid in self._sensors("battery")
+                     if area and v <= LOW_BATTERY)
         rows = [{"icon": "🪫", "name": BATTERY_WORD.sub("", name).strip() or name, "value": f"{round(v)}%",
-                 "sub": (self.hub.home.areas.get(area or "") or {}).get("name"), "tone": "alert" if v <= 10 else "warn"}
-                for v, name, area in low]
+                 "sub": (self.hub.home.areas.get(area or "") or {}).get("name"), "tone": "alert" if v <= 10 else "warn",
+                 "open": self.hub.wall_devices.ref(s, eid)} for v, name, area, eid in low]
         return {"line": None if rows else "Every battery is fine", "card": {"rows": rows[:MAX_ROWS]}}
 
     def question(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
@@ -519,7 +540,7 @@ class WallCards(WeatherCards):
                 continue
             area = home.entity_area[eid]
             rows.append({"icon": "💡", "name": str((st.get("attributes") or {}).get("friendly_name") or eid).strip(),
-                         "sub": (home.areas.get(area) or {}).get("name"),
+                         "sub": (home.areas.get(area) or {}).get("name"), "open": self.hub.wall_devices.ref(s, eid),
                          "buttons": [{"title": "Turn off", "action": "light.set", "target": eid,
                                       "params": {"on": False}}]})
         rows.sort(key=lambda r: r["name"])
@@ -556,6 +577,8 @@ class WallCards(WeatherCards):
             fix = None if x["kind"] == "garage" else self._button(s, x["fix"], x["action"], x["target"], x["params"])
             out.append({"icon": {"lock": "🔓", "garage": "🚗", "oven": "🍳"}.get(x["kind"], "💡"), "name": x["title"],
                         "tone": "warn" if x["kind"] != "lights" else None, "kind": x["kind"],
+                        "open": self.hub.wall_devices.ref(s, x["target"]) if x["target"] else
+                        "devices:lights" if x["kind"] == "lights" else None,
                         "buttons": [fix] if fix else []})
         return out
 
@@ -571,7 +594,7 @@ class WallCards(WeatherCards):
                 continue
             rows.append({"icon": "🌩️", "name": a["event"], "sub": alert_when(a, self._now(), self.hub.policy.tz),
                          "tone": "alert" if a["level"] == "warning" else "warn"})
-        rows += [{**r, "buttons": []} for r in self._open(s) if r["kind"] != "lights"]
+        rows += [{**r, "buttons": [], "open": None} for r in self._open(s) if r["kind"] != "lights"]
         now = self._now()
         if not s.is_child_like and now.hour >= 18 and \
                 now.strftime("%A").lower() == str(self.hub.config.smart.trash_night or "").lower():
@@ -705,6 +728,12 @@ class WallCards(WeatherCards):
         return {"title": "", "card": {"text": text}} if text else {"line": "Write your note on the Wall tablets page",
                                                                    "card": {}}
 
+    def notes(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return self.hub.wall_notes.card(s)  # type: ignore[no-any-return]
+
+    def timers(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return self.hub.wall_timers.card(s)  # type: ignore[no-any-return]
+
     def photo(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         from . import wallphotos
 
@@ -775,18 +804,19 @@ class WallCards(WeatherCards):
             got = [{"action": "light.set", "target": e, "params": on.get(e) or {"on": False}} for e in ids]
             return self._button(s, "", "steps.run", None, {"label": "My lights", "steps": got})
 
-        choices = [("💡 On", {e: {"on": True, "brightness": 100} if e in dims else {"on": True} for e in ids})]
+        choices = [("💡", "On", {e: {"on": True, "brightness": 100} if e in dims else {"on": True} for e in ids})]
         if dims:
-            choices.append(("🌙 Night", {min(dims, key=gentle): {"on": True, "brightness": 5}}))
-        choices.append(("Off", {}))
+            choices.append(("🌙", "Night", {min(dims, key=gentle): {"on": True, "brightness": 5}}))
+        choices.append(("⚫", "Off", {}))
         buttons = []
-        for title, on in choices:
+        for icon, title, on in choices:
             b = steps(on)
             if b:  # one room's lights are one tap: the second one is for a whole house
-                buttons.append({k: v for k, v in b.items() if k != "confirm"} | {"title": title})
+                buttons.append({k: v for k, v in b.items() if k != "confirm"} | {"title": title, "icon": icon})
         low = [e for e in lit if ((home.states[e].get("attributes") or {}).get("brightness") or 255) <= 30]
         big = "Off" if not lit else "Night light" if len(low) == len(lit) else "On"
-        return {"card": {"icon": {"Off": "🌑", "On": "💡"}.get(big, "🌙"), "big": big, "buttons": buttons}}
+        return {"card": {"icon": {"Off": "🌑", "On": "💡"}.get(big, "🌙"), "big": big, "choices": True,
+                         "buttons": buttons}}
 
     def sleep(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         """Is it time to get up yet? A moon until the wake-up time, then a sun."""
@@ -803,10 +833,16 @@ class WallCards(WeatherCards):
         return {"title": "", "card": {"icon": "☀️", "big": "Time to be up", "sub": f"Bedtime is at {row['label']}"}}
 
     def call_grownup(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
-        if self.hub.wall_kids.called(s):
-            return {"title": "", "card": {"icon": "👍", "big": "You asked", "tone": "ok",
-                                          "sub": "It is on the grown-ups' phones"}}
-        call = self._button(s, "Call a grown-up", "grownup.call", None, {})
-        if call is None:
+        """One button, or with `reasons` one for each thing a child calls for at night. Then a grown-up's answer."""
+        call = self.hub.wall_kids.called(s)
+        if call:
+            return {"title": "", "card": {
+                "icon": "🏃" if call.get("answer") else "👍", "big": call.get("answer") or "You asked", "tone": "ok",
+                "sub": None if call.get("answer") else "It is on the grown-ups' phones"}}
+        reasons = bool((tile.get("params") or {}).get("reasons"))
+        whys = {k: v[:2] for k, v in wallkids.WHYS.items()} if reasons else {"help": ("🙋", "Call a grown-up")}
+        buttons = [{**b, "icon": icon} for k, (icon, title) in whys.items()
+                   if (b := self._button(s, title, "grownup.call", None, {"why": k}))]
+        if not buttons:
             return {"line": "For the tablet in a child's room", "card": {}}
-        return {"title": "", "card": {"icon": "🙋", "big": "Need help?", "buttons": [call]}}
+        return {"title": "", "card": {"choices": True, "buttons": buttons}}

@@ -380,6 +380,7 @@ class HomeModel:
                 if r.get("entity"):
                     self.entity_meta = {e["entity_id"]: {"platform": e.get("platform"), "device_id": e.get("device_id"),
                                                          "config_entry_id": e.get("config_entry_id"),
+                                                         "unique_id": e.get("unique_id"),
                                                          "name": e.get("name"),
                                                          "category": e.get("entity_category")}
                                         for e in r["entity"] if e.get("entity_id")}

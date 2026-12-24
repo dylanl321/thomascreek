@@ -38,6 +38,7 @@ def test_a_tv_gets_the_file_itself_and_the_hubs_stream_as_the_fallback(files, hu
     sig, until, path = re.fullmatch(FILES + r"/f/([\w-]{22})/(\d{10})(/.+)", play["direct_url"]).groups()
     assert unquote(path) == FILM and abs(int(until) - time.time() - TTL_S) < 30
     conf = (tmp_path / "media-files" / "nginx.conf").read_text()
+    assert "send_timeout 8h;" in conf  # a TV paused for over a minute keeps its stream
     key = re.search(r"# key ([0-9a-f]{64})", conf).group(1)
     made = base64.urlsafe_b64encode(hashlib.md5(f"{until}{FILM} {key}".encode()).digest()).decode().rstrip("=")
     assert sig == made and key not in str(play)

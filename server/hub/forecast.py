@@ -8,7 +8,8 @@ pinned hub (at home and away) and the family's phones never call outside weather
 - Air quality: Open-Meteo air quality (US AQI).
 - US: National Weather Service (api.weather.gov) for the written forecast and alerts, NOAA's Climate
   Prediction Center outlooks (6-10 day, 8-14 day, month, 3 months) read at the exact place, and NEXRAD
-  radar tiles from Iowa State's mesonet (every 5 minutes, last 50 minutes).
+  radar tiles from Iowa State's mesonet (every 5 minutes, last 50 minutes), with NOAA's HRRR model drawn as radar
+  for the hours ahead.
 - Germany: Deutscher Wetterdienst warnings through Bright Sky (with English text) and DWD's own radar
   (every 5 minutes, including its 2-hour nowcast).
 - Elsewhere: Open-Meteo seasonal (ECMWF) for the months ahead, RainViewer radar (zoom 7 at most).
@@ -48,16 +49,20 @@ CPC = "https://mapservices.weather.noaa.gov/vector/rest/services/outlooks"
 IEM_TMS = "https://mesonet.agron.iastate.edu/json/tms.json"
 IEM_SCAN = "ridge::USCOMP-N0Q-{at}"  # one scan by its time, which never changes
 IEM_TILE = "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/{layer}/{z}/{x}/{y}.png"
+HRRR_RUN = "https://mesonet.agron.iastate.edu/data/gis/images/4326/hrrr/refd_1080.json"  # the newest whole run
+HRRR_LAYER = "hrrr::REFD-F{minute}-{run}"  # one step of one run, which never changes
 DWD_WMS = "https://maps.dwd.de/geoserver/dwd/wms"
 RAINVIEWER = "https://api.rainviewer.com/public/weather-maps.json"
 
 TTL = {"forecast": 600, "air": 1800, "alerts": 120, "text": 1800, "outlook": 6 * 3600, "points": 7 * 86400,
-       "radar": 120}
+       "radar": 120, "ahead": 300}
 # How long past its time a kept answer may still be shown while a new one is read (never alerts or radar).
 LATE_OK = {"forecast": 3 * 3600, "air": 6 * 3600, "text": 6 * 3600, "outlook": 24 * 3600}
+HOURS = 48                         # `hourly`; `later` is the rest of the ten days, for the wall's page of one day
 NEAR_HOME_MILES = 25
 # Germany's radar composite (DWD) covers roughly this box.
 DE_BOX = (47.0, 55.2, 5.5, 15.5)
+AHEAD_STEP_M, AHEAD_H = 30, 6      # the forecast radar: a picture every half hour, this many hours ahead
 RADAR_KEEP_S = 3 * 3600
 TILE_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 
@@ -140,14 +145,14 @@ def shape_forecast(raw: dict[str, Any]) -> dict[str, Any]:
             if p is not None:
                 pressures.append(p)
             continue
-        if len(hours) >= 48:
-            break
         c = _at(hourly, "weather_code", i)
         lit = _at(hourly, "is_day", i)
         hours.append({"t": t, "temp": _r(_at(hourly, "temperature_2m", i)), "code": c,
                       "symbol": symbol(c, lit is None or bool(lit)), "art": art(c, lit is None or bool(lit)),
                       "rain_chance": _at(hourly, "precipitation_probability", i), "precip": _at(hourly, "precipitation", i),
-                      "wind": _r(_at(hourly, "wind_speed_10m", i)), "gust": _r(_at(hourly, "wind_gusts_10m", i))})
+                      "wind": _r(_at(hourly, "wind_speed_10m", i)), "gust": _r(_at(hourly, "wind_gusts_10m", i)),
+                      "wind_dir": compass(_at(hourly, "wind_direction_10m", i)),
+                      "feels": _r(_at(hourly, "apparent_temperature", i))})
     if pressures and cur.get("pressure_msl") is not None:
         diff = cur["pressure_msl"] - pressures[max(0, len(pressures) - 3)]
         now["pressure_trend"] = "rising" if diff > 0.7 else "falling" if diff < -0.7 else "steady"
@@ -175,7 +180,7 @@ def shape_forecast(raw: dict[str, Any]) -> dict[str, Any]:
     tonight = [h["temp"] for h in hours if h["temp"] is not None and h["t"] <= until]
     m15 = raw.get("minutely_15") or {}
     soon = [{"t": t, "precip": _at(m15, "precipitation", i)} for i, t in enumerate(m15.get("time") or []) if t >= cur_t[:16]][:8]
-    return {"now": now, "hourly": hours, "daily": days, "minutely": soon, "next_hour": next_hour(soon, hours, now),
+    return {"now": now, "hourly": hours[:HOURS], "later": hours[HOURS:], "daily": days, "minutely": soon, "next_hour": next_hour(soon, hours, now),
             "local_time": cur_t, "tz": raw.get("timezone"), "utc_offset_s": raw.get("utc_offset_seconds"),
             "tonight_low": min(tonight) if tonight else (days[1]["low"] if len(days) > 1 else None),
             "evening": cur_t[11:13] >= "15",
@@ -509,6 +514,19 @@ def iem_frames(valid_utc: str | None, now: datetime | None = None) -> list[dict[
     return out
 
 
+def hrrr_frames(run: datetime, now: datetime) -> list[dict[str, Any]]:
+    """The steps of one model run that lie ahead, on the half hour. A run too old to reach them all gives fewer."""
+    first = now.replace(minute=now.minute // AHEAD_STEP_M * AHEAD_STEP_M, second=0, microsecond=0)
+    out = []
+    for i in range(1, AHEAD_H * 60 // AHEAD_STEP_M + 1):
+        t = first + timedelta(minutes=i * AHEAD_STEP_M)
+        minute = round((t - run).total_seconds() / 60)
+        if 0 <= minute <= 18 * 60:
+            out.append({"id": f"f{minute:04d}-{run:%Y%m%d%H%M}", "future": True,
+                        "t": t.isoformat().replace("+00:00", "Z")})
+    return out
+
+
 def dwd_frames(now: datetime | None = None) -> list[dict[str, Any]]:
     """DWD radar: 50 minutes back and 60 minutes of nowcast, 5-minute steps (data lags ~5 min)."""
     n = (now or datetime.now(timezone.utc)).replace(second=0, microsecond=0)
@@ -541,7 +559,11 @@ class Forecasts:
     # -- plumbing ------------------------------------------------------------
     def client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=20, headers=UA, follow_redirects=True)
+            # The radar's host often leaves a new connection hanging (up to 20 s, Dec 24 2026) and is quick on one
+            # that is open: 20 tiles in 0.8 s over four. So give up on a slow one early, try again, and keep them.
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(20, connect=4), headers=UA, follow_redirects=True,
+                transport=httpx.AsyncHTTPTransport(retries=2, limits=httpx.Limits(keepalive_expiry=90)))
         return self._client
 
     async def close(self) -> None:
@@ -690,7 +712,7 @@ class Forecasts:
                                            "uv_index,cloud_cover,precipitation,weather_code,is_day",
                                    minutely_15="precipitation", forecast_minutely_15=12, past_hours=6,
                                    hourly="temperature_2m,precipitation_probability,precipitation,weather_code,is_day,"
-                                          "wind_speed_10m,wind_gusts_10m,pressure_msl",
+                                          "wind_speed_10m,wind_direction_10m,wind_gusts_10m,apparent_temperature,pressure_msl",
                                    daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
                                          "precipitation_sum,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,"
                                          "wind_direction_10m_dominant,uv_index_max,sunrise,sunset")
@@ -784,12 +806,23 @@ class Forecasts:
         frames = await self._cached("radar:rv", TTL["radar"], load_rv)
         return {"provider": "rainviewer", "frames": frames, "max_zoom": 7, "step_min": 10, "attribution": "RainViewer"}
 
+    async def radar_ahead(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """The next hours as NOAA's HRRR model expects them, drawn in the radar's own colors. US only."""
+        async def load() -> str:
+            return str((await self._json(HRRR_RUN))["model_init_utc"])
+
+        run = datetime.fromisoformat((await self._cached("ahead:us", TTL["ahead"], load)).replace("Z", "+00:00"))
+        return hrrr_frames(run, now or datetime.now(timezone.utc))
+
     def tile_url(self, provider: str, frame: str, z: int, x: int, y: int) -> str | None:
         if provider == "nexrad":
             layer = "nexrad-n0q-900913" + ("" if frame == "now" else f"-{frame}")
             if frame != "now" and not re.fullmatch(r"m(05|10|15|20|25|30|35|40|45|50)m", frame):
                 return None
             return IEM_TILE.format(layer=layer, z=z, x=x, y=y)
+        if provider == "hrrr":
+            m = re.fullmatch(r"f(\d{4})-(\d{12})", frame)
+            return IEM_TILE.format(layer=HRRR_LAYER.format(minute=m[1], run=m[2]), z=z, x=x, y=y) if m else None
         if provider == "dwd":
             m = re.fullmatch(r"(\d{8})t(\d{4})", frame)
             if not m:
@@ -896,6 +929,7 @@ class Forecasts:
             # Keep the number next to the forecast text in agreement with it.
             if (t := nws_tonight(periods)) is not None:
                 fc["tonight_low"] = t
+        fc = {k: v for k, v in fc.items() if k != "later"}
         summary = periods[0]["text"] if periods else None
         p["tz"] = fc.get("tz")
         out: dict[str, Any] = {

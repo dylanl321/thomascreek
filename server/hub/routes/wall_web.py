@@ -31,6 +31,7 @@ from .. import wallphotos
 from .. import wallscreens as ws
 from ..policy import WALL_PLATFORM
 from ..state import Hub
+from ..walledit import OPEN_S
 from ..wallkids import EVERYONE, first
 from . import admin_web, wall_editor
 from .admin_web import _csrf, _form_session, _headers, _home_only, _login_page, _nav, _page, _session
@@ -438,6 +439,18 @@ def _waiting_html(h: Hub, csrf: str, room_list: list[tuple[str, str]]) -> str:
             f"that room's screen straight away.</p>{''.join(rows)}</section>")
 
 
+def _edit_form(h: Hub, csrf: str, t: dict[str, Any]) -> str:
+    """Let someone change this screen at the tablet, without the ask on a phone (hub/walledit.py)."""
+    device = h.db.device(t["id"])
+    if not t["ours"] or device is None or not h.wall_edit.can_ask(h.subject_for(device, True)):
+        return ""
+    if h.wall_edit.state(h.subject_for(device, True))["state"] == "open":
+        return "<p class=dim>Its screen can be changed at the tablet now: press and hold the bar at the bottom.</p>"
+    return (f"<form method=post action={PATH}/allow-edit style='margin-top:8px'><input type=hidden name=csrf "
+            f"value={csrf}><input type=hidden name=device value='{html.escape(t['id'])}'>"
+            f"<button class=ghost2>Allow changes at the tablet for {OPEN_S // 60} minutes</button></form>")
+
+
 def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[str, Any]],
                  mode_name: str | None, room_list: list[tuple[str, str]]) -> str:
     e = html.escape
@@ -496,7 +509,7 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
             f"<label>Its own screen <select name=screen>"
             f"{_screen_options(screens, assign, auto='Automatic: the screen for its room')}</select></label>"
             f"<button>Save</button> <a href='{PATH}?edit={quote(str(home or 'default'))}#editor'>Edit this screen</a>"
-            f"</form>{room_move}</div>")
+            f"</form>{_edit_form(h, csrf, t) if now else ''}{room_move}</div>")
 
 
 def _fully_section(rows: list[dict[str, Any]] | None, err: str | None, ours: list[dict[str, Any]]) -> str:
@@ -756,6 +769,30 @@ async def save(request: Request, h: Hub = Depends(hub)) -> Response:
     h.db.log("wall.screen", "saved", person_id=_who(claims), target=new_id)
     return JSONResponse({"message": f"Saved {saved['name']}. Tablets showing it change within seconds.",
                          "url": f"{PATH}?{wall_editor.query(new_id)}#editor"}, headers=_headers())
+
+
+@pages.post(PATH + "/restore")
+async def restore(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    sid = str(form.get("id") or "")
+    try:
+        h.wall.restore(sid, str(form.get("version") or ""))
+    except ws.WallError as exc:
+        return _go(exc.message, wall_editor.query(sid), "#editor")
+    h.db.log("wall.screen", "restored", person_id=_who(claims), target=sid)
+    return _go("Put back. What it was until now is kept as an earlier version.", wall_editor.query(sid), "#editor")
+
+
+@pages.post(PATH + "/allow-edit")
+async def allow_edit(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    device = h.db.device(str(form.get("device") or ""))
+    if device is None or device.get("platform") != WALL_PLATFORM or device["status"] != "active" \
+            or not h.wall_edit.can_ask(h.subject_for(device, True)):
+        return _go("That tablet's screen isn't changed at the tablet.")
+    h.wall_edit.allow(device["id"], _who(claims))
+    return _go(f"{device['name']} can be changed for {OPEN_S // 60} minutes: press and hold the bar at the bottom.",
+               anchor=f"#t-{device['id']}")
 
 
 @pages.get(PATH + "/photo/{pid}")
