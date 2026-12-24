@@ -130,7 +130,7 @@ def test_two_people_get_their_own_rows_and_hero(hub, house):
     assert all(s.get("reason") for s in steps[1:])
 
 
-def test_a_child_never_gets_an_adult_title_and_nothing_goes_to_the_model(hub, house, before_bedtime):
+def test_a_child_never_gets_an_adult_title_and_nothing_goes_to_the_model(hub, house, no_bedtime_near):
     hub.vault.set("anthropic.api_key", "sk-ant-test")
     fake = FakeProvider()
     hub.brain.router.provider = fake
