@@ -155,6 +155,16 @@ def ordinary_day(hub, monkeypatch):
 
 
 @pytest.fixture
+def before_bedtime(monkeypatch):
+    """Nobody's bedtime is near, whatever the clock says: in the evening a child's rows shorten and empty, and the
+    bedtime card takes the Lock Screen, so tests about neither failed every evening (Dec 23 2026)."""
+    from hub import kidbedtime, lockscreen
+
+    monkeypatch.setattr(kidbedtime, "for_screen", lambda *_a, **_k: None)
+    monkeypatch.setattr(lockscreen, "_bedtimes", lambda *_a, **_k: [])
+
+
+@pytest.fixture
 def app(hub):
     return build_app(hub, start_background=False)
 

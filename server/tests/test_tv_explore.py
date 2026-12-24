@@ -120,7 +120,7 @@ def _raw(phone) -> dict:
     return body
 
 
-def test_the_feed_is_the_contract(hub, people):
+def test_the_feed_is_the_contract(hub, people, before_bedtime):
     _library(hub)
     # "Released yesterday" is counted in the house's time zone, not the test machine's.
     yesterday = (hub.policy.now().date() - timedelta(days=1)).isoformat()

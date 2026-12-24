@@ -53,7 +53,7 @@ def test_narrow_drops_what_the_level_leaves_out_and_keeps_unrated_kids_titles():
     assert [c["title"] for c in out["rows"][1]["items"]] == ["Cartoon Show", "Scored"]
 
 
-def test_explore_for_a_child_follows_that_childs_level(hub, people):
+def test_explore_for_a_child_follows_that_childs_level(hub, people, before_bedtime):
     raw = {"kids": {"hero": None, "rows": [{"id": "acclaimed", "title": "Must watch", "items": [
         {"title": "Little film", "kind": "movie", "rating": "G"},
         {"title": "Family sitcom", "kind": "series", "rating": "TV-PG"}]}]}}
