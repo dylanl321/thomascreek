@@ -580,6 +580,17 @@ class AmbientConfig(BaseModel):
     idle_after_min: int = Field(default=10, ge=1, le=240)
 
 
+class MediaFilesConfig(BaseModel):
+    """The NAS's own file server for the TVs' Plex titles (hub/mediafiles.py). No url: they stream through the hub."""
+    # Where the TVs reach it on the home network, such as http://<nas>:8781. Set in the NAS app's config.
+    url: str | None = None
+    port: int = Field(default=8781, ge=1024, le=65535)
+    # The first folder of a file's path as Plex names it (/movies/..., /shows/...); others are never handed out.
+    folders: list[str] = Field(default_factory=lambda: ["movies", "shows", "media", "videos"])
+    # Where the file server's container has those folders.
+    root: str = Field(default="/srv", pattern=r"^/[A-Za-z0-9/_-]+$")
+
+
 class Config(BaseModel):
     hub: HubSettings = Field(default_factory=HubSettings)
     home_assistant: HomeAssistantConfig = Field(
@@ -597,6 +608,7 @@ class Config(BaseModel):
         default_factory=lambda: ServiceConfig(enabled=True, password_secret="seedbox.password"))
     seedsync: ServiceConfig = Field(
         default_factory=lambda: ServiceConfig(enabled=False, password_secret="seedsync.password"))
+    media_files: MediaFilesConfig = Field(default_factory=MediaFilesConfig)
     media_fix: MediaFixConfig = Field(default_factory=MediaFixConfig)
     mealie: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, token_secret="mealie.token"))
     homebox: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, password_secret="homebox.password"))

@@ -355,7 +355,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         tv = tvs.get(install_id)
         if tv is None:
             return
-        play = {key: stored[key] for key in _COMMAND_FIELDS if stored.get(key) is not None and key != "resume"}
+        play = {key: stored[key] for key in _COMMAND_FIELDS
+                if stored.get(key) is not None and key not in ("resume", "shuffle")}
         tv["last_play"] = play
         tvs[install_id] = tv
         self._save_tvs(tvs)

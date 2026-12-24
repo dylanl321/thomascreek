@@ -30,6 +30,7 @@ from .wallactivity import WallActivity
 from .wallcameras import WallCameras
 from .wallkids import WallKids
 from .wallradar import WallRadar
+from .projector import Projector
 from .wallmedia import WallMedia
 from .wallsignals import WallSignals
 from .walltiles import WallTiles
@@ -124,6 +125,7 @@ class Hub:
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_kids = WallKids(self)  # a wall tablet in a child's own room (hub/wallkids.py)
         self.wall_cameras = WallCameras(self)  # the wall's camera tile (hub/wallcameras.py)
+        self.projector = Projector(self)  # its real power state, next to HDMI-CEC (hub/projector.py)
         self.wall_media = WallMedia(self)  # Watch: a show from the wall onto the room's TV (hub/wallmedia.py)
         self.wall_activity = WallActivity(self)  # a view for what goes on in the room (hub/wallactivity.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
@@ -186,7 +188,13 @@ class Hub:
         self.artwork.catalog = self.tv_catalog
         self.artwork.plex = self.plex
         self.tv_catalog.artwork = self.artwork
+        from .mediafiles import MediaFiles
         from .tvplex import PlexLibrary
+        self.media_files = MediaFiles(config.media_files, data / "media-files" if db._path != ":memory:" else None)
+        try:
+            self.media_files.prepare()
+        except OSError as exc:
+            log.warning("media files: settings not written (%s), titles stream through the hub", type(exc).__name__)
         self.plex_library = PlexLibrary(self, data / "tv_plex_library.json" if db._path != ":memory:" else None)
         self.tv_app.artwork = self.artwork
         dvr_dir = Path(config.dvr.dir) if config.dvr.dir else data / "dvr"

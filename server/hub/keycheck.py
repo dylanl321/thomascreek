@@ -438,6 +438,15 @@ def _printer_check(pid: str) -> Callable[["Hub"], Awaitable[Result]]:
     return run
 
 
+async def _projector(h: "Hub") -> Result:
+    from .projector import ProjectorError
+
+    try:
+        return result("ok", f"the projector answers, it is {await h.projector.look()}")
+    except ProjectorError as exc:
+        return result("bad" if "password" in str(exc) else "down", str(exc))
+
+
 def _has(*names: str) -> Callable[["Hub"], bool]:
     return lambda h: all(h.vault.has(n) for n in names)
 
@@ -499,6 +508,8 @@ def checks(h: "Hub") -> list[Check]:
                              _xtream_check(lg), lambda h, n=lg["password_secret"]: h.vault.has(n)))
     except Exception as exc:  # noqa: BLE001
         log.debug("iptv logins: %s", exc)
+    out.append(Check("projector", "Projector", ("projector.host", "projector.password"), _projector,
+                     _has("projector.host")))
     out.append(Check("iptv_m3u", "M3U playlist", ("iptv.m3u_url",), _url_check("iptv.m3u_url", b"#EXTM3U"),
                      _has("iptv.m3u_url")))
     out.append(Check("iptv_epg", "TV guide", ("iptv.epg_url",), _url_check("iptv.epg_url", None), _has("iptv.epg_url")))

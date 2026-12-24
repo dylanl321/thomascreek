@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,7 +27,9 @@ from . import (
     kidcerts,
     kidratings,
     together,
+    tvask,
     tvexplore,
+    tvfind,
     tvhome,
     tvnames,
     tvpicks,
@@ -37,6 +40,7 @@ from . import (
 from .actions import ActionError
 from .adapters.base import AdapterError
 from .policy import Subject, Target
+from .projector import ProjectorError
 from .tvapp_common import TvAppError
 from .walltiles import TileError
 
@@ -51,6 +55,10 @@ TILE_ITEMS = 14
 PLOT = 400
 EP_PLOT = 160
 FOUND = 30
+KV_PUT_ON = "wall_media.put_on"     # what "Put something on" started lately on each TV, so it doesn't repeat itself
+PUT_ON_KEPT = 40
+PUT_ON_TRIES = 5
+SHUFFLE_KEPT = 500  # episodes sent to the TV in one go: weeks of watching
 
 POWER_S = 12.0      # Home Assistant to see the TV on
 REOPEN_S = 10.0     # the app not asking for its title yet: open it once more
@@ -65,14 +73,15 @@ BACK_S, FORWARD_S = 10, 30     # as the TV apps' own buttons
 # The player's buttons on the wall, in order. Only those this TV takes right now are sent.
 BUTTONS = (("rewind", "Back a bit"), ("skip_back", f"Back {BACK_S} s"), ("play_pause", "Play or pause"),
            ("pause", "Pause"), ("play", "Play"), ("skip_forward", f"Forward {FORWARD_S} s"),
-           ("fast_forward", "Forward a bit"), ("next", "Next episode"), ("stop", "Stop"), ("volume_down", "Quieter"),
-           ("mute", "Mute"), ("volume_up", "Louder"), ("power_off", "Turn off"))
+           ("fast_forward", "Forward a bit"), ("next", "Next episode"), ("another", "Something else"),
+           ("stop", "Stop"), ("volume_down", "Quieter"),
+           ("mute", "Mute"), ("volume_up", "Louder"), ("power_on", "Turn on"), ("power_off", "Turn off"))
 # The TV's own remote, for its menus and for another app on the same box.
 PAD = (("up", "Up"), ("left", "Left"), ("select", "OK"), ("right", "Right"), ("down", "Down"), ("back", "Back"),
        ("home", "Home"))
 PRESSES = frozenset(key for key, _ in (*BUTTONS, *PAD)) | {"seek", "track"}
 # What these do shows by itself, on the wall or on the TV: the answer needs no words.
-QUIET = PRESSES - {"stop", "power_off", "next"}
+QUIET = PRESSES - {"stop", "power_on", "power_off", "next", "another"}
 OFF = ("off", "standby", "unavailable", "unknown")
 
 
@@ -95,6 +104,11 @@ class Screen:
     why_not: str | None = None
 
     @property
+    def projector(self) -> bool:
+        """The tile's own name for its screen says whether that is the house's projector."""
+        return "projector" in self.name.casefold()
+
+    @property
     def tv_name(self) -> str:
         return str(self.tv.get("name") or self.name)
 
@@ -104,8 +118,10 @@ class Job:
     title: str
     ref: str
     line: str
+    series: str | None = None
     phase: str = "working"              # working, playing, failed
     at: float = 0.0
+    why: str | None = None              # set when the hub picked it ("Put something on"): the reason, in a few words
     command: str | None = None
     task: asyncio.Task[None] | None = None
 
@@ -250,6 +266,68 @@ class WallMedia:
                "play": str(play) if play else None}
         return {k: v for k, v in out.items() if v is not None}
 
+    async def picks(self, sc: Screen, skip: list[str], *, wait: bool) -> dict[str, Any]:
+        """"Pick for me": a few titles for right now, each with its reason. The plain picks come at once with `pending`;
+        asked again with `wait`, the model's own (a child's are never put to a model)."""
+        allow, level = None, ""
+        if sc.allowed is not None:
+            allowed, certs = sc.allowed, kidcerts.store(self.hub)
+            level = ",".join(sorted(allowed))
+
+            def allow(card: dict[str, Any]) -> bool:
+                return kidratings.allows_item(allowed, card, certs)
+
+        got = await tvfind.find(self.hub, {}, kids=sc.kids, child=sc.kids, who=sc.who, skip=skip, allow=allow,
+                                allow_key=level, plain=not wait)
+        rows = got.get("items") or []
+        if sc.allowed is not None:
+            rows = kidratings.narrow(rows, sc.allowed, kidcerts.store(self.hub))
+        items = []
+        for r in rows:
+            if card := self._card(r):
+                why = str(r.get("reason") or "")[:90] or None
+                items.append({k: v for k, v in {**card, "why": why, "key": r.get("key")}.items() if v is not None})
+        line = got.get("reply") if items else "Nothing to pick from yet. The library is still loading."
+        return {"title": "Picked for you", "line": line, "items": items, "more": bool(got.get("more")),
+                "pending": bool(got.get("pending"))}
+
+    async def something(self, s: Subject, params: dict[str, Any]) -> dict[str, Any]:
+        """"Put something on": start the best title for right now, from what the hub chose for this TV's viewer. What
+        it put on lately, and what is on now, waits until the rest has had a turn."""
+        h, sc = self.hub, self._ready(s, params)
+        assert sc.tv_id
+        profile = "kids" if sc.kids else "adult"
+
+        await asyncio.to_thread(tvpicks.warm_rows, h)
+        found = tvask.choices(tvpicks.personal_feed(h, profile, sc.who))
+        if sc.allowed is not None:
+            certs = kidcerts.store(h)
+            found = [(k, c) for k, c in found if kidratings.allows_item(sc.allowed, c, certs)]
+        every = [(k, card, c) for k, c in found if (card := self._card(c))]
+        kept = h.db.kv_get(KV_PUT_ON) or {}
+        lately = [str(k) for k in kept.get(sc.tv_id) or []]
+        on = (h.tv_app.tvs().get(sc.tv_id) or {}).get("playing") or {}
+        showing = {on.get("movie_id"), on.get("series_id")}
+        every = [e for e in every if e[1]["id"] not in showing]
+        # Not tried lately first; then the one put on longest ago.
+        every.sort(key=lambda e: lately.index(e[0]) + 1 if e[0] in lately else 0)
+        for key, card, raw in every[:PUT_ON_TRIES]:
+            try:
+                start = card.get("play") or card["id"]
+                if start.startswith("series:"):
+                    start = ((await self.title(sc, start)).get("play") or {}).get("id")
+                if not start:
+                    continue
+                out = await self.play(s, params, start, why=str(raw.get("reason") or "")[:90] or "Picked for you")
+            except TileError as exc:    # gone from the library, or Plex is away: the next one
+                log.info("put something on: skipped one: %s", exc.code)
+                continue
+            if not out.get("dry_run"):
+                lately = [k for k in lately if k != key] + [key]
+                h.db.kv_set(KV_PUT_ON, {**kept, sc.tv_id: lately[-PUT_ON_KEPT:]})
+            return out
+        raise TileError(503, "nothing", "Nothing to put on just now. Pick something from the list.")
+
     async def search(self, sc: Screen, q: str) -> list[dict[str, Any]]:
         q = " ".join(q.split())
         if len(q) < 2:
@@ -367,6 +445,8 @@ class WallMedia:
             # Specials last.
             episodes.sort(key=lambda ep: (int(ep.get("season") or 0) or 999, int(ep.get("number") or 0)))
             out["seasons"], out["play"] = self._seasons(sc, ref, episodes)
+            if sum(len(x["episodes"]) for x in out["seasons"]) > 1:
+                out["shuffle"] = {"id": ref, "label": "Shuffle"}
             if out["play"] is None:
                 out["note"] = "No episodes of this one can be played yet"
         else:
@@ -424,11 +504,28 @@ class WallMedia:
         where = f" · S{season}E{number}" if season is not None and number is not None else ""
         return {"kind": "episode", "episode_id": ref, "series_id": series, "title": f"{show[:100]}{where}" or "Episode"}
 
-    async def play(self, s: Subject, params: dict[str, Any], ref: str) -> dict[str, Any]:
+    async def _shuffled(self, sc: Screen, ref: str) -> dict[str, Any]:
+        """A show's episodes in a random order, each once, from the first of them. The TV app goes on in that order."""
+        if not ref.startswith("series:"):
+            raise TileError(400, "bad_request", "Only a show can be shuffled")
+        seasons = (await self.title(sc, ref)).get("seasons") or []
+        seasons = [x for x in seasons if x["number"]] or seasons     # specials only when there is nothing else
+        order = [e["id"] for x in seasons for e in x["episodes"]]
+        if not order:
+            raise TileError(404, "not_found", "No episodes of this one can be played yet")
+        random.shuffle(order)
+        order = order[:SHUFFLE_KEPT]
+        return {**await self._command(sc, order[0]),
+                "shuffle": {"order": order, "seasons": [x["number"] for x in seasons]}}
+
+    async def play(self, s: Subject, params: dict[str, Any], ref: str, *, shuffle: bool = False,
+                   order: dict[str, Any] | None = None, why: str | None = None) -> dict[str, Any]:
         """Start it. Answers at once; `now` says how it is going."""
         sc = self._ready(s, params)
         assert sc.tv_id
-        command = await self._command(sc, ref)
+        command = await (self._shuffled(sc, ref) if shuffle else self._command(sc, ref))
+        if order:
+            command["shuffle"] = order
         title = command["title"]
         live = self.hub.actions.is_live("tv.play")
         self.hub.db.log("wall.play", "ok" if live else "dry_run", person_id=s.person_id, device_id=s.device_id,
@@ -437,7 +534,8 @@ class WallMedia:
             return {"ok": True, "dry_run": True, "message": f"Practice mode: {title} was not started",
                     "now": self.now(s, sc)}
         self._drop(sc.tv_id)
-        job = Job(title, ref, f"Starting {title}", at=time.time())
+        job = Job(title, ref, f"Starting {title}", at=time.time(), why=why)
+        job.series = command.get("series_id")
         self.jobs[sc.tv_id] = job
         job.task = asyncio.get_running_loop().create_task(self._run(s, sc, job, command))
         return {"ok": True, "message": f"Starting {title}", "now": self.now(s, sc)}
@@ -453,6 +551,8 @@ class WallMedia:
             self.hub.tv_app.ack_commands(tv_id, [old.command])
 
     async def _run(self, s: Subject, sc: Screen, job: Job, command: dict[str, Any]) -> None:
+        if sc.projector:
+            self.hub.projector.want(True, lambda: self._player(sc).get("state") not in OFF)
         try:
             job.line = await self._start(s, sc, job, command)
             job.phase = "playing"
@@ -634,11 +734,35 @@ class WallMedia:
             out.pop("pad")
         if "play_pause" in controls:
             controls -= {"play", "pause"}
-        out["buttons"] = [{"key": k, "title": t} for k, t in BUTTONS if k in controls]
+        controls.discard("power_on")
+        if sc.projector and (lamp := h.projector.shown()):
+            out["projector"] = lamp
+            if out["state"] == "off":
+                if lamp in ("on", "warming"):
+                    out["line"] = "The projector is still on"
+                    controls.add("power_off")
+            elif lamp == "warming":
+                out["line"] = "The projector is warming up"
+            elif lamp in ("off", "cooling"):
+                out["line"] = f"{out['line']}, but the projector is off"
+                controls.add("power_on")
+            elif on and tv.get("foreground"):
+                h.projector.learn()
         job = self.jobs.get(sc.tv_id)
+        if job is not None and job.why and (job.phase == "working" or self._still(job, on)):
+            controls.add("another")
+            out["why"] = job.why
+        out["buttons"] = [{"key": k, "title": t} for k, t in BUTTONS if k in controls]
         if job is not None and (job.phase == "working" or job.phase == "failed" and now - job.at < KEEP_S):
             out.update(state=job.phase, line=job.line, title=job.title)
         return {k: v for k, v in out.items() if v is not None}
+
+    @staticmethod
+    def _still(job: Job, on: dict[str, Any] | None) -> bool:
+        """What the hub picked is what plays: the film, or that show, whichever episode it is at by now."""
+        return bool(on) and job.phase == "playing" and any(
+            ref and str((on or {}).get(key) or "") == ref
+            for ref, key in ((job.ref, "movie_id"), (job.ref, "episode_id"), (job.series, "series_id")))
 
     def _paused(self, tv_id: str, tv: dict[str, Any], on: dict[str, Any]) -> bool | None:
         """None when this TV's app doesn't say: then nothing here may claim to know."""
@@ -674,7 +798,10 @@ class WallMedia:
         if ep in order:     # a shuffle goes on in its own order
             rest = order[order.index(ep) + 1:]
             row = self.hub.tv_catalog.episode(rest[0]) if rest else None
-            return (rest[0], f"S{row.get('season') or 0} E{row.get('number') or 0}") if row else None
+            if not row and rest and rest[0].isdigit():      # a Plex episode
+                got = await self._plex(sc, rest[0], "episode")
+                row = {"season": got.get("season"), "number": got.get("episode")}
+            return (rest[0], f"Shuffle · S{row.get('season') or 0} E{row.get('number') or 0}") if row else None
         if series.isdigit():
             series = f"series:plex:{series}"
         if not series:
@@ -702,11 +829,17 @@ class WallMedia:
         assert sc.tv_id
         if key in ("stop", "power_off"):
             self._drop(sc.tv_id)    # stop also means: don't start what was still on its way
+        if sc.projector and key in ("power_on", "power_off"):
+            off = self._player(sc).get("state") in OFF
+            if key == "power_on" or off and self.hub.projector.shown() in ("on", "warming"):
+                return await self._lamp(s, sc, key == "power_on")
         if key == "next":
             after = self.now(s, sc).get("next")
             if not after:
                 raise TileError(409, "not_now", "There is no next episode to play")
-            return await self.play(s, params, after["id"])
+            return await self._go_on(s, params, sc, after["id"])
+        if key == "another":
+            return await self.something(s, params)
         body: dict[str, Any] = {"key": key}
         before = self.now(s, sc)
         place: int | None = None
@@ -725,8 +858,39 @@ class WallMedia:
             raise TileError(exc.status, exc.code, exc.message) from None
         if out.get("ok"):
             self._note(sc.tv_id, key, place, track)
+            if key == "power_off" and sc.projector and self.hub.actions.is_live("media.command"):
+                self.hub.projector.want(False, lambda: self._player(sc).get("state") in OFF)
         said = None if out.get("ok") and key in QUIET else out.get("message")
         return {"ok": bool(out.get("ok")), "message": said, "now": self.now(s, sc)}
+
+    async def _lamp(self, s: Subject, sc: Screen, on: bool) -> dict[str, Any]:
+        """The projector alone, when it and its Apple TV disagree. Whoever may switch the TV may switch it."""
+        h = self.hub
+        try:
+            plan = h.actions.plan(s, "media.command", sc.entity, {"command": "power", "on": on})
+        except ActionError as exc:
+            raise TileError(409, "not_now", exc.message) from None
+        if not plan.decision.allowed:
+            raise TileError(403, "forbidden", "This tablet can't switch the projector")
+        if not h.actions.is_live("media.command"):
+            return {"ok": True, "dry_run": True, "message": "Practice mode: the projector was left as it is",
+                    "now": self.now(s, sc)}
+        h.projector.forget_wish()
+        try:
+            await h.projector.turn(on)
+        except ProjectorError as exc:
+            raise TileError(503, "unavailable", str(exc)) from None
+        said = "Turning on the projector. It takes about half a minute" if on else "Turning off the projector"
+        return {"ok": True, "message": said, "now": self.now(s, sc)}
+
+    async def _go_on(self, s: Subject, params: dict[str, Any], sc: Screen, ref: str) -> dict[str, Any]:
+        """The next episode. A shuffle stays a shuffle, and what the hub picked stays its pick."""
+        assert sc.tv_id
+        tv = self.hub.tv_app.tvs().get(sc.tv_id) or {}
+        order = (tv.get("playing") or {}).get("shuffle") or {}
+        job = self.jobs.get(sc.tv_id)
+        return await self.play(s, params, ref, order=order if ref in (order.get("order") or []) else None,
+                               why=job.why if job and self._still(job, tv.get("playing")) else None)
 
     @staticmethod
     def _place(now: dict[str, Any], key: str, want: int | None) -> int:

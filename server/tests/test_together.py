@@ -175,7 +175,7 @@ def test_a_group_key_names_its_people_for_the_page(hub, people):
     assert who_key(group=[dylan]) == who_key(person=dylan)
 
 
-def test_the_groups_home_page_has_their_row_and_nobodys_own_viewing(hub, home_client, house):  # noqa: F811
+def test_the_groups_home_page_has_their_row_and_nobodys_own_viewing(hub, home_client, house, no_bedtime_near):  # noqa: F811
     from tests.test_tv_picks import _rows, _titles, _watch
 
     _watch(hub, house["dylan"], 200, "Heat", n=3)

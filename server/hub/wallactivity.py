@@ -92,6 +92,7 @@ class WallActivity:
         self._task: asyncio.Task[None] | None = None
         self._was_on: dict[tuple[str, int], float] = {}     # (screen, place in its list): last time it was going on
         self._paused: dict[str, float] = {}
+        self._places: dict[str, tuple[tuple[Any, Any] | None, float]] = {}  # where a film stood, and since when
         self._shown: dict[str, str | None] = {}
 
     # ------------------------------------------------------------ consoles
@@ -149,6 +150,14 @@ class WallActivity:
         else:
             now = media.now(s, sc)
             state, title = now.get("state"), now.get("title")
+            # Not every TV says that it is paused: a place that stays the same from report to report is a pause too.
+            place = (title, now.get("position_s"))
+            if place[1] is not None and state == "playing":
+                was, since = self._places.get(player, (None, 0.0))
+                if was != place:
+                    self._places[player] = (place, time.time())
+                elif time.time() - since > PAUSED_S:
+                    return False, None
         if state != "paused":
             self._paused.pop(player, None)
         elif time.time() - self._paused.setdefault(player, time.time()) > PAUSED_S:

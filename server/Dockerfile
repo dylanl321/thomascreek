@@ -6,9 +6,15 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+# The libraries in a layer of their own: they are kept from build to build, so an update that only changes the hub's
+# code is a short stop. On the NAS the old hub is down while the new one builds (2.5 minutes on Dec 24 2026).
 COPY pyproject.toml ./
+RUN python -c "import tomllib;print(*tomllib.load(open('pyproject.toml','rb'))['project']['dependencies'],sep='\n')" > /tmp/deps.txt \
+ && pip install --no-cache-dir -r /tmp/deps.txt "setuptools>=69" wheel
 COPY hub ./hub
-RUN pip install --no-cache-dir .
+# yt-dlp goes on being the newest at every update: YouTube breaks old ones.
+RUN pip install --no-cache-dir --no-deps --no-build-isolation . \
+ && pip install --no-cache-dir --upgrade "yt-dlp[default,deno]"
 
 ENV HUB_DATA_DIR=/data \
     HUB_MASTER_KEY_FILE=/run/secrets/hub_master_key \

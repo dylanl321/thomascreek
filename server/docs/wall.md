@@ -125,7 +125,8 @@ tree, energy, ask, steam, countdown, media`
 page and the screensaver). A tile with `data` (the same kind in the same place on two pages, set up
 differently) is found at that key instead. Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
 plain words to show when there is nothing else (one that fails never takes the others down). A tile that takes longer than
-0.7 s answers with what it last showed that caller, at most ten minutes old, and is up to date at the next read. The steam
+0.7 s answers with what it last showed that caller, at most ten minutes old, and is up to date at the next read. A tile with nothing kept yet is
+left out after 1 s (draw "reading"); `wall_data` on the events stream says when it is there. The steam
 shower, countdowns, chores and the shopping list are always read first, and what a TV plays is always this second's.
 
 | tile | body | presses |
@@ -179,17 +180,29 @@ kids' one or a child is picked on it), and never the provider's grown-up section
   1 to 2 s) or `failed` (`line` says what to do). Draw only the buttons sent.
 - `GET /v1/wall/media`: `{title, now, rows[{id, title, items}]}`. `GET /v1/wall/media/now`: `now`.
 - `GET /v1/wall/media/title?ref=<id>`: `{id, kind: movie|series, title, line?, plot?, poster_url?, note?, play?{id, label},
-  seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}]}`.
+  seasons?[{number, title, episodes[{id, number, title, line?, plot?, progress?}]}], shuffle?{id, label}}`.
 - `GET /v1/wall/media/search?q=`: `{q, items[]}`, two letters or more.
 - `POST /v1/wall/media/play` `{ref}`: a film's id, an episode's id or a `play` id. Answers at once with `message` and `now`; the
   hub turns the TV on, opens Thomas Creek TV from the Apple TV's list of apps (its link makes tvOS ask first) and hands it
-  the title. A start that fails is taken back, so nothing plays later.
+  the title. A start that fails is taken back, so nothing plays later. With `shuffle: true` and the title's `shuffle.id` a
+  show plays in a random order, each episode once (specials left out). The TV app gets the order with the title
+  (`shuffle {order, seasons}` on the `tv_command`); one that doesn't know it plays the first and then goes on as usual.
+- `POST /v1/wall/media/pick` `{skip?, wait?}` ("Pick for me"): `{title, line, items[{…an item, why?, key}], more, pending}`,
+  up to 8 titles, each with its reason. The first answer comes at once; when it says `pending`, ask the same again with
+  `wait: true` for the model's own picks (up to 6 s). `skip` holds the `key` of what was shown, for others.
+- `POST /v1/wall/media/something` ("Put something on"): the hub picks one title from what it chose for that TV's viewer
+  and starts it, a show where they stopped. Answers like `play`. It doesn't repeat what it put on lately. While its pick
+  starts or plays, `now` has `why` and an `another` button ("Something else"), which picks and starts the next one.
 - `POST /v1/wall/media/press` `{key, position_s?, track?}`: a key from `now.buttons` or `now.pad`, `seek` with `position_s`, or
   `track` with an id from `now.audio` or `now.subtitles`. The answer's `now` already shows what the press changed.
 - The rest of the remote, in `now`, each only when it works right now: `seek: true` (the timeline can be dragged), `next
   {id, title}` (with a `next` button), `audio[]` and `subtitles[]` `{id, name, detail?, on}` (from a TV app that lists its
   tracks), `pad[{key, title}]` (the arrows, OK, Back and Home of the TV's own remote, also for other apps). The skip buttons
   are `skip_back` (10 s) and `skip_forward` (30 s). A TV app that says it is paused gets one `play` or `pause` button and `state: paused`.
+- The projector itself (`hub/projector.py`, PJLink, its address and password on the admin page): a tile whose `params.name`
+  says "projector" gets `now.projector` (`on, off, warming, cooling`), a line that says when it and the TV disagree, and a
+  `power_on` or `power_off` button then. HDMI-CEC keeps switching it; the hub steps in 20 s after a start when it is still
+  off, and 45 s after a turn-off here when it is still on and shows the Apple TV's input.
 
 **Cameras.** `params.cameras` lists camera ids or names, in order; without it the doors come first and cameras without a
 picture last. `params.style` is `grid` (default), `one_big` (the `lead` large, the rest beside it) or `single` (only the

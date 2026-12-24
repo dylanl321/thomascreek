@@ -154,6 +154,8 @@ class Plex(Adapter):
             "resolution": f"{media['videoResolution']}p" if str(media.get("videoResolution", "")).isdigit() else (media.get("videoResolution") or "").upper() or None,
             "size": part.get("size"),
             "part_key": part["key"],
+            # The path on the NAS as Plex's container sees it. Plex may leave it out for a login that isn't the owner's.
+            "file": part.get("file"),
         }
 
     async def report_progress(self, item_id: str, offset_ms: int, duration_ms: int | None, watched: bool) -> None:
