@@ -129,3 +129,13 @@ def test_activities_are_checked_and_kept(hub):
             hub.wall.save_screen("den", {"layout": layout, "activities": bad})
     row = {"when": "console", "console": "PS5", "screen": "basement_game"}
     assert hub.wall.save_screen("den", {"layout": layout, "activities": [row]})["activities"] == [row]
+
+
+def test_the_basement_stays_itself_while_the_house_winds_down(hub, monkeypatch):
+    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: {"screen": "wind_down", "by": "ai"})
+    monkeypatch.setattr(hub.wall, "mode", lambda: "wind_down")
+    screens = hub.wall.screens()
+    shown = hub.wall._moment(screens, screens["basement"])
+    assert shown["id"] == "basement" and shown["_extra"]["picked"]["screen"] == "basement"
+    monkeypatch.setattr(hub.wall, "mode", lambda: "dinner")
+    assert hub.wall._moment(screens, screens["basement"])["id"] == "wind_down", "any other mode is the house's to pick"
