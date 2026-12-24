@@ -176,7 +176,15 @@ def test_a_device_the_model_knows_hangs_where_it_really_is(hub, tablet):
     lamp = pins["light.kitchen_table_overhead"]
     assert lamp["placed"] and lamp["up"] == pytest.approx(1.77)
     assert lamp["at"] == [pytest.approx(-1.3), pytest.approx(6.95 + 6.82)]
+    assert room["model"]["lamps"][lamp["lamp"]]["name"] == "dining_pendant"
     assert "up" not in pins["light.kitchen"]
+
+
+def test_the_map_opens_on_a_shared_tablet_and_not_for_a_child(hub, people, tablet):
+    assert "map" in _get(tablet, "/v1/wall/screen?app=0.7.0")["opens"]
+    child = next(p for p in people["phones"].values()
+                 if hub.db.person(hub.db.device(p.device_id)["person_id"])["role"] == "child")
+    assert not hub.wall_pages.may_open(hub.subject_for(hub.db.device(child.device_id), True), "map:kitchen")
 
 
 def test_each_lamp_shines_as_bright_as_it_is(hub, tablet):

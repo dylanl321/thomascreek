@@ -23,7 +23,7 @@ a room is scanned, moved, renamed or gets a device, so keep the last one and dra
       "walls": [[0, 0, 1.2, 0]], "doors": [[1.2, 0, 2.1, 0]], "windows": [], "furniture": [[[1, 1], [2, 1], [2, 2]]],
       "stairs": [{"outline": [[0, 0], [1, 0], [1, 3], [0, 3]], "steps": [[0, 0.3, 1, 0.3]]}],
       "pins": [{"id": "light.sink", "kind": "light", "name": "Sink", "at": [1.1, 0.7], "placed": false,
-                "open": "device:light.sink", "up": 1.4}],
+                "open": "device:light.sink", "up": 1.4, "lamp": 0}],
       "model": {"url": "/v1/wall/map/model/kitchen-1a2b3c4d5e6f.bin", "bytes": 714000, "x": 0, "z": 6.82, "turn": 0,
                 "height": 2.96, "lamps": [{"name": "dining_pendant", "color": "#ffce92"}],
                 "view": {"position": [-15.6, 10.9, 12.6], "target": [-2.3, 0.5, 5.0], "fov": 30}}
@@ -78,7 +78,8 @@ ETag. Ask every `every_s` while the map shows, and right after an action.
 Every room has a `model` (null only if it couldn't be made), and the outside floor has one for the whole lot. The mesh is
 at `url`, which is kept for good: a changed mesh has a new name. An old name answers 404 `map_changed`; ask for the map
 again. Turn the mesh a quarter `turn` times (x becomes z, z becomes -x), then move it to `x`, `z` on the floor. `view`
-is the camera the house app opens the room with, in the mesh's own metres. A pin with `up` is that far off the floor.
+is the camera the house app opens the room with, in the mesh's own metres. A pin with `up` is that far off the floor; one with
+`lamp` is that lamp of the mesh, so a press can light it before the hub has answered.
 
 The tablet works out no light. Every corner carries its shade and how much of each lamp reaches it, both traced ahead of
 time, so a room is one draw call without a texture. The file, little endian:
@@ -90,7 +91,7 @@ time, so a room is one draw call without a texture. The file, little endian:
 | 20 a corner | x, y, z (i16, times scale is metres), the lamp it belongs to or -1 (i16), colour r, g, b, 255 (u8, as shown on screen), shade (u8), 7 lamp shares (u8, stored as square roots) |
 | 2 or 4 an index | triangles, wound so the side to see is counter-clockwise; leave the backs out |
 
-The light on a corner is `sky * shade² + sum(lamp colour * level * share²)`, times the colour squared, then the tone curve
+The light on a corner is `sky * shade + sum(lamp colour * level * share²)`, times the colour squared, then the tone curve
 `k / (k + 0.62) * 1.62` and a square root for the screen. Walls have no outside: whichever way the house is turned, no
 wall is in front of a room.
 

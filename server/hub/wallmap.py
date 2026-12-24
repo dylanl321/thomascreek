@@ -394,7 +394,10 @@ class WallMap:
             model, turn = self.models[r["area"]], int(row.get("turn", 0)) // 90
             fx, fz, _, _ = wallmodel.footprint(model.about["floor"], turn)
             r["model"] = model.placed(x0 - fx, z0 - fz, turn)
+            lamps = {e: i for i, la in enumerate(model.about["lamps"]) for e in la["entities"]}
             for p in r["pins"]:
+                if p["id"] in lamps:
+                    p["lamp"] = lamps[p["id"]]
                 spot = model.spot(p["id"])
                 if spot and not p["placed"]:
                     x, z = wallmodel.turned((spot[0], spot[2]), turn)
