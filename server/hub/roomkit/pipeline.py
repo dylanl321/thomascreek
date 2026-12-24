@@ -232,13 +232,14 @@ def _session_pt(plan: Dict, p: Sequence[float]) -> Pt:
 
 def build_plans(pkg: ScanPackage, *, door_links: Optional[List[Dict]] = None, names: Optional[List[Dict]] = None,
                 split_rooms: bool = True, opts: Optional[TidyOptions] = None,
-                rooms: Optional[Sequence[int]] = None) -> Tuple[List[Dict], List[str]]:
+                rooms: Optional[Sequence[int]] = None,
+                areas: Optional[List[Dict]] = None) -> Tuple[List[Dict], List[str]]:
     """Separate, tidy, sort into stories and link doors. Returns the plans and notes for the package."""
     opts = opts or TidyOptions()
     links = list(pkg.door_links if door_links is None else door_links)
     if names is None:
         names = voice_names(pkg.voice_notes)
-    pieces = separate_package(pkg, names, split=split_rooms, door_links=links)
+    pieces = separate_package(pkg, names, split=split_rooms, door_links=links, areas=areas)
     if rooms:
         pieces = [p for p in pieces if p.capture in rooms]
     level_ys = story_clusters([p.floor_y for p in pieces])
@@ -332,15 +333,16 @@ def _summary_room(plan: Dict, house_room: Optional[Dict]) -> Dict:
 
 
 def convert(package_path: str, out_dir: str, *, door_links: Optional[List[Dict]] = None,
-            names: Optional[List[Dict]] = None) -> Dict:
+            names: Optional[List[Dict]] = None, areas: Optional[List[Dict]] = None) -> Dict:
     """Convert one package: <out_dir>/<slug>/plan.json per room, house.json and plan.svg.
 
     door_links: [{room_index, door_id, leads_to, leads_to_room_index, outside, position, source}], merged by
     the hub (None: the package's own doorlinks.json). names: [{room_index, position, name}] from voice
-    (None: read "this is the ..." from the package's voicenotes.json).
+    (None: read "this is the ..." from the package's voicenotes.json). areas: [{room_index, name, outline}], rooms drawn
+    by hand (see separate.py); a capture with any is cut there and nowhere else.
     """
     pkg = load_package(package_path)
-    plans, notes = build_plans(pkg, door_links=door_links, names=names)
+    plans, notes = build_plans(pkg, door_links=door_links, names=names, areas=areas)
     if not plans:
         raise ValueError("the package has no rooms to convert")
     os.makedirs(out_dir, exist_ok=True)

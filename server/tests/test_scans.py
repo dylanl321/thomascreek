@@ -506,6 +506,43 @@ def test_a_walkthrough_upload_comes_back_as_separate_rooms_and_a_door_edit_stick
     assert door["leads_to"] == "Basement stairs" and door["source"] == "user"
 
 
+def test_a_scan_drawn_into_rooms_by_hand(hub, people, tmp_path, home_client):
+    """Real converter. A grown-up or an agent with scans.layout draws the rooms; the scan and the house follow, all on
+    the basement floor because one of them is; an empty list goes back; a new upload forgets the drawing."""
+    avery, kid = people["phones"]["Avery"], people["phones"]["Theo"]
+    world = World(angle_deg=0, offset=(0, 0), noise=0.0)
+    sid = _one_room_scan(tmp_path, avery, "Basement Office", A, [DOOR], world, "20261224-090000-base")
+    areas = [{"name": "Basement Office", "outline": [[-1, -1], [2, -1], [2, 5], [-1, 5]]},
+             {"name": "Library", "outline": [[2, -1], [5, -1], [5, 5], [2, 5]]}]
+    assert kid.client.put(f"/v1/scans/{sid}/areas", headers=kid.h, json={"areas": areas}).status_code == 403
+    r = avery.client.put(f"/v1/scans/{sid}/areas", headers=avery.h, json={"areas": areas})
+    assert r.status_code == 200, r.text
+    got = avery.client.get(f"/v1/scans/{sid}", headers=avery.h).json()["scan"]
+    assert got["status"] == "ready" and [x["name"] for x in got["rooms"]] == ["Basement Office", "Library"], got
+    assert [a["name"] for a in got["areas"]] == ["Basement Office", "Library"]
+    rooms = avery.client.get("/v1/scans/house", headers=avery.h).json()["house"]["rooms"]
+    assert {x["name"]: x["story"] for x in rooms} == {"Basement Office": -1, "Library": -1}
+
+    bad = avery.client.put(f"/v1/scans/{sid}/areas", headers=avery.h,
+                           json={"areas": [{"name": "Far", "outline": [[0, 0], [9000, 0], [9000, 1]]}]})
+    assert bad.status_code == 400 and "off the plan" in bad.text
+    assert avery.client.put(f"/v1/scans/{sid}/areas", headers=avery.h,
+                            json={"areas": [{"name": " ", "outline": [[0, 0], [1, 0], [1, 1]]}]}).status_code == 400
+    _, reader = agentlogins.create(hub.db, "reader", scopes=("scans.read",))
+    _, placer = agentlogins.create(hub.db, "placer", scopes=("scans.layout",))
+    url = f"/v1/agent/scans/{sid}/areas"
+    assert home_client.put(url, headers={"authorization": f"Bearer {reader}"}, json={"areas": []}).status_code == 401
+    r = home_client.put(url, headers={"authorization": f"Bearer {placer}"}, json={"areas": []})
+    assert r.status_code == 200, r.text
+    assert [x["name"] for x in scans.get(hub, sid)["rooms"]] == ["Basement Office"]
+
+    avery.client.put(f"/v1/scans/{sid}/areas", headers=avery.h, json={"areas": areas})
+    assert scans.get(hub, sid)["user_areas"]
+    data = scans.upload_path(hub, sid).read_bytes()
+    assert _up(avery, data, scan_id="20261224-090000-base", name="Basement Office").status_code == 200
+    assert "user_areas" not in scans.get(hub, sid)
+
+
 def test_scans_from_an_older_converter_are_converted_again(hub, people, tmp_path, fake_convert):
     avery = people["phones"]["Avery"]
     data, _ = _package(tmp_path)

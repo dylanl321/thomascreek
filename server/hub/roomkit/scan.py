@@ -95,6 +95,7 @@ class ScannedRoom:
     plan_angle: Optional[float] = None          # the capture's wall direction, shared by all its rooms
     split_from: Optional[str] = None            # the capture's name
     level: Optional[int] = None                 # the phone's floor count for this pass (rooms[].level), a hint
+    drawn: bool = False                         # its outline was drawn by hand: a side with no wall on it is open
 
     def floor_polygon(self) -> List[Pt]:
         """Biggest floor outline in plan space, or the walls' box when RoomPlan gave no floor."""
