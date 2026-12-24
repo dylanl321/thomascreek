@@ -45,10 +45,19 @@ NEWS_KV = "tv.find.news"
 LIMIT = 8
 CANDIDATES = 40
 # The model answers in a few seconds; past this the plain picks answer so nobody waits on a slow model.
-MODEL_TIMEOUT_S = 8.0
+MODEL_TIMEOUT_S = 12.0
 # A press is answered within this, whatever else the hub is doing: the screens give up a little after 8 s. The
 # model gets what is left of it after the library and the ranking; past it the plain picks answer.
 PRESS_DEADLINE_S = 6.0
+# A screen that already shows the plain picks waits longer for the model's: nobody is looking at a blank screen, and
+# giving up early left the plain picks there for good (Dec 24 2026 live check: two of three asks).
+BEHIND_PLAIN_S = 14.0
+# An answer the model should have given but didn't is kept only this long, so the next press asks it again.
+MISSED_TTL_S = 45.0
+# With film or series left open, at least this many of each among LIMIT picks, and among the model's candidates
+# (Dec 24 2026 live check: "Big action" came back as eight series).
+EACH_KIND = 2
+EACH_KIND_CANDIDATES = 12
 # Fewer than this from the model and the best plain picks fill the row, so an answer is never one lonely card.
 FILL_TO = 6
 # In one answer of LIMIT: how many cartoons (any animation) and how many anime a grown-up gets, and how many when the
@@ -65,7 +74,7 @@ OFF_MOOD: dict[str, frozenset[str]] = {
     "thrill": frozenset({"comedy", "romance", "family", "soap", "reality", "talk", "kids", "music"}),
     "action": frozenset({"comedy", "romance", "soap", "reality", "talk", "music"}),
     "scary": frozenset({"comedy", "family", "kids", "romance", "reality"}),
-    "laugh": frozenset({"horror", "war", "documentary"}),
+    "laugh": frozenset({"horror", "war", "documentary", "thriller", "crime"}),
 }
 OFF_MOOD_STEP = 5.0
 # TMDB says the title was made in another language: it can still win on being a hit, but not over the house's own.
@@ -133,7 +142,7 @@ line (under 70 characters) saying why it fits them now. Prefer fresh signals whe
 titles; every pick must fit the mood they chose (a crime drama is not a good laugh); never invent facts beyond \
 what a candidate says. Prefer titles most people have heard of ("known" is TMDB popularity, higher is better known), \
 and use "likes" and "watched", when given, for what suits them. Vary the picks: different kinds of titles, and at \
-most one anime unless they watch anime.
+most one anime unless they watch anime. When they did not choose between a film and a series, give some of each.
 - reply: one warm line (under 90 characters) introducing the picks. No exclamation marks.
 
 Use only numbers you were given. Fewer picks only when few candidates fit at all."""
@@ -305,6 +314,9 @@ async def _find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
             _start(memo_key, _work(h, answers, kids=kids, child=child, who=who, skip_set=skip_set,
                                    timing={}, allow=allow, allow_key=allow_key, memo_key=memo_key))
         timing["plain"] = 1
+        if len(_plain_shown) > 100:
+            _plain_shown.clear()
+        _plain_shown[memo_key] = time.monotonic()
         with _pressing(_rank_key(answers, _news(h), kids=kids, allow_key=allow_key, viewer=viewer)):
             quick = await _plain_now(h, answers, kids=kids, viewer=viewer, who=who, skip_set=skip_set, allow=allow,
                                      allow_key=allow_key, build=True)
@@ -318,7 +330,12 @@ async def _find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
             timing["ahead"] = 1  # started earlier by a guess or another press: only the wait is left
         try:
             with _pressing(_rank_key(answers, _news(h), kids=kids, allow_key=allow_key, viewer=viewer)):
-                answer = await asyncio.wait_for(asyncio.shield(task), PRESS_DEADLINE_S + 0.5)
+                try:
+                    answer = await asyncio.wait_for(asyncio.shield(task), PRESS_DEADLINE_S + 0.5)
+                except asyncio.TimeoutError:
+                    if time.monotonic() - _plain_shown.get(memo_key, -1e9) > BEHIND_PLAIN_S:
+                        raise
+                    answer = await asyncio.wait_for(asyncio.shield(task), BEHIND_PLAIN_S - PRESS_DEADLINE_S - 0.5)
         except asyncio.TimeoutError:
             # Still working (a cold start, a slow model): the plain picks now, the full answer later from memo.
             timing["late"] = 1
@@ -334,6 +351,22 @@ async def _find(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
             _start(nkey, _work(h, answers, kids=kids, child=child, who=who, skip_set=nxt, timing={},
                                allow=allow, allow_key=allow_key, memo_key=nkey))
     return {**answer, "pending": False}
+
+
+# When the plain picks for an answer set were asked for, by memo key: that screen is not blank while it waits.
+_plain_shown: dict[str, float] = {}
+
+# How the model did since the start, for /v1/ping/timings: counts and times only.
+_tally: dict[str, float] = {"answered": 0, "missed": 0, "last_ms": 0, "max_ms": 0}
+
+
+def _count(ok: bool, ms: float) -> None:
+    _tally["answered" if ok else "missed"] += 1
+    _tally["last_ms"], _tally["max_ms"] = ms, max(ms, _tally["max_ms"])
+
+
+def tally() -> dict[str, float]:
+    return dict(_tally)
 
 
 def prefetch(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who: str | None,
@@ -388,18 +421,26 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
     timing["pool"], timing["rank"] = round((t1 - t0) * 1000), round((t2 - t1) * 1000)
     _warm_art(h, scored[:WARM_ART])
     answer: dict[str, Any] | None = None
-    budget = min(MODEL_TIMEOUT_S, PRESS_DEADLINE_S - (time.monotonic() - t0))
-    if scored and _ready(h) and not child and budget >= 1.5:
-        answer = await _ask_model(h, answers, scored[:CANDIDATES], who=who, budget=budget, person=person, caps=caps)
+    asked = bool(scored) and _ready(h) and not child
+    if asked:
+        # The model gets its full time however long this waited its turn: a press has its own deadline (`_find`), and
+        # a guess that ran short was kept as plain picks for the next ten minutes.
+        pool = _both_kinds(scored[:CANDIDATES], scored, answers, EACH_KIND_CANDIDATES, kids=kids)
+        answer = await _ask_model(h, answers, pool, who=who, person=person, caps=caps)
         timing["model"] = round((time.monotonic() - t2) * 1000)
+        _count(answer is not None, timing["model"])
         if answer is not None and len(answer["items"]) < FILL_TO:
             have = {key_of(i) for i in answer["items"]}
             chosen = [row for row in scored if key_of(row[0]) in have]
             rest = [row for row in scored if key_of(row[0]) not in have]
             for card, why, _sig in _mixed(rest, caps, FILL_TO - len(chosen), chosen):
                 answer["items"].append(_shown(card, why))
+        if answer is not None:
+            named = {key_of(i): i for i in answer["items"]}
+            rows = _both_kinds([(i, i["reason"], {}) for i in answer["items"]], scored, answers, EACH_KIND, kids=kids)
+            answer["items"] = [named.get(key_of(card)) or _shown(card, why) for card, why, _sig in rows]
     if answer is None:
-        picked = _mixed(scored, caps, LIMIT)
+        picked = _both_kinds(_mixed(scored, caps, LIMIT), scored, answers, EACH_KIND, kids=kids)
         answer = {"reply": _plain_reply(answers, picked), "items": [_shown(c, why) for c, why, _s in picked],
                   "by": "rules"}
     if relaxed and answer["items"]:
@@ -414,7 +455,8 @@ async def _work(h: Any, answers: dict[str, str], *, kids: bool, child: bool, who
              sum(map(_known, best)))
     if len(_answers) > 200:
         _answers.clear()
-    _answers[memo_key] = (time.time(), answer)
+    missed = asked and answer["by"] != "ai"
+    _answers[memo_key] = (time.time() - (ANSWER_TTL_S - MISSED_TTL_S if missed else 0), answer)
     return answer
 
 
@@ -603,7 +645,8 @@ async def _plain_now(h: Any, answers: dict[str, str], *, kids: bool, viewer: str
     scored = [row for row in best if key_of(row[0]) not in skip_set]
     scored = _untired(_keep_mood(scored, answers), who, answers)
     person = _viewers.get(viewer or "", (0.0, NOBODY))[1]
-    picked = _mixed(scored, _caps(answers, kids=kids, person=person), LIMIT)
+    picked = _both_kinds(_mixed(scored, _caps(answers, kids=kids, person=person), LIMIT), scored, answers, EACH_KIND,
+                         kids=kids)
     reply = RELAXED_REPLY if relaxed and picked else _plain_reply(answers, picked)
     return {"reply": reply, "items": [_shown(c, why) for c, why, _s in picked],
             "by": "rules", "sources": _sources(h, news),
@@ -808,6 +851,30 @@ def _mixed(rows: list[Any], caps: tuple[int, int], limit: int, chosen: list[Any]
         anime += is_anime
         out.append(row)
     return out if strict else out + held[:max(0, limit - len(out))]
+
+
+def _both_kinds(rows: list[Any], pool: list[Any], answers: dict[str, str], least: int, *, kids: bool) -> list[Any]:
+    """`rows` with at least `least` films and as many series, when the question of which was left open: the next best
+    of the missing kind from `pool` takes the place of the last ones. A length only one kind answers ("a whole film",
+    "under 30 minutes") keeps what it has. No cartoon comes in this way for a grown-up."""
+    if answers.get("kind") in ("movie", "series") or len(rows) < least * 2:
+        return rows
+    time_id = answers.get("time")
+    out = list(rows)
+    for kind, unasked in (("movie", ("short", "hour")), ("series", ("film",))):
+        missing = least - sum(1 for row in out if row[0].get("kind") == kind)
+        if time_id in unasked or missing <= 0:
+            continue
+        have = {key_of(row[0]) for row in out}
+        for row in pool:
+            if missing <= 0:
+                break
+            if row[0].get("kind") != kind or key_of(row[0]) in have or (not kids and _facts(row[0]).drawn):
+                continue
+            out.pop(max(i for i, r in enumerate(out) if r[0].get("kind") != kind))
+            out.append(row)
+            missing -= 1
+    return out
 
 
 def _spread(rows: list[Any], caps: tuple[int, int], keep: int) -> list[Any]:
@@ -1018,8 +1085,8 @@ def _ranking(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[s
         sig = _signals(f, card, fresh, news) if f.name in fresh or f.name in news else None
         if genres:
             # A mystery-action-drama with a comedy tag last is not "a good laugh" (QA, Dec 12: Coven Academy): the
-            # mood in the title's first two genres counts in full, further down only a little.
-            score += -4 if not hit else 6 if _lead_hit(card, genres) else 1
+            # mood as the title's first genre counts in full, as its second less, further down only a little.
+            score += -4 if not hit else LEAD_SCORES[_lead(card, f.genres, genres)]
         year = f.year
         if want == "new":
             score += 6 if year >= this_year - 1 else (2 if year >= this_year - 3 else -3)
@@ -1070,7 +1137,7 @@ def _ranking(cards: list[dict[str, Any]], answers: dict[str, str], fresh: dict[s
             continue
         named.add(f.same)
         sig = _signals(f, card, fresh, news) or {}
-        lead = bool(genres) and any(g in f.text for g in genres) and _lead_hit(card, genres)
+        lead = bool(genres) and any(g in f.text for g in genres) and _lead(card, f.genres, genres) < 2
         kept.append((card, _why(card, sig, lead, mood), sig))
     return kept, len(names)
 
@@ -1118,11 +1185,20 @@ def _fits_mood(card: dict[str, Any], answers: dict[str, str]) -> bool:
     return any(g in text for g in MOODS[mood][1])
 
 
-def _lead_hit(card: dict[str, Any], genres: tuple[str, ...]) -> bool:
-    lead = " ".join(str(g) for g in list(card.get("genres") or [])[:2]).casefold()
-    if not lead:
-        return True  # no genre list (the provider's category matched): nothing to weigh
-    return any(g in lead for g in genres)
+# What the mood adds as a title's first genre, its second, or one further down.
+LEAD_SCORES = (6.0, 4.0, 1.0)
+
+
+def _lead(card: dict[str, Any], own: tuple[str, ...], genres: tuple[str, ...]) -> int:
+    """Where the mood stands among the title's genres: 0 first, 1 second, 2 further down. `own` is the list split into
+    single genres: a provider sends "Thriller, Drama, Comedy" as one text, and read whole its last word counted as
+    the first (Dec 24 2026 live check: a thriller for "A good laugh")."""
+    if not card.get("genres"):
+        return 0  # no genre list (the provider's category matched): nothing to weigh
+    for place, name in enumerate(own[:2]):
+        if any(g in name for g in genres):
+            return place
+    return 2
 
 
 def _why(card: dict[str, Any], sig: dict[str, Any], mood_hit: bool, mood: str | None) -> str:
@@ -1383,6 +1459,7 @@ def forget_answers() -> None:
     _allowed_pools.clear()
     _pressed.clear()
     _card_sets.clear()
+    _plain_shown.clear()
 
 
 def _warm_art(h: Any, rows: list[Any]) -> None:
