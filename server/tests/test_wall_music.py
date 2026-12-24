@@ -114,6 +114,7 @@ def test_real_speakers_only_each_once_and_named_by_place(house):
     assert b["line"] == "Nothing is playing"
     by = {s["id"]: s for s in b["speakers"]}
     assert by[LIVING]["kind"] == by[OFFICE]["kind"] != by[AVR]["kind"]
+    assert by[LIVING]["room_id"] == "kitchen" and "room_id" not in by[OFFICE], "as in the drawing of the house"
     assert by[DEN]["line_in"] and not by[DEN]["library"] and by[LIVING]["library"]
 
 
