@@ -163,14 +163,20 @@
      "x": 0,
      "y": 0,
      "w": 3,
-     "h": 2
+     "h": 2,
+     "params": {
+      "bare": true
+     }
     },
     {
      "tile": "weather",
      "x": 0,
      "y": 2,
      "w": 3,
-     "h": 2
+     "h": 2,
+     "params": {
+      "bare": true
+     }
     },
     {
      "tile": "summary",
@@ -597,6 +603,12 @@
    "glow": {
     "color": "#5FD0B2",
     "level": 0.5
+   },
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
    }
   },
   "kitchen_cooking": {
@@ -763,7 +775,10 @@
      "x": 0,
      "y": 1,
      "w": 3,
-     "h": 2
+     "h": 2,
+     "params": {
+      "bare": true
+     }
     },
     {
      "tile": "music",
@@ -777,7 +792,10 @@
      "x": 9,
      "y": 1,
      "w": 3,
-     "h": 2
+     "h": 2,
+     "params": {
+      "bare": true
+     }
     },
     {
      "tile": "summary",
@@ -1118,6 +1136,12 @@
    "glow": {
     "color": "#5FD0B2",
     "level": 0.5
+   },
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
    }
   },
   "basement_movie": {
@@ -1383,7 +1407,8 @@
      "w": 8,
      "h": 2,
      "params": {
-      "style": "hero"
+      "style": "hero",
+      "bare": true
      }
     },
     {
@@ -1569,7 +1594,13 @@
       }
      ]
     }
-   ]
+   ],
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
+   }
   },
   "family_day": {
    "id": "family_day",
@@ -1937,14 +1968,20 @@
      "x": 0,
      "y": 0,
      "w": 4,
-     "h": 2
+     "h": 2,
+     "params": {
+      "bare": true
+     }
     },
     {
      "tile": "weather",
      "x": 0,
      "y": 2,
      "w": 4,
-     "h": 2
+     "h": 2,
+     "params": {
+      "bare": true
+     }
     },
     {
      "tile": "summary",
@@ -2254,7 +2291,13 @@
       }
      ]
     }
-   ]
+   ],
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
+   }
   },
   "all_tiles": {
    "id": "all_tiles",

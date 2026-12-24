@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from .forecast import with_rain_seen
 from .policy import Subject, Target
 
 if TYPE_CHECKING:
@@ -984,9 +985,16 @@ class HomeModel:
     def _weather_now(self, s) -> dict[str, Any] | None:
         """The date-line weather, plus the most serious official alert for the house (warnings only for kids)."""
         w = self.hub.smart.weather.now()
-        fresh = self.hub.forecasts.cached_home_now()
+        fc = self.hub.forecasts.cached_home()
+        if fc and s.wall:  # like the wall's weather tiles: rain the radar sees over the house counts
+            fc = with_rain_seen(fc, self.hub.wall_radar.last_over_home())
+        fresh = self.hub.forecasts.cached_home_now(fc)
         if fresh:  # the same forecast as the Weather page, so the two always agree
             w = {**(w or {}), **fresh, "source": "open-meteo"}
+            if fc and s.wall:
+                from . import wallsky
+
+                w["sky"] = wallsky.sky(fc.get("now") or {}, self.hub.policy.now())
         alerts = self.hub.forecasts.cached_home_alerts()
         if s.role == "child":
             alerts = [a for a in alerts if a["level"] == "warning"]

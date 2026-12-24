@@ -1022,15 +1022,18 @@ class Forecasts:
             if pt and pt.get("forecast"):
                 await self.nws_text(pt["forecast"])  # tonight's low, as the forecast text says it
 
-    def cached_home_now(self) -> dict[str, Any] | None:
-        """Home's date-line weather from the Weather page's own forecast, when it's fresh."""
+    def cached_home(self) -> dict[str, Any] | None:
+        """The Weather page's own forecast for the house, when it's fresh."""
         loc = self._home_loc()
-        if not loc:
+        hit = self._c.get(f"forecast:{loc[0]:.2f},{loc[1]:.2f}") if loc else None
+        return hit[1] if hit and hit[1] and time.time() - hit[0] <= 1800 else None
+
+    def cached_home_now(self, fc: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """Home's date-line weather from the Weather page's own forecast ([fc], or the one kept) when it's fresh."""
+        loc = self._home_loc()
+        fc = fc or self.cached_home()
+        if not loc or not fc:
             return None
-        hit = self._c.get(f"forecast:{loc[0]:.2f},{loc[1]:.2f}")
-        if not hit or time.time() - hit[0] > 1800 or not hit[1]:
-            return None
-        fc = hit[1]
         n, d = fc.get("now") or {}, (fc.get("daily") or [{}])[0]
         tonight = fc.get("tonight_low")
         pt = self._c.get(f"points:{loc[0]:.2f},{loc[1]:.2f}")

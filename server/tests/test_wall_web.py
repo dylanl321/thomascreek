@@ -136,7 +136,8 @@ def test_the_editor_saves_checks_copies_and_puts_the_starter_back(hub, people, h
     assert hub.wall.screens()["kitchen"]["name"] == "Kitchen two"
     # Taking the pages and the background off again.
     _save(home_client, csrf, "kitchen", {**doc, "pages": [], "background": None})
-    assert not {"pages", "background"} & set(hub.wall.screens()["kitchen"])
+    plain = hub.wall.screens()["kitchen"]
+    assert "pages" not in plain and plain["background"] is None  # not the starter's sky: taken off on purpose
     # A new id saves a copy, never over another screen.
     assert _save(home_client, csrf, "kitchen", doc, "kitchen_copy").json()["url"].endswith("edit=kitchen_copy#editor")
     assert "kitchen_copy" in hub.wall.screens()
