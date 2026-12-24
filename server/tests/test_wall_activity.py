@@ -9,6 +9,7 @@ import pytest
 from hub import wallactivity
 from hub.routes.wall_web import home_screens
 from hub.wallactivity import answer
+from hub.wallmedia import Screen
 
 from .test_wall_screens import _tablet
 
@@ -77,6 +78,26 @@ def test_paused_for_long_is_over(hub, tablet, monkeypatch):
     later = time.time() + 31 * 60
     monkeypatch.setattr(wallactivity.time, "time", lambda: later)
     assert _screen(tablet)["screen"]["id"] == "basement"
+
+
+def test_a_place_that_never_moves_is_a_pause_too(hub, tablet, monkeypatch):
+    """Seen in the basement (Dec 23 2026): an episode stood at 61% for forty minutes and the TV never said paused."""
+    at, now = time.time(), {"state": "playing", "title": "Psych", "position_s": 800}
+    monkeypatch.setattr(hub.wall_media, "screen", lambda _s, _p: Screen("Projector", "tv1"))
+    monkeypatch.setattr(hub.wall_media, "now", lambda _s, _sc: dict(now))
+
+    def shown(minutes):
+        monkeypatch.setattr(wallactivity.time, "time", lambda: at + minutes * 60)
+        return _screen(tablet)["screen"]["id"]
+
+    assert shown(0) == shown(25) == "basement_movie"
+    now["position_s"] = 860
+    assert shown(35) == shown(60) == "basement_movie", "it went on in between"
+    assert shown(70) == "basement"
+    now["position_s"] = 920
+    assert shown(71) == "basement_movie", "and somebody pressed play again"
+    del now["position_s"]
+    assert shown(72) == shown(300) == "basement_movie", "live TV has no place to stand still at"
 
 
 async def test_the_console_has_its_own_view(hub, tablet, monkeypatch):
