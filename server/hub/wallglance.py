@@ -58,18 +58,12 @@ async def glance(cards: "WallCards", s: Subject, tile: Row) -> Row:
             log.warning("glance rule %s failed: %s", rule.__name__, type(exc).__name__)
             continue
         if row:
-            opens = _opens(hub, s, row.pop("about", None))
-            rows.append({**row, "open": opens} if opens else row)
+            ref = row.pop("open", None)     # the full page behind it, when this caller has one (hub/wallpages)
+            rows.append({**row, "open": ref} if hub.wall_pages.may_open(s, ref) else row)
         if len(rows) == MAX_LINES:
             break
-    return {"title": "", "hide": not rows, "card": {"rows": rows}}
-
-
-def _opens(hub: Any, s: Subject, about: str | None) -> str | None:
-    """The full page behind a line (docs/wall.md, "open"), when this hub has that page for this caller."""
-    find = getattr(getattr(hub, "wall_pages", None), "tile_opens", None)
-    got = find(s, about) if about and callable(find) else None
-    return got if isinstance(got, str) else None
+    out: Row = {"title": "", "hide": not rows, "card": {"rows": rows}}
+    return {**out, "open": rows[0]["open"]} if rows and "open" in rows[0] else out
 
 
 def _out_the_door(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -> Row | None:
@@ -100,14 +94,14 @@ def _next_event(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row])
         return None
     at, e = best
     return {"icon": "📅", "name": f"{e['title']} at {clock(at.hour * 60 + at.minute)}",
-            "value": _left(max(1, round((at - now).total_seconds() / 60))), "about": "calendar"}
+            "value": _left(max(1, round((at - now).total_seconds() / 60))), "open": "calendar:"}
 
 
 def _rain(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -> Row | None:
     words = str(fc.get("next_hour") or "")
     if not words or words.startswith("No rain"):
         return None
-    return {"icon": "❄️" if "snow" in words.lower() else "🌧️", "name": words.rstrip("."), "about": "weather"}
+    return {"icon": "❄️" if "snow" in words.lower() else "🌧️", "name": words.rstrip("."), "open": "weather:rain"}
 
 
 def _finished(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -> Row | None:
@@ -117,7 +111,8 @@ def _finished(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -
         words = str(a["status"]).lower()
         if a["available"] and a["type"] in ("washer", "dryer", "dishwasher") and \
                 ("finish" in words or "complete" in words):
-            return {"icon": "🧺" if a["type"] != "dishwasher" else "🍽️", "name": f"{a['name']} is done", "tone": "ok"}
+            return {"icon": "🧺" if a["type"] != "dishwasher" else "🍽️", "name": f"{a['name']} is done", "tone": "ok",
+                    "open": "devices:appliances"}
     return None
 
 
@@ -135,7 +130,7 @@ def _dinner(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -> 
     m = now.hour * 60 + now.minute
     if not d or not d.get("title") or not at - 240 <= m <= at + 30:
         return None
-    return {"icon": "🍽️", "name": f"Dinner: {d['title']}", "value": clock(at), "about": "meals"}
+    return {"icon": "🍽️", "name": f"Dinner: {d['title']}", "value": clock(at), "open": "meals:"}
 
 
 def _holiday(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -> Row | None:
@@ -158,4 +153,4 @@ def _sky(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -> Row
         return None
     d = days[i]
     return {"icon": icon(d.get("symbol")), "name": f"{'Tomorrow' if i else 'Today'}: {str(d['condition']).lower()}, "
-            f"up to {round(d['high'])}°", "about": "weather"}
+            f"up to {round(d['high'])}°", "open": "weather:days"}

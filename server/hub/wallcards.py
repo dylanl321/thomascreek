@@ -575,13 +575,14 @@ class WallCards(WeatherCards):
             if a.get("level") not in ALERT_LEVELS and not a.get("urgent"):
                 continue
             rows.append({"icon": "🌩️", "name": a["event"], "sub": alert_when(a, self._now(), self.hub.policy.tz),
-                         "tone": "alert" if a["level"] == "warning" else "warn"})
-        rows += [{**r, "buttons": []} for r in self._open(s) if r["kind"] != "lights"]
+                         "tone": "alert" if a["level"] == "warning" else "warn", "open": "weather:warnings"})
+        rows += [{**r, "buttons": [], "open": "devices:"} for r in self._open(s) if r["kind"] != "lights"]
         now = self._now()
         if not s.is_child_like and now.hour >= 18 and \
                 now.strftime("%A").lower() == str(self.hub.config.smart.trash_night or "").lower():
             rows.append({"icon": "🗑️", "name": "Trash and recycling go out tonight", "tone": None})
-        return {"hide": not rows, "card": {"rows": rows[:5]}}
+        rows = [{k: v for k, v in r.items() if k != "open" or self.hub.wall_pages.may_open(s, v)} for r in rows[:5]]
+        return {"hide": not rows, "card": {"rows": rows}}
 
     # ------------------------------------------------------------ looking forward to
 

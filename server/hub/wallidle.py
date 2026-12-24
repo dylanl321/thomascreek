@@ -1,8 +1,7 @@
 """What a wall tablet shows while nobody uses it: the screensaver through the day, the house behind it, and the night.
 
-Dylan, Dec 23 2026, wants to choose what is on the screensaver, "like weather, alerts ect", and on Dec 24 more of it. The
-look itself is arranged by `wallscreens.compose_idle`; this is what changes by the hour, so a tablet with an old app
-gets most of it too. Three things:
+Dylan, Dec 23 2026, wants to choose what is on the screensaver, "like weather, alerts ect". The look itself is arranged
+by `wallscreens.compose_idle`; this is what changes by the hour, so a tablet with an old app gets most of it too:
 
 - `through_day`: the look stays, what is on it follows the hour (coats in the morning, dinner and bedtimes later on).
 - The `house` background: pictures of the house drawn for each season and time of day (tools/wall_scenes.py), sent to
@@ -111,8 +110,10 @@ def night_window(h: Any, screen: dict[str, Any]) -> dict[str, Any]:
 
 def night(h: Any, screen: dict[str, Any], face: str) -> dict[str, Any] | None:
     """The screensaver for the night, or None to keep the day's. Tiles with `near` wait until somebody stands there."""
+    from .wallscreens import is_kids        # a child's tablet has a night screen of its own (hub/wallkids.py)
+
     idle = screen["idle"]
-    choice = idle.get("at_night") or ("clock" if idle.get("style") and not screen.get("kids") else "same")
+    choice = idle.get("at_night") or ("clock" if idle.get("style") and not is_kids(screen) else "same")
     if choice == "same":
         return None
     out = {**night_window(h, screen), "dim": 0.0, "layout": [], "background": {"kind": "color", "colors": ["#000000"]}}

@@ -66,7 +66,8 @@ def test_the_light_follows_the_sun(minute, light):
 
 def test_the_house_reaches_the_tablet_as_a_photo_it_can_read(tablet, hub, monkeypatch):
     _at(hub, monkeypatch, "2026-12-24T12:00:00")
-    bg = _idle(hub, tablet, style="scene", shows=["weather"], background={"kind": "house", "motion": "snow"})["background"]
+    bg = _idle(hub, tablet, style="scene", shows=["weather"],
+               background={"kind": "house", "motion": "snow"})["background"]
     assert bg["kind"] == "photo" and bg["motion"] == "snow" and "/christmas-day-wide." in bg["images"][0]
     r = tablet.client.get(bg["images"][0], headers=tablet.h)
     assert r.status_code == 200 and r.content[8:12] == b"WEBP" and "immutable" in r.headers["cache-control"]
@@ -118,6 +119,13 @@ def test_at_night_a_dim_clock_in_the_quiet_hours(tablet, hub):
     assert any(k.startswith("glance@") for k in data)
 
 
+def test_a_screensaver_tile_opens_what_it_opens_on_a_page(tablet, hub, monkeypatch):
+    monkeypatch.setitem(hub.wall_pages.kinds, "weather", None)
+    idle = _idle(hub, tablet, style="clock", shows=["weather"])
+    for part in (idle, idle["night"]):
+        assert next(t for t in part["layout"] if t["tile"] == "weather")["open"] == "weather:hours"
+
+
 def test_the_night_can_be_dark_or_left_alone_and_keeps_the_screens_own_hours(tablet, hub):
     assert _idle(hub, tablet, style="clock", shows=[], at_night="dark")["night"]["layout"] == []
     assert "night" not in _idle(hub, tablet, style="clock", shows=[], at_night="same")
@@ -156,7 +164,10 @@ def test_christmas_eve_and_dinner(tablet, hub, monkeypatch, quiet_house):
     hub.home.dinner = {"title": "Roast chicken"}
     rows = _glance(hub, tablet)["card"]["rows"]
     assert [r["name"] for r in rows] == ["Dinner: Roast chicken", "Christmas is tomorrow"]
-    assert all("about" not in r for r in rows)
+    assert all("open" not in r for r in rows)  # no page for those yet: nothing pretends to open
+    monkeypatch.setitem(hub.wall_pages.kinds, "meals", None)
+    got = _glance(hub, tablet)
+    assert got["open"] == got["card"]["rows"][0]["open"] == "meals:"
 
 
 def test_the_most_pressing_first_and_three_at_most(tablet, hub, monkeypatch, quiet_house):
