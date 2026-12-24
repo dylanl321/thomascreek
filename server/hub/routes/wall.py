@@ -233,6 +233,8 @@ async def house(request: Request, id: str | None = None, c: Caller = Depends(cal
         screen = h.wall.body(c.subject, c.device.get("id"), id)["screen"]
     except WallError as exc:
         raise _fail(exc) from None
+    if c.subject.is_child_like:             # the line may be from the grown-ups' calendar (CHILD_NOT)
+        return await h.wall_house.body(c.subject, c.device.get("id"), screen)
     tile = {"tile": "glance", "x": 0, "y": 0, "w": 12, "h": 1}
     line = (await h.wall_tiles.data(request.app, c.subject, [[tile]])).get("glance@0,0") or {}
     row = next(iter((line.get("card") or {}).get("rows") or []), None)

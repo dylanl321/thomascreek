@@ -308,7 +308,9 @@ def inside(room: dict[str, Any], looks: dict[str, Any], where: Path) -> dict[str
             bpy.data.objects.remove(o)
     mapping = json.loads((ROOMS / room["mapping"]).read_text())
     for f in found:
-        f["entities"] = [e["id"] for e in (mapping["devices"].get(f["lamp"]) or {}).get("entities", []) if e.get("id")]
+        links = (mapping["devices"].get(f["lamp"]) or {}).get("entities", [])
+        # A ceiling fan on a dimmer is a light to Home Assistant and turns the blades: it lights nothing, and a press isn't for it.
+        f["entities"] = [e["id"] for e in links if e.get("id") and not e["id"].endswith("_fan")]
     return {"room": mapping["room_id"], "lamps": found, "suns": suns, "windows": (room.get("sun") or {}).get("bearing_x")}
 
 

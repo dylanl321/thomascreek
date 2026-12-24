@@ -13,6 +13,7 @@ from PIL import Image
 from hub import wallhouse as wh
 from hub.wallscreens import compose_idle
 
+from .test_wall_kids import theo  # noqa: F401
 from .test_wall_screens import _tablet
 
 LAMP = "light.test_kitchen_lamp"
@@ -233,3 +234,14 @@ def test_the_words_leave_the_house_clear(cols, rows):
     assert all(b <= 4 or a >= rows - 2 for _, a, b in taken) and all(b <= rows for *_, b in taken)
     cells = [(x, y) for t in tiles for x in range(t["x"], t["x"] + t["w"]) for y in range(t["y"], t["y"] + t["h"])]
     assert len(cells) == len(set(cells))
+
+
+def test_a_childs_tablet_gets_the_house_and_no_word_from_the_calendar(theo, hub, pictures, monkeypatch):  # noqa: F811
+    async def data(*_):
+        raise AssertionError("the glance line isn't for a child's tablet")
+
+    monkeypatch.setattr(hub.wall_tiles, "data", data)
+    s = hub.subject_for(hub.db.device(theo.device_id), True)
+    assert hub.wall._for(s, [{"tile": "glance", "x": 0, "y": 0, "w": 12, "h": 1}]) == []
+    b = _read(theo)
+    assert "line" not in b and b["outside"]["picture"]
