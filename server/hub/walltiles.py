@@ -17,6 +17,7 @@ import logging
 import re
 import time
 from datetime import datetime, timedelta
+from collections.abc import Callable
 from typing import Any
 
 from . import kidbedtime
@@ -48,6 +49,7 @@ BUS_WARN, BUS_ALERT = 10, 3
 UPSTAIRS_BEFORE_MIN = 15
 OUTSIDE_WAIT_S = 4.0
 TILE_WAIT_S = 0.7                # a slower tile answers with what it last showed, while its read goes on
+TILE_FIRST_S = 1.0               # a tile with nothing kept yet is left out after this, and follows when it is read
 LAST_KEEP_S = 10 * 60            # and never with anything older than this
 SLOW_S = 1.0
 ALWAYS_READ = ("steam", "countdown", "chores", "shopping")  # these answer a press, or must be right to the minute
@@ -83,6 +85,7 @@ class WallTiles:
         self.cards = WallCards(hub)
         self._last: dict[str, tuple[float, dict[str, Any]]] = {}    # what a tile showed, per caller, tile and settings
         self._reading: dict[str, asyncio.Task[dict[str, Any]]] = {}
+        self._late: set[str] = set()  # first reads a tablet is waiting for
 
     # ------------------------------------------------------------ the tiles on one screen
 
@@ -100,14 +103,23 @@ class WallTiles:
                 out = dict(await got if asyncio.iscoroutine(got) else got)
             except Exception as exc:  # noqa: BLE001  one tile failing never takes the others down
                 log.warning("wall tile %s failed: %s", t["tile"], type(exc).__name__)
-                return {"line": "The hub couldn't read this just now"}
+                out = {"line": "The hub couldn't read this just now"}
+                if name:  # said to a tablet that is still waiting; what the tile really showed is worth more
+                    self._last.setdefault(name, (time.monotonic(), out))
+                return out
             if (took := time.monotonic() - began) > SLOW_S:
                 log.info("wall tile %s took %.1f s", t["tile"], took)
             if name:
                 self._last[name] = (time.monotonic(), out)
             return out
 
-        async def one(t: dict[str, Any]) -> dict[str, Any]:
+        def arrived(name: str) -> Callable[[Any], None]:
+            def tell(_task: Any) -> None:
+                self._late.discard(name)
+                self._changed()  # the tablets ask again, and it is kept now
+            return tell
+
+        async def one(t: dict[str, Any]) -> dict[str, Any] | None:
             if t["tile"] in ALWAYS_READ or (t["tile"] == "media" and (t.get("params") or {}).get("style") == "now"):
                 return await read(t, None)
             try:
@@ -121,7 +133,13 @@ class WallTiles:
                 task.add_done_callback(lambda _t: self._reading.pop(name, None))
             at, last = self._last.get(name, (0.0, None))
             if last is None or time.monotonic() - at > LAST_KEEP_S:
-                return await asyncio.shield(task)
+                done, _ = await asyncio.wait({task}, timeout=TILE_FIRST_S)
+                if done:
+                    return task.result()
+                if name not in self._late:
+                    self._late.add(name)
+                    task.add_done_callback(arrived(name))
+                return None
             done, _ = await asyncio.wait({task}, timeout=TILE_WAIT_S)
             if done:
                 return task.result()
@@ -130,8 +148,9 @@ class WallTiles:
         for name in [n for n, (at, _) in self._last.items() if time.monotonic() - at > LAST_KEEP_S]:
             del self._last[name]
         # All at once. The slowest one doesn't set the wait: what it showed a moment ago stands in for it, and its read
-        # goes on for the next time.
-        return dict(zip(wanted, await asyncio.gather(*(one(t) for t in wanted.values())), strict=True))
+        # goes on for the next time. One with nothing to show yet is left out: the tablet says it is reading.
+        got = await asyncio.gather(*(one(t) for t in wanted.values()))
+        return {k: v for k, v in zip(wanted, got, strict=True) if v is not None}
 
     # ------------------------------------------------------------ steam shower
 

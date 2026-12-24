@@ -125,7 +125,8 @@ tree, energy, ask, steam, countdown, media`
 page and the screensaver). A tile with `data` (the same kind in the same place on two pages, set up
 differently) is found at that key instead. Read it on a new screen, about every 30 s, and on the `wall_data` event. Every tile may carry `line`, the
 plain words to show when there is nothing else (one that fails never takes the others down). A tile that takes longer than
-0.7 s answers with what it last showed that caller, at most ten minutes old, and is up to date at the next read. The steam
+0.7 s answers with what it last showed that caller, at most ten minutes old, and is up to date at the next read. A tile with nothing kept yet is
+left out after 1 s (draw "reading"); `wall_data` on the events stream says when it is there. The steam
 shower, countdowns, chores and the shopping list are always read first, and what a TV plays is always this second's.
 
 | tile | body | presses |
