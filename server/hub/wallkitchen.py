@@ -52,6 +52,11 @@ class KitchenCards:
                                                "The recipe didn't answer. It is asked again shortly.")
         return got
 
+    def _opens(self, s: Subject) -> dict[str, str]:
+        """A tap opens the whole recipe: step by step, with a button for each time a step names."""
+        ref = f"recipe:{(self.hub.home.dinner or {}).get('slug') or ''}"
+        return {"open": ref} if ref != "recipe:" and self.hub.wall_pages.may_open(s, ref) else {}
+
     async def tonight(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         dinner = self.hub.home.dinner
         if not dinner or not dinner.get("title"):
@@ -69,7 +74,7 @@ class KitchenCards:
             sub += f" · takes {takes // 60} h {takes % 60:02d}" if takes >= 60 else f" · takes {takes} min"
             if now.hour * 60 + now.minute <= begin:
                 sub += f", so start by {clock(begin)}"
-        return {"card": {"icon": "🍽️", "big": dinner["title"], "sub": sub}}
+        return {"card": {"icon": "🍽️", "big": dinner["title"], "sub": sub}, **self._opens(s)}
 
     async def recipe(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         """Tonight's recipe: `params.part` is `steps` or `ingredients`."""
@@ -83,8 +88,8 @@ class KitchenCards:
             rows = [{"name": str(i).strip()} for i in r.get("ingredients") or [] if str(i or "").strip()]
             serves = str(r.get("servings") or "").strip()
             return {"title": "Ingredients", "line": (f"For {serves}" if serves.isdigit() else None) if rows
-                    else "The recipe lists no ingredients", "card": {"rows": rows[:40]}}
+                    else "The recipe lists no ingredients", "card": {"rows": rows[:40]}, **self._opens(s)}
         steps = [" ".join(str(x).split()) for x in r.get("steps") or [] if str(x or "").strip()]
         text = "\n\n".join(f"{n}. {x}" for n, x in enumerate(steps, 1))
         return {"title": r.get("title") or "Recipe", "line": None if text else "The recipe has no steps written down",
-                "card": {"text": text[:STEPS_MOST]} if text else {}}
+                "card": {"text": text[:STEPS_MOST]} if text else {}, **self._opens(s)}

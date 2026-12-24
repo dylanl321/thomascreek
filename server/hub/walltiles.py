@@ -52,7 +52,7 @@ TILE_WAIT_S = 0.7                # a slower tile answers with what it last showe
 TILE_FIRST_S = 1.0               # a tile with nothing kept yet is left out after this, and follows when it is read
 LAST_KEEP_S = 10 * 60            # and never with anything older than this
 SLOW_S = 1.0
-ALWAYS_READ = ("steam", "countdown", "chores", "shopping")  # these answer a press, or must be right to the minute
+ALWAYS_READ = ("steam", "countdown", "chores", "shopping", "timers", "notes")  # these answer a press
 # A meter for the whole house, by name; anything else that reports watts is one appliance.
 WHOLE_HOUSE = ("whole house", "whole home", "house power", "home power", "mains", "main panel", "total power", "grid")
 # How a power meter's name ends in Home Assistant (Emporia, TP-Link and others): the wall says what it measures.
