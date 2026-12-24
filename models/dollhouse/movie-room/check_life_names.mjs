@@ -10,7 +10,7 @@ const EXPECT = {
     'prop_throw_blanket', 'prop_open_book', 'prop_mug', 'prop_shoes', 'prop_toy', 'chandelier_bulb_1', 'chandelier_lower_bulb_1', 'table_lamp_shade', 'sconce_left_bulb_1', 'sconce_right_bulb_1', 'fire_flame_1', 'light_fireplace', 'tv_screen', 'exterior_deck'],
   kitchen: ['prop_mug', 'prop_kettle', 'prop_mail', 'prop_dishes', 'prop_cutting_board', 'prop_detergent', 'prop_laundry_basket', 'prop_catch_all_bowl', 'prop_table_runner', 'under_cabinet_toe_kick', 'light_toe_kick_island_front', 'washer_drum', 'dryer_drum', 'glow_washer_drum', 'glow_dryer_drum',
     'table_lamp_booth_shade', 'dining_pendant_bulb', 'exterior_yard', 'living_room_glimpse', 'sunroom_glimpse'],
-  movie: ['prop_popcorn_bowl', 'prop_popcorn_bowl_2', 'prop_drink', 'prop_drink_2', 'prop_throw_blanket', 'fireplace_curtain_1', 'fireplace_curtain_2', 'screen_curtain_1', 'screen_curtain_2', 'rear_black_curtain_cut',
+  movie: ['prop_popcorn_bowl', 'prop_popcorn_bowl_2', 'prop_drink', 'prop_drink_2', 'prop_throw_blanket', 'fireplace_curtain_1', 'fireplace_curtain_2', 'fireplace_curtain_3', 'fireplace_curtain_4', 'screen_curtain_1', 'screen_curtain_2', 'rear_black_curtain_cut', 'rear_black_curtain_side_cut',
     'table_lamp_1_shade', 'table_lamp_2_shade', 'flower_light_head', 'flower_light_bloom_1', 'screen_surface', 'exterior_patio', 'french_door_1_porch_glimpse', 'french_door_2_porch_glimpse'],
   bedroom: ['prop_throw_blanket', 'prop_open_book', 'prop_shoes', 'prop_laundry_basket', 'prop_lamp', 'ceiling_fan_blades', 'dresser_lamp_shade', 'sconce_left_shade', 'sconce_right_shade', 'dresser', 'tv', 'tv_screen', 'anchor_tv'],
 };

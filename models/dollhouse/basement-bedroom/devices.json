@@ -368,9 +368,9 @@
       {
         "name": "prop_laundry_basket",
         "world_position_m": [
-          0.45,
+          3.5,
           0,
-          4.1
+          4.05
         ],
         "parent": "basement_bedroom"
       }
