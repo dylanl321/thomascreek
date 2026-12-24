@@ -108,7 +108,16 @@ On a screen, a page or the screensaver (a page or screensaver without one shows 
 `player`, `volume`, `scope`, `dim`. Unknown params are ignored by the app.
 
 `summary, rooms_bar, clock, weather, room, scenes, people, doors, cameras, now_playing, today, dinner, chores, alerts,
-tree, energy, ask, steam, countdown, media`
+tree, energy, ask, steam, countdown, media, floor, coming_up`
+
+- `floor` (app 0.9.0): a floor of the house to touch, from `/v1/wall/map` and `/now`: the main page of the kitchen, basement,
+  master and default starters. The app draws it; the body fills nothing.
+- `coming_up` (app 0.9.0): one card row, or `hide`: a timer, a warning, a door left open, dinner within the hour, an event
+  within an hour and a half, in that order.
+- `clock` with `params.line: "weather"` has the weather in the line under the time, and `scenes` with `bare` shows only
+  the scenes named in `params.scenes`, as words.
+- A starter's `before` is its main page for an app older than 0.9.0. It never reaches a tablet, and a screen somebody saved
+  is sent as they saved it.
 
 - `summary`: the hub's one-line house sentence (the phone's Now line). A tap opens the house in 3D (`map:`).
 - `rooms_bar`: room chips with a short state; a tap opens that room's panel.

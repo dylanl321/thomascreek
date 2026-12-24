@@ -145,6 +145,31 @@ def test_many_cameras_on_one_side_stand_apart(hub, tablet, monkeypatch):
     assert x0 < xs[0] and xs[-1] < x1 and min(b - a for a, b in zip(xs, xs[1:], strict=False)) > (x1 - x0) / 6
 
 
+def test_a_room_drawn_by_hand_on_the_plan_stands_where_it_was_drawn(hub, tablet, people, tmp_path):
+    hub.home.areas["basement_entry"] = {"id": "basement_entry", "name": "Basement Entry", "floor_id": None}
+    hub.home.areas["store"] = {"id": "store", "name": "Basement Garage", "floor_id": None}
+    _state(hub, "light.stairs", "on", "basement_entry", friendly_name="Basement Entry Stairs")
+    _state(hub, "light.store", "off", "store", friendly_name="Basement Garage Light")
+    avery = people["phones"]["Avery"]
+    _one_room_scan(tmp_path, avery, "Basement Entry Down Stairs", A, [DOOR], World(), "20261115-090000-entry")
+    x0, z0, x1, z1 = shapes.bounds([_rooms(_get(tablet, MAP))["basement_entry"]["outline"]])
+    beside = [[x1 + 0.15, z0], [x1 + 4, z0], [x1 + 4, z1], [x1 + 0.15, z1]]
+    desk = [[x0 + 1, z0 + 1], [x0 + 2, z0 + 1], [x0 + 2, z0 + 1.5], [x0 + 1, z0 + 1.5]]
+    said = avery.client.put("/v1/scans/house/fixes", headers=avery.h, json={"rooms": {"Basement Entry Down Stairs": {
+        "spaces": [{"name": "Basement Garage", "outline": beside}], "items": [{"name": "Desk", "outline": desk}]}}})
+    assert said.status_code == 200, said.text
+    got = _get(tablet, MAP)
+    rooms = _rooms(got)
+    assert shapes.bounds([rooms["store"]["outline"]]) == pytest.approx((x1 + 0.15, z0, x1 + 4, z1), abs=0.02)
+    assert rooms["store"]["drawn"] == "sketch" and "Basement Garage" in got["not_scanned"]
+    assert "Garage" not in (got["floors"][-1]["note"] or ""), "its place is no guess any more"
+    assert any(shapes.inside(f, (x0 + 1.5, z0 + 1.2)) for f in rooms["basement_entry"]["furniture"])
+
+    # A place set on the map's own page still wins.
+    hub.wall_map.arrange({"rooms": {"store": {"x": 40, "z": 40}}})
+    assert _rooms(_get(tablet, MAP))["store"]["outline"][0] == [40, 40]
+
+
 def test_a_scan_of_no_known_room_doesnt_take_the_cameras(hub, tablet, people, cams, tmp_path):
     hub.home.entity_area.pop("camera.driveway")
     _one_room_scan(tmp_path, people["phones"]["Avery"], "Wine Store", A, [DOOR], World(), "20261115-090000-wine")
@@ -202,6 +227,17 @@ def test_what_is_lit_open_playing_warm_and_moving(hub, tablet):
     assert living["moving"] and living["glow"] == 0 and living["open"] == ["Closet"] and living["tone"] == "warn"
     assert got["line"] == "Closet open. 1 light on. Movement in Living Room"
     assert got["pins"]["light.kitchen"]["line"] == "50%"
+
+
+def test_a_room_is_dimmed_as_one_by_who_may_and_says_what_stands_open(hub, tablet):
+    _state(hub, "light.k2", "off", "kitchen", friendly_name="Sink")
+    _state(hub, "binary_sensor.closet", "on", "living_room", _iso(3), device_class="door", friendly_name="Closet")
+    rooms = _get(tablet, NOW)["rooms"]
+    assert rooms["kitchen"]["level"] == 50, "of the lamps that are on"
+    assert rooms["kitchen"]["dim"] == {"action": "room.lights", "target": "kitchen", "param": "brightness"}
+    assert rooms["living_room"]["open_line"] == "Closet open" and not rooms["kitchen"].get("open_line")
+    _state(hub, "light.kitchen", "on", "kitchen", supported_color_modes=["onoff"])
+    assert "dim" not in _get(tablet, NOW)["rooms"]["kitchen"], "nothing there dims"
 
 
 def test_a_press_switches_a_light_asks_twice_for_a_lock_and_never_moves_the_garage(hub, tablet):

@@ -1,7 +1,7 @@
 {
  "room": "dylans",
  "floor": [
-  -0.2,
+  -1.15,
   -0.2,
   4.2,
   4.7
@@ -9,16 +9,16 @@
  "height": 2.51,
  "view": {
   "position": [
-   -5.0,
+   -5.4,
    9.4,
-   9.6
+   9.9
   ],
   "target": [
-   2.0,
-   0.45,
-   2.1
+   1.6,
+   0.35,
+   2.4
   ],
-  "fov": 31
+  "fov": 34
  },
  "spots": {
   "light.dylans_bedroom_up_light_left": [

@@ -39,8 +39,9 @@ WARM = "#ffce92"
 # living room and both share the wall to the deck, so these two are known; the others are set out beside what is known.
 TOGETHER = {"living_room": (0.0, 0.0), "kitchen": (0.0, 6.82)}
 
-WALL, LOW, SILL, SEAT, STEP = 2.3, 0.7, 0.9, 0.55, 0.18     # heights in metres
+WALL, LOW, SILL, SEAT, STEP = 2.3, 0.25, 0.9, 0.55, 0.18     # heights in metres
 THICK = 0.1
+SLAB = 0.2
 FINE = 0.9          # a pool of light needs a corner about this often
 SCAN = {"floor": (178, 152, 122), "wall": (206, 201, 190), "top": (236, 231, 220), "thing": (128, 138, 134)}
 MOST = 6 << 20      # bytes in one mesh
@@ -163,6 +164,66 @@ def footprint(floor: list[float], turn: int = 0) -> tuple[float, float, float, f
     return min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
 
 
+# ----------------------------------------------------------------- a model in the place of a scanned room
+STRETCH = (0.7, 1.4)    # beyond this the scan and the model are not of the same room as it is now
+STANDS = (0.3, 1.2)     # metres off the floor where furniture is told from walls and lamps
+FREE = 0.45             # and this far from the walls
+
+
+def fitted(model: Model, size: tuple[float, float], turn: int) -> Model:
+    """The model as wide and deep as `size`, once turned. One that is far off keeps its own size."""
+    x0, z0, x1, z1 = model.about["floor"]
+    want = size if turn % 2 == 0 else (size[1], size[0])
+    kx, kz = want[0] / (x1 - x0), want[1] / (z1 - z0)
+    if not all(STRETCH[0] <= k <= STRETCH[1] for k in (kx, kz)):
+        return model
+    most = max(kx, kz, 1.0)
+    corners, count, scale, wide = struct.unpack_from("<IIfI", model.body, 4)
+    body = bytearray(model.body)
+    struct.pack_into("<f", body, 12, scale * most)
+    at = array("h", bytes(body[20:20 + corners * 20]))
+    for i in range(0, corners * 10, 10):
+        at[i], at[i + 1], at[i + 2] = (round(at[i] * kx / most), round(at[i + 1] / most), round(at[i + 2] * kz / most))
+    body[20:20 + corners * 20] = at.tobytes()
+
+    def moved(p: list[float]) -> list[float]:
+        return [p[0] * kx, p[1], p[2] * kz]
+
+    about = {**model.about, "floor": [x0 * kx, z0 * kz, x1 * kx, z1 * kz],
+             "spots": {e: moved(p) for e, p in (model.about.get("spots") or {}).items()}}
+    if view := model.about.get("view"):
+        about["view"] = {**view, "position": moved(view["position"]), "target": moved(view["target"])}
+    return Model(model.key, bytes(body), about)
+
+
+def likely_turn(model: Model, room: dict[str, Any]) -> int:
+    """Which way round a model stands in a scanned room: the way its furniture lies on the furniture the scan saw, and
+    among equals the way that needs the least stretching."""
+    x0, z0, x1, z1 = shapes.bounds([room["outline"]]) or (0, 0, 1, 1)
+    wide, deep = x1 - x0, z1 - z0
+    corners, _, scale, _ = struct.unpack_from("<IIfI", model.body, 4)
+    at = array("h", model.body[20:20 + corners * 20])
+    a0, b0, a1, b1 = model.about["floor"]
+    # Where its furniture stands, from 0 to 1 along the model's own sides; each spot counts once.
+    spots = set()
+    for i in range(0, corners * 10, 10):
+        x, y, z = at[i] * scale, at[i + 1] * scale, at[i + 2] * scale
+        if STANDS[0] < y < STANDS[1] and a0 + FREE < x < a1 - FREE and b0 + FREE < z < b1 - FREE:
+            spots.add((round((x - a0) / (a1 - a0), 1), round((z - b0) / (b1 - b0), 1)))
+    best = (-math.inf, 0)
+    for turn in range(4):
+        f = footprint(model.about["floor"], turn)
+        w, d = f[2] - f[0], f[3] - f[1]
+        squeeze = abs(math.log(wide / w)) + abs(math.log(deep / d))
+        hits = 0
+        for u, v in spots:
+            x, z = turned((a0 + u * (a1 - a0), b0 + v * (b1 - b0)), turn)
+            p = x0 + (x - f[0]) / w * wide, z0 + (z - f[1]) / d * deep
+            hits += any(shapes.inside(o, p) for o in room.get("furniture") or [])
+        best = max(best, (hits / max(1, len(spots)) - squeeze, -turn))
+    return -best[1]
+
+
 # ----------------------------------------------------------------------------------------- raising a room from its plan
 Point = tuple[float, float, float]
 
@@ -240,10 +301,21 @@ class _Mesh:
         for s in sides or [1, -1]:
             self.quad((a[0], 0, a[1]), (b[0], 0, b[1]), (b[0], high, b[1]), (a[0], high, a[1]),
                       (s * n[0], 0.0, s * n[2]), colors["wall"])
-        out = (0.0, 0.0) if len(sides) != 1 else (-sides[0] * n[0] * THICK, -sides[0] * n[2] * THICK)
-        if len(sides) == 1:
+        # A tall wall has no top: seen from outside that would be all there is of it, a strip in the air.
+        if len(sides) == 1 and high <= LOW:
+            out = -sides[0] * n[0] * THICK, -sides[0] * n[2] * THICK
             self.quad((a[0], high, a[1]), (b[0], high, b[1]), (b[0] + out[0], high, b[1] + out[1]),
                       (a[0] + out[0], high, a[1] + out[1]), (0.0, 1.0, 0.0), colors["top"])
+
+    def edge(self, a: Any, b: Any, deep: float, color: tuple[int, int, int]) -> None:
+        """The side of the floor's slab, seen from outside: what a room stands on in a doll's house."""
+        length = math.dist(a, b)
+        if length < 0.02:
+            return
+        n = (-(b[1] - a[1]) / length, (b[0] - a[0]) / length)
+        if shapes.inside(self.outline, ((a[0] + b[0]) / 2 + n[0] * 0.05, (a[1] + b[1]) / 2 + n[1] * 0.05)):
+            n = (-n[0], -n[1])
+        self.quad((a[0], -deep, a[1]), (b[0], -deep, b[1]), (b[0], 0, b[1]), (a[0], 0, a[1]), (n[0], 0.0, n[1]), color)
 
     def done(self) -> bytes:
         scale = max((abs(v) for p in self.points for v in p), default=1.0) / 32000 or 1.0
@@ -304,6 +376,8 @@ def raised(room: dict[str, Any]) -> tuple[Model, float, float]:
     outline = [at(p) for p in room["outline"]]
     m = _Mesh(outline, at(room["label"]), max(1.2, min(x1 - x0, z1 - z0) * 0.55))
     m.flat(outline, 0.0, colors["floor"])
+    for a, b in zip(outline, [*outline[1:], outline[0]], strict=True):
+        m.edge(a, b, SLAB, colors["top"])
     if real:
         for w in room["walls"]:
             m.wall(at(w[:2]), at(w[2:]), WALL, colors)

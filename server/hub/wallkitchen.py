@@ -63,6 +63,15 @@ class KitchenCards:
         """A tap opens the whole recipe: step by step, with a button for each time a step names."""
         return {"open": f"recipe:{slug}"} if slug and self.hub.wall_pages.may_open(s, f"recipe:{slug}") else {}
 
+    async def _begin(self, dinner: dict[str, Any], at: int) -> int | None:
+        """The minute of the day to start cooking for dinner at `at`, where the recipe says how long it takes."""
+        try:
+            recipe = await self._recipe(dinner.get("slug"))
+        except Exception:  # noqa: BLE001  what's for dinner is known without its recipe
+            return None
+        takes = _iso_minutes((recipe or {}).get("total_time"))
+        return at - takes if takes and takes < at else None
+
     async def tonight(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         dinner = self.hub.home.dinner
         if not dinner or not dinner.get("title"):
@@ -72,14 +81,9 @@ class KitchenCards:
             return {"line": "Nothing planned for tonight"}
         at = hm(self.hub.config.smart.dinner_time, 1095)
         sub = f"At {clock(at)}"
-        try:
-            recipe = await self._recipe(dinner.get("slug"))
-        except Exception:  # noqa: BLE001  what's for dinner is known without its recipe
-            recipe = None
-        takes = _iso_minutes((recipe or {}).get("total_time"))
-        now = self._now()
-        if takes and takes < at:
-            begin = at - takes
+        begin, now = await self._begin(dinner, at), self._now()
+        if begin is not None:
+            takes = at - begin
             sub += f" · takes {takes // 60} h {takes % 60:02d}" if takes >= 60 else f" · takes {takes} min"
             if now.hour * 60 + now.minute <= begin:
                 sub += f", so start by {clock(begin)}"

@@ -26,20 +26,21 @@ PATH = "/admin/wall"
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Time and weather", ("clock", "weather", "outside", "radar", "rain", "hourly", "forecast", "warnings",
                           "wear", "sun", "moon", "outlook")),
-    ("Family", ("today", "calendar", "chores", "countdown", "days_until", "trips", "bedtimes", "people", "games",
-                "note", "notes", "photo", "question")),
+    ("Family", ("today", "calendar", "coming_up", "chores", "countdown", "days_until", "trips", "bedtimes", "people",
+                "games", "note", "notes", "photo", "question")),
     ("For a child's room", ("my_day", "my_week", "my_lights", "my_colors", "sleep", "call_grownup", "kid_stars",
                               "kid_timer", "kid_quiz", "kid_joke", "kid_fact", "kid_move")),
     ("Kitchen", ("dinner", "tonight", "recipe", "meals", "shopping", "timers", "ovens", "appliances", "fridge",
                  "bins")),
-    ("The house", ("summary", "house_3d", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats",
+    ("The house", ("floor", "summary", "house_3d", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats",
                    "room_temps", "lights_on", "open_things", "glance", "doors", "cameras", "activity", "house_mode",
                    "systems", "energy", "batteries", "printer", "console")),
     ("Fun and more", ("media", "music", "now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),
          "summary": (4, 1), "chores": (4, 4), "room": (4, 4), "today": (4, 3), "steam": (6, 4), "now_playing": (6, 2),
-         "media": (12, 8), "ask": (3, 1), "scenes": (6, 2), "people": (4, 2), "doors": (4, 3), "energy": (4, 3),
+         "media": (12, 8), "floor": (12, 6), "ask": (3, 1), "scenes": (6, 2),
+         "people": (4, 2), "doors": (4, 3), "energy": (4, 3),
          "tree": (4, 3)}
 
 # (key, label, kind, choices): kind is select, text, area (a longer text), number, date, check, room or photos.
