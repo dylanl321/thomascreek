@@ -59,6 +59,13 @@ def hour_words(t: str, now: datetime) -> str:
     return hour if days <= 0 else f"{hour} tomorrow" if days == 1 else f"{hour} on {at:%A}"
 
 
+def seen_card(seen: dict[str, Any]) -> dict[str, Any]:
+    """Rain the radar shows over the house and the forecast missed."""
+    return {"icon": "❄️" if seen["snow"] else "🌧️", "art": seen["art"], "big": seen["words"],
+            "tone": "warn" if seen["words"].startswith("Heavy") else None,
+            "sub": f"On the radar at {seen['at']}. The forecast missed it."}
+
+
 class WeatherCards:
     hub: Any
 
@@ -85,6 +92,8 @@ class WeatherCards:
 
     async def rain(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         fc = await self._forecast()
+        if fc.get("seen"):
+            return {"line": None, "card": seen_card(fc["seen"])}
         soon = fc.get("minutely") or []
         if any((m.get("precip") or 0) >= DRY for m in soon):
             snowy = str(fc.get("next_hour") or "").startswith(("Snow", "Heavy snow"))
@@ -139,8 +148,8 @@ class WeatherCards:
             level = a.get("level")
             if s.is_child_like and level != "warning":
                 continue  # the Weather page's own rule for children: warnings, by name only
-            rows.append({"icon": "🌩️", "name": a["event"], "value": when[0].lower() + when[1:] if when else None,
-                         "sub": None if s.is_child_like else a.get("headline"),
+            # The Weather Service's own headline repeats the name and the hours at length; the warning's page has it.
+            rows.append({"icon": "🌩️", "name": a["event"], "sub": when,
                          "tone": "alert" if level == "warning" else "warn" if level == "watch" else None,
                          **({} if s.is_child_like or not a.get("id") else {"open": f"weather:warning/{a['id']}"})})
         return {"line": None if rows else "No weather warnings", "card": {"rows": rows[:6]}}

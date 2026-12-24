@@ -305,13 +305,21 @@ def test_a_timer_waits_goes_on_and_stops(tablet, hub):
     assert _act(tablet, "timer.more", tid, minutes=1).status_code == 404
 
 
+def test_a_finger_that_lands_twice_starts_one_timer(tablet, hub, monkeypatch):
+    s, now = hub.subject_for(hub.db.device(tablet.device_id), True), time.time()
+    for after, running in ((0, 1), (0.4, 1), (5, 2)):  # a second one of the same length is fine a moment later
+        monkeypatch.setattr("hub.walltimers.time.time", lambda at=now + after: at)
+        assert _act(tablet, "timer.start", minutes=5).status_code == 200
+        assert len(hub.wall_timers.view(s)) == running
+
+
 def test_timers_refuse_nonsense_and_children(tablet, hub, people):
     for params in ({}, {"minutes": 0}, {"minutes": 9999}, {"minutes": True}, {"minutes": 5, "sound": "x"}):
         assert _act(tablet, "timer.start", **params).status_code == 400
     assert _act(people["phones"]["Theo"], "timer.start", minutes=5).status_code == 403
-    for _ in range(8):
-        assert _act(tablet, "timer.start", minutes=5).status_code == 200
-    r = _act(tablet, "timer.start", minutes=5)
+    for n in range(8):
+        assert _act(tablet, "timer.start", minutes=5 + n).status_code == 200
+    r = _act(tablet, "timer.start", minutes=20)
     assert r.status_code == 409 and "Stop one first" in r.json()["message"]
 
 

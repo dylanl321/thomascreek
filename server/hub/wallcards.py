@@ -27,6 +27,7 @@ from statistics import median
 from typing import Any, Awaitable, Callable
 
 from . import kept, kidbedtime, wallkids
+from .forecast import with_rain_seen
 from .home import iso
 from .policy import Subject
 from .smart import alert_when, clock
@@ -268,12 +269,13 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             return await self.hub.forecasts.forecast(*home)
 
         try:
-            return await asyncio.wait_for(read(), WAIT_S) or {}
+            fc = await asyncio.wait_for(read(), WAIT_S) or {}
         except Unread:
             raise
         except Exception as exc:  # noqa: BLE001
             log.info("wall forecast: %s", type(exc).__name__)
             raise Unread("The forecast didn't answer. It is asked again shortly.") from None
+        return with_rain_seen(fc, await self.hub.wall_radar.over_home())
 
     async def hourly(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         fc = await self._forecast()

@@ -19,6 +19,11 @@ Code: `hub/wallpages/weather.py`. Every number is the Weather page's own (`hub/f
 A warning in force is on top of every tab. Children see the forecast and a warning's name, not its text and no radar.
 A forecast that doesn't answer is a 503 with words to show; a day or warning that has passed is a 404.
 
+Rain the radar shows over the house and the forecast missed is put right everywhere on the wall (`with_rain_seen` in
+`hub/forecast.py`, the reading in `WallRadar.over_home`): the hour now, the line about the next two hours, the rain tile
+and page say that it is raining, seen on the radar, and give no end. United States only, from a scan of the last twenty
+minutes. A forecast that already has the rain is left alone, and the phones' Weather page does not have this yet.
+
 Rows, columns and cards may carry `art`, the name of a moving icon in the app (`hub/weather.py`), next to `icon`, the
 emoji an app without that picture shows.
 

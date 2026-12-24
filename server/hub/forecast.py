@@ -203,10 +203,14 @@ def nws_tonight(periods: list[dict[str, Any]]) -> int | None:
     return None
 
 
+WET_NOW = 0.005                    # inches in 15 minutes
+SNOW = (71, 73, 75, 77, 85, 86)
+
+
 def next_hour(soon: list[dict[str, Any]], hours: list[dict[str, Any]], now: dict[str, Any]) -> str:
     """One plain line about rain or snow in the next two hours."""
     wet = [(i, s["precip"] or 0) for i, s in enumerate(soon)]
-    snowy = now.get("code") in (71, 73, 75, 77, 85, 86)
+    snowy = now.get("code") in SNOW
     what = "Snow" if snowy else "Rain"
     if not wet:
         return ""
@@ -221,6 +225,27 @@ def next_hour(soon: list[dict[str, Any]], hours: list[dict[str, Any]], now: dict
         return "No rain in the next two hours."
     heavy = max(v for _, v in wet) >= 0.1
     return f"{'Heavy ' + what.lower() if heavy else what} starting in about {start * 15} min."
+
+
+def with_rain_seen(fc: dict[str, Any], seen: dict[str, Any] | None) -> dict[str, Any]:
+    """The forecast put right by the radar: rain over the house that the forecast missed. `seen` is
+    `{inches: in 15 minutes, at: "1:10 am"}` (hub/wallradar.py). The forecast's own next hours are no guide to when it
+    ends, so none is given. A forecast that already says it is raining stays as it is, and so does the kept copy."""
+    soon = fc.get("minutely") or []
+    if not seen or seen["inches"] < WET_NOW or (soon and (soon[0].get("precip") or 0) >= WET_NOW):
+        return fc
+    n = fc.get("now") or {}
+    snowy = n.get("code") in SNOW or (n.get("temp") is not None and n["temp"] <= 32)
+    step = 0 if seen["inches"] < 0.025 else 1 if seen["inches"] < 0.075 else 2
+    code = ((71, 73, 75) if snowy else (61, 63, 65))[step]
+    day = bool(n.get("is_day", True))
+    what = ("Light ", "", "Heavy ")[step] + ("snow" if snowy else "rain")
+    sky = {"code": code, "symbol": symbol(code, day), "art": art(code, day)}
+    hours = fc.get("hourly") or []
+    return {**fc, "now": {**n, **sky, "condition": words(code)},
+            "hourly": [{**hours[0], **sky, "rain_chance": 100}, *hours[1:]] if hours else hours,
+            "next_hour": f"{what[0].upper()}{what[1:]} now, seen on the radar.",
+            "seen": {"words": f"{what[0].upper()}{what[1:]} now", "at": seen["at"], "art": sky["art"], "snow": snowy}}
 
 
 # ---------------------------------------------------------------------------

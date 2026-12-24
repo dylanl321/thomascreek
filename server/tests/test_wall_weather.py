@@ -194,6 +194,46 @@ def test_rain_soon_shows_each_quarter_hour_or_when_it_is_next_likely(tablet, hub
     assert _show(hub, tablet, {"tile": "rain"})["rain"]["card"]["sub"] == "62% chance around 9 pm"
 
 
+def test_an_echo_is_read_by_its_color_and_becomes_an_amount():
+    assert [R.echo(_picture(c), 128, 0) for c in ((65, 105, 163, 255), (15, 188, 21, 255), (255, 226, 0, 255),
+                                                  (248, 0, 0, 255), (248, 0, 0, 0))] == [10, 24, 40, 50, 0]
+    assert [round(R.inches(d), 3) for d in (0, 20, 30, 40, 50)] == [0, 0.004, 0.023, 0.12, 0.624]
+
+
+def _scan(sky, color, minutes_old=4):
+    at = datetime.now(timezone.utc) - timedelta(minutes=minutes_old)
+    sky.list.mock(return_value=httpx.Response(200, json={"services": [
+        {"id": "ridge_uscomp_n0q", "utc_valid": f"{at:%Y-%m-%dT%H:%M:00Z}"}]}))
+    sky.radar.mock(return_value=httpx.Response(200, content=_picture(color), headers={"content-type": "image/png"}))
+
+
+HEAVY, NOTHING = (248, 0, 0, 255), (0, 0, 0, 0)
+
+
+@pytest.mark.parametrize(("color", "old", "said"), [(HEAVY, 4, True), (NOTHING, 4, False), (HEAVY, 40, False)])
+def test_rain_on_the_radar_is_never_called_dry(tablet, hub, sky, monkeypatch, color, old, said):
+    _scan(sky, color, old)
+    hour = f"{datetime.now():%Y-%m-%dT%H:00}"
+    _forecast(hub, monkeypatch, next_hour="No rain in the next two hours.", minutely=[{"t": hour, "precip": 0}] * 8,
+              hourly=[{"t": hour, "temp": 50, "rain_chance": 5}] * 6)
+    got = _show(hub, tablet, {"tile": "rain"}, {"tile": "hourly"}, {"tile": "outside"})
+    rain, hourly = got["rain"]["card"], got["hourly"]
+    if said:
+        assert rain["big"] == "Heavy rain now" and rain["art"] == "extreme-rain" and "missed it" in rain["sub"]
+        assert hourly["line"] == "Heavy rain now, seen on the radar."
+        assert [c["sub"] for c in hourly["card"]["columns"]][0] == "100%"
+        assert got["outside"]["card"]["sub"].startswith("Heavy rain")
+    else:
+        assert rain["big"] == "Dry" and hourly["line"] == "No rain in the next two hours."
+
+
+def test_the_radar_never_overrules_a_forecast_that_has_the_rain():
+    fc = {"minutely": [{"t": "", "precip": 0.05}], "now": {}}
+    assert F.with_rain_seen(fc, {"inches": 0.6, "at": "1 am"}) is fc and F.with_rain_seen(fc, None) is fc
+    cold = F.with_rain_seen({"now": {"temp": 28}}, {"inches": 0.03, "at": "1 am"})
+    assert cold["next_hour"] == "Snow now, seen on the radar." and cold["seen"]["snow"]
+
+
 def test_outside_and_what_to_wear(tablet, hub, monkeypatch):
     _forecast(hub, monkeypatch)
     got = _show(hub, tablet, {"tile": "outside"}, {"tile": "wear"})
@@ -208,13 +248,13 @@ def test_warnings_are_named_with_their_end(tablet, hub, monkeypatch):
         {"event": "Wind Advisory", "level": "advisory"}])
     rows = _show(hub, tablet, {"tile": "warnings"})["warnings"]["card"]["rows"]
     assert [(r["name"], r["tone"]) for r in rows] == [("Winter Storm Warning", "alert"), ("Wind Advisory", None)]
-    assert rows[0]["value"].startswith("until ") and rows[0]["sub"] == "Snow"
+    assert rows[0]["sub"].startswith("Until ") and "value" not in rows[0]
     # A watch that ends at 7 tomorrow must not read as one that ended at 7 today.
     _at(hub, monkeypatch, "2026-12-23T19:25:00")
     monkeypatch.setattr(hub.forecasts, "cached_home_alerts", lambda: [
         {"event": "Flood Watch", "level": "watch", "ends": "2026-12-24T19:00:00-05:00"}])
     got = _show(hub, tablet, {"tile": "warnings"}, {"tile": "heads_up"})
-    assert got["warnings"]["card"]["rows"][0]["value"] == "until tomorrow 7 pm"
+    assert got["warnings"]["card"]["rows"][0]["sub"] == "Until tomorrow 7 pm"
     assert got["heads_up"]["card"]["rows"][0]["sub"] == "Until tomorrow 7 pm"
     monkeypatch.setattr(hub.forecasts, "cached_home_alerts", lambda: [])
     assert _show(hub, tablet, {"tile": "warnings"})["warnings"]["line"] == "No weather warnings"
