@@ -225,7 +225,14 @@ class WallMedia:
         shelf = await asyncio.to_thread(upnext.shelf, h, profile, who=sc.who)
         await asyncio.to_thread(tvpicks.warm_rows, h)
         body = tvhome.edit(h, tvpicks.personal_feed(h, profile, sc.who), sc.who, None, kids=sc.kids)
-        going = [i for r in shelf["rows"] if r["id"] in ("continue", "next") for i in r["items"]]
+        going: list[dict[str, Any]] = []
+        shows: set[str] = set()
+        for i in (i for r in shelf["rows"] if r["id"] in ("continue", "next") for i in r["items"]):
+            show = upnext._show_key(i)
+            if show and show in shows:
+                continue    # stopped in the middle of one episode: the next one isn't a second card
+            shows.add(show or "")
+            going.append(i)
         by_id = {str(r.get("id")): r for r in body.get("rows") or []}
         order = [i for i in body.get("layout") or list(by_id) if i in by_id]
         raw = [{"id": "continue", "title": "Continue watching", "items": going}] + [by_id[i] for i in order]
