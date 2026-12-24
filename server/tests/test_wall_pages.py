@@ -71,8 +71,6 @@ def test_a_child_is_neither_offered_nor_given_a_grown_ups_page(hub, people, lamp
 
     child = next(p for p in people["phones"].values() if role(p) == "child")
     subject = hub.subject_for(hub.db.device(child.device_id), True)
-    assert _get(child, "lamp:x").status_code == 200 and hub.wall_pages.may_open(subject, "lamp:x")
-    monkeypatch.setattr(hub.wall_pages, "grown_ups", {"lamp"})
     r = _get(child, "lamp:x")
     assert r.status_code == 403 and "grown-ups" in r.json()["message"]
     assert not hub.wall_pages.may_open(subject, "lamp:x")
@@ -80,6 +78,16 @@ def test_a_child_is_neither_offered_nor_given_a_grown_ups_page(hub, people, lamp
     told = {"type": "wall_page", "data": {"ref": "lamp:x"}}
     assert shape_event(hub, subject, told) is None
     assert shape_event(hub, hub.subject_for(hub.db.device(people["phones"]["Dylan"].device_id), True), told) == told
+
+
+    # A module that says so opens it for them.
+    monkeypatch.setattr(hub.wall_pages, "children", {"lamp"})
+    assert _get(child, "lamp:x").status_code == 200 and hub.wall_pages.may_open(subject, "lamp:x")
+
+
+def test_what_a_child_may_open_is_named_one_by_one(hub):
+    # A new page is for the grown-ups until somebody has checked what a child would see on it.
+    assert hub.wall_pages.children == {"page", "screen", "ask"}
 
 
 def test_every_tile_that_opens_something_is_a_tile_or_on_its_way():

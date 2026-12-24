@@ -6,7 +6,7 @@ from typing import Any
 
 from . import Page
 
-GROWN_UPS = ("camera",)
+CHILDREN = ("page", "screen", "ask")
 
 
 def pages(hub: Any) -> dict[str, Page | None]:
