@@ -184,7 +184,8 @@ One thing in full (a lamp, a day, a recipe), opened over the page from a tile (a
 - `chart`: `{unit?, from, to, min?, max?, series[{name, tone?, kind: line|step|bars|band, dash?, points[[t, value]]}],
   spans?[{name, items[[from, to, label, tone]]}], marks?[{at, label}], stats?[{name, value}], ranges?[{id, title}], range?, line?}`.
   Times are epoch seconds, a `band` has `[t, low, high]`, a null value is a gap, at most 300 points a series.
-- A new kind is a file in `hub/wallpages/` with `pages(hub)`, and `wallpages.check(body)` in its tests. No app build.
+- A new kind is a file in `hub/wallpages/` with `pages(hub)`, and `wallpages.check(body)` in its tests. No app build. A child's
+  tablet opens only the kinds the file names in `CHILDREN`.
 
 **Watch.** Films and shows, played on the room's TV (Dylan, Dec 23 2026: "press a show and have it play on the projector. Via
 Apple TV"). `params.player` is that TV's media player in Home Assistant (or the TV's own name), `params.name` what the room
