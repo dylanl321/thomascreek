@@ -8,8 +8,8 @@ for whoever that TV plays for: the same rows, history and Continue watching, and
 one or a child is picked on it. The provider's grown-up section never shows on a wall, whatever is typed.
 
 A press has to work with everything off. So the hub turns the Apple TV on through Home Assistant, opens Thomas Creek TV
-from its list of apps, queues the title for the app and watches until the app says it plays, saying in `now` which of those
-it is at. A title that never started is taken back, so it can't begin on its own later.
+from its list of apps, queues the title for the app and watches until the app says it plays, saying in `now` which
+of those it is at. A title that never started is taken back, so it can't begin on its own later.
 """
 
 from __future__ import annotations
