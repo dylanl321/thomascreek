@@ -162,61 +162,50 @@
      "tile": "clock",
      "x": 0,
      "y": 0,
-     "w": 4,
+     "w": 3,
      "h": 2
     },
     {
      "tile": "weather",
      "x": 0,
      "y": 2,
-     "w": 4,
+     "w": 3,
      "h": 2
     },
     {
      "tile": "summary",
      "x": 0,
      "y": 4,
-     "w": 4,
-     "h": 2
+     "w": 3,
+     "h": 1
     },
     {
      "tile": "people",
      "x": 0,
-     "y": 6,
-     "w": 4,
-     "h": 1
+     "y": 5,
+     "w": 3,
+     "h": 2
     },
     {
-     "tile": "dinner",
-     "x": 4,
+     "tile": "tonight",
+     "x": 3,
      "y": 0,
-     "w": 4,
-     "h": 3,
-     "params": {
-      "action": "preheat"
-     }
+     "w": 5,
+     "h": 2
     },
     {
-     "tile": "today",
-     "x": 8,
-     "y": 0,
-     "w": 4,
-     "h": 3,
-     "params": {
-      "rows": [
-       "chores",
-       "bedtimes",
-       "next_event",
-       "shopping"
-      ]
-     }
+     "tile": "ovens",
+     "x": 3,
+     "y": 2,
+     "w": 5,
+     "h": 2
     },
     {
      "tile": "room",
-     "x": 4,
-     "y": 3,
-     "w": 8,
-     "h": 4,
+     "x": 3,
+     "y": 4,
+     "w": 5,
+     "h": 3,
      "params": {
       "area": "Kitchen",
       "scenes": [
@@ -228,10 +217,24 @@
      }
     },
     {
+     "tile": "calendar",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 4
+    },
+    {
+     "tile": "shopping",
+     "x": 8,
+     "y": 4,
+     "w": 4,
+     "h": 3
+    },
+    {
      "tile": "rooms_bar",
      "x": 0,
      "y": 7,
-     "w": 10,
+     "w": 9,
      "h": 1,
      "params": {
       "areas": [
@@ -244,9 +247,9 @@
     },
     {
      "tile": "ask",
-     "x": 10,
+     "x": 9,
      "y": 7,
-     "w": 2,
+     "w": 3,
      "h": 1
     }
    ],
@@ -328,6 +331,45 @@
    },
    "name": "Kitchen",
    "pages": [
+    {
+     "name": "Cook",
+     "layout": [
+      {
+       "tile": "recipe",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 8,
+       "params": {
+        "part": "ingredients"
+       }
+      },
+      {
+       "tile": "recipe",
+       "x": 4,
+       "y": 0,
+       "w": 5,
+       "h": 8,
+       "params": {
+        "part": "steps"
+       }
+      },
+      {
+       "tile": "ovens",
+       "x": 9,
+       "y": 0,
+       "w": 3,
+       "h": 2
+      },
+      {
+       "tile": "meals",
+       "x": 9,
+       "y": 2,
+       "w": 3,
+       "h": 6
+      }
+     ]
+    },
     {
      "name": "This week",
      "layout": [
@@ -497,6 +539,75 @@
        }
       }
      ]
+    }
+   ],
+   "activities": [
+    {
+     "when": "oven",
+     "screen": "kitchen_cooking"
+    }
+   ]
+  },
+  "kitchen_cooking": {
+   "id": "kitchen_cooking",
+   "name": "Cooking",
+   "room": null,
+   "theme": "calm_dark",
+   "layout": [
+    {
+     "tile": "alerts",
+     "x": 0,
+     "y": 0,
+     "w": 12,
+     "h": 1
+    },
+    {
+     "tile": "ovens",
+     "x": 0,
+     "y": 1,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "recipe",
+     "x": 0,
+     "y": 3,
+     "w": 4,
+     "h": 5,
+     "params": {
+      "part": "ingredients"
+     }
+    },
+    {
+     "tile": "recipe",
+     "x": 4,
+     "y": 1,
+     "w": 5,
+     "h": 7,
+     "params": {
+      "part": "steps"
+     }
+    },
+    {
+     "tile": "clock",
+     "x": 9,
+     "y": 1,
+     "w": 3,
+     "h": 2
+    },
+    {
+     "tile": "shopping",
+     "x": 9,
+     "y": 3,
+     "w": 3,
+     "h": 4
+    },
+    {
+     "tile": "ask",
+     "x": 9,
+     "y": 7,
+     "w": 3,
+     "h": 1
     }
    ]
   },
