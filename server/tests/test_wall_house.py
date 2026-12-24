@@ -273,6 +273,7 @@ def test_the_real_house_is_sent_by_the_mac_tools_and_kept_in_the_data_folder(hub
     assert wh.meta(folder) is None, "back to the drawn seasons"
 
 
+@pytest.mark.usefixtures("ordinary_day")
 def test_an_admins_test_device_sees_the_day_at_night_and_nobody_else_does(tablet, people, hub, monkeypatch):
     clock = [{"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}]
     hub.wall.save_screen("test", {"layout": clock, "room": "kitchen", "idle": {

@@ -62,6 +62,7 @@ def _screen(tablet, app="0.8.0"):  # noqa: F811
     return tablet.client.get(f"/v1/wall/screen?app={app}", headers=tablet.h).json()["screen"]
 
 
+@pytest.mark.usefixtures("ordinary_day")
 def test_the_home_screen_has_the_weather_behind_it_from_the_app_that_can_draw_it(hub, tablet):  # noqa: F811
     sky = _screen(tablet)["background"]
     assert (sky["kind"], sky["motion"]) == ("sky", "weather") and sky["glass"] >= 0.7
@@ -69,6 +70,7 @@ def test_the_home_screen_has_the_weather_behind_it_from_the_app_that_can_draw_it
     assert "background" not in old and old["idle"]["background"]["motion"] == "weather"
 
 
+@pytest.mark.usefixtures("ordinary_day")
 def test_a_screen_saved_earlier_gets_the_sky_and_a_plain_one_stays_plain(hub, tablet):  # noqa: F811
     db = hub.db
     saved = {k: v for k, v in STARTERS["kitchen"].items() if k != "background"}
