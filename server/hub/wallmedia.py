@@ -8,8 +8,8 @@ for whoever that TV plays for: the same rows, history and Continue watching, and
 one or a child is picked on it. The provider's grown-up section never shows on a wall, whatever is typed.
 
 A press has to work with everything off. So the hub turns the Apple TV on through Home Assistant, opens Thomas Creek TV
-by its own link, queues the title for the app and watches until the app says it plays, saying in `now` which of those it
-is at. A title that never started is taken back, so it can't begin on its own later.
+from its list of apps, queues the title for the app and watches until the app says it plays, saying in `now` which of those
+it is at. A title that never started is taken back, so it can't begin on its own later.
 """
 
 from __future__ import annotations
@@ -30,7 +30,8 @@ from .walltiles import TileError
 log = logging.getLogger("hub.wallmedia")
 
 TILE = "media"
-OPEN_LINK = "thomascreek://open"
+APP_NAME = "Thomas Creek TV"        # as the Apple TV lists it
+OPEN_LINK = "thomascreek://open"    # the last resort: tvOS asks "Open in Thomas Creek TV?" first
 ROWS = 10
 ROW_ITEMS = 20
 TILE_ITEMS = 14
@@ -40,6 +41,7 @@ FOUND = 30
 
 POWER_S = 12.0      # Home Assistant to see the TV on
 REOPEN_S = 10.0     # the app not asking for its title yet: open it once more
+APPS_S = 4.0        # Home Assistant to list the Apple TV's apps
 TAKE_S = 50.0       # the app to take the title
 START_S = 35.0      # and to play it
 KEEP_S = 120.0      # how long a failure stays on the wall
@@ -510,14 +512,19 @@ class WallMedia:
         from .tvstate import is_apple
 
         assert sc.tv_id
-        if is_apple(sc.tv, {}) or not tvs._can_adb(self.hub, sc.tv):
+        apple = is_apple(sc.tv, {})
+        if apple or not tvs._can_adb(self.hub, sc.tv):
             if not sc.entity:
                 return
-            apple = is_apple(sc.tv, {})
-            data = {"entity_id": sc.entity, "media_content_type": "url" if apple else "app",
-                    "media_content_id": OPEN_LINK if apple else self.hub.tv_app.cfg.package}
+            app = await self._listed(sc) if apple else None
+            service, data = "play_media", {"media_content_type": "url" if apple else "app",
+                                           "media_content_id": OPEN_LINK if apple else self.hub.tv_app.cfg.package}
+            if app:
+                service, data = "select_source", {"source": app}
+            elif apple:
+                log.info("wall play: the app isn't in the Apple TV's list; using the link")
             try:
-                await self.hub.ha.call_service("media_player", "play_media", data)
+                await self.hub.ha.call_service("media_player", service, {"entity_id": sc.entity, **data})
             except Exception as exc:  # noqa: BLE001
                 log.info("wall play: opening the app failed: %s", type(exc).__name__)
             return
@@ -525,6 +532,16 @@ class WallMedia:
             await tvs._adb_launch(self.hub, sc.tv, restart=False)
         except Exception as exc:  # noqa: BLE001
             log.info("wall play: opening the app failed: %s", type(exc).__name__)
+
+    async def _listed(self, sc: Screen) -> str | None:
+        """The app's name in the Apple TV's own list. Opened from there it starts at once, with nothing to confirm."""
+        waited = 0.0
+        while True:
+            apps = (self._player(sc).get("attributes") or {}).get("source_list") or []
+            if apps or waited >= APPS_S:
+                return next((str(a) for a in apps if str(a).strip().casefold() == APP_NAME.casefold()), None)
+            await self.pause(TICK_S)
+            waited += TICK_S
 
     def _plays(self, tv_id: str, command: dict[str, Any], since: float) -> bool:
         tv = self.hub.tv_app.tvs().get(tv_id) or {}

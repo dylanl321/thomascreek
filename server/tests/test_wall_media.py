@@ -42,7 +42,8 @@ def tablet(hub, home_client, people, monkeypatch):
     rows[ATV]["model"] = "AppleTV14,1"
     hub.tv_app._save_tvs(rows)
     hub.home.states[EID] = {"entity_id": EID, "state": "off", "attributes": {
-        "friendly_name": "Theater Box", "supported_features": 0xFFFFF}}
+        "friendly_name": "Theater Box", "supported_features": 0xFFFFF,
+        "source_list": ["Plex", "Thomas Creek TV"]}}
     hub.home.entity_area[EID] = ROOM
     hub.tv_catalog.ingest(
         vod=[{"stream_id": 1, "name": "EN - Dune (2021)", "category_id": "6"},
@@ -95,13 +96,13 @@ def _until(ph, state):
 
 
 def _box(hub, takes=True, plays=True):
-    """The Apple TV as the hub meets it: Home Assistant turns it on, the link opens the app, the app takes the title."""
+    """The Apple TV as the hub meets it: Home Assistant turns it on and opens the app, which takes the title."""
 
     async def call(domain, service, data):
         hub.calls.append((domain, service, data))
         if service == "turn_on":
             hub.home.states[EID]["state"] = "idle"
-        if service == "play_media" and takes:
+        if service in ("select_source", "play_media") and takes:
             asyncio.get_running_loop().call_later(0.01, take)
 
     def take():
@@ -121,7 +122,17 @@ def test_a_film_starts_on_a_tv_that_was_off(hub, tablet):
     now = _until(tablet, "playing")
     assert now["title"] == "Dune" and now["name"] == "Projector"
     services = [c[1] for c in hub.calls]
-    assert services.index("turn_on") < services.index("play_media")
+    assert services.index("turn_on") < services.index("select_source")
+    assert next(c[2] for c in hub.calls if c[1] == "select_source") == {"entity_id": EID, "source": "Thomas Creek TV"}
+    assert "play_media" not in services, "a link makes tvOS ask before it opens the app"
+
+
+@pytest.mark.parametrize("apps", [[], ["Plex"]])
+def test_without_the_app_in_its_list_the_link_is_tried(hub, tablet, apps):
+    hub.home.states[EID]["attributes"]["source_list"] = apps
+    _box(hub)
+    _play(tablet, FILM)
+    assert _until(tablet, "playing")["title"] == "Dune"
     link = next(c[2] for c in hub.calls if c[1] == "play_media")
     assert link["media_content_type"] == "url" and link["media_content_id"].startswith("thomascreek://")
 
@@ -138,7 +149,7 @@ def test_an_app_that_never_opens_says_so_and_plays_nothing_later(hub, tablet):
     _play(tablet, FILM)
     now = _until(tablet, "failed")
     assert "didn't open on" in now["line"]
-    assert [c[1] for c in hub.calls].count("play_media") == 2, "opened once more before giving up"
+    assert [c[1] for c in hub.calls].count("select_source") == 2, "opened once more before giving up"
     assert hub.tv_app.pending_commands(ATV) == []
 
 
