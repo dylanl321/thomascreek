@@ -311,6 +311,28 @@ def _wall_match(edge: Tuple[Pt, Pt], walls: List[Tuple[Element, Pt, Pt]]) -> Opt
     return best
 
 
+def _open_side(a: Pt, b: Pt, walls: List[Tuple[Element, Pt, Pt]], floors: List[List[Pt]]) -> bool:
+    """A side of a hand-drawn room that is open to the next one: the scanned floor goes on past it and scanned
+    walls stand along less than a third of it."""
+    length = g.dist(a, b)
+    if length < 0.4:
+        return False
+    ux, uz = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+    n = g.outward_normal(a, b)
+    past = 0
+    bare = 0
+    steps = max(4, int(length / 0.1))
+    for k in range(steps):
+        t = (k + 0.5) / steps * length
+        p = (a[0] + ux * t, a[1] + uz * t)
+        q = (p[0] + n[0] * 0.35, p[1] + n[1] * 0.35)
+        past += any(g.point_in_polygon(q, f) for f in floors)
+        bare += not any(g.point_segment_distance(p, wa, wb)[0] < 0.3
+                        and abs(ux * (wb[0] - wa[0]) + uz * (wb[1] - wa[1])) > 0.9 * g.dist(wa, wb)
+                        for _, wa, wb in walls)
+    return past > 0.5 * steps and bare > 0.67 * steps
+
+
 def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] = None) -> List[Dict]:
     """Returns one plan, or one plan per area when opts.split_areas is set."""
     opts = opts or TidyOptions()
@@ -451,6 +473,7 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
         height = 2.45
     walls: List[Dict] = []
     poly = g.ensure_ccw(outline)
+    floors_t = [[frame.pt(p) for p in f] for f in room.floor_polygons() if len(f) >= 3] if room.drawn else []
     for i in range(len(poly)):
         a, b = poly[i], poly[(i + 1) % len(poly)]
         match = _wall_match((a, b), walls_t)
@@ -461,7 +484,7 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
             "height": g.snap(match.dims[1], opts.grid) if match else height,
             "side": "front" if facing > 0.35 else "back", "normal": [round(normal[0], 4), round(normal[1], 4)],
             "source_id": match.id if match else None, "color": pkg.colors.get(match.id) if match else None,
-            "open": False,
+            "open": bool(floors_t) and _open_side(a, b, walls_t, floors_t),
         })
 
     # ---- doors, windows, openings

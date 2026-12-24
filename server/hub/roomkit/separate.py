@@ -11,6 +11,11 @@ interior wall is drawn across it as a band one wall thick (15 cm), and what stay
 room. Each room keeps the capture's frame (same angle, same origin), so rooms split from one capture
 sit exactly where they were scanned and a doorway between them is the same RoomPlan door in both.
 
+Areas drawn by hand (`areas`: [{room_index, name, outline: [[x, z], ...]}], in the capture's own metres)
+replace all of that for their capture: each area is one room, cut where it was drawn and at the scanned
+walls inside it, and floor outside every area is left out. This is how an open plan, or a curtain or a
+doorless opening RoomPlan saw no wall in, becomes the rooms a person knows.
+
 Stories: floors more than 1.8 m apart in height are different stories. Story 0 is the one with the
 most floor; the others count up or down from it by height.
 """
@@ -41,7 +46,7 @@ class Piece:
     capture: int                   # RoomPlan capture index (manifest rooms[].index)
     floor_y: float
     area_m2: float
-    named_by: str                  # marker, voice, section, capture or number
+    named_by: str                  # hand, marker, voice, section, capture or number
     notes: List[str] = field(default_factory=list)
 
 
@@ -472,7 +477,7 @@ def _name_pieces(pkg: ScanPackage, pieces: List[Piece], links: Iterable[Dict]) -
     starts: Dict[int, Optional[Pt]] = {}
     for k, p in enumerate(pieces):
         r = p.room
-        if not r.outline:
+        if not r.outline or p.named_by == "hand":
             continue
         if p.capture not in starts:
             starts[p.capture] = _first_photo_at(pkg, p.capture)
@@ -491,7 +496,7 @@ def _name_pieces(pkg: ScanPackage, pieces: List[Piece], links: Iterable[Dict]) -
         r.name, p.named_by = name, how
     # A door picked in the Doors list (no position, no time) between two rooms of one pass: when one
     # side already has a name the person gave (marker, voice, the pass name), the link names the other.
-    given = ("door link", "marker", "voice", "start")
+    given = ("hand", "door link", "marker", "voice", "start")
     for sides, label in undecided:
         a, b = sides
         if norm_name(pieces[a].room.name) == norm_name(label) or norm_name(pieces[b].room.name) == norm_name(label):
@@ -512,11 +517,18 @@ def _section_name(r: ScannedRoom) -> Optional[str]:
 
 
 def separate_package(pkg: ScanPackage, names: Optional[Iterable[Dict]] = None, split: bool = True,
-                     door_links: Optional[Iterable[Dict]] = None) -> List[Piece]:
+                     door_links: Optional[Iterable[Dict]] = None,
+                     areas: Optional[Iterable[Dict]] = None) -> List[Piece]:
     """Every capture of the package as one or more rooms, in capture order then position."""
     voice = name_markers(names)
+    drawn = list(areas or [])
     pieces: List[Piece] = []
     for room in pkg.rooms:
+        mine = [a for a in drawn if int(a.get("room_index") or 0) == room.index]
+        by_hand = _drawn_rooms(room, mine) if mine else []
+        if by_hand:
+            pieces += by_hand
+            continue
         markers = [m for m in pkg.areas if m.room_index == room.index]
         markers += [m for m in voice if m.room_index == room.index]
         pieces += _separate_capture(pkg, room, markers, split)
@@ -528,6 +540,67 @@ def separate_package(pkg: ScanPackage, names: Optional[Iterable[Dict]] = None, s
     for p, n in zip(pieces, unique_names([p.room.name for p in pieces]), strict=True):
         p.room.name = n
     return pieces
+
+
+def _drawn_rooms(room: ScannedRoom, areas: List[Dict]) -> List[Piece]:
+    """The capture's rooms as drawn by hand, on the story with the most floor. Empty when no area covers any floor."""
+    phi = g.dominant_angle([w.segment() for w in room.walls]) if room.walls else 0.0
+    levels = story_clusters([f.center[1] for f in room.floors])
+    if not levels:
+        return []
+    on = [[f for f in room.floors if level_of(f.center[1], levels) == k] for k in range(len(levels))]
+    main = max(range(len(levels)), key=lambda k: sum(g.area(floor_outline(f)) for f in on[k]))
+
+    def here(items: List[Element]) -> List[Element]:
+        return [e for e in items if _level_for(e, levels) == main]
+
+    walls, openings = here(room.walls), here(room.openings)
+    floors = [[g.rot2(p, -phi) for p in floor_outline(f)] for f in on[main] if len(floor_outline(f)) >= 3]
+    if not floors:
+        return []
+    grid = Grid(g.bbox([p for poly in floors for p in poly]))
+    floor = bytearray(grid.nx * grid.nz)
+    for poly in floors:
+        grid.fill_polygon(floor, poly)
+    free = bytearray(floor)
+    blocked = bytearray(len(floor))
+    ops = [(e, g.rot2(e.xz, -phi)) for e in openings]
+    for w in walls:
+        a, b = w.segment()
+        seg = (g.rot2(a, -phi), g.rot2(b, -phi))
+        if _interior(seg, grid, floor):
+            _draw_wall(grid, blocked, seg, _gaps_in(w, seg, ops))
+    for k, hit in enumerate(blocked):
+        if hit:
+            free[k] = 0
+    made: List[Tuple[str, List[Pt]]] = []
+    for area in areas:
+        mask = bytearray(len(floor))
+        grid.fill_polygon(mask, [g.rot2((float(x), float(z)), -phi) for x, z in area["outline"]])
+        comps = _components(grid, bytearray(m and f for m, f in zip(mask, free, strict=True)))
+        loop = _outer_loop(grid, max(comps, key=len)) if comps else []
+        if len(loop) >= 3 and g.area(loop) >= 0.5:
+            made.append((str(area["name"]), [g.rot2(p, phi) for p in loop]))
+            for c in max(comps, key=len):
+                free[c] = 0  # areas that overlap: the first one keeps the floor
+    polys = [poly for _, poly in made]
+    objects = [o for o in here(room.objects) if polys and any(_inside_or_near(o.xz, p, 0.3) for p in polys)]
+    owner = [_nearest(o.xz, polys) for o in objects]
+    out: List[Piece] = []
+    for n, (name, poly) in enumerate(made):
+        def near(items: List[Element], poly: List[Pt] = poly) -> List[Element]:
+            return [e for e in here(items) if _inside_or_near(e.xz, poly, 0.45)]
+
+        cut = ScannedRoom(
+            index=room.index, name=name, description=room.description,
+            walls=[w for w in walls if _wall_touches(w, poly)], floors=on[main], doors=near(room.doors),
+            windows=near(room.windows), openings=near(room.openings),
+            objects=[o for o, w in zip(objects, owner, strict=True) if w == n], sections=[], outline=poly,
+            floor_y_override=levels[main], markers=[], plan_angle=phi, split_from=room.name, level=room.level,
+            drawn=True)
+        out.append(Piece(room=cut, capture=room.index, floor_y=levels[main], area_m2=round(g.area(poly), 2),
+                         named_by="hand"))
+    return out
 
 
 def _separate_capture(pkg: ScanPackage, room: ScannedRoom, markers: List[AreaMarker], split: bool) -> List[Piece]:
