@@ -217,12 +217,13 @@ def around(name: str, hole: Any) -> Pt:
     x0, z0, x1, z1 = bounds([hole]) or (0, 0, 0, 0)
     got = set(words(name))
     cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
-    if got & {"back", "rear", "creek", "yard", "deck", "patio", "pool", "garden"}:
-        return cx, z0 - 1.5
-    if got & {"driveway", "garage", "drive", "right"}:
-        return x1 + 1.5, cz
-    if got & {"left", "side", "breezeway"}:
-        return x0 - 1.5, cz
-    if got & {"street", "road", "gate", "mailbox"}:
-        return cx, z1 + 5.0
-    return cx, z1 + 1.5
+    right = bool(got & {"driveway", "garage", "drive", "right"})
+    left = not right and bool(got & {"left", "side", "breezeway"})
+    x = x1 + 1.5 if right else x0 - 1.5 if left else cx
+    if got & {"back", "backyard", "rear", "creek", "yard", "deck", "patio", "pool", "garden"}:
+        return x, z0 - 1.5
+    if got & {"street", "road", "gate", "mailbox"} and not (right or left):
+        return x, z1 + 5.0
+    if "front" in got or not (right or left):
+        return x, z1 + 1.5
+    return x, cz

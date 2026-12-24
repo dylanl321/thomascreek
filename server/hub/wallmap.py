@@ -485,11 +485,13 @@ class WallMap:
             if c["id"] not in saved:
                 sides.setdefault(shapes.around(c["name"], house["outline"]), []).append(c)
         at: dict[str, tuple[float, float]] = {k: (v["x"], v["z"]) for k, v in saved.items()}
-        x0, _, x1, _ = shapes.bounds([house["outline"]]) or (0, 0, 1, 1)
+        x0, z0, x1, z1 = shapes.bounds([house["outline"]]) or (0, 0, 1, 1)
         for (x, z), group in sides.items():
             across = x0 < x < x1        # in front of or behind the house: side by side, else one below the other
+            # Spread along the whole side, so each can be told apart and pressed.
+            apart = min(8.0, (x1 - x0 if across else z1 - z0) / len(group))
             for i, c in enumerate(group):
-                off = (i - (len(group) - 1) / 2) * 2.6
+                off = (i - (len(group) - 1) / 2) * apart
                 at[c["id"]] = (x + off, z) if across else (x, z + off)
         house["pins"] = [{"id": c["id"], "kind": "camera", "name": WallMap._short(c["name"], house["name"]),
                           "at": [shapes.r2(v) for v in at[c["id"]]], "placed": c["id"] in saved,
