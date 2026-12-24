@@ -20,7 +20,20 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import adultcontent, kidcerts, kidratings, together, tvexplore, tvhome, tvnames, tvpicks, tvs, tvwho, upnext
+from . import (
+    adultcontent,
+    catalogdb,
+    kidcerts,
+    kidratings,
+    together,
+    tvexplore,
+    tvhome,
+    tvnames,
+    tvpicks,
+    tvs,
+    tvwho,
+    upnext,
+)
 from .actions import ActionError
 from .adapters.base import AdapterError
 from .policy import Subject, Target
@@ -61,6 +74,11 @@ PRESSES = frozenset(key for key, _ in (*BUTTONS, *PAD)) | {"seek", "track"}
 # What these do shows by itself, on the wall or on the TV: the answer needs no words.
 QUIET = PRESSES - {"stop", "power_off", "next"}
 OFF = ("off", "standby", "unavailable", "unknown")
+
+
+def _year(value: object) -> str:
+    """"2006" from a year or a whole date: providers send "2006" for one copy and "2006-07-07" for the next."""
+    return str(catalogdb._year(value) or "")
 
 
 @dataclass
@@ -212,7 +230,7 @@ class WallMedia:
         if adultcontent.row(item) or item.get("availability", "play") != "play":
             return None
         kind = item.get("kind")
-        title, line, play = item.get("title"), str(item.get("year") or "") or None, None
+        title, line, play = item.get("title"), _year(item.get("year")) or None, None
         if kind == "episode":
             ref, title = item.get("series_id"), item.get("subtitle") or title
             line, play = item.get("episode_line") or item.get("title"), item.get("episode_id")
@@ -262,7 +280,7 @@ class WallMedia:
                     continue
                 if not card.get("poster_url"):
                     card["poster_url"] = h.tv_catalog._art("poster", card["id"])
-                mark = (str(r["kind"]), tvexplore._norm(card["title"]), str(r.get("year") or ""))
+                mark = (str(r["kind"]), tvexplore._norm(card["title"]), _year(r.get("year")))
                 if mark not in seen:    # the same film from Plex and from the provider: Plex's copy, listed first
                     seen.add(mark)
                     out.append({k: v for k, v in card.items() if v is not None})
@@ -341,7 +359,7 @@ class WallMedia:
             episodes = [{**ep, "season": ep.get("season") if ep.get("season") is not None else season.get("number")}
                         for season in got.get("seasons") or [] for ep in season.get("episodes") or []]
         minutes = int(page.pop("duration_s") or 0) // 60
-        facts = [str(page.pop("year") or ""), str(page.pop("rating") or ""), f"{minutes} min" if minutes else ""]
+        facts = [_year(page.pop("year")), str(page.pop("rating") or ""), f"{minutes} min" if minutes else ""]
         out: dict[str, Any] = {"id": ref, "kind": "series" if series else "movie", **page,
                                "plot": str(page.get("plot") or "")[:PLOT] or None,
                                "line": " · ".join(f for f in facts if f) or None}

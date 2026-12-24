@@ -185,6 +185,13 @@ def test_search_finds_both_libraries_and_never_the_grown_up_section(hub, tablet)
     assert _get(tablet, "/search", q="d").status_code == 400
 
 
+def test_a_year_written_as_a_date_is_the_same_show(hub, tablet):
+    hub.db.kv_set("tv.plex.index", [{"kind": "movie", "id": "72", "title": "Ice", "year": 2006, "rating": "PG"},
+                                    {"kind": "movie", "id": "73", "title": "Ice", "year": "2006-07-07",
+                                     "rating": "PG"}])
+    assert [i["line"] for i in _get(tablet, "/search", q="ice").json()["items"]] == ["2006"]
+
+
 def test_a_show_goes_on_where_that_tv_stopped(hub, tablet, monkeypatch):
     page = _get(tablet, "/title", ref=SHOW).json()
     assert page["title"] == "Monk" and page["play"] == {"id": "ep:thomas-creek:501", "label": "Play S1 E1"}
