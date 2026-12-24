@@ -552,6 +552,14 @@ class WallScreens:
             return screens[self.hub.wall_kids.screen_id(s, "day")]
         return screens["default"] if "default" in screens else next(iter(screens.values()))
 
+    def _stays(self, home: dict[str, Any]) -> bool:
+        """A screen whose `moments` name itself for this mode stays up through it, whatever the rules or the AI say: the
+        basement is in use in the evening, when the rest of the house winds down."""
+        moments = home.get("moments")
+        if moments is None:
+            moments = STARTERS.get(home["id"], {}).get("moments")
+        return (moments or {}).get(self.mode() or "") == home["id"]
+
     def _moment(self, screens: dict[str, dict[str, Any]], home: dict[str, Any]) -> dict[str, Any]:
         """The house's moment can swap a tablet's screen: getting ready for school shows the family day, dinner shows
         dinner (Dylan, Dec 23 2026). House mode decides (hub/housemode.py `wall_for`: rules first, then the AI picks
@@ -573,6 +581,9 @@ class WallScreens:
                 ans = None
             if isinstance(ans, dict):
                 pick_id = ans.get("screen") if isinstance(ans.get("screen"), str) else None
+                if pick_id != home["id"] and self._stays(home):
+                    pick_id = None
+                    ans = {**ans, "why": None, "by": "moments"}
                 if pick_id and not self._fits_room(screens.get(pick_id), home):
                     pick_id = None
                     ans = {**ans, "why": None, "by": "rules"}
