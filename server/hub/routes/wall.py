@@ -14,6 +14,8 @@ POST   /v1/wall/steam               {on: true, minutes, temp} or {on: false}
 POST   /v1/wall/tick                {kind: step|chore|shopping, id, person, list?, done?}
 GET    /v1/wall/photos/{id}         one of the family's pictures for backgrounds and photo frames (hub/wallphotos.py)
 GET    /v1/wall/radar/{view}/{time}/{w}x{h}.jpg   one radar picture, as `radar` lists them (hub/wallradar.py)
+GET    /v1/wall/radar/map           the radar to move, zoom and step through time (docs/wall-weather.md)
+GET    /v1/wall/radar/map/{id}/{z}/{x}/{y}/{w}x{h}.jpg
 GET    /v1/wall/update?version_code the wall app's own update (hub/phoneapp.py WallApp)
 GET    /v1/wall/update/apk
 
@@ -206,12 +208,43 @@ async def photo(pid: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) ->
                         headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
+def _radar_only(c: Caller) -> None:
+    if c.subject.role not in VIEWERS or c.subject.is_child_like:
+        raise error(403, "forbidden", "The radar is for the house's own wall tablets and grown-ups")
+
+
+@router.get("/radar/map")
+async def radar_map(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    _radar_only(c)
+    try:
+        got = await h.wall_radar.map()
+    except Exception as exc:  # noqa: BLE001  said below
+        note("wall radar map", exc)
+        raise error(503, "radar", "The radar didn't answer. Try again in a minute.") from None
+    if got is None:
+        raise error(404, "no_place", "The hub doesn't know where the house is yet")
+    return got
+
+
+@router.get("/radar/map/{at}/{z}/{x}/{y}/{w}x{h}.jpg")
+async def radar_map_picture(at: str, z: int, x: int, y: int, w: int, h: int, c: Caller = Depends(caller),
+                            hb: Hub = Depends(hub)) -> Response:
+    _radar_only(c)
+    try:
+        data = await hb.wall_radar.map_picture(at, z, x, y, w, h)
+    except Exception as exc:  # noqa: BLE001  answered below as a missing picture
+        note("wall radar map", exc)
+        data = None
+    if data is None:
+        raise error(404, "gone", "No radar picture for that time and place")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=10800, immutable"})
+
+
 @router.get("/radar/{view}/{at}/{w}x{h}.jpg")
 async def radar(view: str, at: str, w: int, h: int, c: Caller = Depends(caller),
                 hb: Hub = Depends(hub)) -> Response:
     """The map shows where the house is, so it goes where the radar tile goes and nowhere else."""
-    if c.subject.role not in VIEWERS or c.subject.is_child_like:
-        raise error(403, "forbidden", "The radar is for the house's own wall tablets and grown-ups")
+    _radar_only(c)
     try:
         data = await hb.wall_radar.picture(view, at, w, h)
     except Exception as exc:  # noqa: BLE001  answered below as a missing picture

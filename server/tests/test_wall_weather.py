@@ -85,7 +85,7 @@ def test_a_radar_picture_is_made_once_with_the_map_dark_and_the_rain_over_it(tab
     assert im.size == (740, 500) and green > 150 and red < 40 and blue < 40  # a white map would have shone through
     assert max(im.convert("RGB").getpixel((370, 250))) > 230                 # the house
     reads = sky.radar.call_count
-    assert reads == len(R.covering(*HOME, 8, 740, 500))
+    assert reads == len(R.covering(*R.pixel(*HOME, 8), 8, 740, 500))
     assert tablet.client.get(path, headers=tablet.h).content == r.content and sky.radar.call_count == reads
 
 
@@ -149,7 +149,7 @@ async def test_a_kept_radar_tile_is_never_shown_as_a_later_scan(hub, sky):
 def test_the_map_under_the_house_is_centred():
     x, y = R.pixel(0, 0, 1)
     assert (x, y) == (256, 256)
-    spots = R.covering(*HOME, 8, 740, 500)
+    spots = R.covering(*R.pixel(*HOME, 8), 8, 740, 500)
     assert min(s[2] for s in spots) <= 0 and max(s[2] for s in spots) + 256 >= 740
     assert min(s[3] for s in spots) <= 0 and max(s[3] for s in spots) + 256 >= 500
 
