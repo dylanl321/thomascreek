@@ -420,6 +420,38 @@ def test_a_slow_tile_shows_what_it_last_showed(tablet, hub, monkeypatch):
     assert not any("'shopping'" in k for k in hub.wall_tiles._last)
 
 
+def test_a_first_read_that_takes_long_is_left_out_and_follows(tablet, hub, monkeypatch):
+    said, fail = [], []
+
+    async def slow(_s, _t):
+        await asyncio.sleep(0.4)
+        if fail:
+            raise ValueError("gone")
+        return {"line": "read"}
+
+    monkeypatch.setattr(walltiles, "TILE_FIRST_S", 0.05)
+    monkeypatch.setattr(walltiles, "TILE_WAIT_S", 0.05)
+    monkeypatch.setattr(hub.wall_tiles, "_changed", lambda: said.append(1))
+    monkeypatch.setattr(hub.wall_tiles.cards, "meals", slow)
+    began = time.monotonic()
+    assert "meals@0,0" not in _show(hub, tablet, {"tile": "meals"}) and time.monotonic() - began < 0.4
+
+    def again():
+        return tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"].get("meals@0,0")
+
+    assert again() is None
+    time.sleep(0.6)
+    assert said == [1], "the tablets are told once, however many asked"
+    assert again()["line"] == "read"
+    time.sleep(0.6)
+    assert said == [1], "a later read tells nobody, so they never ask in circles"
+    fail.append(1)
+    hub.wall_tiles._last.clear()
+    assert again() is None
+    time.sleep(0.6)
+    assert again()["line"].startswith("The hub couldn't read") and len(said) == 2
+
+
 def test_kept_posters_belong_to_one_viewer(hub, tablet, monkeypatch):
     s = hub.subject_for(hub.db.device(tablet.device_id), True)
     sc = Screen("Projector", "tv1", who="p:grown")
