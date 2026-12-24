@@ -597,6 +597,9 @@ class PlayingIn(BaseModel):
     start: str | int | float | None = None
     # Length of a film or episode, from the player, so Continue watching can show how far it got.
     duration_s: float | None = None
+    paused: bool | None = None
+    # What the player can switch to: [{id, name, detail?, on}] (tvapp_common._play_tracks), for a remote elsewhere.
+    tracks: list[dict[str, Any]] | None = Field(default=None, max_length=200)
 
 
 class HealthIn(BaseModel):

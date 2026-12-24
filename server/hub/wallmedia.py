@@ -47,11 +47,19 @@ START_S = 35.0      # and to play it
 KEEP_S = 120.0      # how long a failure stays on the wall
 TICK_S = 1.0
 
+BACK_S, FORWARD_S = 10, 30     # as the TV apps' own buttons
+
 # The player's buttons on the wall, in order. Only those this TV takes right now are sent.
-BUTTONS = (("rewind", "Back a bit"), ("play_pause", "Play or pause"), ("pause", "Pause"), ("play", "Play"),
-           ("fast_forward", "Forward a bit"), ("stop", "Stop"), ("volume_down", "Quieter"), ("volume_up", "Louder"),
-           ("power_off", "Turn off"))
-PRESSES = frozenset(key for key, _ in BUTTONS)
+BUTTONS = (("rewind", "Back a bit"), ("skip_back", f"Back {BACK_S} s"), ("play_pause", "Play or pause"),
+           ("pause", "Pause"), ("play", "Play"), ("skip_forward", f"Forward {FORWARD_S} s"),
+           ("fast_forward", "Forward a bit"), ("next", "Next episode"), ("stop", "Stop"), ("volume_down", "Quieter"),
+           ("mute", "Mute"), ("volume_up", "Louder"), ("power_off", "Turn off"))
+# The TV's own remote, for its menus and for another app on the same box.
+PAD = (("up", "Up"), ("left", "Left"), ("select", "OK"), ("right", "Right"), ("down", "Down"), ("back", "Back"),
+       ("home", "Home"))
+PRESSES = frozenset(key for key, _ in (*BUTTONS, *PAD)) | {"seek", "track"}
+# What these do shows by itself, on the wall or on the TV: the answer needs no words.
+QUIET = PRESSES - {"stop", "power_off", "next"}
 OFF = ("off", "standby", "unavailable", "unknown")
 
 
@@ -90,6 +98,11 @@ class WallMedia:
     def __init__(self, hub: Any):
         self.hub = hub
         self.jobs: dict[str, Job] = {}
+        # What a press here changed, until the TV itself reports again: its place, and whether it is paused.
+        self._moved: dict[str, tuple[int, float]] = {}
+        self._held: dict[str, tuple[bool, float]] = {}
+        self._after: dict[tuple[str, str], tuple[str, str] | None] = {}     # (TV, episode) -> the next one: id, words
+        self._asking: set[asyncio.Task[None]] = set()
 
     # ------------------------------------------------------------ which TV, and for whom
 
@@ -565,18 +578,33 @@ class WallMedia:
         tv = h.tv_app.tvs().get(sc.tv_id) or {}
         names = {a["id"]: a.get("name") for a in h.home.areas.values()}
         row = tvpress._row(h, s, sc.tv_id, tv, names, now, {}, tvpress.tvfleet._devices(h))
-        out["buttons"] = [{"key": k, "title": t} for k, t in BUTTONS if k in row["controls"]]
-        if any(b["key"] == "play_pause" for b in out["buttons"]):
-            out["buttons"] = [b for b in out["buttons"] if b["key"] not in ("play", "pause")]
+        controls = set(row["controls"])
+        out["pad"] = [{"key": k, "title": t} for k, t in PAD if k in controls]
         st = self._player(sc)
         attrs = st.get("attributes") or {}
         on = row.get("now_playing")     # the app's own word, a minute or two old at most
         if on:
             title = on.get("title") or on.get("name") or "Something"
-            out.update(state="playing", title=title, line=f"Playing {title}")
+            paused = self._paused(sc.tv_id, tv, on)
+            out.update(state="paused" if paused else "playing", title=title,
+                       line=f"Paused: {title}" if paused else f"Playing {title}")
             for k in ("poster_url", "position_s", "duration_s", "position_age_s"):
                 if on.get(k) is not None:
                     out[k] = on[k]
+            if (moved := self._moved.get(sc.tv_id)) and moved[1] > float(tv.get("state_at") or 0):
+                out["position_s"], out["position_age_s"] = moved[0], 0 if paused else int(now - moved[1])
+            if paused is not None and {"play", "pause"} <= controls:    # one button that says what it does
+                controls -= {"play_pause", "pause" if paused else "play"}
+            if "seek" in controls and out.get("duration_s") and (on.get("movie_id") or on.get("episode_id")):
+                out["seek"] = True
+                controls = controls - {"rewind", "fast_forward"} | {"skip_back", "skip_forward"}
+            if after := self._next(s, sc, tv, on):
+                controls.add("next")
+                out["next"] = {"id": after[0], "title": after[1]}
+            tracks = tv.get("tracks") or []
+            for kind in ("audio", "subtitles"):
+                if rows := [{k: v for k, v in t.items() if k != "kind"} for t in tracks if t["kind"] == kind]:
+                    out[kind] = rows
         elif st.get("state") in ("playing", "paused"):  # another app on the same box
             title = attrs.get("media_series_title") or attrs.get("media_title") or attrs.get("app_name")
             words = "Playing" if st["state"] == "playing" else "Paused:"
@@ -584,14 +612,71 @@ class WallMedia:
         elif st.get("state") not in OFF if st else row["online"]:
             out.update(state="idle", line="On, nothing playing")
         else:
-            out["buttons"] = []
+            controls = set()
+            out.pop("pad")
+        if "play_pause" in controls:
+            controls -= {"play", "pause"}
+        out["buttons"] = [{"key": k, "title": t} for k, t in BUTTONS if k in controls]
         job = self.jobs.get(sc.tv_id)
         if job is not None and (job.phase == "working" or job.phase == "failed" and now - job.at < KEEP_S):
             out.update(state=job.phase, line=job.line, title=job.title)
         return {k: v for k, v in out.items() if v is not None}
 
-    async def press(self, s: Subject, params: dict[str, Any], key: str) -> dict[str, Any]:
-        from . import tvpress  # it needs hub.state, which imports this module
+    def _paused(self, tv_id: str, tv: dict[str, Any], on: dict[str, Any]) -> bool | None:
+        """None when this TV's app doesn't say: then nothing here may claim to know."""
+        said = on.get("paused")
+        held = self._held.get(tv_id)
+        return held[0] if said is not None and held and held[1] > float(tv.get("state_at") or 0) else said
+
+    def _next(self, s: Subject, sc: Screen, tv: dict[str, Any], on: dict[str, Any]) -> tuple[str, str] | None:
+        """The episode after this one: its id and words. Looked up once per episode, behind the answer."""
+        ep = on.get("episode_id")
+        if not ep or not sc.tv_id:
+            return None
+        key = (sc.tv_id, str(ep))
+        if key not in self._after:
+            if len(self._after) > 50:
+                self._after.clear()
+            self._after[key] = None
+            order = ((tv.get("playing") or {}).get("shuffle") or {}).get("order") or []
+
+            async def look() -> None:
+                try:
+                    self._after[key] = await self._following(sc, str(ep), str(on.get("series_id") or ""), order)
+                except TileError as exc:    # no Next button yet; asked again with the next look
+                    self._after.pop(key, None)
+                    log.info("wall remote: the next episode: %s", exc.code)
+
+            task = asyncio.get_running_loop().create_task(look())
+            self._asking.add(task)
+            task.add_done_callback(self._asking.discard)
+        return self._after.get(key)
+
+    async def _following(self, sc: Screen, ep: str, series: str, order: list[str]) -> tuple[str, str] | None:
+        if ep in order:     # a shuffle goes on in its own order
+            rest = order[order.index(ep) + 1:]
+            row = self.hub.tv_catalog.episode(rest[0]) if rest else None
+            return (rest[0], f"S{row.get('season') or 0} E{row.get('number') or 0}") if row else None
+        if series.isdigit():
+            series = f"series:plex:{series}"
+        if not series:
+            row = self.hub.tv_catalog.episode(ep)
+            series = str((row or {}).get("series_id") or "")
+        if not series:
+            return None
+        page = await self.title(sc, series)
+        every = [(season["number"], e) for season in page.get("seasons") or [] for e in season["episodes"]]
+        at = next((i for i, (_, e) in enumerate(every) if e["id"] == ep), None)
+        if at is None or at + 1 >= len(every):
+            return None
+        season, e = every[at + 1]
+        if not season and every[at][0]:     # after the last episode come the specials: those aren't "next"
+            return None
+        return e["id"], f"S{season} E{e.get('number') or 0} · {e['title']}"
+
+    async def press(self, s: Subject, params: dict[str, Any], key: str, *, position_s: int | None = None,
+                    track: str | None = None) -> dict[str, Any]:
+        from . import tvcontrol, tvpress  # they need hub.state, which imports this module
 
         if key not in PRESSES:
             raise TileError(400, "bad_request", "That button isn't on the wall")
@@ -599,11 +684,55 @@ class WallMedia:
         assert sc.tv_id
         if key in ("stop", "power_off"):
             self._drop(sc.tv_id)    # stop also means: don't start what was still on its way
+        if key == "next":
+            after = self.now(s, sc).get("next")
+            if not after:
+                raise TileError(409, "not_now", "There is no next episode to play")
+            return await self.play(s, params, after["id"])
+        body: dict[str, Any] = {"key": key}
+        before = self.now(s, sc)
+        place: int | None = None
+        if key in ("skip_back", "skip_forward", "seek"):
+            place = self._place(before, key, position_s)
+            body = {"key": "seek", "position_s": place}
+        elif key in ("play", "pause") and before.get("position_s") is not None:
+            place = _at(before)
         try:
-            out = await tvpress.press(self.hub, s, sc.tv_id, {"key": key})
-        except tvpress.PressError as exc:
+            if key == "track":
+                out = tvcontrol.send(self.hub, s, {"device": sc.tv_id, "command": "track", "track_id": track})
+                out["message"] = None
+            else:
+                out = await tvpress.press(self.hub, s, sc.tv_id, body)
+        except (tvpress.PressError, tvcontrol.RemoteError) as exc:
             raise TileError(exc.status, exc.code, exc.message) from None
-        return {"ok": bool(out.get("ok")), "message": out.get("message"), "now": self.now(s, sc)}
+        if out.get("ok"):
+            self._note(sc.tv_id, key, place, track)
+        said = None if out.get("ok") and key in QUIET else out.get("message")
+        return {"ok": bool(out.get("ok")), "message": said, "now": self.now(s, sc)}
+
+    @staticmethod
+    def _place(now: dict[str, Any], key: str, want: int | None) -> int:
+        """Where to skip to: never past the end, where a film would be over."""
+        if not now.get("seek"):
+            raise TileError(409, "not_now", "What is on can't be skipped through")
+        if key == "seek" and want is None:
+            raise TileError(400, "bad_request", "Say where to skip to")
+        to = int(want or 0) if key == "seek" else _at(now) + (FORWARD_S if key == "skip_forward" else -BACK_S)
+        return max(0, min(to, int(now["duration_s"]) - 5))
+
+    def _note(self, tv_id: str, key: str, place: int | None, track: str | None) -> None:
+        """What the press changed, for the wall until the TV's own next report."""
+        at = time.time()
+        if place is not None:
+            self._moved[tv_id] = (place, at)
+        if key in ("play", "pause"):
+            self._held[tv_id] = (key == "pause", at)
+        elif key == "track" and track:
+            rows = self.hub.tv_app.tvs()
+            for t in (rows.get(tv_id) or {}).get("tracks") or []:
+                if t["id"][0] == track[0]:
+                    t["on"] = t["id"] == track
+            self.hub.tv_app._save_tvs(rows)
 
     # ------------------------------------------------------------ the tile
 
@@ -631,6 +760,11 @@ class WallMedia:
 def _the(name: str) -> str:
     """"Projector" reads "the projector"; a name of several words stays as it is."""
     return f"the {name.lower()}" if name.isalpha() else name
+
+
+def _at(now: dict[str, Any]) -> int:
+    """Where the film is this second, from a `now`."""
+    return int(now.get("position_s") or 0) + int(now.get("position_age_s") or 0)
 
 
 def _clock(seconds: float) -> str:

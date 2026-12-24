@@ -5,7 +5,7 @@ GET  /v1/wall/media/now           what that TV is doing, in words, with the butt
 GET  /v1/wall/media/title?ref=    one film or show: its words, what Play starts, its seasons
 GET  /v1/wall/media/search?q=     films and shows by name
 POST /v1/wall/media/play          {ref}: turn the TV on, open Thomas Creek TV and play it
-POST /v1/wall/media/press         {key}: a button from `now.buttons`
+POST /v1/wall/media/press         {key, position_s?, track?}: a button from `now`, `seek` or `track`
 
 Which TV comes from the Watch tile on the tablet's own screen, never from the call. `id` is a screen, as on
 /v1/wall/screen, for an admin looking at one.
@@ -89,9 +89,12 @@ async def play(body: Play, id: str | None = None, c: Caller = Depends(caller), h
 
 class Press(BaseModel):
     key: str = Field(max_length=20)
+    position_s: int | None = Field(default=None, ge=0, le=86_400)      # for `seek`
+    track: str | None = Field(default=None, max_length=8)               # for `track`: an id from now.audio or subtitles
 
 
 @router.post("/press")
 async def press(body: Press, id: str | None = None, c: Caller = Depends(caller),
                 h: Hub = Depends(hub)) -> dict[str, Any]:
-    return await _said(h.wall_media.press(c.subject, _params(h, c, id), body.key))
+    return await _said(h.wall_media.press(c.subject, _params(h, c, id), body.key, position_s=body.position_s,
+                                          track=body.track))
