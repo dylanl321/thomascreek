@@ -78,10 +78,13 @@ class WallPages:
             self.kinds.update(offered)
             self.children |= set(getattr(module, "CHILDREN", ()))
 
+    def kinds_for(self, s: Subject) -> list[str]:
+        return sorted(k for k in self.kinds if not s.is_child_like or k in self.children)
+
     def may_open(self, s: Subject, ref: str | None) -> bool:
         """Whether a tile may offer this caller `ref`."""
         m = REF_RE.match(ref or "")
-        return m is not None and m.group(1) in self.kinds and (not s.is_child_like or m.group(1) in self.children)
+        return m is not None and m.group(1) in self.kinds_for(s)
 
     def opens(self, s: Subject, tile: dict[str, Any]) -> str | None:
         """What a tap on this tile of a layout opens for this caller, or None."""
