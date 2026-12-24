@@ -17,6 +17,7 @@ from .roomkit.geometry import Pt
 
 GAP = 0.6           # between sketched rooms
 BELOW = 1.0         # between the scanned rooms and the sketched ones
+DEEP = 1.3          # this much deeper than wide, the sketched ones go to the side
 ROW_RATIO = 1.7     # a floor of sketches is about this much wider than it is deep, like a tablet
 INSET = 0.45        # devices keep this far from a wall
 
@@ -159,7 +160,11 @@ def sketch_size(name: str) -> tuple[float, float]:
 
 
 def pack(sizes: dict[str, tuple[float, float]], taken: tuple[float, float, float, float] | None) -> dict[str, Pt]:
-    """Rows of boxes, the deep ones first so a row wastes little, below what is `taken`."""
+    """Rows of boxes, the deep ones first so a row wastes little, below what is `taken`. Beside something deep they stand
+    in columns to its left instead: the floor stays compact, and a low guess hides nothing of a real room in 3D."""
+    if taken and taken[3] - taken[1] > DEEP * (taken[2] - taken[0]):
+        on_side = pack({k: (d, w) for k, (w, d) in sizes.items()}, (taken[1], 0.0, taken[3], 0.0))
+        return {k: (taken[0] - off - sizes[k][0], z) for k, (z, off) in on_side.items()}
     x0, z = (taken[0], taken[3] + BELOW) if taken else (0.0, 0.0)
     area = sum((w + GAP) * (d + GAP) for w, d in sizes.values())
     row = max([math.sqrt(area * ROW_RATIO), taken[2] - taken[0] if taken else 0.0,

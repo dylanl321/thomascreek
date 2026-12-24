@@ -353,8 +353,7 @@ def test_the_house_line_opens_the_3d_house_for_the_grown_ups_only(theo, hub, hom
     kid = _get(theo)
     assert kid["screen"]["id"] == "kid_day" and "map" not in kid["opens"]
     assert not [t for t in kid["screen"]["layout"] if t.get("open")]
+    hub.wall.save_screen("kitchen", {"room": "Kitchen", "layout": ways})
     kitchen = _get(_tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall"))
-    screen = kitchen["screen"]
     assert "map" in kitchen["opens"]
-    for t, tiles in (("summary", screen["layout"]), ("house_3d", [t for p in screen["pages"] for t in p["layout"]])):
-        assert "map:" in [x.get("open") for x in tiles if x["tile"] == t], t
+    assert [t.get("open") for t in kitchen["screen"]["layout"]] == ["map:", "map:"]

@@ -59,10 +59,10 @@ def test_a_tablet_gets_the_screen_for_its_room_with_full_control(tablet, hub):
     # Nothing unchanged comes twice.
     again = tablet.client.get("/v1/wall/screen", headers={**tablet.h, "If-None-Match": r.headers["etag"]})
     assert again.status_code == 304
-    # The master screen has a doors tile: a shared tablet gets full control of it, and the policy agrees.
+    # The master screen has a doors tile on a page of its own: a shared tablet gets full control of it, and the policy agrees.
     hub.wall.assign(tablet.device_id, "master")
     b = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
-    doors = [t for t in b["screen"]["layout"] if t["tile"] == "doors"]
+    doors = [t for p in b["screen"]["pages"] for t in p["layout"] if t["tile"] == "doors"]
     assert b["screen"]["id"] == "master" and doors and doors[0]["access"] == "full"
     tablet_subject = hub.subject_for(hub.db.device(tablet.device_id), True)
     assert hub.policy.has(tablet_subject, "doors") and hub.policy.has(tablet_subject, "cameras")
@@ -74,7 +74,7 @@ def test_full_control_is_only_for_our_wall_app_at_home(hub, home_client, away_cl
     ipad = _tablet(hub, home_client, "Den iPad", "iOS", area="master")
     hub.wall.assign(ipad.device_id, "master")
     b = ipad.client.get("/v1/wall/screen", headers=ipad.h).json()
-    assert [t["access"] for t in b["screen"]["layout"] if t["tile"] == "doors"] == ["look"]
+    assert [t["access"] for p in b["screen"]["pages"] for t in p["layout"] if t["tile"] == "doors"] == ["look"]
     sub = hub.subject_for(hub.db.device(ipad.device_id), True)
     assert not hub.policy.has(sub, "doors") and not hub.policy.has(sub, "cameras")
     wall = _tablet(hub, home_client, "Master Wall Tablet", "android-wall", area="master")

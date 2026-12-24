@@ -31,6 +31,7 @@ from .forecast import with_rain_seen
 from .home import iso
 from .policy import Subject
 from .smart import alert_when, clock
+from .wallcoming import coming_up
 from .wallglance import glance
 from .wallkitchen import KitchenCards
 from .wallplay import PlayCards
@@ -58,6 +59,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "sun": ("Sun and air", "Sunrise, sunset, UV and air quality", 3, 2),
     "music": ("Music", "What the speakers play; a tap opens every room and the library", 4, 3),
     "calendar": ("This week", "What's on the family calendar", 4, 4),
+    "coming_up": ("When it matters", "One line for a timer, a warning, dinner or what is next; else nothing", 6, 1),
     "tonight": ("Dinner tonight", "What it is, how long it takes and when to start", 5, 2),
     "recipe": ("Tonight's recipe", "The steps or the ingredients, to cook from", 5, 6),
     "meals": ("Meals this week", "The meal plan", 4, 3),
@@ -219,6 +221,9 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
 
     def makers(self) -> dict[str, Callable[[Subject, dict[str, Any]], Any]]:
         return {k: getattr(self, k) for k in CARDS}
+
+    async def coming_up(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return await coming_up(self, s, tile)
 
     async def glance(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         return await glance(self, s, tile)

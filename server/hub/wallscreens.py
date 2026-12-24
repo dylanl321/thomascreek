@@ -53,6 +53,7 @@ TILES: dict[str, str] = {
     "steam": "Steam shower",     # status_and_start or settings (the basement steam shower)
     "clock": "Clock",
     "weather": "Weather",
+    "floor": "Floor plan",       # each room lit as it is; a tap brings its controls in, a finger up or down dims it
     "room": "Room",              # lights, climate and scenes for one area (params.area)
     "scenes": "Scenes",
     "people": "Who's home",
@@ -89,10 +90,13 @@ CHILD_TILES = frozenset((
 CHILD_NOT = frozenset((
     "doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on", "ovens",
     "radar", "batteries", "appliances", "console", "fridge", "house_mode", "media", "printer", "room_temps",
-    "rooms_bar", "music", "timers", "glance", "house_3d"))
+    "rooms_bar", "music", "timers", "glance", "house_3d",
+    "floor", "coming_up"))
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 SKY_FROM = (0, 8, 0)            # and the first that draws the weather behind the tiles without painting them again
+PLAN_FROM = (0, 9, 0)           # and the first that draws the floor plan
+PLAN_TILES = ("floor", "coming_up")
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
 MAX_PAGES = 8                   # besides the first
 
@@ -765,7 +769,11 @@ class WallScreens:
         screen.pop("kids", None)
         screen.pop("glow", None)  # it reaches the tablet as the light of /now
         cards = self._draws(device_id, CARDS_FROM)
-        hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM}.items()
+        before = screen.pop("before", None)
+        if before and not self._draws(device_id, PLAN_FROM):
+            screen["layout"] = before  # the main page as it was, for an app that can't draw the new one
+        hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM,
+                                     **dict.fromkeys(PLAN_TILES, PLAN_FROM)}.items()
                   if not self._draws(device_id, since)}
         screen["layout"] = self._for(s, screen["layout"], hidden)
         tall = (screen.get("grid") or {}).get("rows", ROWS) > (screen.get("grid") or {}).get("cols", COLS)
