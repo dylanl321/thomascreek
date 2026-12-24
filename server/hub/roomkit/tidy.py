@@ -377,8 +377,9 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
     walls_t = [(w, *tw(w)) for w in room.walls]
     door_marks = [(frame.pt(e.xz), e.dims[0]) for e in room.doors + room.openings]
     blockers = [frame.pt(o.xz) for o in room.objects]
-    outline, trim_notes = trim_tongues(outline, blockers, door_marks, opts)
-    notes += trim_notes
+    if not room.drawn:  # a nook someone drew is part of the room, not doorway bleed
+        outline, trim_notes = trim_tongues(outline, blockers, door_marks, opts)
+        notes += trim_notes
 
     # ---- areas
     seeds: List[Seed] = []

@@ -239,11 +239,12 @@ def _gaps_in(wall: Element, seg: Tuple[Pt, Pt], openings: List[Tuple[Element, Pt
     return out
 
 
-def _draw_wall(grid: Grid, blocked: bytearray, seg: Tuple[Pt, Pt], gaps: List[Tuple[float, float]]) -> None:
+def _draw_wall(grid: Grid, blocked: bytearray, seg: Tuple[Pt, Pt], gaps: List[Tuple[float, float]],
+               reach: float = WALL_REACH) -> None:
     (ax, az), (bx, bz) = seg
     length = math.hypot(bx - ax, bz - az) or 1.0
     ux, uz = (bx - ax) / length, (bz - az) / length
-    lo, hi = -WALL_REACH, length + WALL_REACH
+    lo, hi = -reach, length + reach
     xs = [ax + ux * lo, ax + ux * hi]
     zs = [az + uz * lo, az + uz * hi]
     i0, j0 = grid.cell_of((min(xs) - WALL_BAND, min(zs) - WALL_BAND))
@@ -569,7 +570,9 @@ def _drawn_rooms(room: ScannedRoom, areas: List[Dict]) -> List[Piece]:
         a, b = w.segment()
         seg = (g.rot2(a, -phi), g.rot2(b, -phi))
         if _interior(seg, grid, floor):
-            _draw_wall(grid, blocked, seg, _gaps_in(w, seg, ops))
+            # no reach past the wall's ends: the drawing already closes the corners, and a longer wall would bite
+            # into the room next to it
+            _draw_wall(grid, blocked, seg, _gaps_in(w, seg, ops), reach=0.0)
     for k, hit in enumerate(blocked):
         if hit:
             free[k] = 0

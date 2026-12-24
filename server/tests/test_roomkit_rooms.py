@@ -100,6 +100,31 @@ class SeparationTests(unittest.TestCase):
         plans, _ = build_plans(pkg, areas=[areas[2], box("Nowhere", 40, 40, 42, 42)])
         self.assertEqual([p["name"] for p in plans], ["Library"])
 
+    def test_a_drawn_room_keeps_its_nook_and_walls_end_where_they_were_scanned(self):
+        """A bedroom with an empty entry nook, above a hall and beside a library. The nook stays, and the wall ends
+        that stop at the hall don't bite into it (which bent its outline and made a false open side)."""
+        w = World(angle_deg=23, noise=0.0)
+        floors = [[(0.6, 0), (9, 0), (9, 4.6), (0.6, 4.6)]]
+        walls = [((0.6, 0), (9, 0)), ((9, 0), (9, 4.6)), ((9, 4.6), (0.6, 4.6)), ((0.6, 4.6), (0.6, 0)),
+                 ((0.6, 4), (9, 4)), ((5, 0), (5, 4)), ((1, 0), (1, 3.2)), ((0.6, 3.2), (1, 3.2))]
+        cap = capture_json(w, floors, walls, doors=[(4, 0.048, 0.8, "door")],
+                           objects=[("bed", (3, 1.5), (1.6, 0.6, 2.0))])
+
+        def area(name, pts):
+            return {"room_index": 0, "name": name, "outline": [w.pt(p) for p in pts]}
+
+        areas = [area("Bedroom", [(1, 0), (5, 0), (5, 4), (0.6, 4), (0.6, 3.2), (1, 3.2)]),
+                 area("Library", [(5, 0), (9, 0), (9, 4), (5, 4)]),
+                 area("Hall", [(0.6, 4), (9, 4), (9, 4.6), (0.6, 4.6)])]
+        pkg = self.pkg([("Basement", "", cap)])
+        raw = {p.room.name: p.room.outline for p in separate_package(pkg, areas=areas)}
+        self.assertLessEqual(len(raw["Hall"]), 6)   # no wall end sticking into it (10 corners when they did)
+        plans, _ = build_plans(pkg, areas=areas)
+        by = {p["name"]: p for p in plans}
+        self.assertEqual([len(by[n]["outline"]) for n in ("Bedroom", "Library", "Hall")], [6, 4, 4])
+        self.assertEqual([o["kind"] for o in by["Bedroom"]["openings"]], ["door"])
+        self.assertFalse(any(x["open"] for p in plans for x in p["walls"]))
+
     def test_section_labels_name_the_rooms(self):
         w = World(angle_deg=40)
         cap = capture_json(w, TWO, TWO_WALLS, doors=[(4, 0.5, 0.9, "door")],
