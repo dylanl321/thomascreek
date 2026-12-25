@@ -194,7 +194,9 @@ class FamilyPages:
         if start is None or not e.get("id"):
             return None
         whole = bool(e.get("all_day")) or len(str(e.get("start"))) == 10
-        who = self._who(e.get("who"), people)
+        # Nobody was picked on the board, but the entry begins with a name of the family: it is theirs.
+        first = (re.findall(r"^[^\W\d_]+", str(e.get("title") or "")) or [""])[0].lower()
+        who = self._who(e.get("who") or next((p["name"] for p in people if p["name"].lower() == first), None), people)
         out: dict[str, Any] = {
             "id": str(e["id"]), "ref": f"event:{e['id']}", "title": str(e.get("title") or "Something"),
             "date": start.date().isoformat(), "all_day": whole, "who": who, "done": bool(e.get("done")),
@@ -382,7 +384,7 @@ class FamilyPages:
 
     @staticmethod
     def _board(p: dict[str, Any]) -> dict[str, Any]:
-        return {k: p[k] for k in ("id", "name", "color", "items", "line")}
+        return {**{k: p[k] for k in ("id", "name", "color", "items", "line")}, "open": f"person:{p['id']}"}
 
     async def person(self, s: Subject, id: str) -> dict[str, Any]:
         p = next((x for x in self._people() if x["id"] == id), None)
