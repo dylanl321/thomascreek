@@ -45,6 +45,14 @@ def test_ics_parse():
     assert ev[1]["all_day"] is True and ev[1]["start"] == "2026-11-13" and ev[1]["who"] is None
 
 
+def test_a_note_in_an_entrys_name_is_nobodys_name():
+    ics = "BEGIN:VCALENDAR\n"
+    for day, title in ((13, "Theo Swim (5-7 yrs)"), (14, "Swim (5-7 yrs) (Theo)")):
+        ics += f"BEGIN:VEVENT\nUID:{day}\nSUMMARY:{title}\nDTSTART;VALUE=DATE:202611{day}\nEND:VEVENT\n"
+    got = [(e["title"], e["who"]) for e in parse_ics(ics + "END:VCALENDAR")]
+    assert got == [("Theo Swim (5-7 yrs)", None), ("Swim (5-7 yrs)", "Theo")]
+
+
 def test_chores_routes_reach_the_board(hub, people, home_client):
     hub.config.family_board.enabled = True
     hub.config.family_board.url = "http://fcc.test"

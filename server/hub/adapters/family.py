@@ -641,8 +641,11 @@ def parse_ics(text: str, tz: str = "America/New_York") -> list[dict[str, Any]]:
     for e in sorted(events, key=lambda e: _sort_key(e, tz)):
         title, who = e.get("title") or "", e.get("who")
         # The board's export appends assignees to the title: "Swim (Theo, Juni)".
+        # A note in the entry's own name stays in it: "Swim (5-7 yrs)" is nobody's name.
         if not who and title.endswith(")") and " (" in title:
-            title, who = title[:-1].rsplit(" (", 1)
+            name, last = title[:-1].rsplit(" (", 1)
+            if not any(c.isdigit() for c in last):
+                title, who = name, last
         out.append({"id": e.get("id"), "title": title, "start": e.get("start"), "end": e.get("end"),
                     "who": who, "all_day": e.get("all_day", False), "location": e.get("location")})
     return out

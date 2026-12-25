@@ -148,6 +148,18 @@ def test_a_trip_kept_from_the_children_never_shows(tablet, hub):
     assert text.count("Cabin") == 4 and "Surprise" not in text  # two days, in both shapes
 
 
+def test_an_entry_that_begins_with_a_familys_name_is_theirs(hub, people):
+    fam = hub.wall_family
+    known = fam._people()
+
+    def who(title, named=None):
+        return [w["name"] for w in fam._event(_event("2026-12-23", title, "09:00", "10:00", named), known)["who"]]
+
+    assert who("Theo Developmental Swim (5-7)") == ["Theo"] and who("Theo's recital") == ["Theo"]
+    assert who("Theo swims", "Avery") == ["Avery"], "the board's own word comes first"
+    assert who("Theology class") == [] and who("Dentist") == []
+
+
 def test_a_day_has_a_column_for_each_who_has_something_on():
     ann, ben = {"name": "Ann", "color": "#111111"}, {"name": "Ben", "color": "#222222"}
     got = columns([{"title": "Swim", "who": [ann], "color": "#111111", "from_min": 540, "to_min": 600},
