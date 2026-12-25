@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from hub import agentlogins, scans
+from hub import agentlogins, scans, wallmodel
 from hub import wallmapplan as shapes
 from tests.test_scans import DOOR, A, World, _one_room_scan, fake_convert  # noqa: F401
 from tests.test_wall_screens import _tablet
@@ -78,6 +78,28 @@ def test_every_room_is_on_its_floor_and_a_guess_is_called_one(hub, tablet):
         assert all(shapes.inside(r["outline"], p["at"]) for p in r["pins"])
     kitchen = _rooms(got)["kitchen"]
     assert kitchen["open"] == "room:kitchen" and kitchen["pins"][0]["open"] == "device:light.kitchen"
+
+
+def test_a_basements_main_room_is_in_the_basement(hub, tablet):
+    hub.home.floors = []
+    hub.home.areas["main_room"] = {"id": "main_room", "name": "Basement Main Room", "floor_id": None}
+    hub.wall_map.arrange({"rooms": {"main_room": {"w": 6, "d": 5}}})
+    got = {f["name"]: {r["id"] for r in f["rooms"]} for f in _get(tablet, MAP)["floors"]}
+    assert "main_room" in got["Basement"] and "main_room" not in got["Main Floor"], got
+
+
+def test_a_scan_finds_the_model_that_has_another_name(hub, tablet, people, tmp_path):
+    hub.wall_map.models = wallmodel.load()
+    for a in ("dylans", "basement_main_room"):
+        hub.home.areas[a] = {"id": a, "name": a.replace("_", " ").title(), "floor_id": None}
+    cellar = next(f for f in _get(tablet, MAP)["floors"] if f["id"] == "basement")
+    assert {"dylans", "basement_main_room"} <= {r["id"] for r in cellar["rooms"]}, \
+        "in the basement before anything is scanned"
+    _one_room_scan(tmp_path, people["phones"]["Avery"], "Movie Room", A, [DOOR], World(angle_deg=12, offset=(0.4, 2)),
+                   "20261115-090000-movie")
+    rooms = [r for f in _get(tablet, MAP)["floors"] for r in f["rooms"]]
+    assert [r["drawn"] for r in rooms if r["id"] == "basement_main_room"] == ["model"]
+    assert "Movie Room" not in {r["name"] for r in rooms}, "once, not twice"
 
 
 def test_it_is_only_sent_again_when_something_changed(hub, tablet):

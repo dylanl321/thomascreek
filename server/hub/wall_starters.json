@@ -1807,7 +1807,7 @@
     {
      "tile": "dinner",
      "x": 0,
-     "y": 3,
+     "y": 2,
      "w": 3,
      "h": 2,
      "params": {
@@ -1817,9 +1817,9 @@
     {
      "tile": "chores",
      "x": 0,
-     "y": 5,
+     "y": 4,
      "w": 3,
-     "h": 3,
+     "h": 4,
      "params": {
       "bare": true,
       "list": "before_dinner"
@@ -1869,15 +1869,12 @@
      }
     },
     {
-     "tile": "dinner",
+     "tile": "timers",
      "x": 0,
      "y": 4,
      "w": 7,
      "h": 4,
-     "params": {
-      "style": "call_button",
-      "call": "/v1/dinner"
-     }
+     "params": {}
     },
     {
      "tile": "people",

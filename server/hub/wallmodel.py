@@ -38,6 +38,8 @@ WARM = "#ffce92"
 # Where a model's own zero sits on its floor when nobody placed it. The kitchen's cooktop wall has an opening into the
 # living room and both share the wall to the deck, so these two are known; the others are set out beside what is known.
 TOGETHER = {"living_room": (0.0, 0.0), "kitchen": (0.0, 6.82)}
+# What a scan calls a room that has a model under another name, both of them in the basement.
+SCANNED_AS = {"movieroom": "basement_main_room", "basementbedroom": "dylans"}
 
 WALL, LOW, SILL, SEAT, STEP = 2.3, 0.25, 0.9, 0.55, 0.18     # heights in metres
 THICK = 0.1

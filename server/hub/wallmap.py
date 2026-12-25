@@ -44,8 +44,9 @@ LOT = wallmodel.LOT
 
 OUTSIDE, BASEMENT, REST = "outside", "basement", "house"
 OUT_WORDS = {"outside", "outdoor", "outdoors", "yard", "backyard", "patio", "driveway", "garden"}
-LEVELS = (("attic", 3), ("third", 3), ("upstairs", 2), ("second", 2), ("upper", 2), ("main", 1), ("first", 1),
-          ("ground", 1), ("downstairs", 0), ("basement", -1), ("cellar", -1), ("outside", -9))
+# The first word that fits wins, and a basement stays one: "Basement Main Room" is not on the main floor.
+LEVELS = (("basement", -1), ("cellar", -1), ("attic", 3), ("third", 3), ("upstairs", 2), ("second", 2), ("upper", 2),
+          ("main", 1), ("first", 1), ("ground", 1), ("downstairs", 0), ("outside", -9))
 
 KINDS = ("lock", "garage", "door", "climate", "light", "media", "speaker", "fan", "motion")     # most wanted first
 DOOR_CLASSES = {"door", "window", "opening", "garage_door"}
@@ -253,6 +254,8 @@ class WallMap:
         said = links.get(scans._room_key(name))
         if said is not None:
             return said if said in areas else None
+        if (known := wallmodel.SCANNED_AS.get(scans._room_key(name))) in areas and known not in taken:
+            return known
         mine = set(shapes.words(name))
         fits = [(len(got), a) for a, row in areas.items()
                 if a not in taken and (got := set(shapes.words(str(row["name"])))) and got <= mine]
@@ -289,7 +292,8 @@ class WallMap:
                 return OUTSIDE
             if area.get("floor_id") in names:
                 return str(area["floor_id"])
-            return cellar if level(str(area["name"])) == -1 else REST
+            below = level(str(area["name"])) == -1 or (a in self.models and a in wallmodel.SCANNED_AS.values())
+            return cellar if below else REST
 
         # the measured rooms, each on the floor its room in the house is on
         measured: list[tuple[dict[str, Any], str | None]] = []
@@ -370,7 +374,10 @@ class WallMap:
         if out_cams or (floors and LOT in self.models):
             floors.setdefault(OUTSIDE, [])
         out: list[dict[str, Any]] = []
-        names = {REST: "The house" if len(floors) - (OUTSIDE in floors) == 1 else "Other rooms",
+        # Rooms nobody gave a floor are the main floor, unless Home Assistant has one of its own.
+        rest = "The house" if len(floors) - (OUTSIDE in floors) == 1 else \
+            "Other rooms" if any(level(n) == 1 for n in names.values()) else "Main Floor"
+        names = {REST: rest,
                  BASEMENT: "Basement", OUTSIDE: "Outside", **names}
         for floor, rows in floors.items():
             if floor == OUTSIDE:
