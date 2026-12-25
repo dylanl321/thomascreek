@@ -12,7 +12,7 @@ from .test_wall_screens import _tablet
 
 
 @pytest.fixture
-def at_noon(hub, monkeypatch):
+def at_noon(hub, ordinary_day, monkeypatch):
     monkeypatch.setattr(hub.home_alerts, "quiet", lambda now: False)
     monkeypatch.setattr(hub.policy, "now", lambda: datetime(2026, 12, 23, 12, 0, tzinfo=hub.policy.tz))
     monkeypatch.setattr(hub.household, "open_things", list)

@@ -152,6 +152,7 @@ def ordinary_day(hub, monkeypatch):
     screens and holds quiet notices, so a test about neither failed every evening (Dec 23 2026)."""
     mode = hub.housemode
     monkeypatch.setattr(mode, "_compute", lambda n: mode._shape("home_day", "An ordinary day", "auto", n, nxt=False))
+    monkeypatch.setattr(mode, "_cache", None)  # the hub's start kept what the real clock said
 
 
 @pytest.fixture

@@ -35,7 +35,7 @@ recipe) and keeps the rest a tap away; what is left out there is still in the bo
   `lane` of `lanes`. One day also has `columns[{name, color, events[]}]`, a column for each person who has something on,
   with their own lanes. `previous`, `next` and `range` go back as `?range=` (`week:<date>`, `day:<date>`), up to 28 days
   ahead. One day also has `week[{name, short, number, today, on, range}]`, the seven days it lies among.
-- `chores`: `[{id, name, color, line, items[]}]`, one for each child; `items` are rows with a `tick`, as in the sections.
+- `chores`: `[{id, name, color, line, items[], open}]`, one for each child, `open` being that child's page; `items` are rows with a `tick`, as in the sections.
 - `person`: `{name, color, chores, days[], line}`, with only the days that have something on.
 - `meals`: `{days[{name, short, number, today, meals[{title, line, image, open}]}], ideas[{title, open}]}`: seven evenings,
   planned or not, dinner first.

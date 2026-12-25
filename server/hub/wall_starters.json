@@ -1807,7 +1807,7 @@
     {
      "tile": "dinner",
      "x": 0,
-     "y": 3,
+     "y": 2,
      "w": 3,
      "h": 2,
      "params": {
@@ -1817,9 +1817,9 @@
     {
      "tile": "chores",
      "x": 0,
-     "y": 5,
+     "y": 4,
      "w": 3,
-     "h": 3,
+     "h": 4,
      "params": {
       "bare": true,
       "list": "before_dinner"
@@ -1869,15 +1869,12 @@
      }
     },
     {
-     "tile": "dinner",
+     "tile": "timers",
      "x": 0,
      "y": 4,
      "w": 7,
      "h": 4,
-     "params": {
-      "style": "call_button",
-      "call": "/v1/dinner"
-     }
+     "params": {}
     },
     {
      "tile": "people",
@@ -1913,12 +1910,77 @@
   "wind_down": {
    "id": "wind_down",
    "room": "Basement Main Room",
-   "theme": "calm_dusk",
+   "theme": "calm_dark",
    "light": {
     "color": "#b49cf0",
     "level": 0.3
    },
    "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 3,
+     "params": {
+      "bare": true,
+      "target": "first_kid_bedtime",
+      "line": "upstairs_by"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 4,
+     "y": 0,
+     "w": 6,
+     "h": 6,
+     "params": {
+      "bare": true,
+      "person": "next_to_bed",
+      "list": "bedtime",
+      "steps": [
+       "Pyjamas",
+       "Brush teeth",
+       "Pick a book",
+       "Say goodnight"
+      ],
+      "style": "big"
+     }
+    },
+    {
+     "tile": "scenes",
+     "x": 4,
+     "y": 6,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "scenes": [
+       "Goodnight basement"
+      ],
+      "style": "one_big",
+      "does": "TV off, lights fade 2 min, stairs lit 5 min"
+     }
+    }
+   ],
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
+   },
+   "before": [
     {
      "tile": "alerts",
      "x": 0,

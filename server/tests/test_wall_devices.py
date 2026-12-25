@@ -12,6 +12,7 @@ import pytest
 import respx
 
 from hub.actions import ActionError
+from hub.devnames import once
 from hub.policy import Subject
 from hub.walldevices import DeviceError, joined, lasted, number, readings, runs, thin
 from hub.wallpages import TILE_OPENS, check
@@ -487,6 +488,40 @@ def test_a_garage_slides_both_ways_and_a_door_locks_with_one_press(house):
     assert list(cards)[0] == "lock.front_door"  # what stands open is what one came for
     [door] = [c for c in cards.values() if c["action"] == "garage.set"]
     assert door["slide"] in ("Slide to open", "Slide to close") and door["confirm"]
+
+
+def test_the_doors_line_never_says_shut_over_an_open_door(house):
+    home, doors = house.home, lambda: _go(house.wall_devices.house(WALL, "doors"))
+    home.states["lock.front_door"]["state"] = "locked"
+    for eid, st in home.states.items():
+        if eid.startswith("cover."):
+            st["state"] = "closed"
+    assert doors()["sub"] == "All locked and closed"
+    # The map draws a door open when either of the two integrations says so; the page agrees, and counts it once.
+    home.states["binary_sensor.closet_2"]["state"] = "on"
+    page = doors()
+    assert page["sub"] == "Theos Closet open"
+    assert [(r["name"], r["value"]) for r in _rows(page, "Sensors")] == [("Theos Closet", "Open")]
+    home.states["lock.front_door"]["state"] = "unlocked"
+    assert doors()["sub"] == "2 not shut"
+    # A door that is locked and stands open: its own sensor is on the lock's device.
+    home.states["lock.front_door"]["state"], home.states["binary_sensor.closet_2"]["state"] = "locked", "off"
+    house.add("binary_sensor.front_door", "on", "front", "lock1", device_class="door", friendly_name="Front Door")
+    assert doors()["sub"] == "Front Door open"
+    # Unlocked and open is one door, not two.
+    home.states["lock.front_door"]["state"] = "unlocked"
+    assert "not shut" not in doors()["sub"]
+    home.states["lock.front_door"]["state"], home.states["binary_sensor.front_door"]["state"] = "unavailable", "off"
+    assert doors()["sub"] == "1 not answering"
+    home.states["binary_sensor.front_door"]["state"] = "on"
+    assert doors()["sub"] == "Front Door open · 1 not answering"
+
+
+def test_a_name_that_ends_twice_is_said_once(house):
+    garage = next(e for e in house.home.states if e.startswith("cover.") and house.home.entity_area.get(e))
+    house.home.states[garage]["attributes"]["friendly_name"] = "Large Garage Door Garage Door"
+    assert house.wall_devices.name(garage) == "Large Garage Door"
+    assert once("Bora Bora") == "Bora Bora" and once("Front Door") == "Front Door"
 
 
 # ---------------------------------------------------------------- through the address the tablet asks

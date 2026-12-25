@@ -138,7 +138,8 @@ def test_at_dinner_the_house_stays_with_dinner_beside_it(tablet, hub, monkeypatc
     assert all(where[t["tile"]] == [t[k] for k in "xywh"] for t in own["layout"] if t["tile"] in where), \
         "the clock and the house don't move"
     assert [p["name"] for p in now["pages"]] == [p["name"] for p in own["pages"]], "Cook is still one touch away"
-    assert "floor" not in {t["tile"] for t in screen("0.8.2")["layout"]}
+    before = [t["tile"] for t in screen("0.8.2")["layout"]]
+    assert "floor" not in before and before.count("dinner") == 1, "an older app says dinner once"
 
 
 def test_a_school_morning_is_two_lists_and_the_time_left(tablet, hub, monkeypatch):
@@ -154,3 +155,10 @@ def test_a_school_morning_is_two_lists_and_the_time_left(tablet, hub, monkeypatc
     assert len({t["params"]["person"] for t in now["layout"][2:]}) == 2
     assert [p["name"] for p in now["pages"]] == [p["name"] for p in own["pages"]], "the rest is a touch away"
     assert {"weather", "today"} <= {t["tile"] for t in screen("0.8.2")["layout"]}
+
+
+def test_wind_down_is_the_time_left_and_the_next_childs_steps():
+    screen = ws.STARTERS["wind_down"]
+    assert [t["tile"] for t in screen["layout"]] == ["clock", "countdown", "chores", "scenes"]
+    assert screen["layout"][0] == ws.STARTERS["kitchen"]["layout"][0], "the clock stays where it always is"
+    assert "now_playing" in {t["tile"] for t in screen["before"]}

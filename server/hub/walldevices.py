@@ -315,9 +315,9 @@ class WallDevices:
     # ------------------------------------------------------------ words
 
     def name(self, eid: str) -> str:
-        from .devnames import clean, needs_tidy
+        from .devnames import clean, needs_tidy, once
 
-        raw = str((self._state(eid).get("attributes") or {}).get("friendly_name") or eid).strip()
+        raw = once(str((self._state(eid).get("attributes") or {}).get("friendly_name") or eid).strip())
         if not eid.startswith(("sensor.", "binary_sensor.")):
             return raw if " " in raw or "_" not in raw else clean(raw) or raw
         short = raw
@@ -636,10 +636,8 @@ class WallDevices:
             return page
         if tab == "doors":
             doors = sorted((e for e in devices if kind_for(self._state(e)) in ("lock", "garage")), key=self.name)
-            shut = sorted((e for e in devices if self._cls(e) in CONTACTS and e.startswith("binary_sensor.")),
-                          key=lambda e: (self._state(e).get("state") != "on", self.name(e)))
-            loose = sum(1 for e in doors if self.words(e)[1])
-            page["sub"] = f"{loose} not shut" if loose else "All locked and closed"
+            shut = self._contacts(seen, doors)
+            page["sub"] = self._shut_line(doors, shut)
             page.update(self._plan(s, "doors"))
             # What stands open comes first: it is what one came for.
             cards = sorted((c for e in doors if (c := self.door(s, e))), key=lambda c: c["hue"] == "shut")
@@ -776,6 +774,33 @@ class WallDevices:
             return None
         more = {"min": 0} if c["id"] == "brightness" else {}
         return {**c, **more, "id": eid, "title": self.name(eid), "icon": self.icon(eid), "open": self.ref(s, eid)}
+
+    def _contacts(self, seen: list[str], doors: list[str]) -> list[str]:
+        """The sensor that speaks for each door and window, the open ones first. As on the map
+        (WallMap._things): one seen through two integrations is open when either says so. What a lock or garage door
+        already says is left out."""
+        home = self.hub.home
+        same: dict[tuple[str, str], list[str]] = {}
+        for e in seen:
+            if e.startswith("binary_sensor.") and self._cls(e) in CONTACTS:
+                same.setdefault((home.entity_area[e], self.name(e).lower()), []).append(e)
+        says = [max(es, key=lambda e: (self.answering(e), self._state(e).get("state") == "on", -len(e), e))
+                for es in same.values()]
+        # A locked door can stand open all the same: its own sensor is left out only while it adds nothing.
+        loose = {self._device_of(e): self.answering(e) and bool(self.words(e)[1]) for e in doors}
+        called = {(home.entity_area[e], self.name(e).lower()) for e in doors if loose[self._device_of(e)]}
+        out = [e for e in says if (home.entity_area[e], self.name(e).lower()) not in called and (
+               (up := loose.get(self._device_of(e))) is None
+               or (not up and self._state(e).get("state") == "on"))]
+        return sorted(out, key=lambda e: (self._state(e).get("state") != "on", self.name(e)))
+
+    def _shut_line(self, doors: list[str], contacts: list[str]) -> str:
+        """The one line over the doors. It never says that all is shut while the drawing under it shows one open."""
+        loose = [f"{self.name(e)} {self.words(e)[0].lower()}" for e in doors if self.answering(e) and self.words(e)[1]]
+        loose += [f"{self.name(e)} open" for e in contacts if self._state(e).get("state") == "on"]
+        quiet = sum(1 for e in doors if not self.answering(e))
+        said = [loose[0] if len(loose) == 1 else f"{len(loose)} not shut"] if loose else []
+        return " · ".join(said + ([f"{quiet} not answering"] if quiet else [])) or "All locked and closed"
 
     def door(self, s: Subject, eid: str) -> dict[str, Any] | None:
         """A lock or a garage door as one card to slide."""
