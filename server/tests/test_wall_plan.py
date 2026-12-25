@@ -139,3 +139,18 @@ def test_at_dinner_the_house_stays_with_dinner_beside_it(tablet, hub, monkeypatc
         "the clock and the house don't move"
     assert [p["name"] for p in now["pages"]] == [p["name"] for p in own["pages"]], "Cook is still one touch away"
     assert "floor" not in {t["tile"] for t in screen("0.8.2")["layout"]}
+
+
+def test_a_school_morning_is_two_lists_and_the_time_left(tablet, hub, monkeypatch):
+    monkeypatch.setattr(hub.housemode, "wall_for",
+                        lambda room, screens, own=None: {"screen": "family_day", "light": None})
+
+    def screen(app):
+        return tablet.client.get(f"/v1/wall/screen?app={app}", headers=tablet.h).json()["screen"]
+
+    now, own = screen("0.9.0"), ws.STARTERS["kitchen"]
+    assert [t["tile"] for t in now["layout"]] == ["clock", "countdown", "chores", "chores"]
+    assert own["layout"][0].items() <= now["layout"][0].items(), "the clock stays where it is on the main page"
+    assert len({t["params"]["person"] for t in now["layout"][2:]}) == 2
+    assert [p["name"] for p in now["pages"]] == [p["name"] for p in own["pages"]], "the rest is a touch away"
+    assert {"weather", "today"} <= {t["tile"] for t in screen("0.8.2")["layout"]}

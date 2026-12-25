@@ -1606,13 +1606,86 @@
   "family_day": {
    "id": "family_day",
    "room": "Kitchen",
-   "theme": "calm_light",
+   "theme": "calm_dark",
    "light": {
     "color": "#62c96f",
     "level": 0.6,
     "countdown_to": "bus"
    },
    "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 3,
+     "params": {
+      "bare": true,
+      "target": "school_bus",
+      "warn_min": 10,
+      "alert_min": 3,
+      "line": "shoes_on_by"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 8,
+     "params": {
+      "bare": true,
+      "person": "theo",
+      "list": "get_ready",
+      "steps": [
+       "Dressed",
+       "Breakfast",
+       "Teeth",
+       "Backpack",
+       "Shoes and coat"
+      ],
+      "style": "big"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 8,
+     "params": {
+      "bare": true,
+      "person": "adeline",
+      "list": "get_ready",
+      "steps": [
+       "Dressed",
+       "Breakfast",
+       "Teeth",
+       "Backpack",
+       "Shoes and coat"
+      ],
+      "style": "big"
+     }
+    }
+   ],
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
+   },
+   "before": [
     {
      "tile": "alerts",
      "x": 0,
