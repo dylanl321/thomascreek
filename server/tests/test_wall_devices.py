@@ -559,3 +559,29 @@ def test_the_rows_of_a_tile_open_the_thing_they_are_about(house, home_client, pe
     rows = {r["name"]: r["open"] for r in cards.room_temps(THEO, {"params": {}})["card"]["rows"]}
     assert rows["Theo's room"] == "room:theo_room" and all(
         o in (None, "room:theo_room", "room:living_room") for o in rows.values())
+
+
+def test_all_cameras_are_a_tab_for_who_may_see_them(house, monkeypatch):
+    d = house.wall_devices
+    row = {"id": "porch", "name": "Porch", "online": True,
+           "snapshot_url": "/v1/cameras/porch/snapshot.jpg", "seen": None}
+
+    async def tile(s, t):
+        return {"cameras": [{**row, "open": "camera:porch"}], "lead": "porch", "line": None}
+
+    monkeypatch.setattr(house.wall_cameras, "tile", tile)
+    monkeypatch.setattr(house.camera_sense, "allowed_cameras", lambda s: ["porch"] if s is WALL else [])
+    page = check(_go(d.house(WALL, "cameras")))
+    assert (page["tab"], page["lead"], page["cameras"][0]["id"]) == ("cameras", "porch", "porch")
+    assert page["sections"][0]["card"]["rows"][0]["open"] == "camera:porch", "an older app lists them"
+    other = _go(d.house(IPAD, "cameras"))
+    assert "cameras" not in other
+    assert "cameras" not in [t["id"] for t in _go(d.house(IPAD, None))["tabs"]]
+
+
+def test_a_device_stands_in_its_room_on_the_plan(house):
+    d = house.wall_devices
+    assert _go(d.device(WALL, "light.theo_room", None))["plan"] == {"show": "light", "room": "theo_room"}
+    lock = _go(d.device(WALL, "lock.front_door", None))
+    assert lock["plan"]["show"] == "doors" and lock["plan"]["room"] == house.home.entity_area["lock.front_door"]
+    assert "plan" not in _go(d.device(THEO, "light.theo_room", None)), "a child gets no map"
