@@ -281,6 +281,7 @@ def test_a_held_arrow_is_let_through_and_a_stuck_one_is_not(hub, home_client, pe
     _on_screen(home_client, office)
     _adb(hub)
     dylan = people["phones"]["Dylan"]
+    monkeypatch.setattr(tvpress, "WINDOW_S", 600.0)  # a busy machine takes longer than 5 s for these presses
     answers = [_press(dylan, TV_ID, key="down").json() for _ in range(tvpress.MAX_IN_WINDOW + 1)]
     assert all(a["ok"] for a in answers[:-1])
     assert answers[-1] == {"ok": False, "via": None, "message": "That's as fast as it goes."}
