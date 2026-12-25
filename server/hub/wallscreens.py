@@ -794,6 +794,10 @@ class WallScreens:
         hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM,
                                      **dict.fromkeys(PLAN_TILES, PLAN_FROM)}.items()
                   if not self._draws(device_id, since)}
+        if not self.hub.playstation.ready():    # nothing to press until it is linked (hub/playstation.py)
+            for part in (screen, *(screen.get("pages") or [])):
+                part["layout"] = [t for t in part["layout"] if t["tile"] != "console" or
+                                  (t.get("params") or {}).get("style") not in ("power", "remote")]
         screen["layout"] = self._for(s, screen["layout"], hidden)
         tall = (screen.get("grid") or {}).get("rows", ROWS) > (screen.get("grid") or {}).get("cols", COLS)
         if not self._draws(device_id, SKY_FROM):

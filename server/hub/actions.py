@@ -24,7 +24,7 @@ from .home import MP_PAUSE, MP_STOP, MP_TURN_OFF, MP_TURN_ON, iso, kind_for
 from .policy import TIERS, Decision, Subject, Target
 from .tvapp import TvAppError
 from .upnext import remember
-from . import tvwho, wallkids, wallplay, walltimers
+from . import playstation, tvwho, wallkids, wallplay, walltimers
 
 if TYPE_CHECKING:
     from .state import Hub
@@ -153,6 +153,13 @@ class ActionRunner:
                         custom={"grownup_call": True}, label="Call a grown-up")
         if action in walltimers.ACTIONS or action == "shopping.recipe":
             return self._plan_wall(s, action, target_id, params)
+        if action in playstation.ACTIONS:
+            try:
+                p = self.hub.playstation.check(action, params)
+            except playstation.ConsoleError as exc:
+                raise ActionError(exc.status, exc.code, exc.message) from None
+            return Plan(action, Target(kind="media"), p, self.hub.policy.decide(s, action, Target(kind="media"), p),
+                        custom={"console": True}, label="The PlayStation")
         if action == wallplay.PLAY:
             if not self.hub.wall_kids.on(s):
                 raise ActionError(403, "forbidden", "That is for the tablet in a child's room")
@@ -963,6 +970,7 @@ class ActionRunner:
 
     # -- running ----------------------------------------------------------
     async def run(self, s: Subject, plan: Plan, *, source: str = "app") -> dict[str, Any]:
+        msg: str | None
         if plan.action == wallplay.PLAY:  # a quiz answer touches nothing in the house, so there is nothing to log
             msg = self.hub.wall_tiles.cards.play(s, plan.params)
             self.hub.bus.publish({"type": "wall_data", "data": {}}, device_id=s.device_id)
@@ -1115,7 +1123,12 @@ class ActionRunner:
             return f"Told {plan.label} to stop"
         return f"Told {plan.label} to play {command.get('name') or command.get('title') or 'that'}"
 
-    async def _run_custom(self, s: Subject, plan: Plan) -> str:
+    async def _run_custom(self, s: Subject, plan: Plan) -> str | None:
+        if plan.action in playstation.ACTIONS:
+            try:
+                return await self.hub.playstation.run(plan.action, plan.params)
+            except playstation.ConsoleError as exc:
+                raise ActionError(exc.status, exc.code, exc.message) from None
         if plan.action == "grownup.call":
             return await self.hub.wall_kids.call(s, plan.params["why"])
         if plan.action in walltimers.ACTIONS or plan.action == "shopping.recipe":

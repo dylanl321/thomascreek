@@ -283,6 +283,14 @@ class SpeechConfig(BaseModel):
     timeout_s: float = 20.0
 
 
+class PlayStationConfig(BaseModel):
+    """Wake, rest and buttons for the PlayStation (hub/playstation.py): the helper beside the hub, on its loopback."""
+
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = 10311
+
+
 class McpConfig(BaseModel):
     """The hub's MCP server for outside AI apps (hub/mcp.py). Keys are made on /admin (AI connections)."""
 
@@ -628,6 +636,7 @@ class Config(BaseModel):
     dvr: DvrConfig = Field(default_factory=DvrConfig)
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
+    playstation: PlayStationConfig = Field(default_factory=PlayStationConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     iptv_match: IptvMatchConfig = Field(default_factory=IptvMatchConfig)
     iptv: IptvConfig = Field(default_factory=IptvConfig)

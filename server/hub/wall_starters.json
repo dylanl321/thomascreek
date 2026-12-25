@@ -728,6 +728,18 @@
      }
     },
     {
+     "tile": "console",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "console": "PS5",
+      "style": "power"
+     }
+    },
+    {
      "tile": "coming_up",
      "x": 0,
      "y": 6,
@@ -1289,6 +1301,25 @@
      "h": 1
     }
    ],
+   "page_name": "PlayStation",
+   "pages": [
+    {
+     "name": "Controller",
+     "layout": [
+      {
+       "tile": "console",
+       "x": 1,
+       "y": 1,
+       "w": 10,
+       "h": 6,
+       "params": {
+        "console": "PS5",
+        "style": "remote"
+       }
+      }
+     ]
+    }
+   ],
    "idle": {
     "after_s": 120,
     "background": {
@@ -1320,7 +1351,8 @@
       "h": 4,
       "params": {
        "bare": true,
-       "console": "PS5"
+       "console": "PS5",
+       "style": "look"
       }
      },
      {
