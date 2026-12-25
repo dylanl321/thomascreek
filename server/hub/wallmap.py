@@ -653,11 +653,15 @@ class WallMap:
                 "sun": self._sun()}
 
     def _dim(self, s: Subject, area: str, lights: list[dict[str, Any]]) -> dict[str, Any]:
-        """How to dim the whole room, for who may; the tablet adds only how bright."""
-        if not any(can_dim(self.hub.home.states[d["id"]]) for d in lights) or \
-                self.hub.wall_tiles.cards._button(s, "Dim", "room.lights", area, {"brightness": 50}) is None:
+        """How to set all lamps of the room at once, for who may: `dim` where one of them can, else `switch`. The tablet
+        adds only how bright, or whether at all."""
+        if not lights:
             return {}
-        return {"dim": {"action": "room.lights", "target": area, "param": "brightness"}}
+        dims = any(can_dim(self.hub.home.states[d["id"]]) for d in lights)
+        name, param, sure = ("dim", "brightness", 50) if dims else ("switch", "on", True)
+        if self.hub.wall_tiles.cards._button(s, "Lights", "room.lights", area, {param: sure}) is None:
+            return {}
+        return {name: {"action": "room.lights", "target": area, "param": param}}
 
     def _lamps(self, s: Subject, rooms: dict[str, Any]) -> dict[str, list[list[Any]]]:
         """How bright each lamp of each 3D room is, 0 to 1, and its colour where it isn't the model's own. A raised room

@@ -259,7 +259,12 @@ def test_a_room_is_dimmed_as_one_by_who_may_and_says_what_stands_open(hub, table
     assert rooms["kitchen"]["dim"] == {"action": "room.lights", "target": "kitchen", "param": "brightness"}
     assert rooms["living_room"]["open_line"] == "Closet open" and not rooms["kitchen"].get("open_line")
     _state(hub, "light.kitchen", "on", "kitchen", supported_color_modes=["onoff"])
-    assert "dim" not in _get(tablet, NOW)["rooms"]["kitchen"], "nothing there dims"
+    _state(hub, "light.k2", "unavailable", "kitchen", friendly_name="Sink")
+    kitchen = _get(tablet, NOW)["rooms"]["kitchen"]
+    assert "dim" not in kitchen, "nothing there dims"
+    assert kitchen["switch"] == {"action": "room.lights", "target": "kitchen", "param": "on"}
+    _state(hub, "light.kitchen", "unavailable", "kitchen", supported_color_modes=["onoff"])
+    assert not {"dim", "switch"} & set(_get(tablet, NOW)["rooms"]["kitchen"]), "no lamp there answers"
 
 
 def test_a_press_switches_a_light_asks_twice_for_a_lock_and_never_moves_the_garage(hub, tablet):
