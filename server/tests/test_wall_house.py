@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 from PIL import Image
 
-from hub import agentlogins
+from hub import agentlogins, wallidle
 from hub import wallhouse as wh
 from hub.wallscreens import compose_idle
 
@@ -72,6 +72,7 @@ def _lamp(hub, state, **attributes):
 
 def _at(hub, monkeypatch, text):
     monkeypatch.setattr(hub.policy, "now", lambda: datetime.fromisoformat(text).replace(tzinfo=hub.policy.tz))
+    hub.housemode._cache = None        # what the hour was a moment ago, by the real clock: at six it is dinner's screen
 
 
 def _read(ph):
@@ -238,6 +239,32 @@ def test_the_words_leave_the_house_clear(cols, rows):
     assert len(cells) == len(set(cells))
 
 
+def _shape(n=20):
+    return {k: [0.5] * n for k in ("trees", "roof", "foot", "far_bank", "near_bank")}
+
+
+def test_the_tablet_hears_where_the_house_stands_in_the_picture(hub, tablet, pictures):
+    """The app lays the clock and the words out by the house's own shapes; without them, by the grid."""
+    assert "shape" not in _read(tablet)["outside"]
+    told = json.loads((pictures / "outside.json").read_text())
+    (pictures / "outside.json").write_text(json.dumps({**told, "shape": _shape()}))
+    wh._meta.cache_clear()
+    assert _read(tablet)["outside"]["shape"] == _shape()
+    idle = {"shows": ["weather"], "background": {"kind": "house"}, "layout": [{"tile": "clock"}]}
+    screen, other = ({"id": "x", "idle": {**idle, "style": style}} for style in ("scene", "clock"))
+    wallidle.dress(hub, screen)
+    assert screen["idle"]["fit"] == "house" and "fit" not in screen["idle"]["night"]
+    wallidle.dress(hub, other)
+    assert "fit" not in other["idle"]
+
+
+@pytest.mark.parametrize("shape,good", [
+    (_shape(), True), (_shape(3), False), ({**_shape(), "roof": [0.5] * 9}, False),
+    ({**_shape(), "roof": [7] * 20}, False), ({"roof": [0.5] * 20}, False), ([], False)])
+def test_a_shape_is_checked_before_it_is_kept(shape, good):
+    assert wh._is_shape(shape) is good
+
+
 def test_a_childs_tablet_gets_the_house_and_no_word_from_the_calendar(theo, hub, pictures, monkeypatch):  # noqa: F811
     async def data(*_):
         raise AssertionError("the glance line isn't for a child's tablet")
@@ -273,6 +300,7 @@ def test_the_real_house_is_sent_by_the_mac_tools_and_kept_in_the_data_folder(hub
     assert wh.meta(folder) is None, "back to the drawn seasons"
 
 
+@pytest.mark.usefixtures("ordinary_day")
 def test_an_admins_test_device_sees_the_day_at_night_and_nobody_else_does(tablet, people, hub, monkeypatch):
     clock = [{"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}]
     hub.wall.save_screen("test", {"layout": clock, "room": "kitchen", "idle": {
