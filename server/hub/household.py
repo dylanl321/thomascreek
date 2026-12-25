@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from . import devnames
 from .db import new_id
 from .home import iso, kind_for
 from .kitchen import oven_state
@@ -123,7 +124,7 @@ class Household:
         for eid, st in sorted(self.hub.home.states.items()):
             k = kind_for(st)
             s = st.get("state")
-            name = (st.get("attributes") or {}).get("friendly_name") or eid
+            name = devnames.once(str((st.get("attributes") or {}).get("friendly_name") or eid))
             if k == "lock" and s in ("unlocked", "open", "jammed"):
                 out.append({"id": eid, "kind": "lock", "title": f"{name} is unlocked", "fix": "Lock",
                             "action": "lock.set", "target": eid, "params": {"locked": True}})

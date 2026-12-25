@@ -506,9 +506,10 @@ class WallMap:
     @staticmethod
     def _short(name: str, room: str) -> str:
         """"Kitchen Under Counter" in the kitchen is the Under Counter."""
+        from .devnames import once
         from .wallcameras import short
 
-        name = short(name)
+        name = once(short(name))
         rest = name[len(room):].strip(" -:") if name.lower().startswith(room.lower() + " ") else ""
         return rest or name
 
