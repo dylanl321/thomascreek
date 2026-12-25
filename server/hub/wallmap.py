@@ -88,6 +88,7 @@ class WallMap:
         self._measured: tuple[Any, list[dict[str, Any]]] | None = None
         self.models = wallmodel.load(wallmodel.FOLDER, wallmodel.own_folder(hub))
         self._raised: dict[str, wallmodel.Model] = {}       # by its file name: rooms without a model of their own
+        self._settled: dict[str, tuple[wallmodel.Model, int]] = {}      # models made to fit where the room was scanned
 
     # ------------------------------------------------------------ who, and what they may see
 
@@ -228,7 +229,10 @@ class WallMap:
         try:
             built = json.loads((scans.house_dir(self.hub) / "house.json").read_text())
             ready = [r for r in scans.records(self.hub) if r.get("status") == "ready"]
-            plans = {p["slug"]: p for p in scans._gather_plans(self.hub, ready)}
+            found = scans._gather_plans(self.hub, ready)
+            # what a person corrected on the house plan counts here too, with the rooms they drew that nobody scanned
+            right, _ = scans._corrected(found, scans._saved_fixes(self.hub), [])
+            plans = {p["slug"]: right[str(p["name"])] for p in found}
         except (OSError, ValueError):
             built, plans = {}, {}       # nothing scanned yet
         for row in built.get("rooms") or []:
@@ -308,10 +312,20 @@ class WallMap:
 
         floors: dict[str, list[dict[str, Any]]] = {}
         for sc, of in measured:
-            shape = {k: v for k, v in sc.items() if k not in ("name", "story")}
+            shape = {k: v for k, v in sc.items() if k not in ("name", "story", "spaces")}
             floors.setdefault(floor_for(sc["story"]), []).append(
-                {**shape, "id": of or "scan:" + scans._room_key(sc["name"]), "drawn": "scan", "scan": sc["name"],
+                {**shape, "id": of or "scan:" + scans._room_key(sc["name"]),
+                 # A scan says where a room is; the model made of it by hand is how it looks.
+                 "drawn": "model" if of in self.models else "scan", "scan": sc["name"],
                  "name": areas[of]["name"] if of else sc["name"], "area": of})
+        # the rooms a person drew on the plan because no scan has them: the garage beside the hall
+        drawn: dict[str, tuple[str, dict[str, Any]]] = {}
+        for sc, _ in measured:
+            floor = floor_for(sc["story"])
+            for space in sc.get("spaces") or []:
+                near_by = {a: row for a, row in areas.items() if floor_of(a) == floor and a not in self.models}
+                if of := self._link(space["name"], near_by, layout["links"], linked | set(drawn)):
+                    drawn[of] = floor, space
         # everything else, as boxes
         boxes: dict[str, dict[str, tuple[float, float]]] = {}
         unsure: list[str] = []      # modelled rooms whose place on their floor nobody has said
@@ -319,6 +333,10 @@ class WallMap:
             if a in linked or not (things[a] or saved.get(a) or a in self.models):
                 continue
             floor, row = floor_of(a), saved.get(a) or {}
+            if a in drawn and "x" not in row and floor == drawn[a][0]:
+                floors.setdefault(floor, []).append({"id": a, "name": area["name"], "area": a, "drawn": "sketch",
+                                                     "outline": drawn[a][1]["outline"]})
+                continue
             if floor == OUTSIDE:
                 floors.setdefault(OUTSIDE, []).append({"id": a, "name": area["name"], "area": a, "drawn": "yard"})
                 continue
@@ -362,7 +380,7 @@ class WallMap:
                            layout["pins"], next((h["outline"] for h in rows if h["drawn"] == "house"), None))
             if floor == OUTSIDE:
                 self._hang(rows, out_cams, layout["cameras"])
-            bare = [r["name"] for r in rows if r["drawn"] == "sketch"]
+            bare = [r["name"] for r in rows if r["drawn"] == "sketch" and r["area"] not in drawn]
             adrift = [r["name"] for r in rows if r["area"] in unsure]
             for r in rows:
                 self._raise(r, saved.get(r["area"]) or {})
@@ -400,6 +418,9 @@ class WallMap:
         x0, z0, _, _ = shapes.bounds([r["outline"]]) or (0, 0, 1, 1)
         if r["drawn"] == "model":
             model, turn = self.models[r["area"]], int(row.get("turn", 0)) // 90
+            if r.get("scan"):
+                model, turn = self._settle(model, r, turn if "turn" in row else None)
+                x0, z0 = x0 - wallmodel.THICK / 2, z0 - wallmodel.THICK / 2
             fx, fz, _, _ = wallmodel.footprint(model.about["floor"], turn)
             r["model"] = model.placed(x0 - fx, z0 - fz, turn)
             lamps = {e: i for i, la in enumerate(model.about["lamps"]) for e in la["entities"]}
@@ -421,6 +442,20 @@ class WallMap:
         while len(self._raised) > KEPT_MESHES:
             self._raised.pop(next(iter(self._raised)))
         r["model"] = mesh.placed(x, z)
+
+    def _settle(self, model: wallmodel.Model, r: dict[str, Any], turn: int | None) -> tuple[wallmodel.Model, int]:
+        """A room's model made to stand where the room was scanned: turned as its furniture stands, and to its size."""
+        x0, z0, x1, z1 = shapes.bounds([r["outline"]]) or (0, 0, 1, 1)
+        size = x1 - x0 + wallmodel.THICK, z1 - z0 + wallmodel.THICK
+        key = json.dumps([model.rev, turn, r["outline"], r.get("furniture")])
+        if key not in self._settled:
+            way = turn if turn is not None else wallmodel.likely_turn(model, r)
+            while len(self._settled) >= KEPT * 4:
+                self._settled.pop(next(iter(self._settled)))
+            self._settled[key] = wallmodel.fitted(model, size, way), way
+        got = self._settled[key]
+        self._raised.setdefault(got[0].url, got[0])
+        return got
 
     def mesh(self, name: str) -> wallmodel.Model | None:
         """The mesh a drawing named. An old name is gone: the tablet asks for the drawing again."""

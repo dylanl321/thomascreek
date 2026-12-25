@@ -165,6 +165,39 @@
      "w": 3,
      "h": 2,
      "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "coming_up",
+     "x": 0,
+     "y": 6,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "floor",
+     "x": 3,
+     "y": 0,
+     "w": 9,
+     "h": 8,
+     "params": {
+      "bare": true
+     }
+    }
+   ],
+   "before": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
       "bare": true
      }
     },
@@ -363,7 +396,7 @@
        "x": 0,
        "y": 0,
        "w": 4,
-       "h": 5,
+       "h": 8,
        "params": {
         "part": "ingredients"
        }
@@ -379,25 +412,11 @@
        }
       },
       {
-       "tile": "ovens",
+       "tile": "timers",
        "x": 9,
        "y": 0,
        "w": 3,
-       "h": 2
-      },
-      {
-       "tile": "timers",
-       "x": 0,
-       "y": 5,
-       "w": 4,
-       "h": 3
-      },
-      {
-       "tile": "meals",
-       "x": 9,
-       "y": 2,
-       "w": 3,
-       "h": 2
+       "h": 4
       },
       {
        "tile": "music",
@@ -423,39 +442,25 @@
        "h": 8
       },
       {
-       "tile": "forecast",
-       "x": 5,
-       "y": 0,
-       "w": 7,
-       "h": 2
-      },
-      {
        "tile": "meals",
        "x": 5,
-       "y": 2,
+       "y": 0,
        "w": 4,
-       "h": 6
+       "h": 8
       },
       {
        "tile": "shopping",
        "x": 9,
-       "y": 2,
+       "y": 0,
        "w": 3,
        "h": 4
       },
       {
-       "tile": "bins",
+       "tile": "notes",
        "x": 9,
-       "y": 6,
+       "y": 4,
        "w": 3,
-       "h": 1
-      },
-      {
-       "tile": "house_mode",
-       "x": 9,
-       "y": 7,
-       "w": 3,
-       "h": 1
+       "h": 4
       }
      ],
      "icon": "📅"
@@ -464,18 +469,18 @@
      "name": "House",
      "layout": [
       {
-       "tile": "house_3d",
+       "tile": "open_things",
        "x": 0,
        "y": 0,
        "w": 4,
-       "h": 2
+       "h": 4
       },
       {
-       "tile": "open_things",
+       "tile": "appliances",
        "x": 0,
-       "y": 2,
+       "y": 4,
        "w": 4,
-       "h": 2
+       "h": 4
       },
       {
        "tile": "lights_on",
@@ -489,28 +494,7 @@
        "x": 8,
        "y": 0,
        "w": 4,
-       "h": 5
-      },
-      {
-       "tile": "appliances",
-       "x": 0,
-       "y": 4,
-       "w": 4,
-       "h": 2
-      },
-      {
-       "tile": "activity",
-       "x": 8,
-       "y": 5,
-       "w": 4,
-       "h": 3
-      },
-      {
-       "tile": "systems",
-       "x": 0,
-       "y": 6,
-       "w": 4,
-       "h": 2
+       "h": 8
       }
      ],
      "icon": "🏠"
@@ -523,28 +507,7 @@
        "x": 0,
        "y": 0,
        "w": 7,
-       "h": 5
-      },
-      {
-       "tile": "warnings",
-       "x": 0,
-       "y": 5,
-       "w": 7,
-       "h": 1
-      },
-      {
-       "tile": "rain",
-       "x": 0,
-       "y": 6,
-       "w": 4,
-       "h": 2
-      },
-      {
-       "tile": "moon",
-       "x": 4,
-       "y": 6,
-       "w": 3,
-       "h": 2
+       "h": 8
       },
       {
        "tile": "outside",
@@ -554,25 +517,18 @@
        "h": 2
       },
       {
-       "tile": "wear",
+       "tile": "hourly",
        "x": 7,
        "y": 2,
        "w": 5,
-       "h": 2
-      },
-      {
-       "tile": "hourly",
-       "x": 7,
-       "y": 4,
-       "w": 5,
-       "h": 2
+       "h": 3
       },
       {
        "tile": "forecast",
        "x": 7,
-       "y": 6,
+       "y": 5,
        "w": 5,
-       "h": 2
+       "h": 3
       }
      ],
      "icon": "🌤️"
@@ -760,6 +716,39 @@
    "room": "Basement Main Room",
    "theme": "calm_dark",
    "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "coming_up",
+     "x": 0,
+     "y": 6,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "floor",
+     "x": 3,
+     "y": 0,
+     "w": 9,
+     "h": 8,
+     "params": {
+      "bare": true
+     }
+    }
+   ],
+   "before": [
     {
      "tile": "alerts",
      "x": 0,
@@ -951,21 +940,40 @@
      ]
     },
     {
+     "name": "Music",
+     "layout": [
+      {
+       "tile": "music",
+       "x": 0,
+       "y": 0,
+       "w": 8,
+       "h": 8
+      },
+      {
+       "tile": "games",
+       "x": 8,
+       "y": 0,
+       "w": 4,
+       "h": 8
+      }
+     ]
+    },
+    {
      "name": "House",
      "layout": [
       {
-       "tile": "house_3d",
+       "tile": "open_things",
        "x": 0,
        "y": 0,
        "w": 4,
-       "h": 2
+       "h": 4
       },
       {
-       "tile": "open_things",
+       "tile": "appliances",
        "x": 0,
-       "y": 2,
+       "y": 4,
        "w": 4,
-       "h": 2
+       "h": 4
       },
       {
        "tile": "lights_on",
@@ -979,28 +987,7 @@
        "x": 8,
        "y": 0,
        "w": 4,
-       "h": 5
-      },
-      {
-       "tile": "appliances",
-       "x": 0,
-       "y": 4,
-       "w": 4,
-       "h": 2
-      },
-      {
-       "tile": "activity",
-       "x": 8,
-       "y": 5,
-       "w": 4,
-       "h": 3
-      },
-      {
-       "tile": "systems",
-       "x": 0,
-       "y": 6,
-       "w": 4,
-       "h": 2
+       "h": 8
       }
      ]
     },
@@ -1011,36 +998,22 @@
        "tile": "calendar",
        "x": 0,
        "y": 0,
-       "w": 4,
-       "h": 5
+       "w": 5,
+       "h": 8
       },
       {
        "tile": "meals",
-       "x": 4,
+       "x": 5,
        "y": 0,
        "w": 4,
-       "h": 5
+       "h": 8
       },
       {
        "tile": "shopping",
-       "x": 8,
+       "x": 9,
        "y": 0,
-       "w": 4,
-       "h": 5
-      },
-      {
-       "tile": "forecast",
-       "x": 0,
-       "y": 5,
-       "w": 6,
-       "h": 3
-      },
-      {
-       "tile": "hourly",
-       "x": 6,
-       "y": 5,
-       "w": 6,
-       "h": 3
+       "w": 3,
+       "h": 8
       }
      ]
     },
@@ -1052,28 +1025,7 @@
        "x": 0,
        "y": 0,
        "w": 7,
-       "h": 5
-      },
-      {
-       "tile": "warnings",
-       "x": 0,
-       "y": 5,
-       "w": 7,
-       "h": 1
-      },
-      {
-       "tile": "rain",
-       "x": 0,
-       "y": 6,
-       "w": 4,
-       "h": 2
-      },
-      {
-       "tile": "moon",
-       "x": 4,
-       "y": 6,
-       "w": 3,
-       "h": 2
+       "h": 8
       },
       {
        "tile": "outside",
@@ -1083,25 +1035,18 @@
        "h": 2
       },
       {
-       "tile": "wear",
+       "tile": "hourly",
        "x": 7,
        "y": 2,
        "w": 5,
-       "h": 2
-      },
-      {
-       "tile": "hourly",
-       "x": 7,
-       "y": 4,
-       "w": 5,
-       "h": 2
+       "h": 3
       },
       {
        "tile": "forecast",
        "x": 7,
-       "y": 6,
+       "y": 5,
        "w": 5,
-       "h": 2
+       "h": 3
       }
      ]
     },
@@ -1405,6 +1350,54 @@
      "x": 0,
      "y": 0,
      "w": 8,
+     "h": 3,
+     "params": {
+      "style": "hero",
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "coming_up",
+     "x": 0,
+     "y": 3,
+     "w": 8,
+     "h": 1,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "floor",
+     "x": 0,
+     "y": 4,
+     "w": 8,
+     "h": 7,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "scenes",
+     "x": 0,
+     "y": 11,
+     "w": 8,
+     "h": 1,
+     "params": {
+      "scenes": [
+       "Goodnight"
+      ],
+      "style": "one_big",
+      "bare": true
+     }
+    }
+   ],
+   "before": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 8,
      "h": 2,
      "params": {
       "style": "hero",
@@ -1515,6 +1508,28 @@
    "name": "Master",
    "pages": [
     {
+     "name": "Music",
+     "layout": [
+      {
+       "tile": "music",
+       "x": 0,
+       "y": 0,
+       "w": 8,
+       "h": 7,
+       "params": {
+        "player": "Main Bedroom"
+       }
+      },
+      {
+       "tile": "doors",
+       "x": 0,
+       "y": 7,
+       "w": 8,
+       "h": 5
+      }
+     ]
+    },
+    {
      "name": "Tomorrow",
      "layout": [
       {
@@ -1558,39 +1573,25 @@
        "h": 5
       },
       {
-       "tile": "warnings",
+       "tile": "outside",
        "x": 0,
        "y": 5,
        "w": 8,
-       "h": 1
-      },
-      {
-       "tile": "outside",
-       "x": 0,
-       "y": 6,
-       "w": 4,
-       "h": 2
-      },
-      {
-       "tile": "moon",
-       "x": 4,
-       "y": 6,
-       "w": 4,
        "h": 2
       },
       {
        "tile": "rain",
        "x": 0,
-       "y": 8,
+       "y": 7,
        "w": 8,
        "h": 2
       },
       {
        "tile": "hourly",
        "x": 0,
-       "y": 10,
+       "y": 9,
        "w": 8,
-       "h": 2
+       "h": 3
       }
      ]
     }
@@ -1605,13 +1606,86 @@
   "family_day": {
    "id": "family_day",
    "room": "Kitchen",
-   "theme": "calm_light",
+   "theme": "calm_dark",
    "light": {
     "color": "#62c96f",
     "level": 0.6,
     "countdown_to": "bus"
    },
    "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "countdown",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 3,
+     "params": {
+      "bare": true,
+      "target": "school_bus",
+      "warn_min": 10,
+      "alert_min": 3,
+      "line": "shoes_on_by"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 8,
+     "params": {
+      "bare": true,
+      "person": "theo",
+      "list": "get_ready",
+      "steps": [
+       "Dressed",
+       "Breakfast",
+       "Teeth",
+       "Backpack",
+       "Shoes and coat"
+      ],
+      "style": "big"
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 8,
+     "params": {
+      "bare": true,
+      "person": "adeline",
+      "list": "get_ready",
+      "steps": [
+       "Dressed",
+       "Breakfast",
+       "Teeth",
+       "Backpack",
+       "Shoes and coat"
+      ],
+      "style": "big"
+     }
+    }
+   ],
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
+   },
+   "before": [
     {
      "tile": "alerts",
      "x": 0,
@@ -1711,7 +1785,7 @@
   "dinner": {
    "id": "dinner",
    "room": "Kitchen",
-   "theme": "calm_light",
+   "theme": "calm_dark",
    "light": {
     "color": "#e8b04a",
     "level": 0.7,
@@ -1719,6 +1793,56 @@
     "pulse_while": "called"
    },
    "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "dinner",
+     "x": 0,
+     "y": 3,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "chores",
+     "x": 0,
+     "y": 5,
+     "w": 3,
+     "h": 3,
+     "params": {
+      "bare": true,
+      "list": "before_dinner"
+     }
+    },
+    {
+     "tile": "floor",
+     "x": 3,
+     "y": 0,
+     "w": 9,
+     "h": 8,
+     "params": {
+      "bare": true
+     }
+    }
+   ],
+   "background": {
+    "kind": "sky",
+    "motion": "weather",
+    "glass": 0.74,
+    "dim": 0.35
+   },
+   "before": [
     {
      "tile": "alerts",
      "x": 0,
@@ -1967,6 +2091,39 @@
      "tile": "clock",
      "x": 0,
      "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "coming_up",
+     "x": 0,
+     "y": 6,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "floor",
+     "x": 3,
+     "y": 0,
+     "w": 9,
+     "h": 8,
+     "params": {
+      "bare": true
+     }
+    }
+   ],
+   "before": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
      "w": 4,
      "h": 2,
      "params": {
@@ -2125,39 +2282,25 @@
        "h": 8
       },
       {
-       "tile": "forecast",
-       "x": 5,
-       "y": 0,
-       "w": 7,
-       "h": 2
-      },
-      {
        "tile": "meals",
        "x": 5,
-       "y": 2,
+       "y": 0,
        "w": 4,
-       "h": 6
+       "h": 8
       },
       {
        "tile": "shopping",
        "x": 9,
-       "y": 2,
+       "y": 0,
        "w": 3,
        "h": 4
       },
       {
-       "tile": "bins",
+       "tile": "people",
        "x": 9,
-       "y": 6,
+       "y": 4,
        "w": 3,
-       "h": 1
-      },
-      {
-       "tile": "house_mode",
-       "x": 9,
-       "y": 7,
-       "w": 3,
-       "h": 1
+       "h": 4
       }
      ]
     },
@@ -2165,18 +2308,18 @@
      "name": "House",
      "layout": [
       {
-       "tile": "house_3d",
+       "tile": "open_things",
        "x": 0,
        "y": 0,
        "w": 4,
-       "h": 2
+       "h": 4
       },
       {
-       "tile": "open_things",
+       "tile": "appliances",
        "x": 0,
-       "y": 2,
+       "y": 4,
        "w": 4,
-       "h": 2
+       "h": 4
       },
       {
        "tile": "lights_on",
@@ -2190,28 +2333,7 @@
        "x": 8,
        "y": 0,
        "w": 4,
-       "h": 5
-      },
-      {
-       "tile": "appliances",
-       "x": 0,
-       "y": 4,
-       "w": 4,
-       "h": 2
-      },
-      {
-       "tile": "activity",
-       "x": 8,
-       "y": 5,
-       "w": 4,
-       "h": 3
-      },
-      {
-       "tile": "systems",
-       "x": 0,
-       "y": 6,
-       "w": 4,
-       "h": 2
+       "h": 8
       }
      ]
     },
@@ -2223,28 +2345,7 @@
        "x": 0,
        "y": 0,
        "w": 7,
-       "h": 5
-      },
-      {
-       "tile": "warnings",
-       "x": 0,
-       "y": 5,
-       "w": 7,
-       "h": 1
-      },
-      {
-       "tile": "rain",
-       "x": 0,
-       "y": 6,
-       "w": 4,
-       "h": 2
-      },
-      {
-       "tile": "moon",
-       "x": 4,
-       "y": 6,
-       "w": 3,
-       "h": 2
+       "h": 8
       },
       {
        "tile": "outside",
@@ -2254,25 +2355,18 @@
        "h": 2
       },
       {
-       "tile": "wear",
+       "tile": "hourly",
        "x": 7,
        "y": 2,
        "w": 5,
-       "h": 2
-      },
-      {
-       "tile": "hourly",
-       "x": 7,
-       "y": 4,
-       "w": 5,
-       "h": 2
+       "h": 3
       },
       {
        "tile": "forecast",
        "x": 7,
-       "y": 6,
+       "y": 5,
        "w": 5,
-       "h": 2
+       "h": 3
       }
      ]
     },

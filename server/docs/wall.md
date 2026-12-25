@@ -75,7 +75,7 @@ From bedtime to the wake-up time `/v1/wall/now` sends it nothing but a hazard's 
 | `page_name`, `pages` | optional: the first page's name, and up to eight more, `[{name, layout, background?}]`, each on the same grid. The tablet swipes between them and goes back to the first with the screensaver. |
 | `bar` | optional `"pictures"`: the pages as large picture buttons along the bottom instead of names, for children |
 | `background` | optional, what lies behind the tiles (see Backgrounds); without one the theme's own |
-| `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. A screen that names itself for a mode, or for every mode with `"*"`, stays up through it, whatever the rules or the AI say (the basement). |
+| `moments` | optional `{house mode id: screen id}`, e.g. `{"morning_rush":"family_day","dinner":"dinner_time"}`: while the house is in that mode the tablet shows that screen instead (body then carries `moment` and `home_screen`). House mode (rules + AI) decides the moment. A screen that names itself for a mode, or for every mode with `"*"`, stays up through it, whatever the rules or the AI say (the basement). A moment screen without `pages` of its own keeps the tablet's, so Cook is still in the bar at dinner. The `dinner` starter is the main page with dinner and the chores under the clock; the house stays where it is. The `family_day` starter is the clock, the time left until the door, and both children's get-ready lists. |
 | `links` | optional, up to four screen ids this screen opens (a pill on the top strip; Back or the idle time returns). A tablet may open those with `?id=`, no others. Left out on a saved starter, the starter's links stay. |
 | `activities` | optional, up to six, the most important first: `{when: "playing", player, screen}` or `{when: "console", console, screen}`. That screen shows while it goes on in the room, before any house moment (`hub/wallactivity.py`). Left out on a saved starter, the starter's stay. |
 | `night` | optional `{from "HH:MM", to "HH:MM", brightness 0.01-1}`: screen brightness and the theme's night colors in that window |
@@ -108,7 +108,16 @@ On a screen, a page or the screensaver (a page or screensaver without one shows 
 `player`, `volume`, `scope`, `dim`. Unknown params are ignored by the app.
 
 `summary, rooms_bar, clock, weather, room, scenes, people, doors, cameras, now_playing, today, dinner, chores, alerts,
-tree, energy, ask, steam, countdown, media`
+tree, energy, ask, steam, countdown, media, floor, coming_up`
+
+- `floor` (app 0.9.0): a floor of the house to touch, from `/v1/wall/map` and `/now`: the main page of the kitchen, basement,
+  master and default starters. The app draws it; the body fills nothing.
+- `coming_up` (app 0.9.0): one card row, or `hide`: a timer, a warning, a door left open, dinner within the hour, an event
+  within an hour and a half, in that order.
+- `clock` with `params.line: "weather"` has the weather in the line under the time, and `scenes` with `bare` shows only
+  the scenes named in `params.scenes`, as words.
+- A starter's `before` is its main page for an app older than 0.9.0. It never reaches a tablet, and a screen somebody saved
+  is sent as they saved it.
 
 - `summary`: the hub's one-line house sentence (the phone's Now line). A tap opens the house in 3D (`map:`).
 - `rooms_bar`: room chips with a short state; a tap opens that room's panel.
