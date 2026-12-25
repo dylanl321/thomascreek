@@ -470,7 +470,7 @@ class WallTiles:
             child = self._child(p.get("person"), s)
             if child is None:
                 return {"title": "Bedtime" if p.get("list") == "bedtime" else "Get ready", "items": [],
-                        "line": "Nothing left to do tonight" if p.get("person") == "next_to_bed" else "Nobody by that name"}
+                        "line": "Nothing left tonight" if p.get("person") == "next_to_bed" else "Nobody by that name"}
             done = self._steps().get(f"{child['id']}:{p.get('list') or 'steps'}") or []
             items = [{"id": str(x), "title": str(x), "done": str(x) in done, "kind": "step", "person": child["id"],
                       "list": p.get("list") or "steps"} for x in steps[:10]]
