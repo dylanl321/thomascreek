@@ -1252,6 +1252,12 @@ Films and episodes also answer `resume_s` (where this person stopped on any scre
 - Channels: `GET /v1/tv/phone/live/{pass}/index.m3u8`. The hub reads the provider's HLS and points every line at `/v1/tv/phone/live/{pass}/p/{n}.m3u8` or `/s/{n}`. The provider's own addresses stay in the hub's memory. Reloads use the redirected playlist, not the login address.
 - Plex titles keep using `GET /v1/media/{id}/stream`.
 
+#### Subtitles the hub finds
+
+- `GET /v1/tv/phone/subtitles?episode_id=|movie_id=|plex_id=&lang=en` → `{"subtitles":[{"id","lang","label","hearing_impaired","downloads","url","offset_s"?}], "reason"?}`, best first, for a title with no track of its own in that language. The hub asks OpenSubtitles and SubDL with its own keys (`opensubtitles.api_key`, `subdl.api_key`; either one is enough) and puts text files that lie beside a Plex title first. `movie_id=vod:plex:<id>` names a Plex film too. Without `lang` it is the language of the `player.subtitles` setting, else English. `url` is the WebVTT file on the hub. An empty list has a `reason` to show. The list is kept a day, a file for good; when OpenSubtitles' downloads for the day are used up its files go to the end.
+- With `auto=1`, the ask when a title starts: the answer also has `pick`, the id to switch on by itself. That is so when this person had found subtitles on for this title or for its series, when `player.subtitles` is a language code, or when the TV says its own setting is always on (`on=1`). Otherwise `{"subtitles":[]}` comes at once and nothing is searched. `own=1` says the title has a track of its own in the language: then only a file picked for this very title comes up.
+- `POST /v1/tv/phone/subtitles/choice` `{"episode_id"|"movie_id"|"plex_id", "what":"found"|"own"|"off", "id"?, "offset_s"?}`. `offset_s` is how many seconds later (negative: earlier) the file shows, up to 120. The choice is the person's (the TV's own with nobody picked); the shift is the file's, for the whole house. A TV sends `episode_id` with `series_id` or `series_name` on the GET when the hub may not know the episode yet.
+
 The iPhone opens these through the published address when one is set, because its player can't use the pinned home certificate.
 
 ### Explore
