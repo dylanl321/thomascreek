@@ -198,3 +198,17 @@ def test_the_starters_use_the_house_and_pass_their_own_checks():
     for sid in ("kitchen", "basement", "default"):
         saved = ws.check_screen(sid, json.loads(json.dumps(ws.STARTERS[sid])))
         assert saved["idle"]["background"]["kind"] == "house" and "glance" in _kinds(saved["idle"])
+
+
+def test_a_tile_with_nothing_to_say_leaves_the_screensavers_picture_alone(hub, tablet, monkeypatch):
+    async def week():
+        return []
+
+    monkeypatch.setattr(type(hub.mealie), "enabled", property(lambda _: True))
+    monkeypatch.setattr(hub.mealie, "week", week)
+    place = {"tile": "meals", "x": 0, "w": 6, "h": 4}
+    idle = {"layout": [{**place, "y": 4, "params": {"bare": True}}]}
+    hub.wall.save_screen("test", {"layout": [{**place, "y": 0}], "idle": idle})
+    hub.wall.assign(tablet.device_id, "test")
+    tiles = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]
+    assert tiles["meals@0,4"]["hide"] and "hide" not in tiles["meals@0,0"]      # in a box on a page it still says so

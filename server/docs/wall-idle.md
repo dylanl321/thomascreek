@@ -72,6 +72,11 @@ pictures already drawn. It is of a real house too: it stays out of this reposito
 `tools/wall_house.py`. The outside is a real house, so it is not: `tools/wall_outside.py` draws it from the private model,
 and the folder it writes goes to `wall_house/outside/` in the hub's data folder. It shows without a restart.
 
+## A tile with nothing to say
+
+On the screensaver (`bare`) it is sent with `hide`, so "Nothing planned this week" doesn't lie across the picture. In a box on
+a page it still says so.
+
 ## `glance`
 
 A card with up to three `rows`, the most pressing first: out of the door on a school morning (and what to put on), the
