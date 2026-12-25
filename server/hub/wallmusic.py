@@ -291,7 +291,8 @@ class WallMusic:
         for e in sorted(among, key=lambda e: names[e].casefold()):
             a = self._attrs(e)
             rows.append({k: v for k, v in {
-                "id": e, "name": names[e], "group": self._members(e, among)[0], "volume": self._volume(e),
+                "id": e, "name": names[e], "room_id": self.hub.home.entity_area.get(e),
+                "group": self._members(e, among)[0], "volume": self._volume(e),
                 "muted": bool(self._wished(e, "muted", a.get("is_volume_muted"))),
                 "kind": self._platform(e) if int(a.get("supported_features") or 0) & GROUP else None,
                 "line_in": True if "Line-in" in (a.get("source_list") or []) else None,

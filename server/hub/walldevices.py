@@ -30,6 +30,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
+from .actions import can_dim
 from .climate import RANGES as CLIMATE_RANGES
 from .climate import _num, _ts
 from .devsweep import ago
@@ -52,6 +53,7 @@ CHART_WAIT_S = 0.25        # a slower chart follows by itself (the `wall_page` e
 RETRY_S = 15               # a history that failed is asked for again after this
 OFFLINE_AFTER_S = 600      # a device that drops out for a minute needs nobody
 LOW_BATTERY = 20
+DIALS_MAX = 4              # with more thermostats than this the page is a list
 MAX_READINGS = 12
 MAX_ROOM_LINES = 4
 
@@ -88,13 +90,17 @@ DOOR_LEFT = re.compile(r"\b(door|window|cabinet|closet)\b", re.I)
 SWATCHES = (("Warm", "#ffb46b"), ("White", "#fff4e5"), ("Red", "#ff3b30"), ("Orange", "#ff9500"), ("Green", "#34c759"),
             ("Blue", "#0a84ff"), ("Purple", "#af52de"), ("Pink", "#ff5fa2"))
 MODES = {"heat": "Heat", "cool": "Cool", "heat_cool": "Auto", "auto": "Auto", "off": "Off"}
+# The subject whose colour the bar of a lamp, a fan or a plug has (server/docs/wall.md, "Subpages").
+BAR_HUES = {"light": "light", "fan": "cool", "switch": "energy"}
 DEAD = ("unavailable", "unknown", "", None)
 
 
-HOUSE_TABS = {"all": "Rooms", "lights": "Lights", "doors": "Doors", "climate": "Climate", "batteries": "Batteries",
-              "appliances": "Appliances"}
-HOUSE_ICONS = {"all": "🏠", "lights": "💡", "doors": "🚪", "climate": "🌡️", "batteries": "🔋", "appliances": "🧺"}
+HOUSE_TABS = {"all": "Rooms", "lights": "Lights", "doors": "Doors", "climate": "Climate", "cameras": "Cameras",
+              "batteries": "Batteries", "appliances": "Appliances"}
+HOUSE_ICONS = {"all": "🏠", "lights": "💡", "doors": "🚪", "climate": "🌡️", "cameras": "📷", "batteries": "🔋",
+               "appliances": "🧺"}
 NOTHING = {"lights": "No lights here", "doors": "No locks or garage doors here", "climate": "No room has a thermometer",
+           "cameras": "No cameras are answering",
            "batteries": "Nothing in a room reports its battery", "appliances": "No appliance is answering"}
 
 
@@ -591,13 +597,21 @@ class WallDevices:
         # Only the tabs this caller has something in.
         have = {"all": True, "lights": "light" in kinds, "doors": bool(kinds & {"lock", "garage"}),
                 "climate": bool(self._temps(seen, devices)), "batteries": bool(self._batteries(seen)),
-                "appliances": bool(things)}
+                "appliances": bool(things),
+                "cameras": not s.is_child_like and bool(self.hub.camera_sense.allowed_cameras(s))}
         tabs = [{"id": i, "title": n} for i, n in HOUSE_TABS.items() if have[i]]
         if tab and tab in HOUSE_TABS and not have[tab]:
             return {"title": HOUSE_TABS[tab], "refresh_s": 30, "tabs": [], "sections": [{"line": NOTHING[tab]}]}
         tab = tab if tab in HOUSE_TABS else "all"
-        page: dict[str, Any] = {"title": "Devices" if tab == "all" else HOUSE_TABS[tab], "icon": HOUSE_ICONS[tab],
+        page: dict[str, Any] = {"title": "House" if tab == "all" else HOUSE_TABS[tab], "icon": HOUSE_ICONS[tab],
                                 "refresh_s": 30, "tabs": tabs if len(tabs) > 1 else [], "tab": tab}
+        if tab == "cameras":
+            # The tablet draws the pictures; the rows are for an app that can't yet. Who sees which is the tile's rule.
+            tile = await self.hub.wall_cameras.tile(
+                s, {"tile": "cameras", "w": 12, "h": 8, "params": {"style": "one_big"}})
+            rows = [{"name": c["name"], "value": c["seen"], "open": c["open"]} for c in tile["cameras"]]
+            return {**page, "cameras": tile["cameras"], "lead": tile.get("lead"),
+                    "sections": [_rows(rows, NOTHING[tab])]}
         if tab == "batteries":
             rows = [self.row(s, e, where=True) for e, _ in self._batteries(seen)]
             low = sum(1 for r in rows if r["tone"])
@@ -608,8 +622,14 @@ class WallDevices:
             temps = self._temps(seen, devices)
             heat = [self.row(s, e, where=True) for e in temps if e.startswith("climate.")]
             rest = [self.row(s, e, where=True) for e in temps if not e.startswith("climate.")]
-            page["sections"] = ([{"title": "Thermostats", "card": {"rows": heat}}] if heat else []) + (
-                [{"title": "Rooms", "side": bool(heat), "card": {"rows": rest}}] if rest else [])
+            page.update(self._plan(s, "heat"))
+            dials = [(self.name(e), d) for e in temps if e.startswith("climate.") and (d := self.dial(s, e))]
+            if len(dials) == len(heat) <= DIALS_MAX:
+                page["sections"] = [{"title": n, "controls": d} for n, d in dials]
+            else:
+                page["sections"] = [{"title": "Thermostats", "card": {"rows": heat}}] if heat else []
+            if rest:
+                page["sections"].append({"title": "Rooms", "side": bool(heat), "on_plan": True, "card": {"rows": rest}})
             return page
         if tab == "appliances":
             page["sections"] = [_rows(things, NOTHING[tab])]
@@ -620,7 +640,11 @@ class WallDevices:
                           key=lambda e: (self._state(e).get("state") != "on", self.name(e)))
             loose = sum(1 for e in doors if self.words(e)[1])
             page["sub"] = f"{loose} not shut" if loose else "All locked and closed"
-            page["sections"] = [{"card": {"rows": [self.row(s, e, button=True) for e in doors]}}]
+            page.update(self._plan(s, "doors"))
+            # What stands open comes first: it is what one came for.
+            cards = sorted((c for e in doors if (c := self.door(s, e))), key=lambda c: c["hue"] == "shut")
+            left = [self.row(s, e) for e in doors if e not in {c["target"] for c in cards}]
+            page["sections"] = ([{"controls": cards}] if cards else []) + ([{"card": {"rows": left}}] if left else [])
             if shut:
                 page["sections"].append({"title": "Sensors", "side": True,
                                          "card": {"rows": [self.row(s, e, where=True) for e in shut]}})
@@ -629,15 +653,17 @@ class WallDevices:
             lit = sorted((e for e in devices if e.startswith("light.") and self._state(e).get("state") == "on"),
                          key=self.name)
             page["sub"] = f"{len(lit)} on" if lit else "Every light is off"
-            on = _rows([self.row(s, e, where=True, button=True) for e in lit], "Every light is off", title="On now")
+            page.update(self._plan(s, "light"))
+            bars = self._lit_rooms(s, devices)
+            page["sections"] = [{"title": "On now", "controls": bars} if bars else {"line": "Every light is off"}]
             if off := self._lights_off(s, lit):
-                on["card"]["buttons"] = [off]
-            page["sections"] = [on]
-            lit_in = {self.hub.home.entity_area[e] for e in devices if e.startswith("light.")}
-            page["sections"].append({"title": "Rooms", "side": True, "card": {"rows": [
-                {"name": self.hub.home.areas[a].get("name") or a, "open": f"room:{a}",
-                 "value": f"{n} on" if (n := sum(1 for e in lit if self.hub.home.entity_area[e] == a)) else None}
-                for a in self.hub.home.areas if a in lit_in]}})
+                page["sections"].append({"card": {"buttons": [off]}})
+            shining = {self.hub.home.entity_area[e] for e in lit}
+            dim = {self.hub.home.entity_area[e] for e in devices if e.startswith("light.")} - shining
+            dark = [{"name": x.get("name") or a, "open": f"room:{a}"}
+                    for a, x in self.hub.home.areas.items() if a in dim]
+            if dark:
+                page["sections"].append({"title": "All off", "side": True, "on_plan": True, "card": {"rows": dark}})
             return page
         need = self.attention(s, seen, devices)
         rooms: list[dict[str, Any]] = []
@@ -652,9 +678,22 @@ class WallDevices:
                              f"{older} older problem{'' if older == 1 else 's'}: see House upkeep in the "
                              "Thomas Creek app on a phone")
         page["sub"] = f"{len(need)} to look at" if need else "All is well"
-        page["sections"] = ([] if s.is_child_like else [first]) + [
-            {**_rows(rooms, "No room has a device yet", title="Rooms"), "side": True}]
+        bars = self._lit_rooms(s, devices)
+        lights = [{"title": "Lights on", "controls": bars}] if bars else []
+        page["sections"] = ([] if s.is_child_like else [first]) + lights + [
+            {**_rows(rooms, "No room has a device yet", title="Rooms"), "side": True, "on_plan": True}]
+        page.update(self._plan(s, "all"))
         return page
+
+    def _lit_rooms(self, s: Subject, devices: list[str]) -> list[dict[str, Any]]:
+        """Every room with a light on, as one bar each."""
+        of: dict[str, list[str]] = {}
+        for e in devices:
+            if e.startswith("light."):
+                of.setdefault(self.hub.home.entity_area[e], []).append(e)
+        return [c for a, x in self.hub.home.areas.items()
+                if any(self._state(e).get("state") == "on" for e in of.get(a, []))
+                if (c := self.together(s, a, of[a], str(x.get("name") or a), f"room:{a}"))]
 
     def _lights_off(self, s: Subject, lit: list[str]) -> dict[str, Any] | None:
         if len(lit) < 2:
@@ -673,13 +712,22 @@ class WallDevices:
             raise DeviceError(404, "not_found", "That room has nothing to show here")
         rows = self.rows_of(seen)
         temps = self._temps(seen, rows)
-        tabs = [{"id": "now", "title": "Now"}] + ([{"id": "history", "title": "Temperature"}] if temps else [])
+        facts = [e for e in rows if not self._controlled(e)]
+        # What can be set comes first and alone; what is only measured is a tab away.
+        # A room with nothing to set is its sensors.
+        apart = len(facts) if len(facts) < len(rows) else 0
+        tabs = [{"id": "now", "title": "Now"}] + ([{"id": "history", "title": "Temperature"}] if temps else []) + (
+            [{"id": "sensors", "title": "Sensors"}] if apart else [])
         page: dict[str, Any] = {"title": home.areas[area].get("name") or area, "refresh_s": 15, "tabs": tabs,
-                                "tab": "history" if tab == "history" and temps else "now",
-                                "sub": self._room_line(area, seen, rows)["value"]}
+                                "tab": tab if tab in [t["id"] for t in tabs] else "now",
+                                "sub": self._room_line(area, seen, rows)["value"], **self._plan(s, "all", area)}
         if page["tab"] == "history":
             page["sections"] = [{"title": "Temperature",
                                   "chart": await self._chart(f"room:{area}", temps[:MAX_ROOM_LINES], rng)}]
+            return page
+        sensors = [self.row(s, e) for e in sorted(facts, key=self.name)]
+        if page["tab"] == "sensors":
+            page["sections"] = [{"card": {"rows": sensors}}]
             return page
         place = {e: i for i, e in enumerate(home.layout.order(area, [e for e in rows if self._controlled(e)]))}
         controlled = sorted((e for e in rows if self._controlled(e)), key=lambda e: place.get(e, 999))
@@ -687,40 +735,86 @@ class WallDevices:
         plugs = [e for e in controlled if e.startswith(("fan.", "switch."))]
         lamps = [c for e in lights if (c := self.lamp(s, e))]
         toggles = [c for e in plugs if (c := self.lamp(s, e))]
-        done = {c["target"] for c in lamps + toggles}
-        beside = bool(done)
+        doors = [c for e in controlled if (c := self.door(s, e))]
+        heat = {e: d for e in controlled if e.startswith("climate.") and (d := self.dial(s, e))}
+        done = {c["target"] for c in lamps + toggles + doors} | set(heat)
+        beside = bool(lamps or toggles)
         # The narrow column has no room for a name, a state and a button: there the row opens the device instead.
         others = [self.row(s, e, button=not beside) for e in controlled if e not in done]
-        sensors = [self.row(s, e) for e in sorted((e for e in rows if not self._controlled(e)), key=self.name)]
         buttons = [b for x in scenes if (b := self._button(s, x["name"], "scene.run", x["id"], {}))]
-        dark = self._lights_off(s, [e for e in lights if self._state(e).get("state") == "on"])
+        whole = self.together(s, area, lights, "All lights") if len(lamps) > 1 else None
+        # The bar over all of them turns them off as well.
+        dark = None if whole else self._lights_off(s, [e for e in lights if self._state(e).get("state") == "on"])
         off = [dark] if dark else []
         if self.hub.wall_map.allowed(s) and area in self.hub.wall_map._areas(s):
             off.append({"title": "See it in 3D", "icon": "🏠", "open": f"map:{area}"})
         page["sections"] = []
-        if buttons:
-            page["sections"].append({"card": {"buttons": buttons + off}})
+        if whole:
+            lamps.insert(0, whole)
         if lamps:
             page["sections"].append({"title": "Lights", "controls": lamps})
-        if off and not buttons:
-            page["sections"].append({"card": {"buttons": off}})
+        if buttons or off:
+            page["sections"].append({"card": {"buttons": buttons + off}})
+        for d in heat.values():
+            page["sections"].append({"title": "Heating", "controls": d})
+        if doors:
+            page["sections"].append({"title": "Doors", "controls": doors})
         if toggles:
-            page["sections"].append({"title": "Fans and switches", "controls": toggles})
+            page["sections"].append({"title": "Switches", "controls": toggles})
         if others:
             page["sections"].append({"title": "Also here", "side": beside, "card": {"rows": others}})
-        if sensors:
-            page["sections"].append({"title": "Sensors", "side": bool(controlled), "card": {"rows": sensors}})
+        if sensors and not apart:
+            page["sections"].append({"title": "Sensors", "card": {"rows": sensors}})
         return page
 
     def lamp(self, s: Subject, eid: str) -> dict[str, Any] | None:
         """A light, fan or switch as one control: its level where it can be dimmed (all the way down is off), else on or
         off."""
         own = {c["id"]: c for c in self.controls(s, eid)}
-        c = own.get("brightness") or own.get("on")
+        c = own.get("brightness") or own.get("speed") or own.get("on")
         if c is None:
             return None
         more = {"min": 0} if c["id"] == "brightness" else {}
         return {**c, **more, "id": eid, "title": self.name(eid), "icon": self.icon(eid), "open": self.ref(s, eid)}
+
+    def door(self, s: Subject, eid: str) -> dict[str, Any] | None:
+        """A lock or a garage door as one card to slide."""
+        c = next((c for c in self.controls(s, eid) if c.get("look") == "slide"), None)
+        return c and {**c, "id": eid, "title": self.name(eid), "icon": self.icon(eid), "open": self.ref(s, eid)}
+
+    def dial(self, s: Subject, eid: str) -> list[dict[str, Any]]:
+        """What a thermostat holds, one or both ends."""
+        return [{**c, "id": f"{eid}.{c['id']}", "open": self.ref(s, eid)} for c in self.controls(s, eid)
+                if c.get("look") == "dial"]
+
+    def together(self, s: Subject, area: str, lights: list[str], title: str,
+                 open: str | None = None) -> dict[str, Any] | None:
+        """A room's lamps as one bar: as bright as those that are on are together."""
+        there = [e for e in lights if self.answering(e)]
+        lit = [e for e in there if self._state(e).get("state") == "on"]
+        dims = [e for e in there if can_dim(self._state(e))]
+        how = {"brightness": 50} if dims else {"on": True}
+        if not there or self._button(s, title, "room.lights", area, how) is None:
+            return None
+        shine = [_num((self._state(e).get("attributes") or {}).get("brightness")) for e in lit]
+        level = round(sum(v / 2.55 if v is not None else 100 for v in shine) / len(lit)) if lit else 0
+        shades = [c for e in lit if (c := device_state("light", self._state(e)).get("color"))]
+        out: dict[str, Any] = {
+            "id": f"room.{area}", "title": title, "action": "room.lights", "target": area,
+            "look": "lamp", "hue": "light",
+            **({"state": f"{len(lit)} of {len(there)} on" if lit else "All off"} if len(there) > 1 else {}),
+            "icon": "💡", "whole": True,
+            **({"kind": "slider", "value": level, "param": "brightness", "min": 0, "max": 100, "step": 1, "unit": "%",
+                "switch": "on"} if dims else {"kind": "toggle", "value": bool(lit), "param": "on"})}
+        if shades and 2 * len(shades) >= len(lit):
+            out["color"] = shades[0]
+        return {**out, "open": open} if open else out
+
+    def _plan(self, s: Subject, show: str, area: str | None = None) -> dict[str, Any]:
+        """The floors beside the page, where this caller may see them."""
+        if not self.hub.wall_map.allowed(s) or area and area not in self.hub.wall_map._areas(s):
+            return {}
+        return {"plan": {"show": show, **({"room": area} if area else {})}}
 
     def _controlled(self, eid: str) -> bool:
         return kind_for(self._state(eid)) in CONTROLLED
@@ -736,6 +830,9 @@ class WallDevices:
         page: dict[str, Any] = {"title": self.name(eid), "icon": self.icon(eid), "refresh_s": 15,
                                 "sub": (self.hub.home.areas.get(self.hub.home.entity_area[eid]) or {}).get("name"),
                                 "sections": []}
+        # It stands in its room, and the plan says of the house what this thing is about.
+        about = {"climate": "heat", "lock": "doors", "cover": "doors", "light": "light"}.get(eid.split(".")[0], "all")
+        page.update(self._plan(s, about, self.hub.home.entity_area[eid]))
         chart = await self._chart(f"device:{eid}", [eid], rng) if self.charted(eid) else None
         # One calm answer first: how it is, or the last thing it said and when.
         first: dict[str, Any] = {"big": value, "sub": climate, "tone": tone}
@@ -748,7 +845,11 @@ class WallDevices:
                 unit = "°F" if (chart or {}).get("unit") == "°" else (chart or {}).get("unit")
                 first.update(big=number(heard[1], unit), sub=f"Last heard {self.when(heard[0])}")
         page["sections"].append({"card": first})
-        if controls := self.controls(s, eid):
+        controls = self.controls(s, eid)
+        # Its level is its switch as well: all the way down is off.
+        if (one := self.lamp(s, eid)) and one["kind"] == "slider":
+            controls = [{**one, "open": None}] + [c for c in controls if c["id"] not in ("on", "brightness", "speed")]
+        if controls:
             page["sections"].append({"controls": controls, **({"title": "Set to", "side": True} if climate else {})})
         if chart:
             page["sections"].append({"title": chart.pop("found", None) or "History", "chart": chart})
@@ -794,34 +895,41 @@ class WallDevices:
                         **{k: v for k, v in more.items() if v is not None}, **({} if there else {"available": False})})
 
         on = st.get("state") == "on"
+        bar: dict[str, Any] = {"look": "lamp", "hue": BAR_HUES.get(kind or "")}
         if kind in ("light", "fan", "switch") and not is_door_opener(eid):
-            add("on", "toggle", "On", on, f"{kind}.set", "on", True)
+            if kind == "light" and on:
+                bar["color"] = device_state(kind, st).get("color")
+            add("on", "toggle", "On", on, f"{kind}.set", "on", True, **bar)
         if kind == "light":
             modes = [str(m) for m in a.get("supported_color_modes") or []]
-            if a.get("brightness") is not None or any(m not in ("onoff", "unknown") for m in modes):
+            if can_dim(st):
                 bright = _num(a.get("brightness"))
                 add("brightness", "slider", "Brightness", round(bright / 2.55) if on and bright is not None else 0,
-                    "light.set", "brightness", 50, {"on": True}, min=1, max=100, step=1, unit="%")
+                    "light.set", "brightness", 50, {"on": True}, min=1, max=100, step=1, unit="%", switch="on", **bar)
             if any(m in ("hs", "rgb", "rgbw", "rgbww", "xy") for m in modes):
                 add("color", "choice", "Color", None, "light.set", "color", "#ffffff", {"on": True},
                     options=[{"id": c, "title": t, "color": c} for t, c in SWATCHES])
         elif kind == "fan" and a.get("percentage") is not None:
             add("speed", "slider", "Speed", round(_num(a["percentage"]) or 0), "fan.set", "speed", 50, min=0, max=100,
-                step=max(1, round(_num(a.get("percentage_step")) or 1)), unit="%")
+                step=max(1, round(_num(a.get("percentage_step")) or 1)), unit="%", switch="on", **bar)
         elif kind == "climate" and not self.hub.wall_tiles.heats_steam(eid):
             mode = str(st.get("state"))
             low, high, target = (_num(a.get(k)) for k in ("target_temp_low", "target_temp_high", "temperature"))
             lo, hi = _num(a.get("min_temp")) or 45, _num(a.get("max_temp")) or 95
             step = _num(a.get("target_temp_step")) or 1
+            does = str(a.get("hvac_action") or "")
+            dial: dict[str, Any] = {"look": "dial", "now": _num(a.get("current_temperature")),
+                                    "state": self._climate_line(eid)}
             if mode != "off" and low is not None and high is not None:
                 # Home Assistant takes both ends in one call: each stepper carries the other as it is now.
                 add("heat_to", "stepper", "Heat to", low, "climate.set", "target_low", low, {"target_high": high},
-                    min=lo, max=high - 2, step=step, unit="°")
+                    min=lo, max=high - 2, step=step, unit="°", hue="heat", busy=does == "heating" or None, **dial)
                 add("cool_to", "stepper", "Cool to", high, "climate.set", "target_high", high, {"target_low": low},
-                    min=low + 2, max=hi, step=step, unit="°")
+                    min=low + 2, max=hi, step=step, unit="°", hue="cool", busy=does == "cooling" or None, **dial)
             elif mode != "off" and target is not None:
                 add("target", "stepper", "Set to", target, "climate.set", "target_temp", target, min=lo, max=hi,
-                    step=step, unit="°")
+                    step=step, unit="°", hue="cool" if mode == "cool" else "heat",
+                    busy=does in ("heating", "cooling") or None, **dial)
             offered = [m for m in a.get("hvac_modes") or [] if m in MODES]
             if len(offered) > 1:
                 add("mode", "choice", "Mode", mode, "climate.set", "hvac", offered[0],
@@ -829,11 +937,14 @@ class WallDevices:
         elif kind == "lock":
             locked = st.get("state") == "locked"
             add("locked", "toggle", "Locked", locked, "lock.set", "locked", not locked,
-                confirm="Tap again to unlock" if locked else None)
+                confirm="Tap again to unlock" if locked else None, look="slide", hue="shut" if locked else "open",
+                state=self.words(eid)[0], slide="Slide to unlock" if locked else None, press=None if locked else "Lock")
         elif kind == "garage":
             is_open = st.get("state") in ("open", "opening")
             add("open", "toggle", "Open", is_open, "garage.set", "open", not is_open,
-                confirm="Tap again to close it" if is_open else "Tap again to open it")
+                confirm="Tap again to close it" if is_open else "Tap again to open it", look="slide",
+                hue="open" if is_open else "shut", state=self.words(eid)[0],
+                slide="Slide to close" if is_open else "Slide to open")
         elif kind == "select":
             options = [str(x) for x in a.get("options") or []]
             if 1 < len(options) <= 12:

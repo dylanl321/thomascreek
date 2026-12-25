@@ -253,6 +253,53 @@ def test_today_leads_with_what_is_still_to_come(tablet, hub):
     assert _page(hub, tablet, "family", "chores")["tab"] == "chores"
 
 
+def test_today_as_data_has_what_is_still_to_come_and_when_to_start_dinner(tablet, hub):
+    hub.config.smart.dinner_time = "18:15"
+    today = _page(hub, tablet, "family", tab="today")["family"]["today"]
+    assert [e["title"] for e in today["events"]] == ["Swim", "Call Grandma", "Pack bags", "Pajama day"]
+    assert today["dinner"] == {"title": "Chili", "line": "1 hour", "image": "/v1/meals/image/r1",
+                               "start": "Start at 5:15 pm", "open": "recipe:chili"}
+    assert today["line"] is None and today["dinner_line"] is None and today["notes"] == []
+    assert "Ask about the bill" not in str(today)
+
+
+def test_no_time_to_start_once_it_has_passed(tablet, hub):
+    hub.config.smart.dinner_time = "16:00"
+    assert "start" not in _page(hub, tablet, "family", tab="today")["family"]["today"]["dinner"]
+
+
+def test_today_says_why_a_part_is_missing(tablet, hub, monkeypatch):
+    async def away():
+        raise Unreachable("away")
+
+    monkeypatch.setattr(hub.mealie, "week", away)
+    today = _page(hub, tablet, "family", tab="today")["family"]["today"]
+    assert today["dinner"] is None and today["dinner_line"] and today["events"]
+
+
+def test_one_day_comes_with_the_seven_it_lies_among(tablet, hub):
+    week = _page(hub, tablet, "calendar", "2026-12-31")["family"]["calendar"]["week"]
+    assert [d["number"] for d in week] == [30, 31, 1, 2, 3, 4, 5]
+    assert [d["range"] for d in week if d["on"]] == ["day:2026-12-31"] and not any(d["today"] for d in week)
+    assert "week" not in _page(hub, tablet, "calendar")["family"]["calendar"]
+
+
+def test_chores_dinners_shopping_and_timers_as_data(tablet, hub, people):
+    board = _page(hub, tablet, "family", tab="chores")["family"]["chores"][0]
+    assert board["line"] == "2 to go" and [i["done"] for i in board["items"]] == [False, False, True]
+    assert board["items"][0]["tick"]["kind"] == "chore"
+    own = _page(hub, tablet, "person", people["theo"]["id"])["family"]["person"]
+    assert own["chores"]["line"] == "2 to go" and [d["number"] for d in own["days"]] == [23, 30]
+    food = _page(hub, tablet, "family", tab="food")["family"]
+    assert [d["meals"][0]["title"] if d["meals"] else None for d in food["meals"]["days"]] == [
+        "Chili", "Leftovers", None, None, None, None, None]
+    assert food["meals"]["days"][0]["meals"][0]["open"] == "recipe:chili"
+    assert [i["name"] for i in food["shopping"]["shown"][0]["items"]] == ["Milk", "Eggs"]
+    assert _act(tablet, "timer.start", seconds=600, title="Rice").status_code == 200
+    timers = _page(hub, tablet, "timers")["family"]["timers"]
+    assert [t["title"] for t in timers["running"]] == ["Rice"] and 10 in timers["quick_min"]
+
+
 def test_the_tablet_opens_the_pages_from_its_tiles(tablet, hub, people):
     def get(ph, ref, **more):
         return ph.client.get("/v1/wall/page", headers=ph.h, params={"ref": ref, **more})

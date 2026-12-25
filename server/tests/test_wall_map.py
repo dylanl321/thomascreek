@@ -204,6 +204,17 @@ def test_what_is_lit_open_playing_warm_and_moving(hub, tablet):
     assert got["pins"]["light.kitchen"]["line"] == "50%"
 
 
+def test_a_room_is_dimmed_as_one_by_who_may_and_says_what_stands_open(hub, tablet):
+    _state(hub, "light.k2", "off", "kitchen", friendly_name="Sink")
+    _state(hub, "binary_sensor.closet", "on", "living_room", _iso(3), device_class="door", friendly_name="Closet")
+    rooms = _get(tablet, NOW)["rooms"]
+    assert rooms["kitchen"]["level"] == 50, "of the lamps that are on"
+    assert rooms["kitchen"]["dim"] == {"action": "room.lights", "target": "kitchen", "param": "brightness"}
+    assert rooms["living_room"]["open_line"] == "Closet open" and not rooms["kitchen"].get("open_line")
+    _state(hub, "light.kitchen", "on", "kitchen", supported_color_modes=["onoff"])
+    assert "dim" not in _get(tablet, NOW)["rooms"]["kitchen"], "nothing there dims"
+
+
 def test_a_press_switches_a_light_asks_twice_for_a_lock_and_never_moves_the_garage(hub, tablet):
     pins = _get(tablet, NOW)["pins"]
     assert pins["light.kitchen"]["tap"] == {"title": "Turn off", "action": "light.set", "target": "light.kitchen",
