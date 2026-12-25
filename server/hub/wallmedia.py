@@ -73,7 +73,8 @@ BACK_S, FORWARD_S = 10, 30     # as the TV apps' own buttons
 # The player's buttons on the wall, in order. Only those this TV takes right now are sent.
 BUTTONS = (("rewind", "Back a bit"), ("skip_back", f"Back {BACK_S} s"), ("play_pause", "Play or pause"),
            ("pause", "Pause"), ("play", "Play"), ("skip_forward", f"Forward {FORWARD_S} s"),
-           ("fast_forward", "Forward a bit"), ("next", "Next episode"), ("another", "Something else"),
+           ("fast_forward", "Forward a bit"), ("next", "Next episode"), ("show_here", "Switch to the Apple TV"),
+           ("another", "Something else"),
            ("stop", "Stop"), ("volume_down", "Quieter"),
            ("mute", "Mute"), ("volume_up", "Louder"), ("power_on", "Turn on"), ("power_off", "Turn off"))
 # The TV's own remote, for its menus and for another app on the same box.
@@ -102,6 +103,7 @@ class Screen:
     kids: bool = False
     allowed: set[str] | None = None     # a child's ratings; None for grown-ups
     why_not: str | None = None
+    input: str | None = None    # the receiver's name for this TV's input, when the hub can't tell by itself
 
     @property
     def projector(self) -> bool:
@@ -145,9 +147,7 @@ class WallMedia:
         the film goes on after the wall has turned to bedtime."""
         wall = self.hub.wall
         shown = wall.pick(s, device_id, want)
-        screens = [shown]
-        if not want:
-            screens.append(wall._home_screen(s, device_id, wall.screens()))
+        screens = [shown, wall._home_screen(s, device_id, wall.screens())]
         for screen in screens:
             for layout in (screen.get("layout"), *(p.get("layout") for p in screen.get("pages") or [])):
                 for t in layout or []:
@@ -184,7 +184,8 @@ class WallMedia:
         tv_id, tv = hits[0], approved[hits[0]]
         entity = entity or tv.get("media_entity")
         target = Target(entity_id=tv.get("media_entity") or tv_id, area=tv.get("room"), kind="tv")
-        out = Screen(name or str(tv.get("name") or "The TV"), tv_id, tv, entity)
+        out = Screen(name or str(tv.get("name") or "The TV"), tv_id, tv, entity,
+                     input=str(params["input"])[:60] if params.get("input") else None)
         if not h.policy.decide(s, "tv.play", target, {}).allowed:
             out.why_not = "This tablet can't use that TV"
         return self._viewer(s, out)
@@ -545,6 +546,7 @@ class WallMedia:
         job.series = command.get("series_id")
         self.jobs[sc.tv_id] = job
         job.task = asyncio.get_running_loop().create_task(self._run(s, sc, job, command))
+        self.hub.wall_signals.nudge()   # every tablet that shows this TV has it at once
         return {"ok": True, "message": f"Starting {title}", "now": self.now(s, sc)}
 
     def _drop(self, tv_id: str) -> None:
@@ -560,6 +562,7 @@ class WallMedia:
     async def _run(self, s: Subject, sc: Screen, job: Job, command: dict[str, Any]) -> None:
         if sc.projector:
             self.hub.projector.want(True, lambda: self._player(sc).get("state") not in OFF)
+            self._hold_picture(sc)
         try:
             job.line = await self._start(s, sc, job, command)
             job.phase = "playing"
@@ -569,6 +572,7 @@ class WallMedia:
             log.warning("wall play failed: %s", type(exc).__name__)
             job.phase, job.line = "failed", f"{job.title} didn't start. Try it again."
         job.at = time.time()
+        self.hub.wall_signals.nudge()
         if job.phase == "failed":
             if job.command and sc.tv_id:
                 self.hub.tv_app.ack_commands(sc.tv_id, [job.command])
@@ -691,6 +695,26 @@ class WallMedia:
 
     # ------------------------------------------------------------ what is on
 
+    def playing(self, s: Subject, device_id: str | None) -> dict[str, Any] | None:
+        """What this tablet's TV plays, for any page of the wall: {now, idle?}. None when nothing does, or when nobody
+        has been watching for long (hub/wallactivity.py decides that)."""
+        h = self.hub
+        if not s.at_home or not h.policy.has(s, "media.all"):
+            return None
+        try:
+            params = self.params(s, device_id, None)
+            if not h.wall_activity.plays(s, str(params.get("player") or ""))[0]:
+                return None
+            sc = self.screen(s, params)
+            if sc.why_not:
+                return None
+            out: dict[str, Any] = {"now": self.now(s, sc)}
+            if idle := h.wall.film_idle(s, device_id):
+                out["idle"] = idle
+            return out
+        except TileError:       # this tablet has no Watch page
+            return None
+
     def now(self, s: Subject, sc: Screen) -> dict[str, Any]:
         """What that TV is doing, in words, with the buttons it takes right now."""
         from . import tvpress  # it needs hub.state, which imports this module
@@ -742,7 +766,8 @@ class WallMedia:
         if "play_pause" in controls:
             controls -= {"play", "pause"}
         controls.discard("power_on")
-        if sc.projector and (lamp := h.projector.shown()):
+        lamp = h.projector.shown() if sc.projector else None
+        if lamp:
             out["projector"] = lamp
             if out["state"] == "off":
                 if lamp in ("on", "warming"):
@@ -753,8 +778,15 @@ class WallMedia:
             elif lamp in ("off", "cooling"):
                 out["line"] = f"{out['line']}, but the projector is off"
                 controls.add("power_on")
-            elif on and tv.get("foreground"):
+            elif on and tv.get("foreground") and ((pic := h.wall_picture.look(sc.input)) is None or pic.ours):
                 h.projector.learn()
+        if sc.projector and out["state"] != "off" and lamp not in ("off", "cooling", "warming") and \
+                (pic := h.wall_picture.look(sc.input)):
+            out["showing"] = {"name": pic.words, "ours": pic.ours}
+            if not pic.ours:
+                out["line"] = f"{out['line']}, but {_the(sc.name)} shows the {pic.words}"
+                if self._may_switch(s, sc):
+                    controls.add("show_here")
         job = self.jobs.get(sc.tv_id)
         if job is not None and job.why and (job.phase == "working" or self._still(job, on)):
             controls.add("another")
@@ -836,10 +868,13 @@ class WallMedia:
         assert sc.tv_id
         if key in ("stop", "power_off"):
             self._drop(sc.tv_id)    # stop also means: don't start what was still on its way
+            self.hub.wall_picture.let_go()
         if sc.projector and key in ("power_on", "power_off"):
             off = self._player(sc).get("state") in OFF
             if key == "power_on" or off and self.hub.projector.shown() in ("on", "warming"):
                 return await self._lamp(s, sc, key == "power_on")
+        if key == "show_here":
+            return await self._show_here(s, sc)
         if key == "next":
             after = self.now(s, sc).get("next")
             if not after:
@@ -871,13 +906,9 @@ class WallMedia:
         return {"ok": bool(out.get("ok")), "message": said, "now": self.now(s, sc)}
 
     async def _lamp(self, s: Subject, sc: Screen, on: bool) -> dict[str, Any]:
-        """The projector alone, when it and its Apple TV disagree. Whoever may switch the TV may switch it."""
+        """The projector alone, when it and its Apple TV disagree."""
         h = self.hub
-        try:
-            plan = h.actions.plan(s, "media.command", sc.entity, {"command": "power", "on": on})
-        except ActionError as exc:
-            raise TileError(409, "not_now", exc.message) from None
-        if not plan.decision.allowed:
+        if not self._may_switch(s, sc):
             raise TileError(403, "forbidden", "This tablet can't switch the projector")
         if not h.actions.is_live("media.command"):
             return {"ok": True, "dry_run": True, "message": "Practice mode: the projector was left as it is",
@@ -887,8 +918,40 @@ class WallMedia:
             await h.projector.turn(on)
         except ProjectorError as exc:
             raise TileError(503, "unavailable", str(exc)) from None
+        if on:
+            self._hold_picture(sc)
         said = "Turning on the projector. It takes about half a minute" if on else "Turning off the projector"
         return {"ok": True, "message": said, "now": self.now(s, sc)}
+
+    def _may_switch(self, s: Subject, sc: Screen) -> bool:
+        """Whoever may switch this TV may switch what shows it, the projector and the receiver."""
+        try:
+            on = {"command": "power", "on": True}
+            return bool(self.hub.actions.plan(s, "media.command", sc.entity, on).decision.allowed)
+        except ActionError:
+            return False
+
+    def _hold_picture(self, sc: Screen) -> None:
+        if self.hub.actions.is_live("media.command"):
+            self.hub.wall_picture.keep(lambda: self._player(sc).get("state") not in OFF, sc.input)
+
+    async def _show_here(self, s: Subject, sc: Screen) -> dict[str, Any]:
+        """The Apple TV's picture back on the projector: somebody asked, so whatever else was on it."""
+        h = self.hub
+        if not sc.projector or not self._may_switch(s, sc):
+            raise TileError(403, "forbidden", "This tablet can't switch the picture")
+        if not h.actions.is_live("media.command"):
+            return {"ok": True, "dry_run": True, "message": "Practice mode: the picture was left as it is",
+                    "now": self.now(s, sc)}
+        try:
+            done = await h.wall_picture.switch(sc.input)
+        except Exception as exc:  # noqa: BLE001  whatever Home Assistant says, the wall gets words
+            log.warning("picture not switched: %s", type(exc).__name__)
+            done = False
+        if not done:
+            raise TileError(503, "unavailable", "The receiver didn't switch. Choose the Apple TV with its own remote.")
+        self._hold_picture(sc)
+        return {"ok": True, "message": f"Switching {_the(sc.name)} to the Apple TV", "now": self.now(s, sc)}
 
     async def _go_on(self, s: Subject, params: dict[str, Any], sc: Screen, ref: str) -> dict[str, Any]:
         """The next episode. A shuffle stays a shuffle, and what the hub picked stays its pick."""

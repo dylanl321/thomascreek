@@ -740,6 +740,23 @@ class WallScreens:
         got = home.get("glow", STARTERS.get(home["id"], {}).get("glow"))
         return {**got, "pulse": False, "why": "Everyday light"} if got else None
 
+    def film_idle(self, s: Subject, device_id: str | None) -> dict[str, Any] | None:
+        """The screensaver of this tablet's film view, for while something plays and another of its screens is up
+        ("Stay on home")."""
+        if self.hub.wall_kids.on(s):
+            return None
+        screens = self.screens()
+        home = self._home_screen(s, device_id, screens)
+        view = next((screens[a["screen"]] for a in self._activities_of(home)
+                     if a["when"] == "playing" and a["screen"] in screens), None)
+        grid = {"cols": COLS, "rows": ROWS}
+        if not view or not view.get("idle") or (view.get("grid") or grid) != (home.get("grid") or grid):
+            return None
+        idle = copy.deepcopy(view["idle"])
+        self._pictures(idle, (home.get("grid") or grid)["rows"] > (home.get("grid") or grid)["cols"])
+        return {"after_s": idle.get("after_s"), "dim": idle.get("dim") or 0, "background": idle.get("background"),
+                "layout": self._for(s, idle["layout"])}
+
     def mode(self) -> str | None:
         hm = getattr(self.hub, "housemode", None)
         if hm is None:
