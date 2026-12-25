@@ -60,6 +60,14 @@ adds up: laid over each other (blend mode *screen*), each in its colour and as s
   motion sensors. `wall_house` says a lamp changed: read it again. No camera is used.
 - A press on a lamp sends `light.set` for each of its `switch`; elsewhere on the room it opens `open`.
 
+**Fitted to the house.** A screensaver with this house and the look `scene` has `idle.fit: "house"`, and `outside.shape`
+says where things stand in the picture: `trees` (the treetops), `roof`, `foot` (of the walls), `far_bank` and `near_bank`
+(of the creek), each a list of heights (0 top to 1) in evenly spaced columns from left to right; `roof` and `foot` are 1
+where no house stands. The app then lays the tiles out by them instead of by `layout`: the clock in the gap between the
+roofs and a little behind them, `weather` in the sky, `glance` before the trees, the rest in two lines each on the lawn
+and the creek. An older app, or pictures without `shape`, use `layout`. `tools/wall_outside.py … --shape` adds it to
+pictures already drawn. It is of a real house too: it stays out of this repository.
+
 **The pictures.** The rooms are in this repository (`hub/wall_house/<room>`), drawn from `ios/Rooms` by
 `tools/wall_house.py`. The outside is a real house, so it is not: `tools/wall_outside.py` draws it from the private model,
 and the folder it writes goes to `wall_house/outside/` in the hub's data folder. It shows without a restart.

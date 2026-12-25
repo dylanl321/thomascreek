@@ -9,6 +9,7 @@ Neither the model nor these pictures belong in the repository: they are of a rea
 The result goes in the hub's data folder as `wall_house/outside/` (docs/wall-idle.md).
 
     /tmp/bv/bin/python tools/wall_outside.py house-model-web.json rooms.json OUT [--test]
+    /tmp/bv/bin/python tools/wall_outside.py house-model-web.json rooms.json OUT --shape    (only `shape`, a minute)
 
 `rooms.json` says which hub room is behind which window: {"win:kitchen": "kitchen", ...}. A window it doesn't name
 still lights with the house. `"fly": [...]` names the windows a tablet can fly to.
@@ -34,6 +35,7 @@ SIZE = (1440, 900)
 CLOSER = 5                      # how much longer the second lens is
 CLOSE_SIZE = (880, 550)
 GROUND = -5.05
+SLICES = 144
 EYE = {"yaw": -0.32, "pitch": 0.15, "far": 50.0, "target": (-2.2, -0.6, 0.0), "half": 0.29}
 
 
@@ -193,14 +195,8 @@ def falls(window: Any) -> list[Any]:
     return made
 
 
-def main(model: str, rooms: str, out: str, *more: str) -> None:
-    test = "--test" in more
-    behind = json.loads(Path(rooms).read_text())
-    where = Path(out)
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    settings((640, 400) if test else SIZE, 12 if test else 20)
-    windows, bulbs = build(json.loads(Path(model).read_text()))
-    garden()
+def eye() -> None:
+    """Where the picture is taken from."""
     s = bpy.context.scene
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     s.collection.objects.link(cam)
@@ -211,6 +207,45 @@ def main(model: str, rooms: str, out: str, *more: str) -> None:
     cam.data.sensor_fit, cam.data.angle, cam.data.clip_end = "VERTICAL", 2 * EYE["half"], 1000
     s.camera = cam
     bpy.context.view_layer.update()
+
+
+def shape() -> dict[str, list[float]]:
+    """Where things stand in the picture, in SLICES columns from left to right, as a part of its height from the top: the
+    treetops, the roofs, the foot of the house and the two banks of the creek (1 where there is none). The tablet lays
+    the clock and the words out by it. Called last: only the house is left standing."""
+    s = bpy.context.scene
+    s.render.use_border, s.cycles.samples, s.cycles.use_denoising = False, 4, False
+    s.render.resolution_x, s.render.resolution_y = SIZE
+
+    def edges(only: str | None) -> tuple[np.ndarray, np.ndarray]:
+        for o in s.objects:
+            what = o.name.split(".")[0]
+            o.hide_render = what in ("ground", "river", "pine") if only is None else what != only
+        on = shot()[..., 3] > 0.5
+        high = np.where(on.any(0), on.argmax(0), SIZE[1])
+        low = np.where(on.any(0), SIZE[1] - on[::-1].argmax(0), SIZE[1])
+        each = SIZE[0] // SLICES
+        return high.reshape(SLICES, each).min(1) / SIZE[1], low.reshape(SLICES, each).max(1) / SIZE[1]
+    roof, foot = edges(None)
+    (trees, _), (far, near) = edges("pine"), edges("river")
+    named = {"trees": np.minimum(trees, roof), "roof": roof, "foot": foot, "far_bank": far, "near_bank": near}
+    return {k: [round(float(y), 4) for y in v] for k, v in named.items()}
+
+
+def main(model: str, rooms: str, out: str, *more: str) -> None:
+    test = "--test" in more
+    behind = json.loads(Path(rooms).read_text())
+    where = Path(out)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    settings((640, 400) if test else SIZE, 12 if test else 20)
+    windows, bulbs = build(json.loads(Path(model).read_text()))
+    garden()
+    s = bpy.context.scene
+    eye()
+    if "--shape" in more:           # the pictures stay as they are
+        told = json.loads((where / "outside.json").read_text())
+        (where / "outside.json").write_text(json.dumps({**told, "shape": shape()}) + "\n")
+        return
 
     middle = {k: spot(sum((o.matrix_world @ v.co for v in o.data.vertices), Vector()) / len(o.data.vertices))
               for k, o in windows.items()}
@@ -259,7 +294,8 @@ def main(model: str, rooms: str, out: str, *more: str) -> None:
     s.render.use_border = False
     s.render.resolution_x, s.render.resolution_y = (640, 400) if test else SIZE
     save(where / "snow.webp", shot(), 1.25, alpha=True)
-    (where / "outside.json").write_text(json.dumps(body, indent=1) + "\n")
+    body["shape"] = shape()
+    (where / "outside.json").write_text(json.dumps(body) + "\n")
     print("drawn", sum(f.stat().st_size for f in where.rglob("*.*")) // 1024, "KB")
 
 

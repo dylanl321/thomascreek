@@ -144,6 +144,14 @@ PICTURE_RE = re.compile(r"(?:near[0-9]/)?[a-z]+[0-9]{0,2}\.webp")
 PICTURES, PICTURES_MOST = 200, 12_000_000
 
 
+def _is_shape(shape: Any) -> bool:
+    """Five lines across the picture, all as long, each value a part of its height (tools/wall_outside.py)."""
+    if not isinstance(shape, dict) or set(shape) != {"trees", "roof", "foot", "far_bank", "near_bank"}:
+        return False
+    return len({len(v) for v in shape.values()}) == 1 and 12 <= len(shape["roof"]) <= 400 and \
+        all(isinstance(y, (int, float)) and 0 <= y <= 1 for v in shape.values() for y in v)
+
+
 def keep_outside(files: dict[str, str]) -> int:
     """Pictures of the real house stay in this hub's data folder, never in the repository. `files` is name to base64;
     all of them are checked before the old set gives way, so a bad upload changes nothing. Returns the bytes kept."""
@@ -155,6 +163,8 @@ def keep_outside(files: dict[str, str]) -> int:
     if sum(map(len, raw.values())) > PICTURES_MOST:
         raise ValueError("the pictures are too large")
     info = json.loads(raw["outside.json"])
+    if "shape" in info and not _is_shape(info["shape"]):
+        raise ValueError("the shape of the house can't be read")
     needed = {"day.webp", *(f"{row['file']}.webp" for part in ("suns", "windows") for row in info[part])}
     if missing := needed - set(raw):
         raise ValueError(f"missing: {sorted(missing)[0]}")
@@ -383,6 +393,8 @@ class WallHouse:
             return (f"/v1/wall/house/{what}-{sky['tone']}-{'n' if sun is None else sun}-{sky['bright']}-{lit:x}-"
                     f"{eaves or 'n'}-{sky['kind']}.{info['version']}.webp")
         out: Row = {"picture": name("far")}
+        if info.get("shape"):       # where the roofs, the lawn and the creek are: the clock and the words fit to them
+            out["shape"] = info["shape"]
         fly = next((f for f in info["fly"] if room and f.get("room") and f["room"] in (room, *room.split("_"))), None) \
             or next((f for f in info["fly"] if f.get("room") == "entry"), None)
         if fly:
