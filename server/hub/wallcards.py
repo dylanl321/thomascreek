@@ -224,6 +224,8 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
         return await glance(self, s, tile)
 
     async def make(self, kind: str, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        from .wallscreens import IDLE_SHOWS
+
         name = CARDS[kind][0]
         try:
             got = getattr(self, kind)(s, tile)
@@ -235,6 +237,9 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
         if isinstance(title, str) and title.strip() and kind != "days_until":
             out["title"] = title.strip()[:60]
         out.setdefault("card", {})
+        # Nothing planned, or nothing heard: worth saying in a box on a page, not across a picture on the screensaver.
+        if (tile.get("params") or {}).get("bare") and kind in IDLE_SHOWS and not any(out["card"].values()):
+            out["hide"] = True
         return out
 
     async def _kept(self, key: str, fresh_s: float, keep_s: float, make: Callable[[], Awaitable[Any]],
