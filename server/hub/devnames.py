@@ -51,6 +51,15 @@ KIND_WORDS = {"light": "Light", "switch": "Switch", "fan": "Fan", "climate": "Th
 def has_word(name: str) -> bool:
     """A name says what a thing is when it keeps at least one real word (3+ letters, not a code)."""
     return any(len(w) >= 3 and w.isalpha() for w in re.split(r"[\s\-']+", name or ""))
+
+
+def once(name: str) -> str:
+    """"Large Garage Door Garage Door" is the Large Garage Door: Home Assistant puts a device's name before its
+    entity's, and both may end alike. One word said twice may be a real name and stays."""
+    return _TWICE.sub(r"\1", name)
+
+
+_TWICE = re.compile(r"\b(\w+(?: \w+)+) \1$", re.I)
 MAX_LEN = 24
 AI_BATCH = 40
 AI_UNASKED_S = 30 * 60  # a row the AI never answered for (its call failed) is tried again after this

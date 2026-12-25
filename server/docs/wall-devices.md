@@ -51,6 +51,10 @@ opens its room.
 Home Assistant has several entities per device, and some devices twice through two integrations. `rows_of` picks one: what
 can be controlled, else the sensor that says most. The same sensor name in the same room counts once.
 
+The Doors page reads the door and window sensors as the map does: one seen through two integrations is open when either
+says so, and a locked door that stands open counts as open. Its line names the one thing that is not shut or counts them,
+and says how many locks are not answering. "All locked and closed" means the drawing shows nothing open either.
+
 ## Needs a look
 
 In this order: leak, smoke and gas; doors, locks and the garage left open; devices quiet for ten minutes or more;
