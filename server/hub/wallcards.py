@@ -71,6 +71,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "thermostats": ("Thermostats", "Every room's temperature, with a degree up or down", 4, 3),
     "house_3d": ("The house in 3D", "Every floor with its lights as they are; a tap opens the house", 4, 2),
     "lights_on": ("Lights on", "Which lights are on, and a way to turn them off", 3, 3),
+    "goodnight": ("Goodnight", "One button, tapped twice: lights off and doors locked", 3, 1),
     "open_things": ("Left open or on", "Doors, garage, ovens and lights still on", 4, 2),
     "heads_up": ("Heads up", "Weather warnings and anything left open; gone when all is well", 6, 1),
     "glance": ("At a glance", "The one thing worth knowing right now, in a line", 12, 1),
@@ -623,6 +624,31 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
     def open_things(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         rows = self._open(s)
         return {"line": None if rows else "Everything is closed and off", "card": {"rows": rows[:MAX_ROWS]}}
+
+    def goodnight(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        """The house to bed: lights off, outside the children's rooms, and doors locked, on a second tap. The house's
+        own Goodnight mode instead where one is set. The garage is never closed from here (see `_open`), only named."""
+        if s.is_child_like:
+            return {"line": "For a grown-up's tablet", "card": {}}
+        mode = self.hub.config.smart.goodnight_mode
+        icon = {"icon": "🌙"}
+        if mode and (run := self._button(s, "Goodnight", "mode.run", mode, {})):
+            return {"title": "", "card": {"choices": True, "buttons": [{**run, **icon, "confirm": "Tap again"}]}}
+        open_ = [x for x in self.hub.household.open_things() if x["kind"] in ("lock", "garage")] \
+            if self.hub.policy.has(s, "doors") else []
+        locks = [t for x in open_ if x["kind"] == "lock"
+                 for t in x["params"].get("steps") or [{k: x[k] for k in ("action", "target", "params")}]]
+        lights = self.hub.smart.lights_for_the_night(s, self._now())
+        steps = locks + [{"action": "light.set", "target": e, "params": {"on": False}} for e in lights]
+        does = " and ".join(w for w, on in (("lights off", lights), ("doors locked", locks)) if on)
+        button = self._button(s, "Goodnight", "steps.run", None, {"label": "Goodnight", "steps": steps}) \
+            if steps else None
+        if button:
+            return {"title": "", "card": {"choices": True, "buttons": [
+                {**button, **icon, "confirm": f"Tap again: {does}"}]}}
+        garage = next((x["title"] for x in open_ if x["kind"] == "garage"), None)
+        line = "This tablet can't do that" if steps else garage or "All set for the night"
+        return {"title": "Goodnight", "line": line, "card": {}}
 
     def heads_up(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         """The screensaver's alerts: only what is worth walking over for, and nothing at all otherwise."""

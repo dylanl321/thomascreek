@@ -167,10 +167,13 @@ of `icon, art, big, sub, tone, progress` · `text` · `columns[{top, icon, art, 
 `tone` is `ok, warn, alert, accent`; `at` counts down;
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 
-`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, house_3d, lights_on, open_things, heads_up,
+`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, house_3d, lights_on, goodnight, open_things, heads_up,
 bins, trips, days_until, games, bedtimes, house_mode, activity, systems, room_temps, fridge, batteries, question, note, photo,
 my_day, my_lights, sleep, call_grownup`
 
+- `goodnight` is one button that asks for a second tap: lights off outside the children's rooms and doors locked, or the
+  hub's `goodnight_mode` where one is set. It never closes the garage; with nothing left to do it names one left open.
+- `music` with a `player` stays with that speaker; without one it shows what plays elsewhere while its own is quiet.
 - `loop` is pictures played as a film: one every `ms`, the last held `hold_ms`, and a tap shows the next of its `views`. An
   app that can't play one shows `images`, the newest picture. Each picture's address holds its time and never changes.
 - **Radar** (`hub/wallradar.py`): `GET /v1/wall/radar/{near|region}/{UTC time}/{w}x{h}.jpg`, the Weather page's radar over a

@@ -245,7 +245,7 @@ def test_the_master_bedroom_keeps_its_own_lying_screen_at_dinner(hub, home_clien
     ph = _tablet(hub, home_client, "Master Wall Tablet", "android-wall", area="master")
     b = ph.client.get("/v1/wall/screen", headers=ph.h).json()
     assert b["screen"]["id"] == "master" and b["grid"] == {"cols": 12, "rows": 8}
-    assert [p["name"] for p in b["screen"]["pages"]] == ["Music", "Tomorrow", "House", "Weather", "Cameras"]
+    assert [p["name"] for p in b["screen"]["pages"]] == ["Music", "This week", "House", "Weather", "Cameras"]
 
 
 def test_the_wall_gets_the_house_time_zone(tablet):
