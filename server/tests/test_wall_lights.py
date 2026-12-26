@@ -194,6 +194,17 @@ async def test_paused_for_the_night_wakes_nobody_and_bedtime_is_dim(hub, room, m
     assert _now(hub)["front"] == walllights.LATE_PCT
 
 
+async def test_a_console_left_on_doesnt_keep_the_films_lights(hub, room, monkeypatch):
+    _house(hub)
+    _plays(hub, title="Dune", movie_id=FILM)
+    hub.home.states[EID]["state"] = "playing"
+    _pick(room, "movie")
+    monkeypatch.setattr(hub.wall_activity, "console", lambda want: {"id": "ps5"})
+    hub.home.states[EID]["state"] = "off"
+    await _over(hub, monkeypatch)
+    assert _now(hub)["front"] == 100
+
+
 async def test_nobody_home_no_lights(hub, room, monkeypatch):
     _house(hub)
     _plays(hub, title="Dune", movie_id=FILM)

@@ -328,8 +328,9 @@ class WallLights:
             self._changed()
 
     def _goes_on(self, row: dict[str, Any]) -> bool:
+        """A film's lights end with the film: a console left on beside it doesn't keep the room dark."""
         return self._film(row.get("tv"), row.get("entity"))[0] is not None or \
-            self.hub.wall_activity.console(None) is not None
+            row.get("kind") == "game" and self.hub.wall_activity.console(None) is not None
 
     def _off(self, row: dict[str, Any]) -> bool:
         """The TV was turned off: no next episode is coming, and somebody wants to see the stairs."""
