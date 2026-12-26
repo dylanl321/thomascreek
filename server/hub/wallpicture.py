@@ -21,11 +21,13 @@ log = logging.getLogger("hub.wallpicture")
 
 OURS = re.compile(r"apple|\batv\b", re.I)
 CONSOLE = re.compile(r"\bps ?[45]\b|play ?station|\bgame\b", re.I)
+NAMED = re.compile(r"\bps ?[45]\b|play ?station", re.I)     # an input called after it wins over a plain "Game"
 AWAY = ("off", "standby", "unavailable", "unknown")
 
 WATCH_S = 150.0     # a console woken with the projector takes the picture within this
 CHECK_S = 5.0
 SETTLE_S = 15.0     # what Home Assistant needs to report a switch
+RECEIVER_S = 12.0   # what a receiver takes to come on before it takes an input
 MOST = 2            # after that somebody means it
 
 
@@ -53,6 +55,49 @@ class WallPicture:
         self.hub = hub
         self._switched: dict[str, float] = {}
         self._watch: asyncio.Task[None] | None = None
+
+    def _receivers(self) -> list[tuple[str, str, dict[str, Any]]]:
+        return [(eid, str(st.get("state")), st.get("attributes") or {}) for eid, st in self.hub.home.states.items()
+                if eid.startswith("media_player.") and
+                (st.get("attributes") or {}).get("device_class") == "receiver"]
+
+    @staticmethod
+    def _console_input(attrs: dict[str, Any]) -> str | None:
+        names = [str(x) for x in attrs.get("source_list") or []]
+        for shape in (NAMED, CONSOLE):
+            if len(got := [n for n in names if shape.search(n)]) == 1:
+                return got[0]
+        return None
+
+    def elsewhere(self) -> bool:
+        """The receiver is on, has an input for the console and shows another one."""
+        rows = [(state, a, self._console_input(a)) for _, state, a in self._receivers()]
+        rows = [r for r in rows if r[2]]
+        if len(rows) != 1:
+            return False
+        state, attrs, mine = rows[0]
+        return state not in AWAY and bool(attrs.get("source")) and attrs["source"] != mine
+
+    async def to_console(self) -> bool:
+        """The console's picture, because somebody asked for it: the receiver comes on for it where it is off."""
+        rows = [(eid, state, a, self._console_input(a)) for eid, state, a in self._receivers()]
+        rows = [r for r in rows if r[3]]
+        if len(rows) != 1:
+            return False
+        eid, state, attrs, mine = rows[0]
+        self.let_go()
+        self._switched.pop(eid, None)   # what the Apple TV was promised a moment ago no longer counts
+        if state in AWAY:
+            await self.hub.ha.call_service("media_player", "turn_on", {"entity_id": eid})
+            waited = 0.0
+            while waited < RECEIVER_S and str((self.hub.home.states.get(eid) or {}).get("state")) in AWAY:
+                await self.pause(1.0)
+                waited += 1.0
+        elif attrs.get("source") == mine:
+            return True
+        await self.hub.ha.call_service("media_player", "select_source", {"entity_id": eid, "source": mine})
+        self.hub.db.log("wall.picture", "ok", target=eid, params={"from": attrs.get("source"), "to": mine})
+        return True
 
     def look(self, called: str | None = None) -> Picture | None:
         """What the house's receiver shows, or None when that can't be told: it is off, there is none, or more than one

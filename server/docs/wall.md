@@ -321,6 +321,20 @@ on, and back when that is over. The tablet gets the other screen from the same `
   it is, when nothing above lights them. Off in quiet hours, at bedtime, while nobody is home and during a film.
 - During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.
 
+**Switching the PlayStation** (Dylan, Dec 25 2026: "I still want to control the ps5 tho"; `hub/playstation.py`). No HDMI is
+involved, so the console's HDMI Device Link can stay off. Linked once on the Connections page (Sony's sign-in, then the
+console's 8 digits), the `console` tile gets buttons; nothing changes for the app, they are a card's own (`POST
+/v1/actions`):
+
+- `params.style`: none is the time with volume, `Show it` (only while the receiver shows something else) and `Rest mode`
+  (asks once more); `power` is the main page's small one, `Turn on`; `remote` is the Controller page; `look` has no buttons.
+  A `power` or `remote` tile isn't sent while the console isn't linked or the helper doesn't answer.
+- `console.power {on}`, `console.show`, `console.press {button}`: whoever may switch every TV, so never a child's tablet.
+  Turning on wakes the console, turns on the projector if it is off, and puts the receiver on the console's input, turning
+  the receiver on first. What went wrong stands on the tile for a minute.
+- The helper (`playstation/`, the `playstation` service in `server/compose.yaml`) is a programme of its own under GPL-3.0. A
+  press opens a Remote Play session, which closes 45 s after the last one. The console allows one such session at a time.
+
 ## The app's own update
 
 Releases tagged `wall-<version>` on the TV repository carry `ThomasCreekWall.apk` and `wall-update.json`

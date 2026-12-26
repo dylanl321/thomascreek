@@ -167,6 +167,10 @@ ACTIONS: dict[str, ActionSpec] = {
         ActionSpec("media.volume", "everyday", ("media.all",), ("media.own_tv",)),
         ActionSpec("media.play", "everyday", ("media.all",), ("media.own_tv",)),
         # Tune the Thomas Creek TV app. Power and volume stay on media.command / media.volume.
+        # The PlayStation over the network (hub/playstation.py): power, its picture, a few buttons.
+        ActionSpec("console.power", "everyday", ("media.all",)),
+        ActionSpec("console.show", "everyday", ("media.all",)),
+        ActionSpec("console.press", "everyday", ("media.all",)),
         ActionSpec("tv.play", "everyday", ("media.all",), ("media.own_tv",), askable=True),
         ActionSpec("tv.stop", "everyday", ("media.all",), ("media.own_tv",), askable=True),
         ActionSpec("speaker.group", "everyday", ("media.all",)),

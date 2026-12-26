@@ -25,7 +25,7 @@ import secrets
 import shutil
 import time
 from collections import OrderedDict
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import httpx
@@ -639,49 +639,148 @@ def _subtitle_title(h: Hub, c: Caller, episode_id: str | None, movie_id: str | N
     return title_id, row, series
 
 
-@router.get("/subtitles")
-async def phone_subtitles(episode_id: str | None = None, movie_id: str | None = None, lang: str = "en",
-                          person: str | None = None, c: Caller = Depends(caller),
-                          h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Subtitles the hub can fetch for a film or episode that has none of its own in `lang`:
-    `{"subtitles":[{"id","lang","label","hearing_impaired","downloads","url"}], "reason"?}`, best first. Asked
-    only when the person opens Subtitles; `url` is the hub path of the WebVTT file. An empty list comes with a
-    short `reason` to show."""
-    from .. import playersubs, tvnames
+async def _subtitle_ask(h: Hub, c: Caller, episode_id: str | None, movie_id: str | None, plex_id: str | None,
+                        person: str | None, series_id: str | None = None,
+                        series_name: str | None = None) -> dict[str, Any]:
+    """What a subtitle call is about, after the kids' rule: its id, what to search by, its series and the query that
+    names it again. Only a provider title needs the provider's library."""
+    from .. import tvnames
 
-    await _ready(h)
-    title_id, row, series = _subtitle_title(h, c, episode_id, movie_id, person)
-    known = series if episode_id else row
-    name = tvnames.title(known.get("name") or row.get("series_name") or "").get("name")
+    if movie_id and movie_id.startswith("vod:plex:"):
+        plex_id = movie_id.removeprefix("vod:plex:")
+    if plex_id is None:
+        await _ready(h)
+        await _learn_episode(h, episode_id, series_id, series_name)
+        title_id, row, series = _subtitle_title(h, c, episode_id, movie_id, person)
+        known = series if episode_id else row
+        return {"id": title_id, "tmdb": str(known.get("tmdb") or "") or None,
+                "name": tvnames.title(known.get("name") or row.get("series_name") or "").get("name"),
+                "year": str(known.get("year") or "") or None,
+                "season": row.get("season") if episode_id else None,
+                "number": row.get("number") if episode_id else None,
+                "series": str(row.get("series_id") or "") or None if episode_id else None, "plex": None,
+                "query": f"episode_id={quote(title_id)}" if episode_id else f"movie_id={quote(title_id)}"}
+    item = await _plex_seen(h, c, plex_id, person)
+    if item is None:
+        raise error(404, "not_found", "Plex didn't answer for this one. Try again in a moment")
+    episode = item.get("kind") == "episode"
+    show = str(item.get("show_id") or "") or None
+    found = await _plex_row(h, show if episode else plex_id, episode)
+    return {"id": f"plex:{plex_id}", "tmdb": str(found.get("tmdb") or "") or None, "name": found.get("title"),
+            "year": str(found.get("year") or "") or None, "season": item.get("season") if episode else None,
+            "number": item.get("number") if episode else None, "series": f"plex:{show}" if episode and show else None,
+            "plex": plex_id, "query": f"plex_id={plex_id}"}
+
+
+def _subtitle_setting(h: Hub, c: Caller, person: str | None) -> str | None:
+    """The `player.subtitles` setting of whoever is watching: the person's own on top of the TV's."""
+    from .. import tvs
+
+    who = person
+    own: dict[str, Any] = {}
+    if getattr(c.subject, "tv", False):
+        who = c.subject.person_id
+        own = tvs.settings_of(h.tv_app.tvs().get(str(c.subject.tv_id)) or {}).get("player") or {}
+    layer = (tvs.person_layers(h.db).get(str(who)) or {}).get("player") if who else None
+    value = {**own, **(layer if isinstance(layer, dict) else {})}.get("subtitles")
+    return value if isinstance(value, str) else None
+
+
+@router.get("/subtitles")
+async def phone_subtitles(episode_id: str | None = None, movie_id: str | None = None, plex_id: str | None = None,
+                          lang: str | None = None, auto: bool = False, on: bool = False, own: bool = False,
+                          person: str | None = None, series_id: str | None = None, series_name: str | None = None,
+                          c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """Subtitles the hub can fetch for a film or episode that has none of its own in `lang`:
+    `{"subtitles":[{"id","lang","label","hearing_impaired","downloads","url","offset_s"?}], "pick"?, "reason"?}`,
+    best first. `url` is the hub path of the WebVTT file, `offset_s` how far this file is shifted (somebody set it),
+    `pick` the id to switch on by itself: this title or its series had found subtitles on before, or the person's
+    setting says always (`on`: the TV's own setting says so). An empty list comes with a short `reason` to show.
+
+    `auto` is the ask at the start of a title: with nothing to switch on it answers an empty list at once, without
+    a search. `own` says the title has a track of its own in the language: then only a file picked for this very title
+    comes up. `plex_id` names a Plex film or episode."""
+    from .. import playersubs, subchoice
+
+    ask = await _subtitle_ask(h, c, episode_id, movie_id, plex_id, person, series_id, series_name)
+    owner = _queue_of(h, c, person[:64] if person else None)[0]
+    setting = await asyncio.to_thread(_subtitle_setting, h, c, person[:64] if person else None)
+    fixed = setting if setting not in (None, "off", "auto") else None
+    want = (lang or fixed or "en").lower()[:6]
+    wish = await asyncio.to_thread(subchoice.wish, h, owner, ask["id"], ask["series"],
+                                   fixed or (want if on else None), own)
+    if auto and wish is None:
+        return {"subtitles": []}
+    want = str((wish or {}).get("lang") or want) if auto else want
+    folder = h.tv_app.dir / "subtitles"
+    raw = None
+    if ask["plex"]:
+        try:
+            raw = await h.plex.marked(ask["plex"])
+        except Exception as exc:  # noqa: BLE001 - Plex away: the services alone, then
+            log.info("tvphone: Plex's own subtitles weren't read (%s)", type(exc).__name__)
     async with _client(h, 10) as client:
-        out = await playersubs.search(
-            h, title_id, tmdb=str(known.get("tmdb") or "") or None, name=name,
-            year=str(known.get("year") or "") or None,
-            season=row.get("season") if episode_id else None, number=row.get("number") if episode_id else None,
-            lang=lang.lower()[:6], client=client)
-    pick = f"episode_id={quote(title_id)}" if episode_id else f"movie_id={quote(title_id)}"
+        out = await playersubs.search(h, ask["id"], tmdb=ask["tmdb"], name=ask["name"], year=ask["year"],
+                                      season=ask["season"], number=ask["number"], lang=want, client=client,
+                                      plex=raw, folder=folder)
     who = f"&person={quote(person[:64])}" if person else ""
-    out["subtitles"] = [{**s, "url": f"/v1/tv/phone/subtitles/{s['id']}.vtt?{pick}{who}"} for s in out["subtitles"]]
+    moved = await asyncio.to_thread(subchoice.shifts, h, ask["id"])
+    out["subtitles"] = [{**s, "url": f"/v1/tv/phone/subtitles/{s['id']}.vtt?{ask['query']}{who}",
+                         **({"offset_s": moved[s["id"]]} if s["id"] in moved else {})} for s in out["subtitles"]]
+    ids = [s["id"] for s in out["subtitles"]]
+    if auto and wish is not None and ids:
+        out["pick"] = wish["id"] if wish.get("id") in ids else ids[0]
     return out
 
 
 @router.get("/subtitles/{file_id}.vtt")
 async def phone_subtitle_file(file_id: str, episode_id: str | None = None, movie_id: str | None = None,
-                              person: str | None = None, c: Caller = Depends(caller),
+                              plex_id: str | None = None, person: str | None = None, c: Caller = Depends(caller),
                               h: Hub = Depends(hub)) -> Response:
     """One subtitle the hub offered for this title, as WebVTT. The hub downloads it once and keeps it."""
     from .. import playersubs
 
-    await _ready(h)
-    title_id, _row, _series = _subtitle_title(h, c, episode_id, movie_id, person)
-    if not await asyncio.to_thread(playersubs.offered, h, title_id, file_id):
+    ask = await _subtitle_ask(h, c, episode_id, movie_id, plex_id, person)
+    row = await asyncio.to_thread(playersubs.offered, h, ask["id"], file_id)
+    if row is None:
         raise error(404, "not_found", "That subtitle isn't on offer for this title")
     try:
         async with _client(h, 15) as client:
-            text = await playersubs.fetch(h, h.tv_app.dir / "subtitles", file_id, client)
+            text = await playersubs.fetch(h, h.tv_app.dir / "subtitles", row, client)
     except playersubs.SubtitleError as exc:
         raise error(exc.status, exc.error, exc.message) from None
     return Response(text, media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "private, max-age=86400"})
+
+
+class SubtitleChoice(BaseModel):
+    episode_id: str | None = Field(default=None, max_length=120)
+    movie_id: str | None = Field(default=None, max_length=120)
+    plex_id: str | None = Field(default=None, max_length=12)
+    what: Literal["found", "own", "off"]
+    id: str | None = Field(default=None, max_length=12)
+    offset_s: float | None = Field(default=None, ge=-120, le=120, allow_inf_nan=False)
+    person: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/subtitles/choice")
+async def phone_subtitle_choice(body: SubtitleChoice, c: Caller = Depends(caller),
+                                h: Hub = Depends(hub)) -> dict[str, Any]:
+    """What was picked in the player: `found` with the `id` of a file from the list (and `offset_s`, how many seconds
+    later it shows), `own` for a track of the title itself, or `off`. The title starts that way on every screen of the
+    same person, and so does the next episode of the series."""
+    from .. import playersubs, subchoice
+
+    ask = await _subtitle_ask(h, c, body.episode_id, body.movie_id, body.plex_id, body.person)
+    owner = _queue_of(h, c, body.person)[0]
+    row = None
+    if body.what == "found":
+        row = await asyncio.to_thread(playersubs.offered, h, ask["id"], body.id or "")
+        if row is None:
+            raise error(404, "not_found", "That subtitle isn't on offer for this title")
+    await asyncio.to_thread(lambda: subchoice.remember(
+        h, owner, ask["id"], ask["series"], what=body.what, file_id=body.id if row else None,
+        lang=str(row.get("lang")) if row else None, offset_s=body.offset_s))
+    return {"ok": True}
 
 
 @router.get("/next")
@@ -849,26 +948,42 @@ async def phone_segments(episode_id: str | None = None, movie_id: str | None = N
     return {"segments": with_credits_guess(found, seconds) if episode_id else found}
 
 
-async def _plex_segments(h: Hub, c: Caller, plex_id: str, duration_s: int | None,
-                         person: str | None) -> dict[str, Any]:
-    """The sections of one Plex film or episode: Plex's marks, then TheIntroDB for what Plex has none of."""
-    from ..playersegments import merged, plex_item, segments, with_credits_guess
+async def _plex_seen(h: Hub, c: Caller, plex_id: str, person: str | None) -> dict[str, Any] | None:
+    """`plex_item` of one Plex film or episode after the caller's rating rule; None when Plex has no answer."""
+    from ..playersegments import plex_item
+    from .tvguide import _plex_ok
 
     if not plex_id.isdigit() or len(plex_id) > 12:
         raise error(400, "bad_params", "Unknown title")
     if not h.plex.enabled:
-        return {"segments": []}
-    from .tvguide import _plex_ok
-
+        return None
     narrowed = None
     if person and not getattr(c.subject, "tv", False):
         who, kids_only = watcher(h, c, person[:64])
         narrowed = who if kids_only else None
     item = await plex_item(h, plex_id)
+    if item is not None and not _plex_ok(h, c, item.get("rating"), narrowed):
+        raise error(404, "not_found", "That isn't in the library")
+    return item
+
+
+async def _plex_row(h: Hub, plex_id: str | None, show: bool) -> dict[str, Any]:
+    """The library's row of a Plex film or show (its name, year and TMDB id); empty when Plex didn't answer."""
+    try:
+        doc = await h.plex_library.load()
+    except Exception:  # noqa: BLE001  without it, then
+        return {}
+    return next((r for r in doc.get("shows" if show else "movies") or [] if str(r.get("id")) == str(plex_id)), {})
+
+
+async def _plex_segments(h: Hub, c: Caller, plex_id: str, duration_s: int | None,
+                         person: str | None) -> dict[str, Any]:
+    """The sections of one Plex film or episode: Plex's marks, then TheIntroDB for what Plex has none of."""
+    from ..playersegments import merged, segments, with_credits_guess
+
+    item = await _plex_seen(h, c, plex_id, person)
     if item is None:
         return {"segments": []}
-    if not _plex_ok(h, c, item.get("rating"), narrowed):
-        raise error(404, "not_found", "That isn't in the library")
     length = duration_s if duration_s and 0 < duration_s < 86400 else item.get("duration_s")
     seconds = int(length) if isinstance(length, (int, float)) and length > 0 else None
     found = list(item.get("segments") or [])
@@ -876,14 +991,7 @@ async def _plex_segments(h: Hub, c: Caller, plex_id: str, duration_s: int | None
     kinds = {s["kind"] for s in found}
     # Plex has no recaps, and marks an intro only after it analysed the season: TheIntroDB fills the rest.
     if "intro" not in kinds or episode:
-        tmdb = None
-        try:
-            doc = await h.plex_library.load()
-            want = item.get("show_id") if episode else plex_id
-            rows = doc.get("shows" if episode else "movies") or []
-            tmdb = next((r.get("tmdb") for r in rows if str(r.get("id")) == str(want)), None)
-        except Exception:  # noqa: BLE001  the Plex marks alone, then
-            tmdb = None
+        tmdb = (await _plex_row(h, item.get("show_id") if episode else plex_id, episode)).get("tmdb")
         if tmdb:
             async with _client(h, 6) as client:
                 more = await segments(h, tmdb=str(tmdb), season=item.get("season") if episode else None,

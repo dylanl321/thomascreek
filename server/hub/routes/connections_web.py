@@ -46,7 +46,7 @@ class Card:
     optional: bool = False          # the whole card is a nice-to-have
     get_it: str | None = None       # public page where the key is made (shown as a link)
     open_cfg: str | None = None     # config section whose `url` is the service's own page on the home network
-    extra: str | None = None        # "bambu": the Bambu account sign-in sits in this card
+    extra: str | None = None        # "bambu", "playstation": its own sign-in sits in this card
     without: str = ""               # what is missing while it doesn't work
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -157,6 +157,12 @@ CARDS: tuple[Card, ...] = (
           KeyGuide("projector.password", "The password set on the projector for PJLink.", need="if")),
          optional=True, without="the projector follows the Apple TV by itself, and the hub can't tell if it did.",
          notes=("To be turned on over the network, the projector's Standby Mode must keep communication on.",)),
+    Card("playstation", "PlayStation",
+         "The basement tablet turns the PlayStation on and off, switches the picture to it and presses its buttons.",
+         (), optional=True, on=("playstation",), extra="playstation",
+         notes=("In its settings, System, Power Saving, Features Available in Rest Mode: turn on Stay Connected to the "
+                "Internet and Enable Turning On PS5 from Network, or it can only be turned off from the tablet.",
+                "HDMI Device Link isn't needed for any of this.")),
     Card("show_player", "Christmas show",
          "Starting and stopping the Christmas light show from the app.",
          (KeyGuide("show_player.app_token", "The app token of the christmas-player service."),),
@@ -267,6 +273,10 @@ def _shown(h: Hub, c: Card) -> bool:
 
 def card_state(h: Hub, c: Card, services: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """One state for the card: bad (not working), wanted (a needed key is missing), warn, ok, saved, optional."""
+    if c.extra == "playstation":
+        from .playstation_web import card_state as console_state
+
+        return console_state(h)
     keys = []
     for k in c.keys:
         have = h.vault.has(k.secret)
@@ -394,15 +404,20 @@ def _card_html(h: Hub, csrf: str, c: Card, s: dict[str, Any], meta: dict[str, tu
         from .admin_web import _bambu_html
 
         keys += _bambu_html(h, csrf)
+    if c.extra == "playstation":
+        from .playstation_web import link_html
+
+        keys += link_html(h, csrf)
     notes = "".join(f"<div class=cx-note>{e(n)}</div>" for n in c.notes)
     open_ = " open" if s["state"] in ("bad", "wanted") else ""
+    saved = (f"{'Keys' if len(c.keys) > 1 else 'Key'}: "
+             f"{len([k for k in c.keys if h.vault.has(k.secret)])} of {len(c.keys)} saved") if c.keys else "Set it up"
     return (f"<section class='cx-card {e(s['state'])}' id='c-{e(c.id)}' data-f={FILTER.get(s['state'], 'ok')}>"
             f"<div class=cx-head><div><h3>{e(c.title)}</h3><p class=cx-for>{e(c.purpose)}</p></div>"
             f"<span class={PILL_CLASS.get(s['state'], 'pill-dim')}>{e(s['pill'])}</span></div>"
             f"<p class=cx-why>{e(s['why'])}</p>"
             f"{'<div class=cx-links>' + ' · '.join(links) + '</div>' if links else ''}"
-            f"<details class=cx-more{open_}><summary>{'Keys' if len(c.keys) > 1 else 'Key'}: "
-            f"{len([k for k in c.keys if h.vault.has(k.secret)])} of {len(c.keys)} saved</summary>"
+            f"<details class=cx-more{open_}><summary>{saved}</summary>"
             f"<div class=cx-keys>{keys}</div>{notes}</details></section>")
 
 

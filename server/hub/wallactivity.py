@@ -37,7 +37,7 @@ MISSED_S = 60.0         # a console that stopped answering is off after this lon
 KV_SINCE = "wall.console_since"
 
 SEARCHES = ((9302, "00030010"), (987, "00020020"))      # PlayStation 5, PlayStation 4
-LOCAL_PORTS = range(9303, 9320)                         # a console answers only to these
+LOCAL_PORTS = range(9304, 9320)                         # a console answers only to these; 9303 is the helper's
 WORDS = {"PS5": "PlayStation 5", "PS4": "PlayStation 4"}
 
 
@@ -60,7 +60,7 @@ class _Listener(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr: tuple[Any, ...]) -> None:
         if said := answer(data):
-            self.got[said["id"]] = said
+            self.got[said["id"]] = {**said, "host": str(addr[0])}
 
 
 async def search() -> list[dict[str, Any]]:
@@ -121,6 +121,7 @@ class WallActivity:
             log.info("looking for consoles: %s", type(exc).__name__)
             return
         now, before = time.time(), {k for k, c in self.consoles.items() if self._on(c)}
+        known = {c["id"] for c in self.answering()}
         since = self.hub.db.kv_get(KV_SINCE) or {}
         for c in found:
             self.consoles[c["id"]] = {**c, "at": now}
@@ -130,10 +131,20 @@ class WallActivity:
             self.hub.db.kv_set(KV_SINCE, keep)      # a hub restart doesn't start an evening of playing over
         if on != before:
             self.hub.wall_signals.nudge()
+        if on != before or known != {c["id"] for c in self.answering()}:
+            self.hub.bus.publish({"type": "wall_data", "data": {}})      # its tile says something else now
 
     @staticmethod
     def _on(c: dict[str, Any]) -> bool:
         return bool(c["on"]) and time.time() - c["at"] < MISSED_S
+
+    def answering(self) -> list[dict[str, Any]]:
+        """Every console that answered lately, on or resting."""
+        return [c for c in self.consoles.values() if time.time() - c["at"] < MISSED_S]
+
+    def known(self, console_id: str) -> dict[str, Any] | None:
+        self._look()
+        return next((c for c in self.answering() if c["id"] == console_id), None)
 
     def console(self, want: Any) -> dict[str, Any] | None:
         """The console a screen means (its kind or its own name) that is on, with `since`."""

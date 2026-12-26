@@ -29,6 +29,7 @@ from typing import Any, Awaitable, Callable
 from . import kept, kidbedtime, wallkids
 from .forecast import with_rain_seen
 from .home import iso
+from .playstation import BUTTONS
 from .policy import Subject
 from .smart import alert_when, clock
 from .wallcoming import coming_up
@@ -654,19 +655,38 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
         return {"card": {"icon": "🧳", "big": _in_days(t["days_until"]), "sub": t["title"]}}
 
     def console(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
-        """The PlayStation: on since when, and the room's receiver a step louder or quieter (`params.volume`)."""
+        """The PlayStation: on since when, and the room's receiver a step louder or quieter (`params.volume`). Linked
+        (hub/playstation.py), it also switches: `style: "power"` is that alone, `"remote"` the controller's
+        buttons, `"look"` (the screensaver) none."""
         p = tile.get("params") or {}
         c = self.hub.wall_activity.console(p.get("console"))
+        ps = self.hub.playstation
+        linked, style = ps.ready(), p.get("style")
+        if style == "remote":
+            if c is None:
+                return {"title": "Controller", "line": "Turn on the PlayStation first"}
+            keys = [self._button(s, title, "console.press", None, {"button": k}) for k, title in BUTTONS.items()]
+            return {"title": "Controller", "line": ps.shown().get("line"),
+                    "card": {"choices": True, "buttons": [b for b in keys if b]}}
+        switches = ps.buttons(s, self._button) if linked and style != "look" else []
         if c is None:
-            return {"line": "Switched off"}
+            if not linked:
+                return {"line": "Switched off"}
+            now = ps.shown()
+            words = {"off": "Resting", "starting": "Turning on"}.get(now["state"], "Not answering")
+            sub = now.get("line") or ("Press its power button once" if now["state"] == "silent" else None)
+            return {"title": "PlayStation", "card": {"icon": "🎮", "big": words, "sub": sub, "buttons": switches}}
         minutes = max(0, int((time.time() - c["since"]) / 60))
         big = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
         entity = self.hub.wall_tiles._entity(str(p["volume"]), "media_player") if p.get("volume") else None
         steps = (("Quieter", "volume_down"), ("Louder", "volume_up")) if entity else ()
         buttons = [self._button(s, title, "media.command", entity, {"command": cmd}) for title, cmd in steps]
+        sub = f"On since {self._clock(iso(c['since']))}"
+        if linked:
+            now = ps.shown()
+            sub = now.get("line") or ("Going to rest mode" if now["state"] == "resting" else sub)
         return {"title": c["game"] or c["words"], "card": {
-            "icon": "🎮", "big": big, "sub": f"On since {self._clock(iso(c['since']))}", "tone": "accent",
-            "buttons": [b for b in buttons if b]}}
+            "icon": "🎮", "big": big, "sub": sub, "tone": "accent", "buttons": [b for b in (*buttons, *switches) if b]}}
 
     def days_until(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         p = tile.get("params") or {}

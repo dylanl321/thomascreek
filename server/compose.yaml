@@ -42,5 +42,17 @@ services:
       - speech-models:/data
     mem_limit: 3g
 
+  # The PlayStation over the home network (hub/playstation.py): wake, rest mode, buttons. Its own programme under the GPL,
+  # built from `playstation/`; it listens on the NAS's loopback only and keeps nothing. Host networking: the console
+  # answers a search only to certain ports. No `playstation` service: the tablets only show whether the console is on.
+  playstation:
+    build:
+      context: https://github.com/dylanl321/thomascreek.git#main:playstation
+    image: thomascreek-playstation:local
+    pull_policy: build
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 256m
+
 volumes:
   speech-models:

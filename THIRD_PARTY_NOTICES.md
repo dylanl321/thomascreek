@@ -35,6 +35,11 @@ These are versions installed from `server/pyproject.toml` on 2026-11-17.
 
 Test-only tools (pytest, pytest-asyncio, respx, ruff, mypy) are not shipped.
 
+## The PlayStation helper (`playstation/`)
+
+A separate programme under **GPL-3.0** (`playstation/LICENSE`), built on pyremoteplay (GPL-3.0). It runs in its own container; the
+hub talks to it over HTTP on the same machine and shares no code with it. Leave its service out and nothing GPL is installed.
+
 ## Related projects with their own licences
 
 - The TV apps (`dylanl321/thomascreek-tv`) are a fork of IPVIO Stream under **GPL-3.0**. They talk to the hub over HTTP and share no code with this repository.
