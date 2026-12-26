@@ -440,6 +440,22 @@ def test_a_rooms_lights_are_one_bar(lamps):
     assert set(_sent(lamps, WALL, on=True)) == {"light.sofa", "light.shelf", "light.bulb"}
 
 
+def test_a_rooms_page_counts_and_names_its_lamps_as_its_bar_does(lamps):
+    lamps.add("switch.fern", "on", "living_room", friendly_name="Living Room Fern")
+    lamps.add("light.couch", "on", "living_room", friendly_name="Living Room Couch Lamp",
+              supported_color_modes=["onoff"])
+    lamps.add("light.couch_2", "on", "living_room", friendly_name="Living Room Couch Lamp 2",
+              supported_color_modes=["onoff"])
+    page = _go(lamps.wall_devices.room(WALL, "living_room", None, None))
+    whole, *each = _part(page, "controls")
+    assert whole["state"] == "4 of 5 on" and page["sub"].endswith("4 lights, 1 switch on")
+    assert {"Couch Lamp", "Couch Lamp 2", "Sofa"} <= {c["title"] for c in each}
+    # Two that would then read the same keep their whole names.
+    lamps.add("light.other", "on", "living_room", friendly_name="Couch Lamp", supported_color_modes=["onoff"])
+    page = _go(lamps.wall_devices.room(WALL, "living_room", None, None))
+    assert {"Couch Lamp", "Living Room Couch Lamp"} <= {c["title"] for c in _part(page, "controls")}
+
+
 def test_a_rooms_lights_follow_the_rule_for_each_lamp(lamps):
     lamps.add("light.theo_2", "on", "theo_room", friendly_name="Theo 2", supported_color_modes=["onoff"])
     plan = lamps.actions.plan
