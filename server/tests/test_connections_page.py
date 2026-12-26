@@ -121,3 +121,19 @@ def test_a_shown_value_sent_back_untouched_is_not_saved_again(hub, people, home_
     assert "Saved 1 key: TMDB API key" in unquote(r.headers["location"])
     home_client.post("/admin/secrets/bulk", data={"csrf": csrf, "v:projector.host": "192.0.2.8"})
     assert hub.vault.get("projector.host") == "192.0.2.8"
+
+
+def test_subtitles_have_their_own_card_and_one_key_is_enough(hub, people, home_client):
+    """Dylan, Dec 26 2026: "There was no section for the subtitle apis"."""
+    _sign_in(home_client, people)
+    page = home_client.get("/admin/connections").text
+    card = page[page.index("id='c-subtitles'"):].split("</section>")[0]
+    assert "<h3>Subtitles</h3>" in card and "Add the OpenSubtitles API key or the SubDL API key: until then" in card
+    assert "<details class=cx-more open>" in card and "href='#c-subtitles'>Fix</a>" in page
+    for name, link in (("opensubtitles.api_key", "https://www.opensubtitles.com/en/consumers"),
+                       ("subdl.api_key", "https://subdl.com/panel/api")):
+        assert "type=password" in _field(card, name) and f"href='{link}'" in card
+    assert "#c-subtitles'>Edit on Connections" in home_client.get("/admin/watching").text
+    hub.vault.set("subdl.api_key", "sd-test-key")
+    state = dict((c.id, s) for c, s in connections_web.cards(hub))["subtitles"]
+    assert state["state"] == "saved"
