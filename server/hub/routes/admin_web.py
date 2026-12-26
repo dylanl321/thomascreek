@@ -855,7 +855,7 @@ SECTIONS: list[dict[str, Any]] = [
         ("iptv.m3u_url", "M3U playlist address", "text", "Only if a provider gave you an M3U link instead of a username and password."),
         ("iptv.epg_url", "TV guide address (XMLTV)", "text", "Optional. Providers with a username and password usually include the guide already."),
     ]},
-    {"title": "Metadata sources (artwork, ratings, subtitles)", "always": True, "optional": True, "fields": [
+    {"title": "Metadata sources (artwork, ratings)", "always": True, "optional": True, "fields": [
         ("tmdb.api_key", "TMDB API key", "text",
          "Posters, backdrops, descriptions, cast and trailers, for the hub's artwork and the TV app. themoviedb.org: "
          "Settings, API, create a developer key; paste the \"API Key\" (32 letters and digits), not the long Read Access Token."),
@@ -864,10 +864,13 @@ SECTIONS: list[dict[str, Any]] = [
         ("omdb.api_key", "OMDb API key", "text",
          "IMDb and Rotten Tomatoes ratings in the TV app. omdbapi.com/apikey.aspx: the free key arrives by email "
          "and has to be activated from that email."),
+    ]},
+    {"title": "Subtitles", "always": True, "fields": [
         ("opensubtitles.api_key", "OpenSubtitles API key", "text",
-         "Online subtitle search in the TV app's player. opensubtitles.com/consumers: New consumer, then copy its API key."),
+         "Make a free account on opensubtitles.com and sign in. Your picture (top right), API consumers, New consumer: "
+         "any name, turn on Allow anonymous downloads, Save, then copy its API key."),
         ("subdl.api_key", "SubDL API key", "text",
-         "A second subtitle search, used alongside OpenSubtitles. subdl.com/panel/api: copy the API key."),
+         "Make a free account on subdl.com and sign in, then copy the key from the panel's API page."),
     ]},
     {"title": "Homebox", "always": True, "optional": True, "fields": [
         ("homebox.password", "Homebox password", "text", "Optional: the password of the Homebox account the hub signs in as."),
@@ -1084,7 +1087,7 @@ SECTION_AREA = {
     "App updates (TestFlight)": "updates", "TV app (Thomas Creek TV)": "updates",
     "AI assistant (Claude API key)": "ai",
     "YouTube (optional key)": "watching", "Media": "watching", "IPTV providers": "playlists",
-    "Metadata sources (artwork, ratings, subtitles)": "watching",
+    "Metadata sources (artwork, ratings)": "watching", "Subtitles": "watching",
 }
 
 
@@ -1412,7 +1415,7 @@ AREA_TEXT = {
 
 
 # The Connections cards (connections_web.CARDS) each area relies on, shown there as a status row with an edit link.
-AREA_KEYS = {"watching": ("plex", "requests", "metadata", "youtube"), "ai": ("ai",),
+AREA_KEYS = {"watching": ("plex", "requests", "metadata", "subtitles", "youtube"), "ai": ("ai",),
              "updates": ("appstore", "tv_app"), "security": ("push", "pia", "onepassword")}
 
 
