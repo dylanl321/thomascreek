@@ -317,6 +317,10 @@ has a `page_name`. Only a view with another grid than the tablet's keeps a link 
 - A console's tile carries `stage` beside `card`, its page laid out as a film's: `{icon, title, line, note?, main?, volume?:
   {words, down, mute, up}, pad?: [{key, ...}], keys?: [...], off?: [{sub, ...}]}`. `main` is the one press that matters now (show it), `pad`
   the controller, `keys` the other presses in words (Open game), `off` what "Turn off" offers. Every button is one of the card's. An app before 0.9.4 gets the Controller page.
+- The view's page is one tile over the whole screen. Its `params.clock` asks for the time beside the title, `params.lights`
+  (`{area, kind}`) for the lights in the tile's own data: `lights {title, buttons}`, as the card `media_lights` has them, absent
+  where the room has no lamps. An app before 0.9.5 draws neither inside: the lights get
+  a line of their own under the page while there are lamps to set, and the clock stands beside it on the screensaver (`wallon.beside`).
 
 - What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
@@ -377,7 +381,9 @@ when we are starting a media thing like a show or ps5"; `hub/walllights.py`). Th
 on a page about one of them) hides itself while nothing is on. Its buttons are `lights.scene {scene, kind, area?}`:
 
 - `movie`, `cozy`, `game` and `bright` are made from the lamps in the room, sorted by their names; the room's own Home
-  Assistant scenes follow, by entity id; `as_it_was` puts the lamps back. A scene that is on has a tick.
+  Assistant scenes follow, by entity id; `as_it_was` puts the lamps back. A scene that is on has a tick,
+  from the press on. Lamps and plugs that get the same setting go to Home Assistant in one call, and all calls at once; only a
+  lamp that hasn't changed after about ten seconds is named.
 - The last pick for a film, a show and a game is kept per room. A film or show started on the wall sets it once it plays, a
   PlayStation as it is turned on or its picture is brought up. Nothing picked yet, or started with another remote: the lamps are left alone.
 - When it is over (two minutes, at once when the TV goes off or with "All off") the lamps go back, but for those changed by hand since. Not

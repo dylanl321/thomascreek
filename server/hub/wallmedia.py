@@ -25,6 +25,7 @@ from typing import Any
 from . import (
     adultcontent,
     catalogdb,
+    episodenames,
     episodewords,
     kidcerts,
     kidratings,
@@ -449,6 +450,12 @@ class WallMedia:
                     "year": got.get("year") or year, "rating": None, "duration_s": got.get("duration_s")}
             episodes = [{**ep, "season": ep.get("season") if ep.get("season") is not None else season.get("number")}
                         for season in got.get("seasons") or [] for ep in season.get("episodes") or []]
+            # Each by its own name, as the player says it: the provider sends a file name.
+            episodes = [{**ep, "title": episodewords.name(h.tv_catalog, {**ep, "series_id": ref,
+                                                                         "series_name": got.get("name")})}
+                        for ep in episodes]
+            if series:
+                episodenames.kick(h.tv_catalog)
         minutes = int(page.pop("duration_s") or 0) // 60
         facts = [_year(page.pop("year")), str(page.pop("rating") or ""), f"{minutes} min" if minutes else ""]
         out: dict[str, Any] = {"id": ref, "kind": "series" if series else "movie", **page,
@@ -1099,7 +1106,8 @@ class WallMedia:
         if sc.why_not:
             return {"title": sc.name, "line": sc.why_not, "media": {"now": now, "items": []}}
         if (tile.get("params") or {}).get("style") == "now":  # what plays and its buttons, nothing to pick from
-            return {"title": sc.name, "line": now["line"], "style": "now", "media": {"now": now, "items": []}}
+            return {"title": sc.name, "line": now["line"], "style": "now", "media": {"now": now, "items": []},
+                    **self.hub.wall_tiles.cards.beside(s, dict(tile.get("params") or {}))}
         items: list[dict[str, Any]] = []
         seen: set[str] = set()
         for row in await self.rows(sc):

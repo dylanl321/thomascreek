@@ -392,7 +392,7 @@ class PlayStation:
         out = []
         if state == "off":
             out.append(make(s, "Turn on", "console.power", None, {"on": True}))
-            out.append(make(s, "Play", "console.play", None, {}))
+            out.append(make(s, "Play game", "console.play", None, {}))
         elif state == "on":
             if not small:
                 out.append(make(s, "Open game", "console.play", None, {}))

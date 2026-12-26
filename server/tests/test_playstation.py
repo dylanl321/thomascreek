@@ -98,7 +98,7 @@ async def test_nothing_to_press_until_it_is_linked(hub, tablet, helper):  # noqa
 
 async def test_the_main_page_turns_it_on(hub, tablet, linked):  # noqa: F811
     tile = _tiles(tablet, "power")
-    assert tile["card"]["big"] == "Resting" and _switches(tile) == ["Turn on", "Play"]
+    assert tile["card"]["big"] == "Resting" and _switches(tile) == ["Turn on", "Play game"]
     linked.says = None
     hub.wall_activity.consoles.clear()
     tile = _tiles(tablet, "power")

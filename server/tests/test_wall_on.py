@@ -159,7 +159,7 @@ async def test_the_main_page_while_the_projector_is_on(hub, tablet, linked, lamp
     await hub.wall_activity.refresh()
     assert _switches(card("keys"))[2] == "PlayStation"
     _receiver(hub, "PS5")
-    assert _switches(card("keys")) == ["Turn on", "Play", "Apple TV", "All off"], "it rests on the projector's input"
+    assert _switches(card("keys")) == ["Turn on", "Play game", "Apple TV", "All off"], "it rests there"
 
 
 async def test_a_paused_film_gives_way_to_the_console(hub, tablet, linked, lamp):  # noqa: F811
@@ -245,3 +245,18 @@ def test_tiles_are_read_again_when_something_else_is_on(hub, tablet, monkeypatch
     _plays(hub, "playing", "Dune")
     _now(tablet)
     assert "wall_data" in told
+
+
+def test_pages_are_read_again_once_the_projector_is_known(hub, tablet, lamp, monkeypatch):  # noqa: F811
+    lamp["state"] = None        # the hub has just started
+    assert ("console", "room") not in _kinds(_screen(tablet, "?id=basement"))
+    told = []
+    publish = hub.bus.publish
+    monkeypatch.setattr(hub.bus, "publish", lambda ev: (told.append((ev.get("data") or {}).get("reason")), publish(ev)))
+    _now(tablet)
+    assert "projector" not in told
+    lamp["state"] = "on"
+    _now(tablet)
+    assert told.count("projector") == 1 and ("console", "room") in _kinds(_screen(tablet, "?id=basement"))
+    _now(tablet)
+    assert told.count("projector") == 1

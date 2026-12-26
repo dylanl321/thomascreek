@@ -113,12 +113,22 @@ class WallOn:
     def __init__(self, hub: Any):
         self.hub = hub
         self._lit: tuple[bool, float] | None = None
+        self._was_lit = False
         self._told: dict[str, str] = {}     # {device: what was on when it last asked}
 
     # ------------------------------------------------------------ what is on
 
     def lit(self) -> bool:
-        """The projector is on. One without network control is judged by its receiver."""
+        """The projector is on. The tablets read their pages again when that changes: a hub that has just started
+        knows it a few seconds late, and the main page stood without its corner until then (Dec 26 2026)."""
+        on = self._is_lit()
+        if on != self._was_lit:
+            self._was_lit = on
+            self.hub.bus.publish({"type": "wall_screen", "data": {"reason": "projector"}})
+        return on
+
+    def _is_lit(self) -> bool:
+        """One without network control is judged by its receiver."""
         lamp, now = self.hub.projector.shown(), time.time()
         if lamp is None and self.hub.projector.enabled:
             return bool(self._lit and self._lit[0] and now - self._lit[1] < KNOWN_S)
@@ -179,6 +189,7 @@ class WallOn:
         params = self._params(self._home(s, device_id))
         if params is None or not self.hub.policy.has(s, "media.all"):
             return None
+        self.lit()
         on = self.look(s, params)
         self._tell(device_id, repr((on.front, on.state, on.title, on.now.get("episode_line"), on.console is not None)))
         if on.state not in ("playing", "paused", "on") or not (on.state != "on" or on.console):
@@ -253,8 +264,32 @@ class WallOn:
             put("clock", 0, 0, 4, 2, was.get("clock") or {"bare": True}),
             put("console", 0, 2, 4, 2, {**base, "style": "room"}),
             put("console", 0, 4, 4, 1, {**base, "style": "keys"}),
-            *([put(LIGHTS, 0, 5, 4, 2, {"bare": True})] if LIGHTS in CARDS else []),
+            *([put(LIGHTS, 0, 5, 4, 3, {"bare": True})] if LIGHTS in CARDS else []),
             *([put("floor", 4, 0, 8, 8, was["floor"])] if "floor" in was else [])]
+
+    def beside(self, s: "Subject", layout: list[dict[str, Any]], *, idle: bool = False) -> list[dict[str, Any]]:
+        """The page of what is on for an app that can't draw the clock and the lights inside it. The lights get a line
+        of their own while there are lamps to set, and the clock its place on the screensaver: nothing is kept empty."""
+        out = []
+        for t in layout:
+            p = dict(t.get("params") or {})
+            clock, lights = p.pop("clock", None), p.pop("lights", None)
+            t = {**t, "params": p}
+            out.append(t)
+            if len(layout) > 1 or t["w"] < 9 or t["h"] < 8:
+                continue        # somebody laid this page out
+            x, y, bare = t["x"], t["y"], {"bare": True}
+            if idle and clock:
+                t["w"] -= 3
+                out.append({"tile": "clock", "x": x + t["w"], "y": y + 3, "w": 3, "h": 2, "params": bare})
+            elif not idle and lights and self._lamps(s, lights):
+                t["h"] -= 1
+                out.append({"tile": LIGHTS, "x": x, "y": y + t["h"], "w": t["w"], "h": 1, "params": dict(lights)})
+        return out
+
+    def _lamps(self, s: "Subject", lights: dict[str, Any]) -> bool:
+        area = self.hub.wall_lights.area(s, lights.get("area"))
+        return area is not None and bool(self.hub.wall_lights.lamps(s, area))
 
     # ------------------------------------------------------------ its cards
 

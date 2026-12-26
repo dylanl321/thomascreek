@@ -361,6 +361,17 @@ def test_an_episode_says_its_show_and_its_name(hub, tablet):
     assert now["title"] == "Monk · S7E1" and now["line"] == "Playing Monk · S7E1" and "show" not in now
 
 
+def test_a_shows_page_lists_episodes_by_their_own_names(hub, tablet):
+    """The provider sends file names: the name came last and was cut off on the tablet (Dec 26 2026)."""
+    hub.tv_catalog.store_series({"info": {"name": "Monk"}, "episodes": {"1": [
+        {"id": "501", "episode_num": 1, "title": "EN - Monk (2002) (US) - S01E01 - Mis-Fortune & Mayhem"},
+        {"id": "502", "episode_num": 2, "title": "EN - Monk (2002) (US) - S01E02"},
+        {"id": "503", "episode_num": 3, "title": "Mr. Monk and the Blackout"}]}}, SHOW)
+    page = _get(tablet, "/title", ref=SHOW).json()
+    assert [(e["number"], e["title"]) for e in page["seasons"][0]["episodes"]] == [
+        (1, "Mis-Fortune & Mayhem"), (2, "Episode 2"), (3, "Mr. Monk and the Blackout")]
+
+
 def test_live_tv_has_no_timeline(hub, tablet):
     now = _reports(hub, tablet, title="News", kind="live", channel_key="xc:thomas-creek:15")
     assert "seek" not in now and "next" not in now
