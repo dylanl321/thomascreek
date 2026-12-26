@@ -37,6 +37,13 @@ def _words(show: object, season: object, number: object, name: object) -> dict[s
     return {k: v for k, v in out.items() if v is not None} or None
 
 
+def name(cat: Any, row: dict[str, Any]) -> str:
+    """A provider episode's own name, out of a file name like "EN - Monk (2002) - S01E02 - Two". `row` has its `title`,
+    `season`, `number`, `series_id` and `series_name`. One without a name ("Episode 9") gets the real one from TMDB
+    where the house knows it."""
+    return episodenames.better(cat, row, upnext.bare_name(row))
+
+
 def of(h: Any, episode_id: object) -> dict[str, Any] | None:
     """The episode's words from what the hub has at hand; never waits. None when it doesn't know the episode."""
     ref = str(episode_id or "")
@@ -50,9 +57,8 @@ def of(h: Any, episode_id: object) -> dict[str, Any] | None:
         return None
     if not row:
         return None
-    # A provider that sends no name of its own ("Episode 9"): the house may know the real one from TMDB.
-    name = episodenames.better(cat, row, upnext.bare_name(row))
-    return _words(tvnames.polish(str(row.get("series_name") or ""))[0], row.get("season"), row.get("number"), name)
+    return _words(tvnames.polish(str(row.get("series_name") or ""))[0], row.get("season"), row.get("number"),
+                  name(cat, row))
 
 
 def remember(h: Any, episode_id: str, *, show: object, season: object, number: object,
