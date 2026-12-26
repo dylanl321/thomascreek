@@ -210,3 +210,14 @@ The hub can be published through Nginx Proxy Manager (or any reverse proxy) so p
 2. Hub config: `trusted_proxies: [<the proxy's address or Docker network>]` and `remote_url: https://hub.<your domain>`. `home_networks` must not include the proxy's network.
 3. The hub believes X-Forwarded-For only from a trusted proxy, and reads it from the right (the address the proxy saw), so a caller can't claim to be at home. Enrolling, the web page and Home Assistant alerts stay home-only. Sign-in steps are rate-limited per caller away from home.
 4. The app learns `remote_url` from `/v1/me` and falls back to it when the home address doesn't answer. On that host it accepts the public certificate only if the chain runs through a Let's Encrypt root (ISRG Root X1, X2 or YE).
+
+## How long a start takes
+
+Every start logs its steps (`hub.start` in the container log) and keeps them on `/v1/ping/timings` as `start` (home
+network only): each step's time, and how much of it the processor worked. A long step with little processor time was
+waiting for the disk or the network.
+
+The image keeps the Python code of the hub and its libraries in one file per layer under `/app/start`
+(`hub/startbundle.py`). Without them the hub opens about 5,000 small files before it answers, which took 4.5 minutes
+from the NAS's hard disks. `start.bundled` says how many modules the files hold and how many were used; 0 means the
+image was built without them.
