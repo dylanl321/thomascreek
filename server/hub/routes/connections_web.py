@@ -6,7 +6,8 @@ it" notes stay in admin_web.SECTIONS. This module adds what the page was missing
 which login or key is wanted): a purpose per service, the shape of each value, whether a key is needed, optional or
 only needed in one case, and the format check that catches a wrong kind of key before it is saved.
 
-Nothing here shows a saved value.
+A saved password, key, token or access code is never shown. The few values marked `plain` (addresses, user names, ids)
+are, so they can be read and corrected (Dylan, Dec 26 2026).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ class KeyGuide:
     pattern: str | None = None      # a loose shape check; a mismatch says what was expected
     strict: bool = False            # True: a mismatch is not saved (only for shapes we are sure of)
     wrong: str = ""                 # the extra sentence when the shape is wrong (the usual mix-up)
+    plain: bool = False             # True: not a secret, so it is typed in the open and the saved value is shown
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,7 @@ CARDS: tuple[Card, ...] = (
          (KeyGuide("apns.auth_key_p8", "A file named AuthKey_ followed by 10 letters and digits, ending in .p8."),
           KeyGuide("apns.key_id", "10 capital letters and digits.", need="if", pattern=KEY_ID,
                    wrong="The Key ID is exactly 10 capital letters and digits, the part after AuthKey_ in "
-                         "the file name.")),
+                         "the file name.", plain=True)),
          services=("apns",), get_it="https://developer.apple.com/account/resources/authkeys/list",
          without="phones get no notifications at all."),
     Card("ai", "Claude (AI)",
@@ -101,8 +103,8 @@ CARDS: tuple[Card, ...] = (
     Card("seedbox", "Seedbox and SeedSync",
          "Following downloads on the seedbox and their copy to the NAS, on the media pipeline page.",
          (KeyGuide("seedbox.url", "A web address starting with https://.", pattern=r"https?://\S+",
-                   wrong="Paste the whole address of the qBittorrent page, starting with https://."),
-          KeyGuide("seedbox.username", "The user name you type on that page."),
+                   wrong="Paste the whole address of the qBittorrent page, starting with https://.", plain=True),
+          KeyGuide("seedbox.username", "The user name you type on that page.", plain=True),
           KeyGuide("seedbox.password", "The password you type on that page."),
           KeyGuide("seedsync.api_key", "Only if SeedSync has an API key set (Settings, Web, API key).", need="if")),
          services=("seedbox", "seedsync"), on=("seedbox", "seedsync"),
@@ -134,7 +136,7 @@ CARDS: tuple[Card, ...] = (
          "Trips in the app; the machine client also lets the app and the assistant change them.",
          (KeyGuide("trek.api_key", "Starts with trek_.", pattern=r"trek_\S+", strict=True,
                    wrong="TREK API keys start with trek_. An MCP token won't work here."),
-          KeyGuide("trek.mcp_client_id", "The client ID TREK shows after Register.", need="if"),
+          KeyGuide("trek.mcp_client_id", "The client ID TREK shows after Register.", need="if", plain=True),
           KeyGuide("trek.mcp_client_secret", "The client secret TREK shows once after Register.", need="if")),
          services=("trek",), on=("trek",), open_cfg="trek", without="no trips in the app.",
          notes=("The two machine client rows are only for changing trips, not for seeing them.",)),
@@ -144,16 +146,18 @@ CARDS: tuple[Card, ...] = (
                    pattern=r"\S{8}", wrong="The access code is exactly 8 characters."),
           KeyGuide("printer.h2s.serial", "About 15 letters and digits, starting with 0.", need="if",
                    pattern=r"[0-9A-Z]{10,20}",
-                   wrong="The serial is letters and digits only, usually starting with 09."),
+                   wrong="The serial is letters and digits only, usually starting with 09.", plain=True),
           KeyGuide("printer.h2s.host", "The printer's address on the home network, four numbers with dots.", need="if",
-                   pattern=r"\d{1,3}(\.\d{1,3}){3}", wrong="Type the printer's IP address, like 10.0.1.50.")),
+                   pattern=r"\d{1,3}(\.\d{1,3}){3}", wrong="Type the printer's IP address, like 10.0.1.50.",
+                   plain=True)),
          services=("printer_h2s",), on=("printers",), extra="bambu",
          without="the Workshop page is empty.",
          notes=("Either sign in to the Bambu account below, or fill in the three printer rows. One is enough.",)),
     Card("projector", "Projector",
          "The wall tablet knows whether the projector is really on, and turns it on or off when the Apple TV didn't.",
          (KeyGuide("projector.host", "The projector's address on the home network, four numbers with dots.",
-                   pattern=r"\d{1,3}(\.\d{1,3}){3}", wrong="Type the projector's IP address, like 10.0.1.50."),
+                   pattern=r"\d{1,3}(\.\d{1,3}){3}", wrong="Type the projector's IP address, like 10.0.1.50.",
+                   plain=True),
           KeyGuide("projector.password", "The password set on the projector for PJLink.", need="if")),
          optional=True, without="the projector follows the Apple TV by itself, and the hub can't tell if it did.",
          notes=("To be turned on over the network, the projector's Standby Mode must keep communication on.",)),
@@ -211,9 +215,9 @@ CARDS: tuple[Card, ...] = (
          (KeyGuide("appstore.auth_key_p8", "A file named AuthKey_ followed by 10 letters and digits, ending in .p8."),
           KeyGuide("appstore.issuer_id", "Five groups of letters and digits joined by dashes (a UUID).",
                    pattern=r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-                   wrong="The Issuer ID looks like 12345678-abcd-1234-abcd-123456789abc."),
+                   wrong="The Issuer ID looks like 12345678-abcd-1234-abcd-123456789abc.", plain=True),
           KeyGuide("appstore.key_id", "10 capital letters and digits.", need="if", pattern=KEY_ID,
-                   wrong="The Key ID is exactly 10 capital letters and digits.")),
+                   wrong="The Key ID is exactly 10 capital letters and digits.", plain=True)),
          services=("app_update",), optional=True,
          get_it="https://appstoreconnect.apple.com/access/integrations/api",
          without="the hub only learns about a new build when a phone that has it checks in."),
@@ -230,7 +234,7 @@ CARDS: tuple[Card, ...] = (
     Card("pia", "Private VPN (PIA)",
          "The app's Private VPN button for grown-ups away from home.",
          (KeyGuide("vpn.pia.admin_username", "The letter p followed by digits, like p1234567.", pattern=r"p\d{5,}",
-                   wrong="A PIA username is the letter p and digits, like p1234567, not your email."),
+                   wrong="A PIA username is the letter p and digits, like p1234567, not your email.", plain=True),
           KeyGuide("vpn.pia.admin_password", "The password for that PIA account.")),
          services=("pia",), optional=True, get_it="https://www.privateinternetaccess.com/account/client-control-panel"),
     Card("onepassword", "1Password",
@@ -241,6 +245,13 @@ CARDS: tuple[Card, ...] = (
 )
 
 GUIDE: dict[str, KeyGuide] = {k.secret: k for c in CARDS for k in c.keys}
+
+
+def shown_value(h: Hub, name: str) -> str:
+    """The saved value of a field that isn't a secret, or "". An address with a login or a query in it stays hidden."""
+    g = GUIDE.get(name)
+    value = str(h.vault.get(name) or "") if g is not None and g.plain else ""
+    return "" if "://" in value and re.search(r"[@?#]", value) else value
 
 
 # -- format check (used when saving) -----------------------------------------------------------------------------------
@@ -381,9 +392,11 @@ def _key_html(h: Hub, csrf: str, c: Card, k: KeyGuide, meta: dict[str, tuple[str
                 f"<input type=file name=file required><button>{'Replace' if have else 'Save'}</button></form>")
         chg = ""
     else:
-        form = (f"<div class=fform><input type=password form=saveall name='v:{e(k.secret)}' data-key='{e(label)}' "
-                f"class=kin placeholder='{'Paste a new value to replace it' if have else 'Paste it here'}' "
-                f"autocomplete=off></div>")
+        shown = shown_value(h, k.secret)
+        form = (f"<div class=fform><input type={'text' if k.plain else 'password'} form=saveall "
+                f"name='v:{e(k.secret)}' data-key='{e(label)}' class=kin value='{e(shown)}' "
+                f"placeholder='{'Paste a new value to replace it' if have else 'Paste it here'}' "
+                f"autocomplete=off autocapitalize=off spellcheck=false></div>")
         chg = "<span class=chg hidden>Changed</span> "
     return (f"<details class='key cx-k' id='k-{e(k.secret)}'><summary><span>{e(label)}</span><span>{chg}{pill}</span>"
             f"</summary><div class=kbody><dl><dt>What to enter</dt><dd>{e(k.enter)}</dd>"

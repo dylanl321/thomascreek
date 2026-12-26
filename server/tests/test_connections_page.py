@@ -3,6 +3,7 @@ and whether it works. Dylan was stuck not knowing which login or key the hub wan
 
 from __future__ import annotations
 
+import re
 from urllib.parse import unquote
 
 from hub.routes import admin_web, connections_web
@@ -83,3 +84,40 @@ def test_metrics_window_buttons_read_naturally(hub, people, home_client):
     page = home_client.get("/admin/metrics?days=1").text
     assert ">Today</a>" in page and "1 days" not in page and "Problems · today" in page
     assert "no AI answer yet" not in page
+
+
+def _field(page: str, name: str) -> str:
+    return re.search(rf"<input [^>]*name='v:{re.escape(name)}'[^>]*>", page).group(0)
+
+
+def test_only_values_that_are_not_secret_are_shown(hub, people, home_client):
+    hub.config.seedbox.enabled = True
+    hub.vault.set("seedbox.username", "o'house")
+    hub.vault.set("projector.host", "192.0.2.7")
+    hub.vault.set("projector.password", "pjlink-s3cr3t")
+    hub.vault.set("tmdb.api_key", "b" * 32)
+    hub.vault.set("iptv.m3u_url", "http://example.test/get.php?username=u&password=m3u-s3cr3t")
+    hub.vault.set("seedbox.url", "https://me:url-s3cr3t@example.test/")
+    _sign_in(home_client, people)
+    page = home_client.get("/admin/connections").text
+    assert "type=text" in _field(page, "projector.host") and "value='192.0.2.7'" in _field(page, "projector.host")
+    assert "value='o&#x27;house'" in _field(page, "seedbox.username")
+    for hidden in ("projector.password", "tmdb.api_key", "iptv.m3u_url"):
+        assert "type=password" in _field(page, hidden) and "value=''" in _field(page, hidden), hidden
+    # An address that carries a login is not echoed either.
+    assert "value=''" in _field(page, "seedbox.url")
+    assert "s3cr3t" not in page and "b" * 32 not in page
+    # Exactly these are in the open. A new field is hidden unless someone decides it isn't a secret.
+    assert {n for n, g in connections_web.GUIDE.items() if g.plain} == {
+        "apns.key_id", "appstore.issuer_id", "appstore.key_id", "printer.h2s.serial", "printer.h2s.host",
+        "projector.host", "seedbox.url", "seedbox.username", "trek.mcp_client_id", "vpn.pia.admin_username"}
+
+
+def test_a_shown_value_sent_back_untouched_is_not_saved_again(hub, people, home_client):
+    hub.vault.set("projector.host", "192.0.2.7")
+    csrf = _sign_in(home_client, people)
+    r = home_client.post("/admin/secrets/bulk", data={"csrf": csrf, "v:projector.host": "192.0.2.7",
+                                                      "v:tmdb.api_key": "a" * 32}, follow_redirects=False)
+    assert "Saved 1 key: TMDB API key" in unquote(r.headers["location"])
+    home_client.post("/admin/secrets/bulk", data={"csrf": csrf, "v:projector.host": "192.0.2.8"})
+    assert hub.vault.get("projector.host") == "192.0.2.8"

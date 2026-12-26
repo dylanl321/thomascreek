@@ -1519,15 +1519,18 @@ well it plays. All on the Playlists page now.</div></div>
 # the scroll position and open rows across the reload that follows any form on the page.
 SAVE_JS = r"""
 (function(){
+// A field that isn't a secret starts with its saved value, so only a different value counts as a change.
+const changed=i=>i.value.trim()&&i.value.trim()!==i.defaultValue.trim();
 const ins=[...document.querySelectorAll('input.kin')],bar=document.getElementById('saveall'),
 cnt=document.getElementById('savecount'),dis=document.getElementById('discard');let sending=false;
-function upd(){const ch=ins.filter(i=>i.value.trim());ins.forEach(i=>{i.closest('details').querySelector('.chg').hidden=!i.value.trim()});
+function upd(){const ch=ins.filter(changed);ins.forEach(i=>{i.closest('details').querySelector('.chg').hidden=!changed(i)});
 bar.classList.toggle('dirty',ch.length>0);dis.hidden=!ch.length;
 cnt.textContent=ch.length?(ch.length+(ch.length==1?' change: ':' changes: ')+ch.map(i=>i.dataset.key).join(', ')):'Paste new values above, then save them together.'}
-ins.forEach(i=>i.addEventListener('input',upd));
-dis.addEventListener('click',()=>{ins.forEach(i=>i.value='');upd()});
-bar.addEventListener('submit',e=>{if(!ins.some(i=>i.value.trim())){e.preventDefault();return}sending=true});
-window.addEventListener('beforeunload',e=>{if(!sending&&ins.some(i=>i.value.trim())){e.preventDefault();e.returnValue=''}});
+ins.forEach(i=>{i.addEventListener('input',upd);
+i.addEventListener('blur',()=>{if(!i.value.trim()){i.value=i.defaultValue;upd()}})});
+dis.addEventListener('click',()=>{ins.forEach(i=>i.value=i.defaultValue);upd()});
+bar.addEventListener('submit',e=>{if(!ins.some(changed)){e.preventDefault();return}sending=true});
+window.addEventListener('beforeunload',e=>{if(!sending&&ins.some(changed)){e.preventDefault();e.returnValue=''}});
 const KEY='tc-admin-view';
 document.querySelectorAll('form').forEach(f=>f.addEventListener('submit',()=>{
 try{sessionStorage.setItem(KEY,JSON.stringify({y:scrollY,open:[...document.querySelectorAll('details')].map((d,i)=>d.open?(d.id||i):null).filter(x=>x!==null)}))}catch(e){}}));
@@ -1885,6 +1888,8 @@ async def set_secrets_bulk(request: Request, h: Hub = Depends(hub)) -> Response:
         name, value = field[2:], raw.strip()
         if not value or name not in TEXT_FIELDS or name in NEVER_EDIT or not NAME_RE.match(name):
             continue
+        if value == connections_web.shown_value(h, name):
+            continue  # a value the page showed, sent back untouched
         if len(value) > 64 * 1024:
             return _back(f"Nothing saved: {TEXT_FIELDS[name]} is too long for a key.")
         ok, note = connections_web.check_value(name, value)
