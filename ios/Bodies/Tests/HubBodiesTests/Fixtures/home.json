@@ -141,6 +141,12 @@
   }
  ],
  "features": {
+  "house_guide": {
+   "detail": "Fix it, breakers, water",
+   "hidden": false,
+   "state": "ready",
+   "title": "House guide"
+  },
   "inventory": {
    "detail": "Needs Homebox turned on and its password added on the hub page",
    "hidden": false,

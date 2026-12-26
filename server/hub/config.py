@@ -626,6 +626,8 @@ class Config(BaseModel):
     trek: TrekConfig = Field(default_factory=lambda: TrekConfig(enabled=False, token_secret="trek.api_key"))
     show_player: ShowPlayerConfig = Field(default_factory=lambda: ShowPlayerConfig(enabled=False, token_secret="show_player.app_token"))
     firewalla: FirewallaConfig = Field(default_factory=FirewallaConfig)
+    # The house guide, a web site of its own (hub/houseguide.py). `url` is set on the NAS, never in the repository.
+    house_guide: ServiceConfig = Field(default_factory=lambda: ServiceConfig(enabled=False, timeout_s=10.0))
     tree_lights: TreeLightsConfig = Field(default_factory=lambda: TreeLightsConfig(enabled=False))
     apns: ApnsConfig = Field(default_factory=ApnsConfig)
     onepassword: OnePasswordConfig = Field(default_factory=OnePasswordConfig)

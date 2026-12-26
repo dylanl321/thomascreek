@@ -47,6 +47,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_phone_segments": ("/v1/tv/phone/segments", {"episode_id": "ep:thomas-creek:900", "duration_s": "1200"}),
     # The Christmas tree screen (a fake WLED controller shaped like the real one).
     "tree": ("/v1/tree", {}),
+    # The house guide's file list (a fake site, hub/houseguide.py).
+    "house_guide": ("/v1/house-guide", {}),
     # Dinner's ready: what a tap would do (hub/dinnercall.py).
     "dinner": ("/v1/dinner", {}),
     # Follow my teams: the picker (a whole series needs no ESPN call) and "Your games" (one game, faked below).
@@ -121,6 +123,17 @@ def _fake_tree(hub) -> None:
         return fake.answer(method, path, kw.get("json"))
 
     hub.tree_lights.request = request
+
+
+def _fake_guide(hub) -> None:
+    from pathlib import Path
+    from tempfile import mkdtemp
+
+    from tests.test_house_guide import FakeSite
+
+    g = hub.house_guide
+    g.cfg.enabled, g.cfg.url, g.folder = True, "https://guide.test", Path(mkdtemp())
+    g.request = FakeSite().request
 
 
 def _fake_sport(hub, people, monkeypatch) -> None:
@@ -222,6 +235,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     monkeypatch.setattr(hub.policy, "now", lambda: at)
     _catalog(hub)
     _fake_tree(hub)
+    _fake_guide(hub)
     _fake_sport(hub, people, monkeypatch)
     _fake_cameras(hub)
     _, tv = _tv(hub, home_client)

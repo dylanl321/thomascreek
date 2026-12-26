@@ -412,6 +412,20 @@ Reads Home Assistant's `/api/history/period/{start}?filter_entity_id=…&end_tim
 for that one entity (cached 60 s per entity and range) and Open-Meteo's past hours at the house for the
 outdoor line (cached 30 min). HA's recorder keeps 10 days by default, so 7 days is the longest range.
 All times are Unix seconds. 503 `unavailable` when HA can't answer.
+
+## House guide (`hub/houseguide.py`, `routes/houseguide.py`)
+
+The house guide is a small web site outside the house. The hub keeps a copy of every page and photo (refreshed every
+30 minutes), so a phone can fetch it, and open its own saved copy, while the internet is down. `house_guide.url` is a
+hub setting; 404 `not_set_up` without it. `features.house_guide` on `/v1/home` says whether to show the tile.
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /v1/house-guide` | admin, adult, child | `{title, version, bytes, can_edit, files: [{path, sha, bytes}]}`; the last list while the site is away |
+| `GET /v1/house-guide/file/{sha}` | same | one listed file, checked against its SHA-256; 409 `changed` when the guide was just updated |
+| `GET /v1/house-guide/notes` | same | `{live, notes: {questions, answers, links, edits}}`; `live: false` is the last copy |
+| `PUT`, `DELETE /v1/house-guide/notes/{answers\|links\|edits}/{id}` | admin, adult | saves or removes one; 503 `not_saved` while the site is away |
+
 ## House layout (admin, `home.layout`)
 
 | Method | Path | Body | Notes |
