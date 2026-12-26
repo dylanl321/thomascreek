@@ -784,15 +784,23 @@ async def phone_subtitle_choice(body: SubtitleChoice, c: Caller = Depends(caller
 
 
 @router.get("/next")
-async def phone_next(episode_id: str, person: str | None = None, series_id: str | None = None,
-                     series_name: str | None = None, c: Caller = Depends(caller),
+async def phone_next(episode_id: str | None = None, person: str | None = None, series_id: str | None = None,
+                     series_name: str | None = None, plex_id: str | None = None, c: Caller = Depends(caller),
                      h: Hub = Depends(hub)) -> dict[str, Any]:
     """The episode after `episode_id`, for a player that did not start through `/play` (the TVs):
     `{"next": {episode_id, series_id, title, season?, number?, still_url?}}`, or `{}` at the end of the series.
     The same pick and the same kids' rule as `next` on a play answer. `series_id`, or `series_name` from
-    a TV that has no id for the series, lets the hub read the series when it has not seen this episode yet."""
+    a TV that has no id for the series, lets the hub read the series when it has not seen this episode yet.
+
+    `current` (optional) names the episode playing for the player's title: `{show?, line?, season?, number?}`, `line`
+    being "S3 E9 · Its name". A Plex episode is asked by its `plex_id` and answers `current` alone."""
+    from .. import episodewords
     from ..playernext import next_episode
 
+    if plex_id is not None:
+        item = await _plex_seen(h, c, plex_id, person)      # the caller's rating rule
+        words = await episodewords.learn(h, plex_id) if item and item.get("kind") == "episode" else None
+        return {"current": words} if words else {}
     await _ready(h)
     await _learn_episode(h, episode_id, series_id, series_name)
     title_id, _row, _series = _subtitle_title(h, c, episode_id, None, person)
@@ -801,8 +809,8 @@ async def phone_next(episode_id: str, person: str | None = None, series_id: str 
     else:
         kids_only = watcher(h, c, person[:64] if person else None)[1]
     nxt = await asyncio.to_thread(next_episode, h.tv_catalog, title_id, kids_only=kids_only)
-    episodenames.kick(h.tv_catalog)
-    return {"next": nxt} if nxt else {}
+    words = await episodewords.learn(h, title_id)       # also starts the look-up of names the provider left out
+    return {**({"next": nxt} if nxt else {}), **({"current": words} if words else {})}
 
 
 @router.get("/thumbs")

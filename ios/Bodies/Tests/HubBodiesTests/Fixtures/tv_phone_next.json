@@ -1,4 +1,11 @@
 {
+ "current": {
+  "line": "S1 E1 \u00b7 Pilot",
+  "name": "Pilot",
+  "number": 1,
+  "season": 1,
+  "show": "Cartoon Show"
+ },
  "next": {
   "episode_id": "ep:thomas-creek:901",
   "number": 2,

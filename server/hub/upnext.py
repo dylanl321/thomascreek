@@ -340,14 +340,9 @@ def _next_episodes(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str
 _SXE = re.compile(r"\bS\d{1,3}\s*[ .x-]?\s*E\d{1,4}\b", re.IGNORECASE)
 
 
-def _episode_line(ep: dict[str, Any]) -> str | None:
-    """ "S2 E5 · The Name" under an episode's card, from the catalog's season and number and the cleaned title with
-    the show's name and any "S02E05" taken out; whichever parts are known (Nov 29 2026: the cards said neither)."""
-    season, number = ep.get("season"), ep.get("number")
-    if not isinstance(season, int) or isinstance(season, bool):
-        season = None
-    if not isinstance(number, int) or isinstance(number, bool):
-        number = None
+def bare_name(ep: dict[str, Any]) -> str:
+    """The episode's own name: the cleaned title without the show's name and any "S02E05". "Episode 3" stays."""
+    number = ep.get("number")
     raw = str(ep.get("title") or "")
     show = _clean_name(str(ep.get("series_name") or ""))
     # A provider title like "EN - Community - S02E05 - Basic Genealogy": the name is what follows the number. The
@@ -357,13 +352,29 @@ def _episode_line(ep: dict[str, Any]) -> str | None:
     if show and name.casefold().lstrip(" -·:|.").startswith(show.casefold()):
         name = name.lstrip(" -·:|.")[len(show):]
     name = " ".join(_SXE.sub(" ", name).split()).strip(" -·:|.")
-    if number is not None and re.fullmatch(rf"(episode|ep\.?)\s*0*{number}", name, re.IGNORECASE):
-        name = ""
     if name.casefold() == show.casefold():
         name = ""
+    return name or (f"Episode {number}" if isinstance(number, int) and not isinstance(number, bool) else "")
+
+
+def episode_parts(ep: dict[str, Any]) -> tuple[str, str]:
+    """("S2 E5", "The Name") of an episode; an empty part is one nobody knows ("Episode 5" says nothing after "E5")."""
+    season, number = ep.get("season"), ep.get("number")
+    if not isinstance(season, int) or isinstance(season, bool):
+        season = None
+    if not isinstance(number, int) or isinstance(number, bool):
+        number = None
+    name = bare_name(ep)
+    if number is not None and re.fullmatch(rf"(episode|ep\.?)\s*0*{number}", name, re.IGNORECASE):
+        name = ""
     parts = (f"S{season}" if season is not None else "", f"E{number}" if number is not None else "")
-    num = " ".join(p for p in parts if p)
-    return " · ".join(p for p in (num, name) if p) or None
+    return " ".join(p for p in parts if p), name
+
+
+def _episode_line(ep: dict[str, Any]) -> str | None:
+    """ "S2 E5 · The Name" under an episode's card, from the catalog's season and number and the cleaned title with
+    the show's name and any "S02E05" taken out; whichever parts are known (Nov 29 2026: the cards said neither)."""
+    return " · ".join(p for p in episode_parts(ep) if p) or None
 
 
 def _ranked(items: list[dict[str, Any]]) -> list[dict[str, Any]]:

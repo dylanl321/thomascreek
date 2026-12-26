@@ -139,9 +139,10 @@ def test_without_the_app_in_its_list_the_link_is_tried(hub, tablet, apps):
 
 def test_an_episode_names_its_show(hub, tablet):
     _box(hub)
-    assert _play(tablet, "ep:thomas-creek:502").json()["message"] == "Starting Monk · S1E2"
-    assert _until(tablet, "playing")["title"] == "Monk · S1E2"
-    assert _play(tablet, "81").json()["message"] == "Starting Bluey · S1E4"
+    assert _play(tablet, "ep:thomas-creek:502").json()["message"] == "Starting Monk · S1 E2 · Two"
+    now = _until(tablet, "playing")
+    assert now["title"] == "Monk" and now["episode_line"] == "S1 E2 · Two"
+    assert _play(tablet, "81").json()["message"] == "Starting Bluey · S1 E4 · Camping"
 
 
 def test_an_app_that_never_opens_says_so_and_plays_nothing_later(hub, tablet):
@@ -336,9 +337,24 @@ def test_next_episode(hub, tablet):
     assert now["next"] == {"id": "ep:thomas-creek:502", "title": "S1 E2 · Two"}
     assert "next" in [b["key"] for b in now["buttons"]]
     _box(hub)
-    assert _press(tablet, "next").json()["message"] == "Starting Monk · S1E2"
+    assert _press(tablet, "next").json()["message"] == "Starting Monk · S1 E2 · Two"
     assert "next" not in next_of("ep:thomas-creek:502"), "the last one"
     assert _press(tablet, "next").status_code == 409
+
+
+def test_an_episode_says_its_show_and_its_name(hub, tablet):
+    """Dylan, Dec 26 2026: only "S3E9" showed, on the tablet and on the TV."""
+    episode = {"kind": "episode", "episode_id": "ep:thomas-creek:502", "series_id": SHOW, "position_s": 60,
+               "duration_s": 2400}
+    now = _reports(hub, tablet, title="Monk · S1E2", **episode)
+    assert now["title"] == "Monk" and now["line"] == "Monk · S1 E2 · Two"
+    assert (now["show"], now["season"], now["episode"], now["episode_title"], now["episode_line"]) == \
+        ("Monk", 1, 2, "Two", "S1 E2 · Two")
+    assert now["service"] == "house"
+    assert _reports(hub, tablet, title="Monk · S1E2", paused=True, **episode)["line"] == "Paused: Monk · S1 E2 · Two"
+    # One the hub doesn't know keeps the TV's words.
+    now = _reports(hub, tablet, title="Monk · S7E1", **{**episode, "episode_id": "ep:thomas-creek:999"})
+    assert now["title"] == "Monk · S7E1" and now["line"] == "Playing Monk · S7E1" and "show" not in now
 
 
 def test_live_tv_has_no_timeline(hub, tablet):
@@ -417,7 +433,7 @@ def test_put_something_on_starts_one_and_something_else_the_next(hub, tablet, mo
     for c in hub.tv_app.pending_commands(ATV):
         hub.tv_app.ack_commands(ATV, [c["id"]])
     # Both had their turn: the one put on longest ago is next, not the one that is on.
-    assert _press(tablet, "another").json()["now"]["title"] in ("Dune", "Monk · S1E1")
+    assert _press(tablet, "another").json()["now"]["title"] in ("Dune", "Monk · S1 E1 · Pilot")
 
 
 def test_what_someone_picked_has_no_something_else(hub, tablet):

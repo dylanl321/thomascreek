@@ -118,8 +118,8 @@ TWIN_SLACK_S = 45             # a provider copy this close to the Plex file's le
 
 
 async def plex_item(h: Any, plex_id: str, now: float | None = None) -> dict[str, Any] | None:
-    """`{"duration_s","segments","rating","kind","show_id","season","number"}` of one Plex film or episode, kept
-    for the house. None when Plex doesn't know it or didn't answer (then nothing is kept for long)."""
+    """`{"duration_s","segments","rating","kind","show_id","season","number","title","show"}` of one Plex film or
+    episode, kept for the house. None when Plex doesn't know it or didn't answer (then nothing is kept for long)."""
     import asyncio
 
     if not plex_id.isdigit() or len(plex_id) > 12:
@@ -129,7 +129,10 @@ async def plex_item(h: Any, plex_id: str, now: float | None = None) -> dict[str,
     doc = await asyncio.to_thread(h.db.kv_get, KV)
     row = doc.get(key) if isinstance(doc, dict) else None
     if isinstance(row, dict) and isinstance(row.get("item"), dict) and float(row.get("until") or 0) > now:
-        return row["item"]
+        had: dict[str, Any] = row["item"]
+        # An episode kept before Dec 26 2026 has no name yet: read once more
+        if had.get("kind") != "episode" or "title" in had:
+            return had
     try:
         raw = await h.plex.marked(plex_id)
     except Exception:  # noqa: BLE001  Plex down: no marks this time, the player shows no button
@@ -144,6 +147,8 @@ async def plex_item(h: Any, plex_id: str, now: float | None = None) -> dict[str,
         "show_id": str(raw["grandparentRatingKey"]) if raw.get("grandparentRatingKey") else None,
         "season": raw.get("parentIndex") if isinstance(raw.get("parentIndex"), int) else None,
         "number": raw.get("index") if isinstance(raw.get("index"), int) else None,
+        "title": str(raw.get("title") or "")[:200] or None,
+        "show": str(raw.get("grandparentTitle") or "")[:200] or None,
     }
 
     def keep() -> None:

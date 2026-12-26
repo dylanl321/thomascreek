@@ -502,7 +502,10 @@ def test_a_tv_reads_the_next_episode_and_keeps_a_queue_like_a_phone(hub, home_cl
     got = home_client.get("/v1/tv/phone/next?episode_id=ep:thomas-creek:900", headers=tv)
     assert got.status_code == 200, got.text
     assert got.json()["next"]["episode_id"] == "ep:thomas-creek:901"
-    assert home_client.get("/v1/tv/phone/next?episode_id=ep:thomas-creek:910", headers=tv).json() == {}
+    assert home_client.get("/v1/tv/phone/next?episode_id=ep:thomas-creek:910", headers=tv).json() == {
+        "current": {"show": "Cartoon Show", "season": 2, "number": 1, "name": "Back again",
+                    "line": "S2 E1 · Back again"}}
+    assert home_client.get("/v1/tv/phone/next", headers=tv).status_code == 400
     assert home_client.get("/v1/tv/phone/next?episode_id=ep:thomas-creek:nope", headers=tv).status_code == 404
     # With nobody picked the TV has its own queue, apart from any person's.
     added = home_client.post("/v1/tv/phone/queue", headers=tv, json={"add": "vod:thomas-creek:100"})
@@ -766,3 +769,56 @@ def test_a_provider_episode_takes_plex_marks_when_the_house_has_the_same_cut_on_
         # A cut of another length keeps TheIntroDB's times: Plex's marks belong to Plex's file.
         other = dylan.client.get(url.replace("1500", "1800"), headers=dylan.h).json()["segments"]
         assert other[1] == {"kind": "intro", "start_s": 45.0, "end_s": 105.0}
+
+
+def test_the_player_hears_what_a_plex_episode_is_called(hub, home_client, people):
+    """The episode's own name for the player's title (Dylan, Dec 26 2026: "just S3E9")."""
+    import httpx
+    import respx
+
+    from hub import episodewords, tvs
+    from tests.test_tv_who import _tv
+
+    plex = "http://plex.test"
+    hub.plex.cfg.enabled = True
+    hub.plex.cfg.url = plex
+    _library(hub)
+    tv = _tv(hub, home_client)
+    leaf = {"ratingKey": "801", "type": "episode", "title": "Blackout", "grandparentTitle": "Monk",
+            "contentRating": "TV-PG", "grandparentRatingKey": "80", "parentIndex": 3, "index": 9, "duration": 1510000}
+    playing = {"kind": "episode", "title": "Monk · S3E9", "episode_id": "801"}
+    assert tvs._now_playing(hub, playing)["title"] == "Monk · S3E9"
+    with respx.mock(assert_all_called=False) as mock:
+        asked = mock.get(f"{plex}/library/metadata/801").mock(
+            return_value=httpx.Response(200, json={"MediaContainer": {"Metadata": [leaf]}}))
+        mock.get(f"{plex}/library/metadata/802").mock(return_value=httpx.Response(500))
+        for _ in range(2):
+            got = home_client.get("/v1/tv/phone/next?plex_id=801", headers=tv)
+            assert got.status_code == 200, got.text
+            assert got.json() == {"current": {"show": "Monk", "season": 3, "number": 9, "name": "Blackout",
+                                              "line": "S3 E9 · Blackout"}}
+        assert asked.call_count == 1
+        assert home_client.get("/v1/tv/phone/next?plex_id=802", headers=tv).json() == {}
+        assert home_client.get("/v1/tv/phone/next?plex_id=nope", headers=tv).status_code == 400
+    episodewords.remember(hub, "801", show="Monk", season=3, number=9, name="Blackout")
+    now = tvs._now_playing(hub, playing)
+    assert now["title"] == "Monk · S3 E9 · Blackout" and now["show"] == "Monk" and now["episode_title"] == "Blackout"
+
+
+def test_a_kids_tv_is_not_told_about_a_plex_show_above_its_rating(hub, home_client, people):
+    import httpx
+    import respx
+
+    from tests.test_tv_who import _tv
+
+    plex = "http://plex.test"
+    hub.plex.cfg.enabled = True
+    hub.plex.cfg.url = plex
+    tv = _tv(hub, home_client, profile="kids")
+    leaf = {"ratingKey": "803", "type": "episode", "title": "Grown-up", "grandparentTitle": "Drama Show",
+            "contentRating": "TV-MA", "parentIndex": 1, "index": 1}
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{plex}/library/metadata/803").mock(
+            return_value=httpx.Response(200, json={"MediaContainer": {"Metadata": [leaf]}}))
+        got = home_client.get("/v1/tv/phone/next?plex_id=803", headers=tv)
+    assert got.status_code == 404 and "Grown-up" not in got.text
