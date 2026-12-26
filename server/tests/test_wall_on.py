@@ -159,7 +159,7 @@ async def test_the_main_page_while_the_projector_is_on(hub, tablet, linked, lamp
     await hub.wall_activity.refresh()
     assert _switches(card("keys"))[2] == "PlayStation"
     _receiver(hub, "PS5")
-    assert _switches(card("keys")) == ["Turn on", "Play", "Apple TV", "All off"], "it rests on the projector's input"
+    assert _switches(card("keys")) == ["Turn on", "Play game", "Apple TV", "All off"], "it rests on the projector's input"
 
 
 async def test_a_paused_film_gives_way_to_the_console(hub, tablet, linked, lamp):  # noqa: F811
