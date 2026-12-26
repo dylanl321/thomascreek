@@ -153,6 +153,13 @@ enum HouseLink {
         return scan
     }
 
+    /// Names of the rooms already on the whole-house plan, so a rescan gets the same name and replaces the old one.
+    static func roomNames() async throws -> [String] {
+        let obj = try await call("GET", "v1/scans/house")
+        let rooms = (obj["house"] as? [String: Any])?["rooms"] as? [[String: Any]] ?? []
+        return rooms.compactMap { $0["name"] as? String }
+    }
+
     static func setDoors(_ id: String, links: [[String: Any]]) async throws -> HubScan {
         let obj = try await call("PUT", "v1/scans/\(id)/doors", ["links": links])
         guard let scan = HubScan(obj["scan"]) else { throw LinkError.refused("The hub didn't send the scan back.") }

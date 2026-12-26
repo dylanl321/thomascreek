@@ -15,7 +15,7 @@ while scanning ("this door leads to the basement stairs", "this is the entryway"
 Manifest also gains, all optional:
 
 - `stairs`: `[{"position": [x, y, z], "roomIndex": 0, "end": "bottom|top", "timestamp": 123.4}]`, marked during the scan; paired with RoomPlan's own `stairs` objects and floor heights.
-- `scanMode`: `"rooms"` (Next room per room, today) or `"walkthrough"` (one continuous scan across several rooms, split automatically).
+- `scanMode`: `"rooms"` (one pass per room, started with Next room; an open space is one pass with an `areas` marker in each part) or `"walkthrough"` (older app versions: several unnamed rooms per pass, split automatically).
 - `objectPhotosFile`, `voiceNotesFile`, `doorLinksFile` as in the table.
 
 `currentSchemaVersion` becomes 3 (one bump for all of the above, set by the upload thread).

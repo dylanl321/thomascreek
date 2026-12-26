@@ -20,7 +20,7 @@ struct HomeView: View {
             Group {
                 if library.scans.isEmpty {
                     ContentUnavailableView("No rooms yet", systemImage: "house",
-                                           description: Text("Tap Scan a room, say which room it is, and walk around it."))
+                                           description: Text("Tap Start a scan, pick the room you're in, and walk around it."))
                 } else {
                     List {
                         let unsent = hub.isSetUp ? hub.unsent(library.scans) : []
@@ -65,7 +65,7 @@ struct HomeView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     Button(action: startScan) {
-                        Label("Scan a room", systemImage: "viewfinder")
+                        Label("Start a scan", systemImage: "viewfinder")
                             .font(.title3.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -125,12 +125,12 @@ struct IntroView: View {
     @State private var page = 0
 
     private let cards: [(icon: String, title: String, text: String)] = [
-        ("text.bubble", "Say which room it is",
-         "One line, typed or dictated: the room and how it connects. \"Guest bath, through the door on the left wall of the bedroom.\""),
-        ("figure.walk", "Walk the room slowly",
-         "Lights on. Point at every wall, corner, door and window, and tilt down so it sees the floor. Photos are taken on their own."),
-        ("mappin.and.ellipse", "Mark spots, then Next room or Done",
-         "Open plan? Stand in each part and tap Mark, then This room is. In a doorway, Mark › Door to says where it goes. Next room keeps the same scan so rooms line up; going up or down stairs starts a new room on its own."),
+        ("hand.tap", "Tap the room you're in",
+         "Then walk it slowly with the lights on. Point at every wall, corner, door and window, and tilt down so it sees the floor. Photos are taken on their own."),
+        ("arrow.right", "Next room as you walk",
+         "Tap Next room in the doorway, pick the room you're walking into, and keep going. No wall between them? Turn that on and it stays one space. Stairs start a new room on their own."),
+        ("door.left.hand.open", "Doors you skip",
+         "Not going in? Stand in the doorway, tap Door or stairs and pick Closet, Outside or another place. Tap Done when you've walked everything."),
     ]
 
     var body: some View {
@@ -211,8 +211,8 @@ struct AboutView: View {
                     tip("lightbulb", "Turn the lights on and open the blinds. RoomPlan struggles in the dark.")
                     tip("figure.walk", "Walk slowly along the walls and point at every corner, door and window.")
                     tip("arrow.down.to.line", "Tilt down now and then so it sees the floor and the furniture legs.")
-                    tip("mappin.and.ellipse", "Open plan? Stand in each part and tap Mark › This room is. In a doorway, Mark › Door to says where it goes.")
-                    tip("arrow.right.square", "Next room keeps the same session, so connected rooms line up on their own.")
+                    tip("arrow.right", "Tap Next room in the doorway each time. The rooms line up on their own.")
+                    tip("door.left.hand.open", "Door or stairs is only for doors you don't walk through.")
                 }
                 Section("Your scans") {
                     LabeledContent("Scans", value: "\(library.scans.count)")
