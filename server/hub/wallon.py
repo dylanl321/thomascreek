@@ -272,13 +272,16 @@ class WallOn:
 
     def _keys(self, s: "Subject", on: On, params: dict[str, Any], make: Any) -> list[dict[str, Any] | None]:
         out: list[dict[str, Any] | None] = []
-        if self.hub.wall_picture.sound():
+        ps = self.hub.playstation
+        if on.front == "console" and ps.ready() and ps.shown()["state"] == "off":
+            out += ps.buttons(s, make)      # its input is up and it rests: waking it matters more than the volume
+        elif self.hub.wall_picture.sound():
             out += [make(s, "Quieter", "receiver.volume", None, {"by": -1}),
                     make(s, "Louder", "receiver.volume", None, {"by": 1})]
         where = {k: params[k] for k in ("player", "name", "input") if params.get(k)}
         if on.front != "tv":
             out.append(make(s, "Apple TV", "projector.show", None, {**where, "to": "tv"}))
-        elif self.hub.playstation.ready() and self.hub.playstation.shown()["state"] in ("on", "off"):
+        elif ps.ready() and ps.shown()["state"] in ("on", "off"):
             out.append(make(s, "PlayStation", "projector.show", None, {**where, "to": "console"}))
         if dark := make(s, "All off", "projector.off", None, where):
             out.append({**dark, "confirm": "Tap again"})

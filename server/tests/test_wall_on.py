@@ -10,7 +10,7 @@ from hub import wallon
 from hub.wallon import by_id, service
 
 from .test_playstation import _does, _job, _switches, _tiles, helper, linked  # noqa: F401
-from .test_wall_activity import _plays, _screen, tablet  # noqa: F401
+from .test_wall_activity import RESTING, _plays, _screen, tablet  # noqa: F401
 from .test_wall_playing import AVR, _now, _shows
 
 EID = "media_player.basement_apple_tv"
@@ -132,6 +132,11 @@ async def test_the_main_page_while_the_projector_is_on(hub, tablet, linked, lamp
     hub.home.states[EID]["attributes"]["app_name"] = "Plex"
     assert card("room")["card"]["big"] == "Dune" and card("room")["card"]["sub"] == "Paused on Plex · volume 54"
     assert _switches(card("keys"))[2] == "PlayStation"
+    linked.says = RESTING
+    await hub.wall_activity.refresh()
+    assert _switches(card("keys"))[2] == "PlayStation"
+    _receiver(hub, "PS5")
+    assert _switches(card("keys")) == ["Turn on", "Play", "Apple TV", "All off"], "it rests on the projector's input"
 
 
 async def test_a_paused_film_gives_way_to_the_console(hub, tablet, linked, lamp):  # noqa: F811
