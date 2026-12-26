@@ -7,7 +7,6 @@ import time
 
 import pytest
 
-from hub import wallactivity
 from hub.projector import INPUT_KV
 from hub.wallactivity import answer
 
@@ -60,8 +59,10 @@ def test_every_page_knows_what_plays(hub, tablet, monkeypatch):  # noqa: F811
     assert [t["tile"] for t in idle["layout"]] == ["media", "clock"] and idle["dim"] > 0
     # "Stay on home", and a screen that was opened from there: the remote still reaches the TV
     assert _get(tablet, "/now", id="theater").json()["title"] == "Dune"
-    later = time.time() + 40 * 60
-    monkeypatch.setattr(wallactivity.time, "time", lambda: later)
+    hub.wall_activity._places["Theater Box"] = (hub.wall_activity._places["Theater Box"][0], time.time() - 40 * 60)
+    got = _now(tablet)["playing"]
+    assert got["now"]["title"] == "Dune" and "idle" not in got, "the way back stays, the screensaver goes"
+    hub.wall_activity._places["Theater Box"] = (hub.wall_activity._places["Theater Box"][0], time.time() - 5 * 3600)
     assert "playing" not in _now(tablet), "nobody has been watching for long"
 
 

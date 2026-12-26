@@ -30,7 +30,8 @@ log = logging.getLogger("hub.wallactivity")
 
 HOLD_S = 120.0          # between two episodes the film view stays; an oven that drops out for a moment is still on
 HELD = {"playing": "Something was just playing", "oven": "The oven was just on"}
-PAUSED_S = 30 * 60.0    # paused longer than this, nobody is watching
+PAUSED_S = 30 * 60.0    # paused longer than this, nobody is watching: the film view gives the wall back
+WAY_BACK_S = 4 * 3600.0     # but a film left for dinner or a game keeps its line on the other pages this long
 LOOK_S = 15.0           # how often a console is asked, while a tablet wants to know
 LISTEN_S = 1.5
 MISSED_S = 60.0         # a console that stopped answering is off after this long
@@ -160,7 +161,8 @@ class WallActivity:
 
     # ------------------------------------------------------------ what plays
 
-    def plays(self, s: Subject, player: str) -> tuple[bool, str | None]:
+    def plays(self, s: Subject, player: str, within: float = PAUSED_S) -> tuple[bool, str | None]:
+        """Whether it plays, or stands still for less than `within`, and what."""
         media = self.hub.wall_media
         sc = media.screen(s, {"player": player})
         if sc.why_not:      # our app isn't on that box: Home Assistant still says what it does
@@ -175,11 +177,11 @@ class WallActivity:
                 was, since = self._places.get(player, (None, 0.0))
                 if was != place:
                     self._places[player] = (place, time.time())
-                elif time.time() - since > PAUSED_S:
+                elif time.time() - since > within:
                     return False, None
         if state != "paused":
             self._paused.pop(player, None)
-        elif time.time() - self._paused.setdefault(player, time.time()) > PAUSED_S:
+        elif time.time() - self._paused.setdefault(player, time.time()) > within:
             return False, None
         return state in ("playing", "paused", "working"), title
 

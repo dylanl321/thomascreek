@@ -36,6 +36,7 @@ from . import (
     tvs,
     tvwho,
     upnext,
+    wallactivity,
 )
 from .actions import ActionError
 from .adapters.base import AdapterError
@@ -701,20 +702,21 @@ class WallMedia:
     # ------------------------------------------------------------ what is on
 
     def playing(self, s: Subject, device_id: str | None) -> dict[str, Any] | None:
-        """What this tablet's TV plays, for any page of the wall: {now, idle?}. None when nothing does, or when nobody
-        has been watching for long (hub/wallactivity.py decides that)."""
+        """What this tablet's TV plays, for any page of the wall: {now, idle?}. A film left standing keeps its line, the
+        way back to it, long after the film view and its screensaver (`idle`) gave the wall back."""
         h = self.hub
         if not s.at_home or not h.policy.has(s, "media.all"):
             return None
         try:
             params = self.params(s, device_id, None)
-            if not h.wall_activity.plays(s, str(params.get("player") or ""))[0]:
+            player = str(params.get("player") or "")
+            if not h.wall_activity.plays(s, player, wallactivity.WAY_BACK_S)[0]:
                 return None
             sc = self.screen(s, params)
             if sc.why_not:
                 return None
             out: dict[str, Any] = {"now": self.now(s, sc)}
-            if idle := h.wall.film_idle(s, device_id):
+            if h.wall_activity.plays(s, player)[0] and (idle := h.wall.film_idle(s, device_id)):
                 out["idle"] = idle
             return out
         except TileError:       # this tablet has no Watch page

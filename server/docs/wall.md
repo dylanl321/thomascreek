@@ -292,7 +292,7 @@ about every 15 s, and on the `wall_now` event.
   on Close. Anything else is movement (people, animals, packages; never traffic): a small card in a corner that goes
   after `left_s`, takes no touches but its own, and never wakes a tablet that is dark. No `camera`: this caller may not see it.
 - It follows the door alerts' switch, quiet hours and kids switch. Movement is never shown in quiet hours; the doorbell is.
-- `playing` is there only while this tablet's TV plays, is paused (for up to half an hour) or is starting something: `now`
+- `playing` is there only while this tablet's TV plays, is paused (for up to four hours) or is starting something: `now`
   is the body of `GET /v1/wall/media/now`, `idle` the screensaver of the room's film view. A page without the Watch tile
   shows `now` in one line with its pause, and that line opens the remote: the way back from any page. The screensaver
   while it is there is `idle`, with its controls working at a touch.
