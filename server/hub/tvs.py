@@ -347,6 +347,11 @@ async def _screenshot_now(h: Any, install_id: str, tv: dict[str, Any], online: b
     raise problem
 
 
+# An episode's words on what a TV shows (hub/episodewords.py): the field here, and its name there
+EPISODE_WORDS = (("show", "show"), ("season", "season"), ("episode", "number"), ("episode_title", "name"),
+                 ("episode_line", "line"))
+
+
 def _now_playing(h: Any, playing: Any) -> dict[str, Any] | None:
     """What a TV is showing, for the phone's "Playing on" bar: the title, where it is and how long it runs, and a
     poster or channel logo when the hub can name one."""
@@ -357,11 +362,17 @@ def _now_playing(h: Any, playing: Any) -> dict[str, Any] | None:
     out = {key: playing.get(key) for key in keys if playing.get(key) is not None}
     if not out:
         return None
+    from . import episodewords
     from .tvcontrol import with_artwork
 
     art = (with_artwork(h, out) or {}).get("poster_url")
     if art:
         out["poster_url"] = art
+    # The hub's own words for an episode, by its id: a TV app may only send "Monk · S3E9"
+    words = episodewords.of(h, out["episode_id"]) if out.get("episode_id") else None
+    if words:
+        out["title"] = episodewords.title(words)
+        out.update({key: words[mine] for key, mine in EPISODE_WORDS if words.get(mine) is not None})
     return out
 
 

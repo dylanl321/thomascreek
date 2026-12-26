@@ -24,6 +24,7 @@ from typing import Any
 from . import (
     adultcontent,
     catalogdb,
+    episodewords,
     kidcerts,
     kidratings,
     together,
@@ -503,15 +504,19 @@ class WallMedia:
                 raise self._refuse()
             show = self._provider(sc, "series", str(ep.get("series_id") or ""))
             return self._episode(ref, str(ep["series_id"]), tvnames.polish(str(show.get("name") or ""))[0],
-                                 ep.get("season"), ep.get("number"))
+                                 await episodewords.learn(self.hub, ref))
         got = await self._plex(sc, ref, "episode")
         return self._episode(ref, f"series:plex:{got['show_id']}" if got.get("show_id") else None,
-                             str(got.get("show") or got.get("title") or ""), got.get("season"), got.get("episode"))
+                             str(got.get("show") or got.get("title") or ""), episodewords.remember(
+                                 self.hub, ref, show=got.get("show"), season=got.get("season"),
+                                 number=got.get("episode"),
+                                 name=got.get("episode_title") or str(got.get("title") or "").split(": ", 1)[-1]))
 
     @staticmethod
-    def _episode(ref: str, series: str | None, show: str, season: Any, number: Any) -> dict[str, Any]:
-        where = f" · S{season}E{number}" if season is not None and number is not None else ""
-        return {"kind": "episode", "episode_id": ref, "series_id": series, "title": f"{show[:100]}{where}" or "Episode"}
+    def _episode(ref: str, series: str | None, show: str, words: dict[str, Any] | None) -> dict[str, Any]:
+        """`title` is what the TV's player shows until it asks for the words itself: the show, the number, the name."""
+        named = " · ".join(p for p in (show[:100], (words or {}).get("line")) if p)
+        return {"kind": "episode", "episode_id": ref, "series_id": series, "title": named or "Episode"}
 
     async def _shuffled(self, sc: Screen, ref: str) -> dict[str, Any]:
         """A show's episodes in a random order, each once, from the first of them. The TV app goes on in that order."""
@@ -740,8 +745,14 @@ class WallMedia:
         if on:
             title = on.get("title") or on.get("name") or "Something"
             paused = self._paused(sc.tv_id, tv, on)
-            out.update(state="paused" if paused else "playing", title=title,
-                       line=f"Paused: {title}" if paused else f"Playing {title}")
+            if on.get("show") and on.get("episode_line"):
+                # An episode: the show is the title, and the line under it says which one
+                out.update(state="paused" if paused else "playing", title=on["show"],
+                           line=f"Paused: {title}" if paused else title,
+                           **{key: on[key] for key, _ in tvs.EPISODE_WORDS if key in on})
+            else:
+                out.update(state="paused" if paused else "playing", title=title,
+                           line=f"Paused: {title}" if paused else f"Playing {title}")
             for k in ("poster_url", "position_s", "duration_s", "position_age_s"):
                 if on.get(k) is not None:
                     out[k] = on[k]
@@ -832,6 +843,7 @@ class WallMedia:
             order = ((tv.get("playing") or {}).get("shuffle") or {}).get("order") or []
 
             async def look() -> None:
+                await episodewords.learn(self.hub, ep)      # the one playing: a Plex one's name isn't at hand yet
                 try:
                     self._after[key] = await self._following(sc, str(ep), str(on.get("series_id") or ""), order)
                 except TileError as exc:    # no Next button yet; asked again with the next look
