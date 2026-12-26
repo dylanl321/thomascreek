@@ -15,7 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
-from . import __version__
+from . import __version__, startlog
 from . import kidcerts  # noqa: F401 - imported at start so its quiet window counts from the hub's start
 from .config import Config, data_dir, load_config, master_key_path
 from .db import DB
@@ -81,6 +81,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             pool = MeasuredPool()
             asyncio.get_running_loop().set_default_executor(pool)
             app.state.pool = pool
+            startlog.step("server")
             # A hub whose loop is stuck restarts itself and leaves a note on where (see watchdog.py).
             from .watchdog import Watchdog
 
@@ -88,9 +89,11 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             dog.start()
             app.state.watchdog = dog
             await h.start()
+            startlog.step("hub")
             from .warm import after_serving, before_serving
 
             await before_serving(h)  # the first TV after a restart gets a warm hub (review P9)
+            startlog.step("warm")
             app.state.warm_after = asyncio.create_task(after_serving(h))  # basic lineup and sport, behind the port
             from .warm import after_refresh
 
@@ -134,6 +137,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
 
             logging.getLogger("uvicorn.access").addFilter(RedactToken())
             feed_task = _start_feed_port(app, h)
+            startlog.step("announce")
+            startlog.done()  # the port opens next
         yield
         warm_after = getattr(app.state, "warm_after", None)
         if warm_after is not None:
@@ -222,6 +227,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         tally = {k: {"n": int(v["n"]), "refused": int(v["refused"]), "last_at": round(v["last_at"])}
                  for k, v in sorted(app.state.callers.items())}
         return {"since": round(t.since), "version": __version__, "build": os.environ.get("HUB_BUILD"),
+                "start": startlog.summary(),
                 "proxies": len(hub._proxies), "callers": tally, "now_playing": _now_playing(),
                 "sidecar": _sidecar(), "canon": _canon(), "find": _find(),
                 "host": host.last(), "host_hour": host.hour(),
@@ -490,8 +496,12 @@ class _RedactAccess(logging.Filter):
 def default_hub(config: Config | None = None) -> Hub:
     cfg = config or load_config()
     vault = Vault(data_dir() / "vault.json", load_master_key(master_key_path()))
+    startlog.step("settings and keys")
     db = DB(data_dir() / "hub.db")
-    return Hub(cfg, vault, db)
+    startlog.step("database")
+    hub = Hub(cfg, vault, db)
+    startlog.step("parts")
+    return hub
 
 
 def _preload() -> None:
@@ -499,7 +509,7 @@ def _preload() -> None:
     hub (Nov 19 2026, busy CPU), holding the loop and every request with it. Missing ones are fine (tests, dev)."""
     import importlib
 
-    for name in ("anthropic", "websockets", "aiomqtt", "zeroconf.asyncio"):
+    for name in ("anthropic", "websockets", "aiomqtt", "zeroconf.asyncio", "httpcore"):
         try:
             importlib.import_module(name)
         except Exception:  # noqa: BLE001 - the feature that needs it says so when used
@@ -526,10 +536,14 @@ def run() -> None:
     # catalog; at Python's 5 ms switch interval a loop tick with a few hundred small reads took 10 to 20 s after a
     # start (Nov 19 2026, /v1/ping/stalls). A shorter interval hands it back sooner, at a small cost to the parse.
     sys.setswitchinterval(SWITCH_INTERVAL_S)
+    startlog.begin()
+    startlog.step("python and the hub's code")
     _preload()
+    startlog.step("libraries")
     hub = default_hub()
     cert, key = ensure_tls(hub.config)
     app = build_app(hub)
+    startlog.step("routes")
     uvicorn.run(app, host=hub.config.hub.listen_host, port=hub.config.hub.listen_port,
                 ssl_certfile=str(cert), ssl_keyfile=str(key), proxy_headers=False, server_header=False,
                 log_level=os.environ.get("HUB_LOG_LEVEL", "info").lower())

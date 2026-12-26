@@ -55,6 +55,13 @@ async def after_serving(h: Any) -> None:
     except Exception as exc:  # noqa: BLE001
         log.info("warm: basic lineup failed (%s)", type(exc).__name__)
     try:
+        from . import threadfin
+
+        # The feed Plex reads. It took 11 s before the port opened, and only Plex asks for it (Dec 26 2026).
+        await asyncio.to_thread(threadfin.rewarm, h)
+    except Exception as exc:  # noqa: BLE001
+        log.info("warm: threadfin failed (%s)", type(exc).__name__)
+    try:
         from . import tvask
 
         await asyncio.to_thread(tvask.warm, h)  # the first "Ask Thomas Creek" doesn't build the library (Dec 12 2026)
@@ -116,10 +123,6 @@ def _from_disk(h: Any, plex: bool = True) -> None:
     library = getattr(h, "plex_library", None) if plex else None
     if library is not None:
         steps.append(("plex", library._read_saved))
-    if cat is not None:
-        from . import threadfin
-
-        steps.append(("threadfin", lambda: threadfin.rewarm(h)))  # the feed Plex reads (hub/threadfin.py), last
     for name, step in steps:
         began = time.monotonic()
         try:
