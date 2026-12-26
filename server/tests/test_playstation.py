@@ -166,12 +166,6 @@ async def test_the_game_view_rests_it_and_switches_to_it(hub, tablet, linked, he
     screen = _screen(tablet)["screen"]
     assert screen["id"] == "basement_game" and [p["name"] for p in screen["pages"]][:2] == ["Home", "Watch"]
     card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,0"]["card"]
-    rest = card["buttons"][-1]
-    assert [b["title"] for b in card["buttons"]][-2:] == ["Rest mode", "Show it"] and rest["confirm"]
-
-
-    assert screen["id"] == "basement_game" and [p["name"] for p in screen["pages"]] == ["Controller"]
-    card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,1"]["card"]
     rest = card["buttons"][-2]
     assert [b["title"] for b in card["buttons"]][-2:] == ["Rest mode", "Show it"] and rest["confirm"]
     _shows(hub, "PS5")
