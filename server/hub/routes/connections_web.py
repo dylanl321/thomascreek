@@ -34,6 +34,7 @@ class KeyGuide:
     pattern: str | None = None      # a loose shape check; a mismatch says what was expected
     strict: bool = False            # True: a mismatch is not saved (only for shapes we are sure of)
     wrong: str = ""                 # the extra sentence when the shape is wrong (the usual mix-up)
+    get_it: str | None = None       # this key's own page, when a card's keys are made in different places
     plain: bool = False             # True: not a secret, so it is typed in the open and the saved value is shown
 
 
@@ -46,6 +47,7 @@ class Card:
     services: tuple[str, ...] = ()  # admin_health.service_rows ids that report this card's live state
     on: tuple[str, ...] = ()        # config sections; the card shows when any of them is enabled (empty: always)
     optional: bool = False          # the whole card is a nice-to-have
+    any_one: bool = False           # any one of the keys is enough; with none saved the card is wanted
     get_it: str | None = None       # public page where the key is made (shown as a link)
     open_cfg: str | None = None     # config section whose `url` is the service's own page on the home network
     extra: str | None = None        # "bambu", "playstation": its own sign-in sits in this card
@@ -176,8 +178,8 @@ CARDS: tuple[Card, ...] = (
          (KeyGuide("family_board.admin_token", "The board's admin token.", need="no"),),
          services=("family_board",), on=("family_board",), optional=True, open_cfg="family_board",
          notes=("Not needed on the home network: only if the hub ever reaches the board through its public address.",)),
-    Card("metadata", "Artwork, ratings and subtitles",
-         "Posters, descriptions, logos, ratings and subtitle search on the TVs and phones.",
+    Card("metadata", "Artwork and ratings",
+         "Posters, descriptions, logos and ratings on the TVs and phones.",
          (KeyGuide("tmdb.api_key", "32 letters and digits (0-9 and a-f).", pattern=HEX32, strict=True,
                    wrong="That looks like TMDB's long Read Access Token. Paste the short \"API Key\" from the "
                          "same page "
@@ -185,13 +187,19 @@ CARDS: tuple[Card, ...] = (
           KeyGuide("fanart.api_key", "32 letters and digits.", need="if", pattern=r"[0-9a-zA-Z]{32}",
                    wrong="A Fanart.tv personal key is 32 letters and digits."),
           KeyGuide("omdb.api_key", "8 letters and digits (0-9 and a-f), from the email OMDb sent.", need="if",
-                   pattern=r"[0-9a-fA-F]{8}", wrong="An OMDb key is 8 characters, from the email OMDb sent."),
-          KeyGuide("opensubtitles.api_key", "About 32 letters and digits.", need="if"),
-          KeyGuide("subdl.api_key", "A run of letters and digits.", need="if")),
+                   pattern=r"[0-9a-fA-F]{8}", wrong="An OMDb key is 8 characters, from the email OMDb sent.")),
          get_it="https://www.themoviedb.org/settings/api",
          without="titles show the provider's own pictures and no ratings.",
-         notes=("TMDB is the one that matters. Fanart.tv, OMDb and the two subtitle keys each add one extra: logos, "
-                "IMDb and Rotten Tomatoes ratings, and subtitle search.",)),
+         notes=("TMDB is the one that matters. Fanart.tv and OMDb each add one extra: logos, and IMDb and Rotten "
+                "Tomatoes ratings.",)),
+    Card("subtitles", "Subtitles",
+         "Finds subtitles for a film or episode that has none of its own, on the TVs and phones.",
+         (KeyGuide("opensubtitles.api_key", "About 32 letters and digits.", need="if",
+                   get_it="https://www.opensubtitles.com/en/consumers"),
+          KeyGuide("subdl.api_key", "A run of letters and digits.", need="if", get_it="https://subdl.com/panel/api")),
+         any_one=True, without="a title without its own subtitles has none.",
+         notes=("One of the two is enough. With both, the hub searches both and has a spare when one is down or its "
+                "downloads for the day are used up.",)),
     Card("iptv", "IPTV (extra lists)",
          "Live channels, films and series. Providers with a username and password are set up on the Watching page.",
          (KeyGuide("iptv.m3u_url", "A web address starting with http:// or https://.", need="if",
@@ -315,6 +323,9 @@ def card_state(h: Hub, c: Card, services: dict[str, dict[str, Any]]) -> dict[str
         names = ls[0] if len(ls) == 1 else ", ".join(ls[:-1]) + " and " + ls[-1]
         return {"state": "wanted", "pill": "Wanted",
                 "why": f"Add the {names}" + (f": until then {c.without}" if c.without else ".")}
+    if c.any_one and not saved:
+        return {"state": "wanted", "pill": "Wanted",
+                "why": f"Add the {' or the '.join(label(k) for k in c.keys)}: until then {c.without}"}
     if down:
         s = down[0]
         err = str(s["error"])
@@ -380,6 +391,10 @@ def _key_html(h: Hub, csrf: str, c: Card, k: KeyGuide, meta: dict[str, tuple[str
     pill = _key_pill(k, have, st, c.optional)
     need = {"yes": "Needed" + (" for this to work" if not c.optional else " when you use this"),
             "if": "Only in the case below", "no": "Not needed today"}[k.need]
+    if c.any_one:
+        need = "Any one key on this card is enough"
+    made = (f" <a href='{e(k.get_it)}' target=_blank rel=noopener>Where the key is made &#8599;</a>"
+            if k.get_it else "")
     status = admin_health.key_line(st) if tested else (
         "<div class=dim style='margin-top:6px'>Saved. This kind of key isn't tested by itself.</div>" if have else "")
     remove = (f"<form method=post action=/admin/secrets/delete class=inline><input type=hidden name=csrf value={csrf}>"
@@ -400,7 +415,7 @@ def _key_html(h: Hub, csrf: str, c: Card, k: KeyGuide, meta: dict[str, tuple[str
         chg = "<span class=chg hidden>Changed</span> "
     return (f"<details class='key cx-k' id='k-{e(k.secret)}'><summary><span>{e(label)}</span><span>{chg}{pill}</span>"
             f"</summary><div class=kbody><dl><dt>What to enter</dt><dd>{e(k.enter)}</dd>"
-            f"<dt>Where to find it</dt><dd>{e(where)}</dd><dt>Needed?</dt><dd>{e(need)}</dd></dl>{status}"
+            f"<dt>Where to find it</dt><dd>{e(where)}{made}</dd><dt>Needed?</dt><dd>{e(need)}</dd></dl>{status}"
             f"<div class=factions>{form}{test}{remove}</div></div></details>")
 
 

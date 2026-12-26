@@ -350,6 +350,7 @@ def test_an_episode_says_its_show_and_its_name(hub, tablet):
     assert now["title"] == "Monk" and now["line"] == "Monk · S1 E2 · Two"
     assert (now["show"], now["season"], now["episode"], now["episode_title"], now["episode_line"]) == \
         ("Monk", 1, 2, "Two", "S1 E2 · Two")
+    assert now["service"] == "house"
     assert _reports(hub, tablet, title="Monk · S1E2", paused=True, **episode)["line"] == "Paused: Monk · S1 E2 · Two"
     # One the hub doesn't know keeps the TV's words.
     now = _reports(hub, tablet, title="Monk · S7E1", **{**episode, "episode_id": "ep:thomas-creek:999"})

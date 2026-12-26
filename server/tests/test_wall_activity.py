@@ -112,7 +112,7 @@ async def test_the_console_has_its_own_view(hub, tablet, monkeypatch):
     assert light["why"] == "The PlayStation is on"
     _plays(hub, "playing", "Paddington")
     assert _screen(tablet)["screen"]["id"] == "basement_movie", "a film comes first"
-    assert tablet.client.get("/v1/wall/now", headers=tablet.h).json()["light"] is None, "and wants the dark"
+    assert tablet.client.get("/v1/wall/now", headers=tablet.h).json()["light"]["level"] <= 0.12, "and wants the dark"
     _plays(hub, "off")
     assert _screen(tablet)["screen"]["id"] == "basement_game", "no waiting for a next episode while a game is on"
 
@@ -124,6 +124,9 @@ async def test_a_console_that_stops_answering_is_off_after_a_minute(hub, tablet,
     assert hub.wall_activity.console("PS5") and hub.db.kv_get(wallactivity.KV_SINCE) == since
     later = time.time() + 90
     monkeypatch.setattr(wallactivity.time, "time", lambda: later)
+    await _console(hub, monkeypatch, None)
+    assert hub.wall_activity.console("PS5"), "nobody listened meanwhile: one lost answer isn't silence"
+    monkeypatch.setattr(wallactivity.time, "time", lambda: later + 45)
     await _console(hub, monkeypatch, None)
     assert hub.wall_activity.console("PS5") is None and hub.db.kv_get(wallactivity.KV_SINCE) == {}
 

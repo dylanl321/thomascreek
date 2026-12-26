@@ -214,11 +214,12 @@ class WallHours:
         self.hub = hub
         self._was: dict[str, str] = {}
 
-    def seen(self, device_id: str | None, screen: dict[str, Any]) -> None:
+    def seen(self, device_id: str | None, screen: dict[str, Any], accent: str | None = None) -> None:
         if not device_id or not screen.get("idle"):
             return
         idle = screen["idle"]
-        now = repr((screen["id"], [(t["tile"], t["x"], t["y"]) for t in idle["layout"]],
+        now = repr((screen["id"], accent, [(t["tile"], t["x"], t["y"], t["w"]) for t in screen["layout"]],
+                    [(t["tile"], t["x"], t["y"]) for t in idle["layout"]],
                     [(p.get("background") or {}).get("images") for p in (screen, idle)
                      if (p.get("background") or {}).get("kind") == "photo"]))
         was, self._was[device_id] = self._was.get(device_id), now
