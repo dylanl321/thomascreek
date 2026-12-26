@@ -31,6 +31,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import aiusage
+from .adapters.base import AdapterError
 
 log = logging.getLogger("hub.netsense")
 
@@ -245,7 +246,12 @@ class Sense:
             task = self._reading[period] = asyncio.create_task(self._read(period))
         if pic is not None and age is not None and age < KEEP_S:
             return pic  # refreshed behind; the next call gets the new one
-        return await task
+        try:
+            return await task
+        except AdapterError:
+            if pic is not None:
+                return pic  # Firewalla isn't answering: the last picture, with its own time on it
+            raise
 
     async def _read(self, period: str) -> Picture:
         try:

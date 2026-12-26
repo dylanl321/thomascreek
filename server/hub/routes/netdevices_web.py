@@ -15,6 +15,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from ..adapters.firewalla import RateLimited
 from ..netdevices import TYPES
 from ..state import Hub
 from .admin_health import ago
@@ -150,6 +151,9 @@ def _body(h: Hub, claims: dict[str, Any], msg: str | None) -> str:
             f"Thomas Creek Firewalla, with a clear name, what it is and whose it is.</div></div></div>{subnav(PATH)}")
     if not h.firewalla.enabled:
         return f"{_nav(PATH, h)}{head}<p class=flash>The Firewalla isn't connected to the hub.</p>"
+    if not devices and h.firewalla.limited_until:
+        return (f"{_nav(PATH, h)}{head}{flash}<p class=dim>{e(str(RateLimited(h.firewalla.limited_until)))}."
+                f" The list comes back by itself after that.</p>")
     if not devices:
         return (f"{_nav(PATH, h)}{head}{flash}<p class=dim>The hub hasn't read the Firewalla yet."
                 f"</p><form method=post action={PATH}/sweep><input type=hidden name=csrf value={csrf}>"

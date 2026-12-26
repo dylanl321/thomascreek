@@ -25,6 +25,8 @@ from .adapters.base import AdapterError
 log = logging.getLogger("hub.netview")
 
 TTL_S = 120.0
+RETRY_S = 30.0              # a snapshot with a part missing is read again this soon
+KEEP_PART_S = 12 * 3600.0   # a part that fails shows its last answer, this old at most
 STALE_S = 1800.0
 ALARM_LIMIT = 500
 WARM_FIRST_S = 45.0
@@ -238,7 +240,13 @@ def _days(alarms: list[dict[str, Any]], now: float, n: int = 14, tz: Any = None)
 def needs(snap: dict[str, Any]) -> list[dict[str, Any]]:
     """What wants a person on the network, most urgent first: {level, text, href}."""
     out: list[dict[str, Any]] = []
-    if snap.get("errors"):
+    if snap.get("limited"):
+        kept = snap.get("kept_at")
+        out.append({"level": "warn", "text": "Firewalla is limiting how often the hub may ask it, until about "
+                    f"{snap['limited']}. That is about this page, not the house's internet. "
+                    + (f"Some of what's shown is from {kept}." if kept else "This page fills itself in after that."),
+                    "href": "/admin/network"})
+    elif snap.get("errors"):
         out.append({"level": "bad", "text": "The Firewalla didn't answer part of this: "
                     + ", ".join(sorted(snap["errors"])) + ". What's shown may be out of date.",
                     "href": "/admin/network?fresh=1"})
@@ -314,7 +322,7 @@ def peek(hub: Any) -> dict[str, Any] | None:
     age = time.time() - cache["at"]
     if age >= STALE_S:
         return None
-    if age >= TTL_S:
+    if age >= (RETRY_S if cache.get("errors") else TTL_S):
         refresh(hub)
     return cache
 
@@ -357,6 +365,23 @@ async def _read(hub: Any) -> dict[str, Any]:
         _call("box", fw.box(), errors), _call("alarms", fw.alarms(limit=ALARM_LIMIT), errors),
         _call("rules", fw.rules(), errors))
     took = time.monotonic() - started
+    # A part Firewalla didn't answer keeps its last answer, so a refusal never empties the page.
+    kept: dict[str, tuple[float, Any]] = hub.__dict__.setdefault("_netview_parts", {})
+    old: list[float] = []
+    parts = {"box": box, "alarms": alarms, "rules": rules}
+    for name, value in parts.items():
+        if value is not None:
+            kept[name] = (now, value)
+        elif name in kept and now - kept[name][0] < KEEP_PART_S:
+            old.append(kept[name][0])
+            parts[name] = kept[name][1]
+    box, alarms, rules = parts["box"], parts["alarms"], parts["rules"]
+    tz = getattr(getattr(hub, "policy", None), "tz", None)
+    until = getattr(fw, "limited_until", None)
+
+    def clock(ts: float) -> str:
+        return datetime.fromtimestamp(ts, tz).strftime("%-I:%M %p")
+
     rules = rules or []
     kids = _rule_kids(hub, rules)
     rows = alarm_rows(hub, alarms or [], now)
@@ -374,6 +399,8 @@ async def _read(hub: Any) -> dict[str, Any]:
     line = [a for a in rows if a["group"] == "internet"][:8]
     snap = {
         "at": now, "took": round(took, 2), "errors": errors,
+        "limited": clock(until) if errors and until else None, "kept_at": clock(min(old)) if old else None,
+        "alarms_read": alarms is not None,
         "internet": {
             "online": None if not box else bool(box.get("online", True)),
             "box": (box or {}).get("name"), "model": (box or {}).get("model"), "version": (box or {}).get("version"),
@@ -385,7 +412,7 @@ async def _read(hub: Any) -> dict[str, Any]:
         "alarms": rows,
         "alarm_kinds": sorted(groups.items(), key=lambda x: -x[1]),
         "alarms_since": since,
-        "days": _days(rows, now, tz=getattr(getattr(hub, "policy", None), "tz", None)),
+        "days": _days(rows, now, tz=tz),
         "ports": sorted(ports.values(), key=lambda p: -p["at"]),
         "rules": _rules_summary(rules, sum(k["rules"] for k in kids)) if rules else None,
     }
