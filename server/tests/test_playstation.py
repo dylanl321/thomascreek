@@ -124,6 +124,8 @@ async def test_on_brings_the_projector_and_the_picture(hub, linked, helper, monk
         calls.append((name, data.get("source")))
         if name == "turn_on":
             _shows(hub, "APPLE")
+        else:
+            _shows(hub, data["source"])
 
     monkeypatch.setattr(hub.ha, "call_service", service)
     said = await hub.playstation.run("console.power", {"on": True})
