@@ -132,6 +132,23 @@ def test_open_things_offer_a_fix_but_never_close_the_garage(tablet, hub):
     assert rows["Garage is open"]["buttons"] == []
 
 
+def test_one_lock_under_two_entities_is_one_door_and_two_rooms_are_two(tablet, hub):
+    hub.home.states.clear()
+    for eid in ("lock.model_620", "lock.model_620_2"):
+        _state(hub, eid, "unlocked", friendly_name="Model 620 Smart Lock")
+    rows = _show(hub, tablet, {"tile": "open_things"})["open_things"]["card"]["rows"]
+    assert [r["name"] for r in rows] == ["Model 620 Smart Lock is unlocked"]
+    steps = rows[0]["buttons"][0]["params"]["steps"]
+    assert [s["target"] for s in steps] == ["lock.model_620", "lock.model_620_2"]
+    assert all(s["action"] == "lock.set" and s["params"] == {"locked": True} for s in steps)
+    a, b = list(hub.home.areas)[:2]
+    hub.home.entity_area.update({"lock.model_620": a, "lock.model_620_2": b})
+    rows = _show(hub, tablet, {"tile": "open_things"})["open_things"]["card"]["rows"]
+    rooms = [hub.home.areas[x]["name"] for x in (a, b)]
+    assert [r["name"] for r in rows] == [f"Model 620 Smart Lock ({room}) is unlocked" for room in rooms]
+    assert [r["buttons"][0]["params"] for r in rows] == [{"locked": True}] * 2
+
+
 def test_all_off_asks_for_a_second_tap_and_one_light_does_not(tablet, hub):
     hub.home.states.clear()
     for name in ("one", "two"):

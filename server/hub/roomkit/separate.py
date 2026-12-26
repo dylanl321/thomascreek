@@ -374,6 +374,12 @@ CONTENT_NAMES = [
 GENERIC_NAME = re.compile(r"^(room|scan|area)( \d+)?$", re.IGNORECASE)
 
 
+def made_up(name: str) -> bool:
+    """A name given here, not by a person: "Room 4", or what stands in the room ("Bathroom 2")."""
+    plain = re.sub(r" \d+$", "", name.strip()).lower()
+    return bool(GENERIC_NAME.match(name.strip())) or plain in {n.lower() for _, n in CONTENT_NAMES}
+
+
 def name_from_contents(categories: Iterable[str]) -> Optional[str]:
     """What a room is from what stands in it: a bed makes a bedroom, a toilet a bathroom."""
     have = set(categories)
