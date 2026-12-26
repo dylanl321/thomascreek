@@ -259,6 +259,22 @@ def test_not_ours_removes_a_waiting_tablet(hub, people, home_client, monkeypatch
     assert hub.db.device(ph.device_id)["status"] == "revoked"
 
 
+def test_a_joined_tablet_can_be_removed_and_loses_its_access(hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    old = _tablet(hub, home_client, "Old test tablet')+x('")
+    keep = _tablet(hub, home_client, "Kitchen tablet")
+    csrf = _sign_in(people, home_client)
+    page = home_client.get("/admin/wall").text
+    assert page.count("Remove this tablet</button>") == 2
+    assert not [q for q in page.split("confirm(")[1:] if "Old test" in q[:120]]  # its own name stays out of the script
+    r = home_client.post("/admin/wall/forget", data={"csrf": csrf, "device": old.device_id}, follow_redirects=False)
+    assert r.status_code == 303
+    assert hub.db.device(old.device_id)["status"] == "revoked"
+    assert old.client.get("/v1/wall/screen", headers=old.h).status_code == 401
+    assert keep.client.get("/v1/wall/screen", headers=keep.h).status_code == 200
+    assert home_client.get("/admin/wall").text.count("Remove this tablet</button>") == 1
+
+
 def test_a_wall_tablet_approved_as_a_persons_device_moves_to_a_room_and_loses_their_rights(
         hub, people, home_client, monkeypatch):
     """The first tablet was approved as Dylan's own phone (admin rights) before the room step existed. The page says

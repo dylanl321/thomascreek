@@ -451,6 +451,15 @@ def _edit_form(h: Hub, csrf: str, t: dict[str, Any]) -> str:
             f"<button class=ghost2>Allow changes at the tablet for {OPEN_S // 60} minutes</button></form>")
 
 
+def _remove_form(csrf: str, device_id: str) -> str:
+    """Take a joined tablet off the hub: an old install or a test one that nobody uses any more. The question carries
+    no name, because a tablet picks its own and that text would end up inside the script."""
+    return (f"<form method=post action={PATH}/forget style='margin-top:10px'><input type=hidden name=csrf value={csrf}>"
+            f"<input type=hidden name=device value='{html.escape(device_id)}'><button class=ghost onclick=\"return "
+            f"confirm('Remove this tablet? It is signed out and has to join again from home Wi-Fi.')\">Remove this "
+            f"tablet</button></form>")
+
+
 def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[str, Any]],
                  mode_name: str | None, room_list: list[tuple[str, str]]) -> str:
     e = html.escape
@@ -460,7 +469,8 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
     if person is None:
         return (f"<div class='card wcard'><h3>{e(str(t['name']))} {_state_dot('bad')}</h3>"
                 f"<p>Not in a room yet.</p>"
-                f"{_room_form(csrf, t['id'], room_list, None, action='move', button='Put it in this room')}</div>")
+                f"{_room_form(csrf, t['id'], room_list, None, action='move', button='Put it in this room')}"
+                f"{_remove_form(csrf, t['id']) if t['ours'] else ''}</div>")
     extra = (now or {}).get("_extra") or {}
     shown = (now or {}).get("id")
     home = (now or {}).get("home_screen") or shown
@@ -509,7 +519,8 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
             f"<label>Its own screen <select name=screen>"
             f"{_screen_options(screens, assign, auto='Automatic: the screen for its room')}</select></label>"
             f"<button>Save</button> <a href='{PATH}?edit={quote(str(home or 'default'))}#editor'>Edit this screen</a>"
-            f"</form>{_edit_form(h, csrf, t) if now else ''}{room_move}</div>")
+            f"</form>{_edit_form(h, csrf, t) if now else ''}{room_move}"
+            f"{_remove_form(csrf, t['id']) if t['ours'] else ''}</div>")
 
 
 def _fully_section(rows: list[dict[str, Any]] | None, err: str | None, ours: list[dict[str, Any]]) -> str:
