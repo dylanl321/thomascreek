@@ -119,6 +119,9 @@ Scanned rooms come from the Room Scanner's whole-house plan (`/v1/scans/house`);
 ("Basement Bath" is Basement Bathroom). A room without a scan is a box of a likely size, set out under the scanned ones,
 and the floor's `note` names it. A new scan replaces the box by itself. A room somebody drew on the house plan because no
 scan has it (`spaces` in `/v1/scans/house/fixes`) stands where it was drawn; the other corrections made there count here too.
+A scan of several rooms that the hub cut by itself stays off this map while any of them still has a made-up name ("Room 4",
+"Bathroom 2") that is no room of the house: the floor stays as it was and its `note` says a new scan is waiting. It shows
+once its rooms are drawn (`PUT /v1/scans/<id>/areas`) or `links` says which rooms they are ("" for none of them).
 The Movie Room and Basement Bedroom scans belong to the models `basement_main_room` and `dylans` unless a link says otherwise
 (`SCANNED_AS`), and those two are in the basement. Rooms without a floor are called Main Floor when Home Assistant has no floor there.
 

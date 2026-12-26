@@ -32,6 +32,7 @@ import secrets
 import shutil
 import time
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -578,6 +579,17 @@ def _room_key(name: str) -> str:
     return "".join(ch for ch in name.strip().lower() if ch.isalnum())
 
 
+def unnamed(rec: dict[str, Any], known: Callable[[str], bool]) -> list[str]:
+    """The rooms of a walk through several rooms that still carry the name the hub gave them ("Room 4", "Bathroom 2")
+    and are no room of the house (`known`). None once somebody drew the scan's rooms, or when it is one room: that has
+    the name it was scanned under."""
+    names = [str(r.get("name") or "") for r in rec.get("rooms") or []]
+    if len(names) < 2 or rec.get("user_areas"):
+        return []
+    separate = __import__("hub.roomkit.separate", fromlist=["made_up"])
+    return [n for n in names if separate.made_up(n) and not known(n)]
+
+
 def _gather_plans(h: Any, ready: list[dict[str, Any]]) -> list[dict[str, Any]]:
     plans: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -799,27 +811,33 @@ def _corrected(plans: list[dict[str, Any]], saved: dict[str, dict[str, Any]],
     return drawn, done
 
 
-def _build_house(h: Any, ready: list[dict[str, Any]], spots: dict[str, Any] | None = None,
-                 saved: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Assemble and write scans/house (sync, in a worker thread). Returns the summary kept in the kv."""
-    import importlib
-
-    house_mod = importlib.import_module("hub.roomkit.house")
-    svg_mod = importlib.import_module("hub.roomkit.svg")
-    plans = _gather_plans(h, ready)
-    out = house_dir(h)
-    if not plans:
-        shutil.rmtree(out, ignore_errors=True)
-        return {"rooms": [], "stories": [], "notes": [], "scans": 0, "built_at": time.time()}
+def joined(plans: list[dict[str, Any]], spots: dict[str, Any]) -> dict[str, Any]:
+    """The room plans as one house (hub/roomkit/house.py), with the rooms placed by hand where they were put. Sync."""
+    house_mod = __import__("hub.roomkit.house", fromlist=["assemble"])
     _settle_stories(plans, house_mod)
-    config = _house_config(plans, spots or {})
+    config = _house_config(plans, spots)
     # a room placed by hand goes on the floor of the room it sits beside
     story = {p["name"]: p["story"] for p in plans}
     for p in plans:
         bs = config["rooms"].get(p["name"], {}).get("beside")
         if bs:
             p["story"] = story[bs["room"]]
-    built = house_mod.assemble(plans, config)
+    built: dict[str, Any] = house_mod.assemble(plans, config)
+    return built
+
+
+def _build_house(h: Any, ready: list[dict[str, Any]], spots: dict[str, Any] | None = None,
+                 saved: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Assemble and write scans/house (sync, in a worker thread). Returns the summary kept in the kv."""
+    import importlib
+
+    svg_mod = importlib.import_module("hub.roomkit.svg")
+    plans = _gather_plans(h, ready)
+    out = house_dir(h)
+    if not plans:
+        shutil.rmtree(out, ignore_errors=True)
+        return {"rooms": [], "stories": [], "notes": [], "scans": 0, "built_at": time.time()}
+    built = joined(plans, spots or {})
     by_name, corrected = _corrected(plans, saved or {}, built["notes"])
     tmp = out.with_name(out.name + ".new")
     shutil.rmtree(tmp, ignore_errors=True)
