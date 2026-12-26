@@ -213,6 +213,7 @@ enum PackageWriter {
             objectPhotosFile: objectPhotosFile,
             voiceNotesFile: voiceNotesFile,
             scanMode: output.mode.rawValue,
+            startFloor: output.startFloor,
             stairs: output.stairs.isEmpty ? nil : output.stairs,
             doorLinksFile: doorLinksFile,
             files: files.sorted())

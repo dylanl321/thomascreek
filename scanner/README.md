@@ -6,7 +6,7 @@ stylized dollhouse models used by the Thomas Creek app. It's a separate app (bun
 
 ## How it works
 
-1. **Pick the room you're in** from the names on screen, or type one. For a whole floor, keep walking and
+1. **Pick the floor and the room you're in** from the names on screen, or type one. For a whole floor, keep walking and
    tap **Next room** in each doorway.
 2. **Scan.** Apple's RoomPlan coaching UI. The app takes photos on its own about every 1.5 s
    when the phone has moved or turned enough (limits in `PhotoCapturer`).

@@ -8,6 +8,8 @@ struct ScanFlowView: View {
     let onDone: (ScanSummary?) -> Void
 
     @State private var text = ""
+    /// Kept between scans: the next room is usually on the same floor.
+    @AppStorage("scanFloor") private var floor = 0
     @State private var controller: ScanController?
     @State private var saving = false
     @State private var errorText: String?
@@ -52,7 +54,13 @@ struct ScanFlowView: View {
                 Text("Which room are you in?").font(.largeTitle.bold())
                 Text("Scan just this room, or keep walking and tap Next room each time you step into another one.")
                     .foregroundStyle(.secondary)
-                RoomNamePicker(text: $text, suggestions: names.suggestions(leavingOut: []))
+                Picker("Floor", selection: $floor) {
+                    Text("Basement").tag(-1)
+                    Text("Main floor").tag(0)
+                    Text("Upstairs").tag(1)
+                }
+                .pickerStyle(.segmented)
+                RoomNamePicker(text: $text, suggestions: names.suggestions(floor: floor, leavingOut: []))
                 Spacer()
                 Button(action: start) {
                     Label("Start scanning", systemImage: "viewfinder")
@@ -73,7 +81,7 @@ struct ScanFlowView: View {
     }
 
     private func start() {
-        let controller = ScanController(name: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let controller = ScanController(name: text.trimmingCharacters(in: .whitespacesAndNewlines), startFloor: floor)
         controller.onComplete = { output in
             saving = true
             // Keep saving if the phone is locked or the app is left right after Done.
@@ -145,7 +153,7 @@ private struct ScanningScreen: View {
                     switch card {
                     case .next:
                         RoomCard(title: "Which room are you walking into?", action: "Start this room",
-                                 suggestions: names.suggestions(leavingOut: controller.usedNames),
+                                 suggestions: names.suggestions(floor: controller.floor, leavingOut: controller.usedNames),
                                  openTo: controller.currentRoomName ?? "this room",
                                  onDone: { name, open in
                                      controller.nextRoom(name: name, openPlan: open)
@@ -153,7 +161,7 @@ private struct ScanningScreen: View {
                                  }, onClose: { card = nil })
                     case .rename:
                         RoomCard(title: "Which room is this?", action: "Save",
-                                 suggestions: names.suggestions(leavingOut: controller.usedNames), openTo: nil,
+                                 suggestions: names.suggestions(floor: controller.floor, leavingOut: controller.usedNames), openTo: nil,
                                  onDone: { name, _ in
                                      controller.renameCurrent(name)
                                      card = nil
