@@ -126,6 +126,9 @@ The kitchen's model has the laundry in it: a scanned Laundry beside the kitchen 
 and the model stands over both.
 The Movie Room and Basement Bedroom scans belong to the models `basement_main_room` and `dylans` unless a link says otherwise
 (`SCANNED_AS`), and those two are in the basement. Rooms without a floor are called Main Floor when Home Assistant has no floor there.
+A scan of the story above the main floor is on Home Assistant's upper floor, or on `upstairs` when it has none, never on
+top of the main floor. A room without a scan goes there with `"floor": "upstairs"` in the layout. An area that holds only
+speakers and is named after another room ("Basement Office Connect") is no room here.
 
 `/admin/wall/map` on the hub's web page moves things: drag a sketched room or its corner, choose its floor, drag a device
 or an outside camera, or say which room a scan is of. Scanned rooms are moved with the scans' own layout. A device's place

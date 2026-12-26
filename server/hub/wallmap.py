@@ -42,7 +42,7 @@ FAR = 200.0         # metres; nothing on a plan is further out than this
 MOVED_S = 45 * 60
 LOT = wallmodel.LOT
 
-OUTSIDE, BASEMENT, REST = "outside", "basement", "house"
+OUTSIDE, BASEMENT, UPSTAIRS, REST = "outside", "basement", "upstairs", "house"
 OUT_WORDS = {"outside", "outdoor", "outdoors", "yard", "backyard", "patio", "driveway", "garden"}
 # The first word that fits wins, and a basement stays one: "Basement Main Room" is not on the main floor.
 LEVELS = (("basement", -1), ("cellar", -1), ("attic", 3), ("third", 3), ("upstairs", 2), ("second", 2), ("upper", 2),
@@ -162,7 +162,7 @@ class WallMap:
         unknown = set(change) - set(PARTS)
         if unknown or not all(isinstance(change[k], dict) for k in change):
             raise MapError(400, "bad_map", "Send rooms, pins, cameras or links")
-        floors = {f["id"] for f in self.hub.home.floors} | {OUTSIDE, BASEMENT, REST}
+        floors = {f["id"] for f in self.hub.home.floors} | {OUTSIDE, BASEMENT, UPSTAIRS, REST}
         for part, rows in change.items():
             for key, raw in list(rows.items())[:300]:
                 if part == "links":
@@ -303,7 +303,7 @@ class WallMap:
 
         def floor_of(a: str) -> str:
             area, said = areas[a], (saved.get(a) or {}).get("floor")
-            if said in names or said in (OUTSIDE, BASEMENT, REST):
+            if said in names or said in (OUTSIDE, BASEMENT, UPSTAIRS, REST):
                 return str(said)
             if self._outside(area):
                 return OUTSIDE
@@ -315,8 +315,9 @@ class WallMap:
         # the measured rooms, each on the floor its room in the house is on
         measured: list[tuple[dict[str, Any], str | None]] = []
         linked: set[str] = set()
-        # A scan with a room's very name comes first: "Master Closet" is not the Master.
-        same = {scans._room_key(str(a["name"])) for a in areas.values()} | set(layout["links"])
+        # A scan with a room's very name comes first: "Master Closet" is not the Master, and the "Guest Room" is Guest.
+        same = {scans._room_key(str(a["name"]) + more) for a in areas.values() for more in ("", " Room")} \
+            | set(layout["links"])
         for sc in sorted(self._scanned(), key=lambda r: (scans._room_key(r["name"]) not in same,
                                                          -len(shapes.words(r["name"])), r["name"])):
             of = self._link(sc["name"], areas, layout["links"], linked)
@@ -331,9 +332,11 @@ class WallMap:
         by_level = {level(n): f for f, n in reversed(names.items())}
 
         def floor_for(story: int) -> str:
-            if votes.get(story):
-                return votes[story].most_common(1)[0][0]
-            return cellar if story < 0 else by_level.get(story + 1, REST)
+            here = votes[story].most_common(1)[0][0] if votes.get(story) else None
+            if story > 0 and (here is None or here == floor_for(0)):
+                # A story of its own, whatever floor Home Assistant has its rooms on: never on top of the one below.
+                return by_level.get(story + 1, UPSTAIRS)
+            return here or (cellar if story < 0 else by_level.get(1, REST))
 
         floors: dict[str, list[dict[str, Any]]] = {}
         for sc, of in measured:
@@ -356,6 +359,8 @@ class WallMap:
         unsure: list[str] = []      # modelled rooms whose place on their floor nobody has said
         for a, area in areas.items():
             if a in linked or not (things[a] or saved.get(a) or a in self.models):
+                continue
+            if a not in saved and a not in self.models and self._only_a_speaker(area, things[a], areas):
                 continue
             floor, row = floor_of(a), saved.get(a) or {}
             if a in drawn and "x" not in row and floor == drawn[a][0]:
@@ -400,7 +405,7 @@ class WallMap:
         rest = "The house" if len(floors) - (OUTSIDE in floors) == 1 else \
             "Other rooms" if any(level(n) == 1 for n in names.values()) else "Main Floor"
         names = {REST: rest,
-                 BASEMENT: "Basement", OUTSIDE: "Outside", **names}
+                 BASEMENT: "Basement", UPSTAIRS: "Upstairs", OUTSIDE: "Outside", **names}
         for floor, rows in floors.items():
             if floor == OUTSIDE:
                 rows = self._yard(rows)
@@ -441,6 +446,14 @@ class WallMap:
             said.append(f"Where {listing(sorted(adrift))} {'sits' if len(adrift) == 1 else 'sit'} on this floor is a "
                         "guess.")
         return " ".join(said) or None
+
+    @staticmethod
+    def _only_a_speaker(area: dict[str, Any], things: list[dict[str, Any]], areas: dict[str, Any]) -> bool:
+        """"Basement Office Connect" is a speaker's place in Home Assistant's list, not a room beside the office."""
+        mine = shapes.words(str(area["name"]))
+        rooms = [shapes.words(str(o["name"])) for o in areas.values()]
+        return all(d["kind"] in ("speaker", "media") for d in things) \
+            and any(0 < len(w) < len(mine) and mine[:len(w)] == w for w in rooms)
 
     def _whole(self, measured: list[tuple[dict[str, Any], str | None]], saved: dict[str, Any]
                ) -> list[tuple[dict[str, Any], str | None]]:
