@@ -185,6 +185,8 @@ class PlayStation:
     def shown(self) -> dict[str, Any]:
         """{state: on|off|starting|resting|silent, line?}: what the tile says besides the console's own words."""
         console, now = self._console(), time.time()
+        if console is None and not self.hub.wall_activity.asked:
+            return {"state": "looking"}     # the hub has just started
         out: dict[str, Any] = {"state": "silent" if console is None else "on" if console["on"] else "off"}
         if self._doing and now - self._doing[1] < WAKING_S:
             if self._doing[0] == "on" and out["state"] != "on":
@@ -363,11 +365,12 @@ class PlayStation:
         if state == "off":
             out.append(make(s, "Turn on", "console.power", None, {"on": True}))
         elif state == "on":
+            # Rest mode keeps its place: it slid under the finger that had just pressed "Show it" (Dec 26 2026).
+            if rest := make(s, "Rest mode", "console.power", None, {"on": False}):
+                out.append({**rest, "confirm": "Tap again"})
             if self.hub.wall_picture.elsewhere():
                 out.append(make(s, "Show it", "console.show", None, {}))
-            if rest := make(s, "Rest mode", "console.power", None, {"on": False}):
-                out.append({**rest, "confirm": "Tap again to rest"})
             if not self.hub.wall_picture.elsewhere() and \
                     (dark := make(s, "All off", "console.power", None, {"on": False, "all": True})):
-                out.append({**dark, "confirm": "Tap again for all off"})
+                out.append({**dark, "confirm": "Tap again"})
         return [b for b in out if b]

@@ -311,7 +311,7 @@ on, and back when that is over. The tablet gets the other screen from the same `
 - What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
 - A PlayStation is asked on the home network every 15 s while a tablet wants to know (UDP 9302 and 987, no sign-in): on or
-  resting, and the game when it says so. No answer for a minute is off.
+  resting. No answer to the searches of a whole minute is off; until the first one ended the tile says `Looking for it`.
 - On a projector `now.showing` says whose picture the receiver shows (`{"name": "PlayStation", "ours": false}`), read from
   Home Assistant's one media player of class `receiver`, whose input called Apple something is the Apple TV's (or the
   Watch tile's `params.input`). When it isn't the Apple TV's, `line` says so and the button `show_here` switches it. For

@@ -676,7 +676,8 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             if not linked:
                 return {"line": "Switched off"}
             now = ps.shown()
-            words = {"off": "Resting", "starting": "Turning on"}.get(now["state"], "Not answering")
+            words = {"off": "Resting", "starting": "Turning on", "looking": "Looking for it"}.get(
+                now["state"], "Not answering")
             sub = now.get("line") or ("Press its power button once" if now["state"] == "silent" else None)
             return {"title": "PlayStation", "card": {"icon": "🎮", "big": words, "sub": sub, "buttons": switches}}
         minutes = max(0, int((time.time() - c["since"]) / 60))

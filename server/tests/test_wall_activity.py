@@ -125,6 +125,9 @@ async def test_a_console_that_stops_answering_is_off_after_a_minute(hub, tablet,
     later = time.time() + 90
     monkeypatch.setattr(wallactivity.time, "time", lambda: later)
     await _console(hub, monkeypatch, None)
+    assert hub.wall_activity.console("PS5"), "nobody listened meanwhile: one lost answer isn't silence"
+    monkeypatch.setattr(wallactivity.time, "time", lambda: later + 45)
+    await _console(hub, monkeypatch, None)
     assert hub.wall_activity.console("PS5") is None and hub.db.kv_get(wallactivity.KV_SINCE) == {}
 
 
