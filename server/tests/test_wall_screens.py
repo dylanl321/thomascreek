@@ -224,15 +224,28 @@ def test_a_wall_tablet_unlocks_without_face_id_but_an_ipad_tablet_cannot(tablet,
     assert r.status_code == 403, r.text
 
 
-def test_a_landscape_moment_never_lands_on_the_portrait_master(hub, home_client, people):
+def test_a_landscape_moment_never_lands_on_an_upright_panel(hub, home_client, people):
     class Mode:
         def wall_for(self, room, screens, own=None):
             return {"screen": "family_day", "why": "School morning", "by": "rules"}
 
     hub.housemode = Mode()  # type: ignore[attr-defined]
     ph = _tablet(hub, home_client, "Master Wall Tablet", "android-wall", area="master")
+    hub.wall.assign(ph.device_id, "master_upright")
     b = ph.client.get("/v1/wall/screen", headers=ph.h).json()
-    assert b["screen"]["id"] == "master" and b["grid"] == {"cols": 8, "rows": 12}
+    assert b["screen"]["id"] == "master_upright" and b["grid"] == {"cols": 8, "rows": 12}
+
+
+def test_the_master_bedroom_keeps_its_own_lying_screen_at_dinner(hub, home_client, people):
+    class Mode:
+        def wall_for(self, room, screens, own=None):
+            return {"screen": "dinner", "why": "Dinner", "by": "rules"}
+
+    hub.housemode = Mode()  # type: ignore[attr-defined]
+    ph = _tablet(hub, home_client, "Master Wall Tablet", "android-wall", area="master")
+    b = ph.client.get("/v1/wall/screen", headers=ph.h).json()
+    assert b["screen"]["id"] == "master" and b["grid"] == {"cols": 12, "rows": 8}
+    assert [p["name"] for p in b["screen"]["pages"]] == ["Music", "Tomorrow", "House", "Weather", "Cameras"]
 
 
 def test_the_wall_gets_the_house_time_zone(tablet):

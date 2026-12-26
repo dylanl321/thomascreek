@@ -121,13 +121,14 @@ class Household:
         """Doors, garages, ovens and lights still on, each with the action that fixes it."""
         out: list[dict[str, Any]] = []
         lights: list[str] = []
+        locks = self._unlocked()
         for eid, st in sorted(self.hub.home.states.items()):
             k = kind_for(st)
             s = st.get("state")
             name = devnames.once(str((st.get("attributes") or {}).get("friendly_name") or eid))
             if k == "lock" and s in ("unlocked", "open", "jammed"):
-                out.append({"id": eid, "kind": "lock", "title": f"{name} is unlocked", "fix": "Lock",
-                            "action": "lock.set", "target": eid, "params": {"locked": True}})
+                if eid in locks:
+                    out.append(locks[eid])
             elif k == "garage" and s in ("open", "opening"):
                 out.append({"id": eid, "kind": "garage", "title": f"{name} is open", "fix": "Close",
                             "action": "garage.set", "target": eid, "params": {"open": False}, "secure": True})
@@ -140,6 +141,36 @@ class Household:
             out.append({"id": "lights", "kind": "lights", "title": f"{len(lights)} light{'s' if len(lights) != 1 else ''} on",
                         "fix": "All off", "action": "steps.run", "target": None,
                         "params": {"label": "Lights off", "steps": self._lights_off_steps(lights)}})
+        return out
+
+    def _unlocked(self) -> dict[str, dict[str, Any]]:
+        """The row for each unlocked door, by its first lock. Home Assistant can list one lock twice under one name;
+        two locks that share a name (their model's) in different rooms are two doors, and each says its room."""
+        home = self.hub.home
+        doors: dict[str, dict[str, list[str]]] = {}
+        names: dict[str, str] = {}
+        for eid, st in sorted(home.states.items()):
+            if kind_for(st) != "lock" or st.get("state") not in ("unlocked", "open", "jammed"):
+                continue
+            name = devnames.once(str((st.get("attributes") or {}).get("friendly_name") or eid)).strip()
+            room = str((home.areas.get(home.entity_area.get(eid) or "") or {}).get("name") or "")
+            names.setdefault(name.lower(), name)
+            doors.setdefault(name.lower(), {}).setdefault(room, []).append(eid)
+        out = {}
+        for key, rooms in doors.items():
+            loose = rooms.pop("", [])  # no room known: taken for the same door as the first
+            if not rooms:
+                rooms[""] = loose
+            else:
+                next(iter(rooms.values())).extend(loose)
+            for room, ids in rooms.items():
+                name = f"{names[key]} ({room})" if len(rooms) > 1 else names[key]
+                row: dict[str, Any] = {"id": ids[0], "kind": "lock", "title": f"{name} is unlocked", "fix": "Lock",
+                                       "action": "lock.set", "target": ids[0], "params": {"locked": True}}
+                if len(ids) > 1:
+                    steps = [{"action": "lock.set", "target": e, "params": {"locked": True}} for e in ids]
+                    row.update({"action": "steps.run", "params": {"label": "Lock", "steps": steps}})
+                out[ids[0]] = row
         return out
 
     @staticmethod
