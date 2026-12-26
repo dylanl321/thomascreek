@@ -659,6 +659,9 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
         (hub/playstation.py), it also switches: `style: "power"` is that alone, `"remote"` the controller's
         buttons, `"look"` (the screensaver) none."""
         p = tile.get("params") or {}
+        if p.get("style") in ("room", "keys"):      # the main page while the projector is on
+            got: dict[str, Any] = self.hub.wall_on.card(s, p, self._button)
+            return got
         c = self.hub.wall_activity.console(p.get("console"))
         ps = self.hub.playstation
         linked, style = ps.ready(), p.get("style")

@@ -112,7 +112,7 @@ async def test_the_console_has_its_own_view(hub, tablet, monkeypatch):
     assert light["why"] == "The PlayStation is on"
     _plays(hub, "playing", "Paddington")
     assert _screen(tablet)["screen"]["id"] == "basement_movie", "a film comes first"
-    assert tablet.client.get("/v1/wall/now", headers=tablet.h).json()["light"] is None, "and wants the dark"
+    assert tablet.client.get("/v1/wall/now", headers=tablet.h).json()["light"]["level"] <= 0.12, "and wants the dark"
     _plays(hub, "off")
     assert _screen(tablet)["screen"]["id"] == "basement_game", "no waiting for a next episode while a game is on"
 

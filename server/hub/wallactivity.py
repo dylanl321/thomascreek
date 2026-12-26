@@ -25,6 +25,7 @@ from typing import Any
 
 from .policy import Subject
 from .wallkitchen import cooking
+from .wallpicture import NAMED
 
 log = logging.getLogger("hub.wallactivity")
 
@@ -131,7 +132,7 @@ class WallActivity:
         if keep != since:
             self.hub.db.kv_set(KV_SINCE, keep)      # a hub restart doesn't start an evening of playing over
         going = [self.consoles[k] for k in on]
-        self.hub.wall_picture.learn(len(going) == 1 and bool(going[0]["game"]))
+        self.hub.wall_picture.learn(len(going) == 1 and bool(going[0]["game"] or self.game()))
         if on != before:
             self.hub.wall_signals.nudge()
         if on != before or known != {c["id"] for c in self.answering()}:
@@ -156,7 +157,18 @@ class WallActivity:
         for c in self.consoles.values():
             if self._on(c) and (not called or called in (c["type"].casefold(), c["name"].casefold())):
                 since = (self.hub.db.kv_get(KV_SINCE) or {}).get(c["id"]) or c["at"]
-                return {**c, "since": since, "words": WORDS[c["type"]]}
+                return {**c, "game": c["game"] or self.game(), "since": since, "words": WORDS[c["type"]]}
+        return None
+
+    def game(self) -> str | None:
+        """What runs on it, from Home Assistant's PlayStation Network player where somebody signed in to it. The
+        console itself doesn't say (a PlayStation 5 was on with system 14.42, Dec 26 2026)."""
+        for eid, st in self.hub.home.states.items():
+            a = st.get("attributes") or {}
+            if eid.startswith("media_player.") and st.get("state") == "playing" and a.get("media_title") and \
+                    not a.get("source_list") and a.get("media_content_type") == "game" and \
+                    NAMED.search(f"{eid.replace('_', ' ')} {a.get('friendly_name') or ''}"):
+                return str(a["media_title"])[:80]
         return None
 
     # ------------------------------------------------------------ what plays
@@ -185,6 +197,9 @@ class WallActivity:
             return False, None
         return state in ("playing", "paused", "working"), title
 
+    def _standing(self, player: str) -> bool:
+        return player in self._paused
+
     # ------------------------------------------------------------ which view
 
     def now(self, s: Subject, home: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -201,6 +216,9 @@ class WallActivity:
                 else:
                     on, title = self.plays(s, str(a.get("player") or ""))
                     why = f"Playing {title}" if title else "Something is playing"
+                    # A film left paused gives way to the console somebody switched to.
+                    on = on and not (self._standing(str(a.get("player") or "")) and self.hub.wall_picture.console_up()
+                                     and any(self.console(r.get("console")) for r in rows if r["when"] == "console"))
             except Exception as exc:  # noqa: BLE001  a view that can't be judged never blanks a wall
                 log.warning("wall activity %s: %s", a["when"], type(exc).__name__)
                 continue

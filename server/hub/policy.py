@@ -173,6 +173,9 @@ ACTIONS: dict[str, ActionSpec] = {
         ActionSpec("console.press", "everyday", ("media.all",)),
         # The projector's receiver a step louder or quieter, or muted (hub/wallpicture.py).
         ActionSpec("receiver.volume", "everyday", ("media.all",)),
+        # Whose picture the projector shows, and all of it off (hub/wallon.py).
+        ActionSpec("projector.show", "everyday", ("media.all",)),
+        ActionSpec("projector.off", "everyday", ("media.all",)),
         ActionSpec("tv.play", "everyday", ("media.all",), ("media.own_tv",), askable=True),
         ActionSpec("tv.stop", "everyday", ("media.all",), ("media.own_tv",), askable=True),
         ActionSpec("speaker.group", "everyday", ("media.all",)),

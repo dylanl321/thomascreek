@@ -326,7 +326,23 @@ on, and back when that is over. The tablet gets the other screen from the same `
   set as `playstation.receiver_input`, or learned after a game has run for 90 s with the receiver on one input that isn't the Apple TV's.
 - `glow` on a screen (`{"color": "#5FD0B2", "level": 0.5}`, or false) is the everyday colour of the tablets whose own screen
   it is, when nothing above lights them. Off in quiet hours, at bedtime, while nobody is home and during a film.
-- During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.
+- During a film the edge light is dim, in the colour of the service that plays; alarms and the doorbell still come first.
+
+**In the colour of what is on, and a main page for it** (Dylan, Dec 26 2026: "I like the blue accents and led when its on.
+Do we do the same to apple, plex, or any other service"; `hub/wallon.py`). The app draws a theme and a light as before.
+
+- `now.service` is who plays it: `plex`, `house` (our own app's IPTV), `netflix`, `youtube`, `disney` and so on, told from
+  the Apple TV's app; `appletv` for one the hub doesn't know. The film view's ground, the theme's `accent` and `light` take
+  its colour: 0.12 while it runs, 0.35 while it is paused. The night colours stay.
+- A game's name comes from Home Assistant's PlayStation Network integration, where somebody signed in to it. The console
+  itself only says that it is on. Without it the tile reads "PlayStation".
+- A film left paused gives the view to the console as soon as the receiver shows that; its line stays on every page.
+- While the projector is on, a main page made of `clock`, `console` (`style: "power"`), `coming_up` and `floor` gets the left
+  third for it: `console` `style: "room"` (title, service, volume, how far along), `style: "keys"` (Quieter, Louder, the
+  other box, All off) and the lights, with the house beside it. A page laid out differently only has its `power` tile
+  become `room`. From 0.9.0 on; never on a child's tablet.
+- `projector.show {to: "tv"|"console", player}` puts that box on the projector and wakes it when it sleeps; `projector.off
+  {player}` turns off the Apple TV, the PlayStation, the receiver and the projector.
 
 **Switching the PlayStation** (Dylan, Dec 25 2026: "I still want to control the ps5 tho"; `hub/playstation.py`). No HDMI is
 involved, so the console's HDMI Device Link can stay off. Linked once on the Connections page (Sony's sign-in, then the

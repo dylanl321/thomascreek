@@ -281,10 +281,10 @@ class PlayStation:
         finally:
             # A console that won't rest is said on the tile; the lamp needn't burn for it.
             if everything and not self.hub.wall_picture.elsewhere():
-                await self._dark()
+                await self.dark()
         await self.hub.wall_activity.refresh()
 
-    async def _dark(self) -> None:
+    async def dark(self) -> None:
         lamp = self.hub.projector
         try:
             await self.hub.wall_picture.off()
