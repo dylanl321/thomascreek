@@ -1687,7 +1687,7 @@ These routes are the ones an iPhone admin screen can call later. The page and th
 `GET /v1/titles/search?q=` (at least two letters). One card per title across Plex, the IPTV lineup and guide, and TMDB (Jellyseerr, which is what asks Sonarr and Radarr). The same title is one card: matched on TMDB id, then IMDb, then TVDB, then the cleaned name and year.
 
 ```json
-{"query":"matrix","titles":[{
+{"query":"matrix","groups":["plex","movies","later"],"titles":[{
   "id":"tmdb:movie:603","title":"The Matrix","year":1999,"kind":"movie",
   "poster_url":"https://image.tmdb.org/t/p/w342/m.jpg","summary":"…","rating":"R",
   "ids":{"tmdb":"603","imdb":"tt0133093","tvdb":null},
@@ -1702,6 +1702,8 @@ These routes are the ones an iPhone admin screen can call later. The page and th
 ```
 
 `kind` is `movie`, `show` or `channel`. `request.status` is `waiting` (a parent has not answered), `requested`, `downloading`, `available`, or null. `play_on_phone` is only on a phone's card, and only when Plex has the file (`plex_id` is `POST /v1/media/play`'s `item_id`, and the download and stream routes). `params` is a `tv.play` body. An IPTV series offer has `series_id` (`series:thomas-creek:…`) and no play params until an episode is chosen.
+
+`groups` is the order a TV shows its headings in, and each offer's `group` says which one it belongs under: `plex`, `movies`, `shows`, `live` (on now, catch-up, a channel), `later`; `request` is a title without offers. Films and shows the house has come first; `live` leads only when a channel's name fits the words better than every such title ("espn"). The cards are ordered by how well the name fits, and one that only the guide has never pushes a playable title off the page. A Plex show or episode also has `plex_show_id`, the show whose page to open.
 
 A child only sees ratings on the household list (`child_policy.ratings`) and kids' IPTV. A TMDB title with no US rating is left out. A TV bearer can search; it cannot request.
 

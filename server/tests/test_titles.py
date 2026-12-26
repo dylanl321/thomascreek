@@ -167,6 +167,69 @@ async def test_adult_request_goes_to_jellyseerr(hub, people):
     assert body.json()["status"] == "requested" and sent == [("movie", 603)]
 
 
+def _programme(title, hours, channel="TBS", key="xc:thomas-creek:9"):
+    from datetime import datetime, timedelta, timezone
+    at = datetime.fromtimestamp(1_800_000_000, timezone.utc) + timedelta(hours=hours)
+    return {"title": title, "start": at.isoformat(), "channel_name": channel, "channel_key": key}
+
+
+def _found(hub, q, **sources):
+    from hub.policy import Subject
+    subject = Subject(person_id="p", role="admin", tv=True, tv_id="tv")
+    iptv = {"movies": [], "series": [], "programmes": [], "channels": [], **sources.pop("iptv", {})}
+    return merge(hub, subject, q, plex=sources.pop("plex", []), seerr=sources.pop("seerr", []), iptv=iptv,
+                 waiting={}, now=1_800_000_000)
+
+
+SEINFELD = {"id": "70", "title": "Seinfeld", "year": 1989, "kind": "show", "rating": "TV-PG", "tmdb": "1400",
+            "imdb": None, "tvdb": None}
+
+
+def test_the_show_comes_before_its_airings(hub):
+    """Dec 26 2026: "seinf" on the TV listed 13 airings above the show in Plex."""
+    airings = [_programme("Seinfeld", h) for h in range(-1, 12)] + [_programme("Seinfeld Reunion", 3)]
+    page = _found(hub, "seinf", plex=[SEINFELD],
+                  iptv={"programmes": airings, "series": [{"id": "series:thomas-creek:5", "name": "Seinfeld"}]})
+    assert page["groups"] == ["plex", "shows", "live", "later"]
+    card = page["titles"][0]
+    assert card["title"] == "Seinfeld" and card["offers"][0]["group"] == "plex"
+    assert next(o for o in card["offers"] if o.get("series_id"))["group"] == "shows"
+    assert {o["group"] for o in card["offers"] if o["source"] == "guide"} == {"live", "later"}
+    assert page["titles"][1]["title"] == "Seinfeld Reunion"
+
+
+def test_a_channel_by_its_name_comes_first(hub):
+    espn = {"key": "xc:thomas-creek:7", "name": "US: ESPN HD", "display_name": "ESPN"}
+    film = {"id": "vod:thomas-creek:3", "name": "ESPN Films: The Decision"}
+    page = _found(hub, "espn", iptv={"channels": [espn], "movies": [film]})
+    assert page["groups"] == ["live", "movies"]
+    # A film that fits as well as the channel does keeps its place in front.
+    fox = {"key": "xc:thomas-creek:8", "name": "FOX 5", "display_name": "FOX 5"}
+    page = _found(hub, "fox", iptv={"channels": [fox], "movies": [{"id": "vod:thomas-creek:4", "name": "Fox Trap"}]})
+    assert page["groups"] == ["movies", "live"]
+
+
+def test_airings_do_not_push_titles_off_the_page(hub):
+    airings = [_programme(f"Star Night {i}", i + 1) for i in range(15)]
+    film = {"id": "vod:thomas-creek:6", "name": "A Star Is Born"}
+    page = _found(hub, "star", iptv={"programmes": airings, "movies": [film]})
+    assert len(page["titles"]) == 12 and page["titles"][0]["title"] == "A Star Is Born"
+
+
+def test_a_plex_episode_leads_to_its_show(hub):
+    episode = {"id": "7012", "title": "Seinfeld: The Contest", "kind": "episode", "show": "Seinfeld", "show_id": "70",
+               "year": 1992}
+    alone = _found(hub, "contest", plex=[episode])["titles"][0]["offers"][0]
+    assert alone["plex_id"] == "7012" and alone["plex_show_id"] == "70"
+    both = _found(hub, "seinf", plex=[SEINFELD, {**episode, "year": None}])["titles"]
+    assert [o["plex_id"] for o in both[0]["offers"]] == ["70"]
+
+
+def test_only_a_title_nobody_has_is_a_request(hub):
+    row = {"id": 9, "mediaType": "movie", "title": "Seinfeld the Movie", "mediaInfo": {}}
+    assert _found(hub, "seinf", seerr=[row])["groups"] == ["request"]
+
+
 def test_external_ids_from_plex_guids():
     from hub.adapters.media import _external_ids
     tmdb, imdb, tvdb = _external_ids({

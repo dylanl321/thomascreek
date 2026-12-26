@@ -31,6 +31,11 @@ log = logging.getLogger("hub.titles")
 
 MAX_CARDS = 12
 
+# The headings a TV puts the offers under (`offers[].group`), in the order they are shown when nothing speaks against
+# it: what the house can play whenever it likes, then what a channel shows, then what nobody has yet.
+LIBRARY = ("plex", "movies", "shows")
+GROUPS = (*LIBRARY, "live", "later", "request")
+
 
 class TitleError(Exception):
     def __init__(self, status: int, code: str, message: str, **extra: Any):
@@ -66,6 +71,13 @@ def _plex_label(resolution: object) -> str:
     return "In Plex"
 
 
+def _begun(start: str | None, now: float) -> bool:
+    try:
+        return datetime.fromisoformat((start or "").replace("Z", "+00:00")).timestamp() <= now
+    except ValueError:
+        return False
+
+
 def _airs(start: str, channel: str, tz: ZoneInfo, *, catchup_until: str | None, now: float) -> str:
     try:
         when = datetime.fromisoformat(start.replace("Z", "+00:00"))
@@ -82,6 +94,45 @@ def _airs(start: str, channel: str, tz: ZoneInfo, *, catchup_until: str | None, 
         return f"On now on {channel}"
     clock = local.strftime("%I%p").lstrip("0").lower()
     return f"Airs {local.strftime('%a')} {clock} on {channel}"
+
+
+def match(q: str, *names: object) -> int:
+    """How well the words fit the best of the names: 4 the whole name, 3 its start, 2 a word's start, 1 inside it."""
+    want = norm(q)
+    best = 0
+    for name in names:
+        have = norm(str(name or ""))
+        if not want or not have:
+            continue
+        fit = (4 if have == want else 3 if have.startswith(want) else 2 if f" {want}" in have
+               else 1 if want in have else 0)
+        best = max(best, fit)
+    return best
+
+
+def _airing(card: _Card) -> bool:
+    """Only the guide has it: nothing to play or to ask for."""
+    return bool(card.offers) and all(o["source"] == "guide" for o in card.offers)
+
+
+def _place(card: _Card, q: str) -> tuple[bool, bool, int, float]:
+    """Sort key: the exact name first, a title only the guide has after the others, then the better match."""
+    fit = match(q, *card.names)
+    return fit != 4, _airing(card), -fit, -card.score
+
+
+def group_order(q: str, cards: list[_Card]) -> list[str]:
+    """The headings this answer uses, in order. Films and shows the house has come before anything on a channel (13
+    airings of Seinfeld stood above the show itself, Dec 26 2026); only a channel whose name fits the words better
+    than every one of those titles ("espn") goes first."""
+    used = {o["group"] for c in cards for o in c.offers if o.get("group")}
+    used |= {"request" for c in cards if not c.offers and c.kind != "channel"}
+    order = [g for g in GROUPS if g in used]
+    titles = [match(q, *c.names) for c in cards if any(o.get("group") in LIBRARY for o in c.offers)]
+    channels = [match(q, *c.names) for c in cards if c.kind == "channel"]
+    if channels and max(channels) > max(titles, default=0):
+        order.sort(key=lambda g: g != "live")
+    return order
 
 
 class _Card:
@@ -181,8 +232,14 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
         card.poster = card.poster or row.get("poster_url")
         card.summary = card.summary or row.get("summary")
         card.rating = card.rating or row.get("rating")
-        plex_id = str(row["id"])
-        offer: dict[str, Any] = {"plex_id": plex_id}
+        episode = row.get("kind") == "episode"
+        if episode and any(o["source"] == "plex" for o in card.offers):
+            continue  # the show itself is there already; its episode must not take the show's place
+        # `plex_show_id` opens the show's page; `plex_id` stays what Plex matched (an episode plays on a phone).
+        show_id = (row.get("show_id") if episode else row["id"]) if kind == "show" else None
+        offer: dict[str, Any] = {"plex_id": str(row["id"]), "group": "plex"}
+        if show_id:
+            offer["plex_show_id"] = str(show_id)
         if not s.tv:
             offer["play_on_phone"] = True
         offer["play_on_tv"] = True
@@ -194,14 +251,15 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
         card.score += 2
         card.poster = card.poster or film.get("cover")
         if film.get("id"):
-            card.offer("iptv", "IPTV VOD", params={"movie_id": film["id"], "title": film.get("name")}, play_on_tv=True)
+            card.offer("iptv", "IPTV VOD", params={"movie_id": film["id"], "title": film.get("name")}, play_on_tv=True,
+                       group="movies")
 
     for show in iptv.get("series") or []:
         card = take("show", show.get("name") or "", _year(show.get("year")))
         card.score += 2
         card.poster = card.poster or show.get("cover")
         if show.get("id"):
-            card.offer("iptv", "IPTV series", series_id=show["id"])
+            card.offer("iptv", "IPTV series", series_id=show["id"], group="shows")
 
     for programme in iptv.get("programmes") or []:
         title = programme.get("title") or ""
@@ -218,21 +276,25 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
         if card is None:
             card = take("show", title, None)
             card.score += 1
-        card.offer("guide", label, params=params, play_on_tv=bool(params.get("channel_key")))
+        card.offer("guide", label, params=params, play_on_tv=bool(params.get("channel_key")),
+                   group="live" if _begun(programme.get("start"), now) else "later")
 
     for channel in iptv.get("channels") or []:
         card = _Card(f"iptv:{channel['key']}", channel.get("name") or "Channel", "channel", None)
         card.poster = channel.get("logo")
         card.score += 2
+        card.names.add(norm(channel.get("display_name") or ""))
         card.offer("iptv", f"Live on {channel.get('name')}", params={"channel_key": channel["key"], "title": channel.get("name")},
-                   play_on_tv=True)
+                   play_on_tv=True, group="live")
         cards.append(card)
 
     for card in cards:
         card.request = _request_block(card, s, waiting, kids)  # type: ignore[attr-defined]
 
-    cards.sort(key=lambda c: -c.score)
-    return {"query": q, "titles": [c.out(c.request) for c in cards[:MAX_CARDS]]}  # type: ignore[attr-defined]
+    cards.sort(key=lambda c: _place(c, q))
+    cards = cards[:MAX_CARDS]
+    return {"query": q, "groups": group_order(q, cards),
+            "titles": [c.out(c.request) for c in cards]}  # type: ignore[attr-defined]
 
 
 def _status_from_seerr(card: _Card, info: dict[str, Any]) -> None:
