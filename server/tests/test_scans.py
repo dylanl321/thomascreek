@@ -11,11 +11,13 @@ import re
 import sys
 import types
 import zipfile
+from typing import Any
 
 import pytest
 
 import hub.roomkit
 from hub import agentlogins, scans, scanvoice
+from hub.roomkit import fixes as roomkit_fixes
 from hub.roomkit.scan import load_package
 from tests.roomkit_fixtures import World, room_json, write_package
 
@@ -703,6 +705,8 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     assert abs((max(bx) - min(bx)) - (max(oz2) - min(oz2))) < 0.05  # as wide now as it was deep
     ox, oz = [p[0] for p in office["outline"]], [p[1] for p in office["outline"]]
     assert abs(max(ox) - (min(bx) - 0.15)) < 0.05 and abs(max(oz) - max(bz)) < 0.05, built
+    bad = avery.client.put("/v1/scans/house/layout", headers=avery.h, json={"rooms": {"Basement Bath": {"story": 9}}})
+    assert bad.status_code == 400
     bad = avery.client.put("/v1/scans/house/layout", headers=avery.h, json={"rooms": {"Basement Bath": {"turn": 45}}})
     assert bad.status_code == 400 and "90" in bad.text
     assert avery.client.put("/v1/scans/house/layout", headers=avery.h,
@@ -719,6 +723,16 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     assert rooms["Basement Bath"]["placed_by"] == "unplaced"
     kid = people["phones"]["Theo"]
     assert kid.client.put("/v1/scans/house/layout", headers=kid.h, json={"rooms": {}}).status_code == 403
+
+
+def test_a_floor_given_by_hand_moves_the_whole_scan():
+    def plan(name: str, scan: str, **more: Any) -> dict[str, Any]:
+        return {"name": name, "slug": name.lower(), "scan_id": scan, "openings": [], **more}
+
+    plans = [plan("Guest Room", "a", story=0), plan("Guest Bath", "a", story=0), plan("Attic", "a", story=1),
+             plan("Kitchen", "b", story=0)]
+    scans._set_floors(plans, {"guest room": {"story": 1}, "Guest Bath": {"story": 1}, "Kitchen": {"turn": 90}})
+    assert [p["story"] for p in plans] == [1, 1, 2, 0]
 
 
 def test_corrections_by_hand_are_drawn_on_the_house_plan(hub, people, tmp_path, home_client):
@@ -773,6 +787,18 @@ def test_corrections_by_hand_are_drawn_on_the_house_plan(hub, people, tmp_path, 
     room = turned["rooms"][0]
     space = turned["fixes"]["Basement Office"]["spaces"][0]["outline"]
     assert max(p[0] for p in space) < min(p[0] for p in room["outline"])
+
+    # A wall the scan missed on a side drawn open: closed, in the plan's own metres, and only on a real side.
+    plan = {"name": "Den", "openings": [], "objects": [],
+            "walls": [{"id": "wall_1", "a": [0, 0], "b": [3, 0], "open": True},
+                      {"id": "wall_2", "a": [3, 0], "b": [3, 3], "open": True}]}
+    shut = {"walls": [{"a": [0.2, 0.1], "b": [2.8, 0.1]}], "openings": [{"kind": "door", "a": [1, 0], "b": [1.8, 0]}]}
+    fixed = roomkit_fixes.apply(plan, shut, {})
+    assert [w["open"] for w in fixed["walls"]] == [False, True] and fixed["openings"][0]["wall"] == "wall_1"
+    assert plan["walls"][0]["open"] is True
+    side = {"walls": [{"a": [x0, z0], "b": [x1, z0]}]}
+    assert avery.client.put(url, headers=avery.h, json={"rooms": {"Basement Office": side}}).status_code == 400
+    assert roomkit_fixes.moved(shut, lambda q: (q[0] + 1, q[1]))["walls"] == [{"a": [1.2, 0.1], "b": [3.8, 0.1]}]
 
     # Mistakes are refused with a reason, and nothing changes.
     far = {"openings": [{"a": [x1 + 9, z1 + 9], "b": [x1 + 10, z1 + 9]}]}

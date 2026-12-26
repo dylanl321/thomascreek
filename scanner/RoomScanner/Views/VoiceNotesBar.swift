@@ -1,52 +1,57 @@
 import SwiftUI
 
-/// Voice notes during a scan: a toggle that stays on between scans, what the phone points at,
-/// the words being heard, and a short "Saved" line after each note.
-struct VoiceNotesBar: View {
+/// Voice notes during a scan: a switch that stays on between scans.
+struct VoiceButton: View {
     @ObservedObject var voice: VoiceRecorder
     var enabled: Bool
 
     /// Off until turned on once; then every scan starts listening.
     @AppStorage("voiceNotesOn") private var wantsVoice = false
-    @State private var savedText: String?
 
     var body: some View {
-        VStack(spacing: 8) {
-            caption
-            Button {
-                voice.toggle()
-                wantsVoice = voice.isOn
-            } label: {
-                Label(buttonTitle, systemImage: voice.isOn ? "mic.fill" : "mic")
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
-            }
-            .buttonStyle(.bordered)
-            .tint(voice.isOn ? Color.red : Color.white)
-            .disabled(!enabled && !voice.isOn)
-            .accessibilityHint("Say things like: this door leads to the basement stairs.")
+        Button {
+            voice.toggle()
+            wantsVoice = voice.isOn
+        } label: {
+            Label(title, systemImage: voice.isOn ? "mic.fill" : "mic")
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity).padding(.vertical, 8)
         }
-        .padding(.horizontal)
+        .buttonStyle(.bordered)
+        .tint(voice.isOn ? Color.red : Color.white)
+        .disabled(!enabled && !voice.isOn)
+        .accessibilityHint("Say things like: this door leads to the basement stairs.")
         .onAppear { if wantsVoice && enabled { voice.start() } }
-        .onChange(of: voice.justSaved) { _, note in
-            guard let note else { return }
-            savedText = "Saved: \(note.target.kind == "none" ? "" : note.target.label + " · ")“\(note.text)”"
-            voice.justSaved = nil
-        }
         .onChange(of: enabled) { _, on in if !on { voice.stop() } }
     }
 
-    private var buttonTitle: String {
-        let count = voice.notes.count
+    private var title: String {
         switch voice.state {
-        case .listening: return count > 0 ? "Listening · \(count) saved" : "Listening… tap to stop"
-        case .starting: return "Starting microphone…"
-        default: return count > 0 ? "Voice notes · \(count) saved" : "Voice notes"
+        case .listening: "Listening"
+        case .starting: "Starting…"
+        default: "Say it"
         }
+    }
+}
+
+/// While listening: what the phone points at, the words being heard, and a short "Saved" line after each note.
+struct VoiceCaption: View {
+    @ObservedObject var voice: VoiceRecorder
+    @State private var savedText: String?
+
+    var body: some View {
+        caption
+            .onChange(of: voice.justSaved) { _, note in
+                guard let note else { return }
+                savedText = "Saved: \(note.target.kind == "none" ? "" : note.target.label + " · ")“\(note.text)”"
+                voice.justSaved = nil
+            }
     }
 
     @ViewBuilder private var caption: some View {
         if case .unavailable(let message) = voice.state {
             bubble { Text(message).font(.footnote) }
+                .padding(.horizontal)
         } else if voice.state == .listening {
             bubble {
                 VStack(alignment: .leading, spacing: 4) {
@@ -62,12 +67,15 @@ struct VoiceNotesBar: View {
                                 self.savedText = nil
                             }
                     } else {
-                        Text("Point at a door or a spot and say what it is: “this door leads to the basement stairs”, “this is the entryway”.")
+                        Text("Point at something and say what it is: “this door goes to the basement stairs”.")
                             .font(.footnote).foregroundStyle(.secondary).lineLimit(3)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(.horizontal)
+        } else {
+            Color.clear.frame(height: 0)
         }
     }
 

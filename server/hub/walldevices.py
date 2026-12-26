@@ -577,8 +577,10 @@ class WallDevices:
         return sorted(out, key=lambda e: (not e.startswith("climate."), self.name(e)))
 
     def _room_line(self, area: str, seen: list[str], rows: list[str]) -> dict[str, Any]:
-        on = sum(1 for e in rows if kind_for(self._state(e)) in ("light", "fan", "switch")
-                 and self._state(e).get("state") == "on")
+        # Lights, fans and switches each by their name: "6 on" beside a bar that said "5 of 6 on" read as a mistake.
+        kinds = [kind_for(self._state(e)) for e in rows if self._state(e).get("state") == "on"]
+        on = ", ".join(f"{n} {k}{'s' if n != 1 else ''}" if k != "switch" else f"{n} switch{'es' if n != 1 else ''}"
+                       for k in ("light", "fan", "switch") if (n := kinds.count(k)))
         quiet = sum(1 for e in rows if self._state(e).get("state") == "unavailable")
         temps = self._temps(seen, rows)
         said = [self.words(temps[0])[0]] if temps else []
@@ -733,6 +735,12 @@ class WallDevices:
         plugs = [e for e in controlled if e.startswith(("fan.", "switch."))]
         lamps = [c for e in lights if (c := self.lamp(s, e))]
         toggles = [c for e in plugs if (c := self.lamp(s, e))]
+        # On the room's own page the room goes without saying, so what tells two lamps apart comes first.
+        own = str(home.areas[area].get("name") or area)
+        brief = [self.hub.wall_map._short(c["title"], own) for c in lamps + toggles]
+        for c, short in zip(lamps + toggles, brief, strict=True):
+            if brief.count(short) == 1:
+                c["title"] = short
         doors = [c for e in controlled if (c := self.door(s, e))]
         heat = {e: d for e in controlled if e.startswith("climate.") and (d := self.dial(s, e))}
         done = {c["target"] for c in lamps + toggles + doors} | set(heat)

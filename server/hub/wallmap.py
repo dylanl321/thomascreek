@@ -315,11 +315,15 @@ class WallMap:
         # the measured rooms, each on the floor its room in the house is on
         measured: list[tuple[dict[str, Any], str | None]] = []
         linked: set[str] = set()
-        for sc in sorted(self._scanned(), key=lambda r: (-len(shapes.words(r["name"])), r["name"])):
+        # A scan with a room's very name comes first: "Master Closet" is not the Master.
+        same = {scans._room_key(str(a["name"])) for a in areas.values()} | set(layout["links"])
+        for sc in sorted(self._scanned(), key=lambda r: (scans._room_key(r["name"]) not in same,
+                                                         -len(shapes.words(r["name"])), r["name"])):
             of = self._link(sc["name"], areas, layout["links"], linked)
             if of:
                 linked.add(of)
             measured.append((sc, of))
+        measured = self._whole(measured, saved)
         votes: dict[int, Counter[str]] = {}
         for sc, of in measured:
             if of and floor_of(of) != REST:
@@ -437,6 +441,31 @@ class WallMap:
             said.append(f"Where {listing(sorted(adrift))} {'sits' if len(adrift) == 1 else 'sit'} on this floor is a "
                         "guess.")
         return " ".join(said) or None
+
+    def _whole(self, measured: list[tuple[dict[str, Any], str | None]], saved: dict[str, Any]
+               ) -> list[tuple[dict[str, Any], str | None]]:
+        """A model that shows two scanned rooms in one stands over both, and they are one room here: the kitchen's has
+        the laundry in it, which would be there twice."""
+        out = list(measured)
+        for part in measured:
+            a = wallmodel.PART_OF.get(scans._room_key(part[0]["name"]))
+            of = next((m for m in out if m[1] == a and m[0]["story"] == part[0]["story"]), None)
+            if part[1] or not a or a not in self.models or of is None or \
+                    not shapes.near(part[0]["outline"], of[0]["outline"]):
+                continue
+            others = [m[0]["outline"] for m in measured
+                      if m[0]["story"] == of[0]["story"] and m[1] != a and m is not part]
+            both = {**of[0], **{k: [*of[0][k], *part[0].get(k, [])] for k in of[0]
+                                if k not in ("name", "story", "spaces", "label") and isinstance(of[0][k], list)}}
+            row, model = saved.get(a) or {}, self.models[a]
+            turn = int(row["turn"]) // 90 if "turn" in row else wallmodel.likely_turn(model, both)
+            if (at := wallmodel.beside(model, both, turn, others)) is None:
+                continue
+            x0, z0, x1, z1 = at
+            both["outline"] = shapes.box(x0, z0, x1 - x0, z1 - z0)
+            out[out.index(of)] = both, a
+            out.remove(part)
+        return out
 
     def _raise(self, r: dict[str, Any], row: dict[str, Any]) -> None:
         """The room in 3D: its own model, or its walls raised from the drawing."""

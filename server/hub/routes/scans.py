@@ -11,7 +11,7 @@ DELETE /v1/scans/{id}                  admin only
 GET    /v1/scans/house                 every ready scan joined into one house:
                                        {house: {rooms, stories, notes, scans}, plan_url}
 GET    /v1/scans/house/plan.svg        the whole-house floor plan, 404 until a scan is ready
-PUT    /v1/scans/house/layout          {rooms: {name: {beside, side, align, turn} | null}} places rooms by
+PUT    /v1/scans/house/layout          {rooms: {name: {beside, side, align, turn, story} | null}} places rooms by
                                        hand -> {house}
 GET    /v1/scans/house/fixes           {fixes, rooms}: corrections made by hand, and what the scans put in each room
 PUT    /v1/scans/house/fixes           {rooms: {name: {hide, openings, stairs, items, spaces, label, title} | null}}:
@@ -174,6 +174,7 @@ class RoomSpot(BaseModel):
     side: str = Field(default="below", max_length=10)
     align: str = Field(default="start", max_length=10)
     turn: int | None = None  # degrees clockwise as seen on the plan; without beside it only turns the room
+    story: int | None = None  # -1 basement, 0 main floor, 1 upstairs: every room of this room's scan goes there
 
 
 class LayoutBody(BaseModel):
@@ -210,6 +211,11 @@ class FixedOpening(BaseModel):
     double: bool = False
 
 
+class FixedWall(BaseModel):
+    a: Point
+    b: Point
+
+
 class FixedStairs(BaseModel):
     a: Point  # the foot of the flight
     b: Point  # the top
@@ -229,6 +235,7 @@ class FixedSpace(BaseModel):
 
 class RoomFixes(BaseModel):
     hide: list[str] = Field(default_factory=list, max_length=100)
+    walls: list[FixedWall] = Field(default_factory=list, max_length=20)  # a side drawn open that has a wall
     openings: list[FixedOpening] = Field(default_factory=list, max_length=40)
     stairs: list[FixedStairs] = Field(default_factory=list, max_length=6)
     items: list[FixedItem] = Field(default_factory=list, max_length=80)

@@ -94,6 +94,8 @@ struct Manifest: Codable {
     var voiceNotesFile: String?
     /// "rooms" or "walkthrough" (ScanMode). Missing means "rooms".
     var scanMode: String?
+    /// The floor the scan started on: -1 basement, 0 main floor, 1 upstairs. `rooms[].level` counts from it.
+    var startFloor: Int?
     /// Ends of stairs, marked by hand or found from the phone's height.
     var stairs: [StairMark]?
     /// `doorlinks.json` when any door has a "leads to".

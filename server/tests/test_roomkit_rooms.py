@@ -1,4 +1,5 @@
 """Room separation, stories and stairs, door links, object photos and pipeline.convert."""
+import math
 import json
 import os
 import tempfile
@@ -125,6 +126,43 @@ class SeparationTests(unittest.TestCase):
         self.assertEqual([o["kind"] for o in by["Bedroom"]["openings"]], ["door"])
         self.assertFalse(any(x["open"] for p in plans for x in p["walls"]))
 
+    def test_drawn_rooms_stay_where_they_were_drawn(self):
+        """An L-shaped hall round a closet: its bounding box covers the closet, and nudging by boxes pushed the rooms
+        round it apart on the whole-house plan."""
+        w = World(angle_deg=8, noise=0.0)
+        floors = [[(0, 0), (8, 0), (8, 8), (0, 8)]]
+        walls = [((0, 0), (8, 0)), ((8, 0), (8, 8)), ((8, 8), (0, 8)), ((0, 8), (0, 0)), ((3, 1.5), (3, 8)),
+                 ((3, 1.5), (3.6, 1.5)), ((3.6, 1.5), (3.6, 8)), ((4.7, 0), (4.7, 8)), ((3, 2.6), (3.6, 2.6))]
+        cap = capture_json(w, floors, walls)
+
+        def area(name, pts):
+            return {"room_index": 0, "name": name, "outline": [w.pt(p) for p in pts]}
+
+        def box(name, x0, z0, x1, z1):
+            return area(name, [(x0, z0), (x1, z0), (x1, z1), (x0, z1)])
+
+        k = 0.075
+        drawn = [box("Kitchen", k, k, 3 - k, 8 - k), box("Closet", 3 + k, 2.6 + k, 3.6 - k, 8 - k),
+                 area("Hall", [(3 + k, k), (4.7 - k, k), (4.7 - k, 8 - k), (3.6 + k, 8 - k), (3.6 + k, 1.5 - k),
+                               (3 + k, 1.5 - k)]),
+                 box("Living Room", 4.7 + k, k, 8 - k, 8 - k)]
+        plans, _ = build_plans(self.pkg([("Main floor", "", cap)]), areas=drawn)
+        rooms = {r["name"]: r["outline"] for r in assemble(plans)["rooms"]}
+        self.assertEqual(len(rooms), 4)
+
+        def span(name):
+            return [sorted(p[i] for p in rooms[name])[j] for i in (0, 1) for j in (0, -1)]
+
+        # the plan may be turned, so compare distances between middles with the ones drawn
+        def middle(name):
+            x0, x1, z0, z1 = span(name)
+            return ((x0 + x1) / 2, (z0 + z1) / 2)
+
+        want = {"Kitchen": (1.5, 4), "Closet": (3.3, 5.3), "Hall": (3.85, 4), "Living Room": (6.35, 4)}
+        for a in want:
+            for b in want:
+                self.assertAlmostEqual(math.dist(middle(a), middle(b)), math.dist(want[a], want[b]), delta=0.08)
+
     def test_section_labels_name_the_rooms(self):
         w = World(angle_deg=40)
         cap = capture_json(w, TWO, TWO_WALLS, doors=[(4, 0.5, 0.9, "door")],
@@ -166,6 +204,13 @@ class SeparationTests(unittest.TestCase):
         # areas still come out of the open plan
         plans, _ = build_plans(self.pkg([("Great Room", "", wide)], name="p3"))
         self.assertEqual(sorted(a["name"] for a in plans[0]["areas"]), ["Kitchen", "Living Room"])
+
+    def test_the_floor_picked_before_the_scan_is_where_it_starts(self):
+        cap = capture_json(World(angle_deg=5), TWO, TWO_WALLS)
+        plans, _ = build_plans(self.pkg([("Guest Room", "", cap)], name="up", extra={"startFloor": 1}))
+        self.assertEqual({p["story"] for p in plans}, {1})
+        plans, _ = build_plans(self.pkg([("Guest Room", "", cap)], name="odd", extra={"startFloor": "up"}))
+        self.assertFalse(any("story" in p for p in plans))
 
     def test_no_split_rooms_keeps_the_capture_whole(self):
         w = World(angle_deg=5)

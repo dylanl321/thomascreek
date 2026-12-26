@@ -2,24 +2,25 @@ import RoomPlan
 import SwiftUI
 import UIKit
 
-/// Say which room it is -> scan -> saved package. No other questions.
+/// Say which room you start in -> walk, tapping Next room -> saved package.
 struct ScanFlowView: View {
     @EnvironmentObject private var library: RoomLibrary
     let onDone: (ScanSummary?) -> Void
 
     @State private var text = ""
-    @State private var walkthrough = false
+    /// Kept between scans: the next room is usually on the same floor.
+    @AppStorage("scanFloor") private var floor = 0
     @State private var controller: ScanController?
     @State private var saving = false
     @State private var errorText: String?
     @State private var skippedText: String?
     @State private var savedSummary: ScanSummary?
-    @FocusState private var focused: Bool
+    @StateObject private var names = HouseNames()
 
     var body: some View {
         ZStack {
             if let controller {
-                ScanningScreen(controller: controller, onCancel: {
+                ScanningScreen(controller: controller, names: names, onCancel: {
                     controller.cancel()
                     onDone(nil)
                 })
@@ -34,6 +35,7 @@ struct ScanFlowView: View {
                 }
             }
         }
+        .task { await names.load() }
         .alert("Something went wrong", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK") { onDone(nil) }
         } message: {
@@ -49,34 +51,16 @@ struct ScanFlowView: View {
     private var describeScreen: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 18) {
-                Text(walkthrough ? "Where are you starting?" : "Which room is this?")
-                    .font(.largeTitle.bold())
-                Text(walkthrough ? "Optional. Walk through the rooms one after another; they're split up for you."
-                                 : "One line is enough: the room and how it connects.")
+                Text("Which room are you in?").font(.largeTitle.bold())
+                Text("Scan just this room, or keep walking and tap Next room each time you step into another one.")
                     .foregroundStyle(.secondary)
-                TextField("Guest bath, through the door on the left wall of the bedroom", text: $text, axis: .vertical)
-                    .font(.title3)
-                    .lineLimit(2...5)
-                    .padding(14)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-                    .focused($focused)
-                    .submitLabel(.go)
-                    .onSubmit(start)
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Label("Saved as \(RoomLibrary.roomName(from: text))", systemImage: "tag")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                Picker("Floor", selection: $floor) {
+                    Text("Basement").tag(-1)
+                    Text("Main floor").tag(0)
+                    Text("Upstairs").tag(1)
                 }
-                Label("Tap the mic on the keyboard to say it instead of typing.", systemImage: "mic")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Toggle(isOn: $walkthrough) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Several rooms in one walk").font(.headline)
-                        Text("Tap New room as you step into each room, no questions. Stairs start a new room on their own.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
+                .pickerStyle(.segmented)
+                RoomNamePicker(text: $text, suggestions: names.suggestions(floor: floor, leavingOut: []))
                 Spacer()
                 Button(action: start) {
                     Label("Start scanning", systemImage: "viewfinder")
@@ -93,14 +77,11 @@ struct ScanFlowView: View {
                     Button("Cancel") { onDone(nil) }
                 }
             }
-            .onAppear { focused = true }
         }
     }
 
     private func start() {
-        focused = false
-        let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let controller = ScanController(description: description, mode: walkthrough ? .walkthrough : .rooms)
+        let controller = ScanController(name: text.trimmingCharacters(in: .whitespacesAndNewlines), startFloor: floor)
         controller.onComplete = { output in
             saving = true
             // Keep saving if the phone is locked or the app is left right after Done.
@@ -115,7 +96,7 @@ struct ScanFlowView: View {
                     } else {
                         // The save overlay hid the notice; say it now, before showing the result.
                         savedSummary = summary
-                        skippedText = "RoomPlan couldn't build \(output.skippedRooms.joined(separator: ", ")). "
+                        skippedText = "\(output.skippedRooms.joined(separator: ", ")) couldn't be built. "
                             + "Scan \(output.skippedRooms.count == 1 ? "it" : "them") again as a new scan."
                     }
                 } catch {
@@ -128,22 +109,23 @@ struct ScanFlowView: View {
     }
 }
 
+/// The camera, one name at the top and two big buttons: Next room and Done. Next room, a door and a new name open
+/// a card at the bottom, so the scan keeps running and stays in view.
 private struct ScanningScreen: View {
     @ObservedObject var controller: ScanController
+    @ObservedObject var names: HouseNames
     let onCancel: () -> Void
 
-    @State private var askingNext = false
-    @State private var nextText = ""
-    @State private var marking = false
+    private enum Card { case next, rename, door }
+    @State private var card: Card?
     @State private var showingRooms = false
     @State private var confirmingCancel = false
     @StateObject private var heat = ThermalWatch()
     @Environment(\.scenePhase) private var scenePhase
 
-    /// Voice notes keep listening between rooms; they stop once the scan is done or failed.
-    private var voiceAllowed: Bool {
-        if case .failed = controller.phase { return false }
-        return true
+    private var isFailed: Bool {
+        if case .failed = controller.phase { return true }
+        return false
     }
 
     var body: some View {
@@ -152,136 +134,44 @@ private struct ScanningScreen: View {
                 .ignoresSafeArea()
 
             VStack {
-                HStack {
-                    Button("Cancel") {
-                        if controller.hasProgress, !isFailed {
-                            confirmingCancel = true
-                        } else {
-                            onCancel()
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.white)
-                    Spacer()
-                    Button {
-                        showingRooms = true
-                    } label: {
-                        Label(roomChip, systemImage: controller.level == 0 ? "square.split.bottomrightquarter" : "figure.stairs")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
-                    }
-                    .foregroundStyle(.primary)
-                    if controller.areaCount + controller.markCount > 0 {
-                        Label("\(controller.areaCount + controller.markCount)", systemImage: "mappin.and.ellipse")
-                            .font(.subheadline.monospacedDigit())
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
-                    }
-                    Label("\(controller.photoCount)", systemImage: "camera")
-                        .font(.subheadline.monospacedDigit())
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                .padding()
-                if let alert = controller.alertNotice {
-                    Button { controller.alertNotice = nil } label: {
-                        Label(alert, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .multilineTextAlignment(.leading)
-                            .padding(12)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal)
-                    .accessibilityHint("Tap to dismiss")
-                }
-                if let warning = heat.warning {
-                    Label(warning, systemImage: "thermometer.high")
-                        .font(.footnote)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.orange.opacity(0.85), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                if let notice = controller.notice {
-                    Text(notice)
-                        .font(.footnote)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .task(id: notice) {
-                            // Keyed by the text, so a second notice gets its own 4 seconds.
-                            try? await Task.sleep(for: .seconds(4))
-                            if controller.notice == notice { controller.notice = nil }
-                        }
-                }
+                topBar
+                messages
                 Spacer()
                 if controller.phase == .processing {
-                    ProgressView("Processing…")
+                    ProgressView(controller.finishingScan ? "Saving your scan…" : "Saving \(controller.finishing). Keep walking.")
                         .padding()
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                }
-                if controller.phase == .waitingForNextRoom {
-                    VStack(spacing: 12) {
-                        Text("\(controller.finishedRooms.last ?? "Room") is done.").font(.headline)
-                        Text("Walk to \(controller.currentRoomName ?? "the next room") (or up or down the stairs), then tap Start.")
-                            .multilineTextAlignment(.center)
-                        Button {
-                            controller.startNextRoom()
-                        } label: {
-                            Label("Start", systemImage: "viewfinder")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity).padding(.vertical, 8)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .padding()
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal)
                 }
                 if case .failed(let message) = controller.phase {
                     Text(message)
                         .padding()
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .padding(.horizontal)
                     Button("Close", action: onCancel).buttonStyle(.borderedProminent)
-                }
-                VoiceNotesBar(voice: controller.voice, enabled: voiceAllowed)
-                Button {
-                    marking = true
-                } label: {
-                    Label("Mark room, door or stairs", systemImage: "mappin.and.ellipse")
-                        .frame(maxWidth: .infinity).padding(.vertical, 8)
-                }
-                .buttonStyle(.bordered)
-                .tint(.white)
-                .disabled(controller.phase != .scanning)
-                .padding(.horizontal)
-                HStack(spacing: 14) {
-                    Button {
-                        if controller.mode == .walkthrough {
-                            controller.newRoomQuietly()
-                        } else {
-                            nextText = ""
-                            askingNext = true
-                        }
-                    } label: {
-                        Label(controller.mode == .walkthrough ? "New room" : "Next room", systemImage: "arrow.right.square")
-                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .padding(.bottom)
+                } else {
+                    switch card {
+                    case .next:
+                        RoomCard(title: "Which room are you walking into?", action: "Start this room",
+                                 suggestions: names.suggestions(floor: controller.floor, leavingOut: controller.usedNames),
+                                 openTo: controller.currentRoomName ?? "this room",
+                                 onDone: { name, open in
+                                     controller.nextRoom(name: name, openPlan: open)
+                                     card = nil
+                                 }, onClose: { card = nil })
+                    case .rename:
+                        RoomCard(title: "Which room is this?", action: "Save",
+                                 suggestions: names.suggestions(floor: controller.floor, leavingOut: controller.usedNames), openTo: nil,
+                                 onDone: { name, _ in
+                                     controller.renameCurrent(name)
+                                     card = nil
+                                 }, onClose: { card = nil })
+                    case .door:
+                        DoorCard(controller: controller) { card = nil }
+                    case nil:
+                        buttons
                     }
-                    .buttonStyle(.bordered)
-                    .tint(.white)
-                    .disabled(controller.phase != .scanning)
-                    Button {
-                        controller.finish()
-                    } label: {
-                        Label("Done", systemImage: "checkmark")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(controller.phase != .scanning && controller.phase != .waitingForNextRoom)
                 }
-                .padding()
             }
         }
         .onAppear {
@@ -293,41 +183,136 @@ private struct ScanningScreen: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { controller.returnedToForeground() }
         }
+        .onChange(of: controller.askRoomName) { _, ask in
+            guard ask else { return }
+            card = .rename
+            controller.askRoomName = false
+        }
         .confirmationDialog("Throw away this scan?", isPresented: $confirmingCancel, titleVisibility: .visible) {
             Button("Throw away", role: .destructive, action: onCancel)
             Button("Keep scanning", role: .cancel) {}
         } message: {
-            Text("The rooms, photos and marked areas from this scan won't be saved. Tap Done to keep them.")
-        }
-        .alert("Which room is next?", isPresented: $askingNext) {
-            TextField("Kitchen, through the opening behind the couch", text: $nextText)
-            Button("Finish this room") { controller.nextRoom(description: nextText) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This room is finished first. Then walk to the next one and tap Start. The rooms are lined up automatically.")
-        }
-        .sheet(isPresented: $marking) {
-            MarkSheet(controller: controller)
+            Text("The rooms and photos from this scan won't be saved. Tap Done to keep them.")
         }
         .sheet(isPresented: $showingRooms) {
             FinishedRoomsSheet(controller: controller)
         }
     }
-}
 
-private extension ScanningScreen {
-    /// "Room 3 · Kitchen", or "Room 3" before it has a name.
-    var roomChip: String {
-        let number = "Room \(controller.finishedRooms.count + 1)"
-        guard let name = controller.currentRoomName else { return number }
-        return "\(number) · \(name)"
+    private var topBar: some View {
+        HStack {
+            Button("Cancel") {
+                if controller.hasProgress, !isFailed {
+                    confirmingCancel = true
+                } else {
+                    onCancel()
+                }
+            }
+            .buttonStyle(.bordered)
+            .tint(.white)
+            Spacer()
+            Button { card = .rename } label: {
+                Label(controller.currentRoomName ?? "Name this room", systemImage: "pencil")
+                    .font(.headline)
+                    .lineLimit(1)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .foregroundStyle(.primary)
+            .disabled(isFailed || controller.finishingScan)
+            .accessibilityHint("Change the name of the room you're scanning")
+            Spacer()
+            if controller.finishedRooms.isEmpty {
+                Label("\(controller.photoCount)", systemImage: "camera")
+                    .font(.subheadline.monospacedDigit())
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+            } else {
+                Button { showingRooms = true } label: {
+                    Label("\(controller.finishedRooms.count) done", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.monospacedDigit())
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .foregroundStyle(.primary)
+            }
+        }
+        .padding()
     }
-}
 
-private extension ScanningScreen {
-    var isFailed: Bool {
-        if case .failed = controller.phase { return true }
-        return false
+    @ViewBuilder private var messages: some View {
+        if let alert = controller.alertNotice {
+            Button { controller.alertNotice = nil } label: {
+                Label(alert, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .multilineTextAlignment(.leading)
+                    .padding(12)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal)
+            .accessibilityHint("Tap to dismiss")
+        }
+        if let warning = heat.warning {
+            Label(warning, systemImage: "thermometer.high")
+                .font(.footnote)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.orange.opacity(0.85), in: Capsule())
+                .foregroundStyle(.white)
+        }
+        if let notice = controller.notice {
+            HStack(spacing: 12) {
+                Text(notice).font(.subheadline.weight(.semibold))
+                if controller.lastMark != nil {
+                    Button("Undo") { controller.undoLastMark() }.font(.subheadline)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: Capsule())
+            .padding(.horizontal)
+            .task(id: notice) {
+                // Keyed by the text, so a second notice gets its own 5 seconds.
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                if controller.notice == notice { controller.clearNotice() }
+            }
+        }
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 12) {
+            VoiceCaption(voice: controller.voice)
+            HStack(spacing: 12) {
+                VoiceButton(voice: controller.voice, enabled: !isFailed)
+                Button { card = .door } label: {
+                    Label("Door or stairs", systemImage: "door.left.hand.open")
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+                .disabled(controller.phase != .scanning)
+            }
+            .padding(.horizontal)
+            HStack(spacing: 12) {
+                Button { card = .next } label: {
+                    Label("Next room", systemImage: "arrow.right")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(controller.phase != .scanning)
+                Button { controller.finish() } label: {
+                    Label("Done", systemImage: "checkmark")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+                .disabled(controller.phase != .scanning)
+            }
+            .padding(.horizontal)
+            .padding(.bottom)
+        }
     }
 }
 

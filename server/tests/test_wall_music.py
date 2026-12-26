@@ -351,3 +351,16 @@ def test_the_small_tile_opens_the_page(hub, house):
     assert "images" not in t["card"] and "rows" not in t["card"], "the app would drop the words"
     assert t["card"]["big"] == "Zoo" and t["card"]["sub"] == "Snow · Office" and t["open"] == f"music:{OFFICE}"
     assert {b["params"]["command"] for b in t["card"]["buttons"]} == {"prev", "pause", "next"}
+
+
+def test_a_tile_that_names_its_speaker_stays_with_it(hub, house):
+    _plays(hub, LIVING, "TV", source="TV")
+    names = {"office": {"player": "Office"}, "any": {}}
+    got = {}
+    for k, params in names.items():
+        hub.wall.save_screen(k, {"layout": [{"tile": "music", "x": 0, "y": 0, "w": 7, "h": 8, "params": params}]})
+        hub.wall.assign(house.device_id, k)
+        got[k] = house.client.get("/v1/wall/data", headers=house.h).json()["tiles"]["music@0,0"]
+    assert got["office"]["card"]["big"] == "Pick some music" and got["office"]["open"] == f"music:{OFFICE}"
+    assert got["office"]["line"] == "Also in Living Room"
+    assert got["any"]["card"]["big"] == "TV sound"

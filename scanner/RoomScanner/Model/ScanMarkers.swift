@@ -4,10 +4,9 @@ import simd
 
 /// How a scan session was run. Stored as `manifest.scanMode`.
 enum ScanMode: String, Codable, Hashable {
-    /// One room per pass, each named with "Next room" (the original flow).
+    /// One room per pass, each started with "Next room".
     case rooms
-    /// One walk through several rooms. Passes start with "New room" (no questions), on their own when
-    /// the phone goes up or down a floor, and the hub splits each pass into rooms by its walls and doors.
+    /// Older scans: several unnamed rooms per pass, split by the hub at walls and doors.
     case walkthrough
 }
 

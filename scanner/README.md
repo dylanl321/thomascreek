@@ -6,11 +6,10 @@ stylized dollhouse models used by the Thomas Creek app. It's a separate app (bun
 
 ## How it works
 
-1. **Say which room it is.** One line, typed or dictated with the keyboard mic, e.g.
-   "Guest bath, through the door on the left wall of the bedroom." The room name comes from the
-   first phrase ("Guest Bath").
+1. **Pick the floor and the room you're in** from the names on screen, or type one. For a whole floor, keep walking and
+   tap **Next room** in each doorway.
 2. **Scan.** Apple's RoomPlan coaching UI. The app takes photos on its own about every 1.5 s
-   when the phone has moved or turned enough (up to 40 per room).
+   when the phone has moved or turned enough (limits in `PhotoCapturer`).
 3. **Done.** RoomBuilder processes the room, colors are sampled from the photos, and a cartoony
    dollhouse preview appears that you can spin around.
 4. **Send.** The share button sends the zip (AirDrop to the Mac, Save to Files, iCloud Drive).
@@ -21,33 +20,27 @@ On a saved scan, the **…** menu renames it (fixes a name the description got w
 rewritten, the folder id stays) or deletes it after a confirmation. The **ⓘ** button on the home
 screen has scanning tips, space used and the app version.
 
-**Next room** (optional) finishes the current room and keeps the same AR session, so rooms line up
-automatically and are merged with StructureBuilder. The app then waits: walk to the next room (or up
-or down the stairs) and tap **Start**, so the walk there isn't scanned into either room. The chip at
-the top ("Room 3 · Kitchen") opens the list of rooms finished so far.
-
-**Several rooms in one walk** (switch on the first screen) is the walkthrough mode: **New room**
-starts the next room at once with no questions, as you step into it. Unnamed rooms take the name of
-the first spot marked in them ("Room 2" otherwise), and the hub splits each pass further by its
-walls and doors.
+**Next room** finishes the current room and asks which room you are walking into (one tap: the names come
+from the hub's house plan, then common ones). The next room starts on its own as you walk in; nothing else to tap.
+It keeps the same AR session, so rooms line up automatically and are merged with StructureBuilder. **No wall
+between them** keeps one pass for an open space and records where each part was walked (`manifest.areas`), so
+the hub cuts it there; picking an earlier part again goes back to it. The name at the top is the room being
+scanned: tap it to change it. "3 done" lists the finished rooms, and a tap there fixes a name.
 
 **Stairs.** The app watches the phone's height. Going up or down a floor (more than 1.7 m, held for
 1.5 s) starts a new room on its own, because RoomPlan builds one floor per pass, and records both
 ends of the stairs (`manifest.stairs`, `source: "auto"`). Each room records its floor in
-`rooms[].level` (0 where the scan started, 1 one up, -1 one down). **Mark › Bottom/Top of the
-stairs** marks the ends by hand.
+`rooms[].level` (0 where the scan started, 1 one up, -1 one down), then asks which room it is.
 
-**Doors.** Standing in a doorway, **Mark › Door to …** says where it goes ("Kitchen", "Basement
-stairs", outside); the marker is tied to the nearest door RoomPlan built (within 1.5 m). After the
+**Door or stairs.** Only for places you don't walk into. Standing in the doorway, one tap says where it goes
+(Closet, Outside, Garage, Basement stairs, or a typed name); the marker is tied to the nearest door RoomPlan built
+(within 1.5 m). Open stairs you don't climb are marked at the first step. Undo is in the message that follows. After the
 scan, **Doors** on the scan's page shows each room's plan with numbered doors and openings; pick
 another room of the scan, Outside, or any name. Picking a room of the same scan joins the two
 rooms through that door; any other name labels a place not scanned yet. Edits rewrite
 `doorlinks.json` and re-zip the package.
 
-**Mark › This room is…** (optional) names the spot you're standing in. In a big open space, stand in each part
-and mark it ("Kitchen", "Dining nook"): the Mac tools split the space there. When the scan reaches
-through a doorway into a hall or the next room, stand there and tap **Not this room**: the tools cut
-that part off. If RoomPlan can't build one room of a multi-room session, that room is skipped with a
+If RoomPlan can't build one room of a multi-room session, that room is skipped with a
 short notice, and its description, photos and markers go with it.
 
 ## Scan package (schema version 2)

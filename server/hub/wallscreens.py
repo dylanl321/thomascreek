@@ -91,7 +91,7 @@ CHILD_NOT = frozenset((
     "doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on", "ovens",
     "radar", "batteries", "appliances", "console", "fridge", "house_mode", "media", "printer", "room_temps",
     "rooms_bar", "music", "timers", "glance", "house_3d", "media_lights",
-    "floor", "coming_up"))
+    "floor", "coming_up", "goodnight"))
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 SKY_FROM = (0, 8, 0)            # and the first that draws the weather behind the tiles without painting them again
@@ -879,6 +879,8 @@ class WallScreens:
                                 # For what the tablet lists by itself from /v1/home: rooms, lamps.
                                 "opens": self.hub.wall_pages.kinds_for(s),
                                 **extra}
+        if sleep := self.hub.wall_sleep.body(s, device_id):
+            body["sleep"] = sleep  # the hours its screen is off, whichever screen is up (hub/wallsleep.py)
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
 

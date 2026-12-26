@@ -254,6 +254,11 @@ def build_plans(pkg: ScanPackage, *, door_links: Optional[List[Dict]] = None, na
         phone = _numbers_from_phone(pieces)
         if phone:
             stories = list(phone)
+    start = _start_floor(pkg)
+    if start is not None and pieces:
+        shift = start - (stories[0] or 0)  # the first piece is where the scan started
+        stories = [(s or 0) + shift for s in stories]
+        numbers = [n + shift for n in numbers]
     _stairs_hints(pkg, pieces, level_ys)
     plans: List[Dict] = []
     notes: List[str] = []
@@ -274,6 +279,12 @@ def build_plans(pkg: ScanPackage, *, door_links: Optional[List[Dict]] = None, na
     _mark_shared_doors(plans)
     notes += apply_door_links(pkg, plans, links)
     return plans, notes
+
+
+def _start_floor(pkg: ScanPackage) -> Optional[int]:
+    """The floor the person said they started on (manifest `startFloor`): -1 basement, 0 main floor, 1 upstairs."""
+    v = pkg.manifest.get("startFloor")
+    return v if isinstance(v, int) and not isinstance(v, bool) and -3 <= v <= 5 else None
 
 
 def _numbers_from_phone(pieces: List[Piece]) -> Optional[List[int]]:

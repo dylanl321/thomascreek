@@ -28,6 +28,7 @@ draws.
   "picked": {"screen": "family_day", "why": "School morning", "by": "rules|ai|moments"},
   "house_mode": {"id": "morning_rush", "name": "Morning rush", "...": "..."},
   "light": {"color": "#FFAA00", "level": 0.5, "pulse": true},
+  "sleep": {"on": true, "from": "22:00", "to": "06:30", "wake_s": 10, "set": true},
   "rev": "3f2a9c01d4e5b6a7"
 }
 ```
@@ -42,6 +43,19 @@ RGB strip, never a house light.
 
 When an admin saves a screen or theme, `/v1/events` sends `{"type":"wall_screen","data":{"id":..}}` and the tablet
 asks again with `If-None-Match`. It also asks again on every `house_mode` event, since the mode can swap the screen.
+
+## Hours with the screen off
+
+`sleep` (`hub/wallsleep.py`, app 0.9.7) is one setting per tablet, whichever screen is up. While `on`, the screen is off from
+`from` to `to`, by the tablet's own clock in the house's time zone, so a hub that is away changes nothing. A touch lights it and
+does nothing else; `wake_s` after the last touch it is off again. The doorbell lights it, and so does a kitchen timer started
+on that tablet; movement and somebody walking past don't. The tablet's edge light is off with it. Without a screen from the hub (just started, not joined) the
+tablet stays lit, so it never stands dark in the day.
+
+A tablet in a bedroom, or in a child's room, starts with 10 PM to 6:30 AM; every other one stays on until somebody chooses. It is
+set on the Wall tablets page and, where `set` is true, on the tablet: the moon on the bottom bar opens the page `sleep:`, whose
+controls send the action `wall.sleep` with one of `on, from, to, wake_s`. It changes only the tablet it is sent from. A child's
+tablet can't. A change sends `wall_screen` and `wall_page`.
 
 ## A child's own room: the kids' version
 
@@ -167,10 +181,13 @@ of `icon, art, big, sub, tone, progress` · `text` · `columns[{top, icon, art, 
 `tone` is `ok, warn, alert, accent`; `at` counts down;
 `tick` goes back to `POST /v1/wall/tick` with `done`; `hide: true` draws nothing at all.
 
-`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, house_3d, lights_on, open_things, heads_up,
+`radar, rain, outside, hourly, forecast, warnings, wear, sun, moon, outlook, calendar, meals, shopping, appliances, ovens, printer, thermostats, house_3d, lights_on, goodnight, open_things, heads_up,
 bins, trips, days_until, games, bedtimes, house_mode, activity, systems, room_temps, fridge, batteries, question, note, photo,
 my_day, my_lights, sleep, call_grownup`
 
+- `goodnight` is one button that asks for a second tap: lights off outside the children's rooms and doors locked, or the
+  hub's `goodnight_mode` where one is set. It never closes the garage; with nothing left to do it names one left open.
+- `music` with a `player` stays with that speaker; without one it shows what plays elsewhere while its own is quiet.
 - `loop` is pictures played as a film: one every `ms`, the last held `hold_ms`, and a tap shows the next of its `views`. An
   app that can't play one shows `images`, the newest picture. Each picture's address holds its time and never changes.
 - **Radar** (`hub/wallradar.py`): `GET /v1/wall/radar/{near|region}/{UTC time}/{w}x{h}.jpg`, the Weather page's radar over a

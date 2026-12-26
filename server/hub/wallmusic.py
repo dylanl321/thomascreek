@@ -872,7 +872,9 @@ class WallMusic:
             return {"title": "Music", "line": st["line"], "card": {}}
         here = next((g for g in groups if st.get("mine") in g["members"]), None)
         g = here or groups[0]
-        if g["state"] == "idle" and groups[0]["state"] == "playing":
+        # A tile that names its speaker is about that one: the living room's TV is no news in a bedroom.
+        named = here is not None and bool((tile.get("params") or {}).get("player"))
+        if not named and g["state"] == "idle" and groups[0]["state"] == "playing":
             g = groups[0]
         card: dict[str, Any] = {"icon": "🎵"}
         if g["state"] == "idle":

@@ -1,6 +1,7 @@
 import ARKit
 import Foundation
 import RoomPlan
+import simd
 import UIKit
 
 /// A spot marked during the scan: "this part is the dining nook", or "this is the hallway, not
@@ -36,34 +37,61 @@ struct ScanOutput {
     var stairs: [StairMark] = []
     /// Floor of each room (pass), 0 where the scan started.
     var levels: [Int] = []
+    /// The floor the scan started on: -1 basement, 0 main floor, 1 upstairs.
+    var startFloor = 0
 }
 
-/// Drives one RoomPlan session: the standard coaching UI, automatic photos, optional
-/// "Next room" (same AR session, so rooms line up for StructureBuilder), area markers, and RoomBuilder.
+/// Drives one RoomPlan session: the standard coaching UI, automatic photos, "Next room" (same AR session, so
+/// rooms line up for StructureBuilder) or a new part of an open space, door marks, and RoomBuilder.
 @MainActor
 final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
     enum Phase: Equatable {
         case scanning
+        /// Building the room just finished; the next one starts on its own.
         case processing
-        /// The last room is built; waiting for the person to walk to the next one and tap Start.
-        case waitingForNextRoom
         case failed(String)
     }
 
     @Published var phase: Phase = .scanning
     @Published var roomCount = 0
     @Published var photoCount = 0
-    @Published var areaCount = 0
-    /// Door and stairs markers set so far.
-    @Published var markCount = 0
     /// Floor the phone is on now (0 where the scan started), from its height.
     @Published var level = 0
-    /// Shown briefly after a room RoomPlan couldn't build was skipped.
+    /// The phone went up or down a floor: ask which room this is. The screen clears it.
+    @Published var askRoomName = false
+    /// The mark set last, while it can still be taken back from the notice.
+    @Published private(set) var lastMark: LastMark?
+    /// Shown briefly: what was just marked, or where the scan is now.
     @Published var notice: String?
     /// Shown until tapped: something the person must not miss (a lost room, a paused scan).
     @Published var alertNotice: String?
     /// Names of rooms RoomPlan couldn't build, reported once the scan is saved.
     @Published private(set) var skippedRooms: [String] = []
+
+    enum LastMark: Equatable { case door, stairs }
+
+    /// One named part of the pass being scanned. More than one when a part is open to the next, no wall between.
+    private struct Part {
+        var name: String
+        /// Where the phone was while in this part, a few times a second.
+        var trail: [SIMD3<Float>] = []
+        var time: Double = 0
+
+        /// A spot the person really stood in, nearest the middle of where they walked.
+        var middle: SIMD3<Float>? {
+            guard !trail.isEmpty else { return nil }
+            let mean = trail.reduce(SIMD3<Float>.zero, +) / Float(trail.count)
+            return trail.min { simd_distance($0, mean) < simd_distance($1, mean) }
+        }
+    }
+    private var parts: [Part]
+    private var partIndex = 0
+    /// Name of the room (or the part of an open space) being scanned now, or nil when it has none yet.
+    @Published private(set) var currentRoomName: String?
+    /// The room being built while `phase` is `processing`.
+    private(set) var finishing = "the room"
+    /// Done was tapped: nothing more to walk.
+    private(set) var finishingScan = false
 
     let arSession = ARSession()
     private(set) lazy var captureView: RoomCaptureView = {
@@ -93,20 +121,26 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
     private var levelTimer: Timer?
     private var passStarted = Date()
     private var longPassNoticed = false
-    let mode: ScanMode
     private var continueAfterProcessing = false
-    /// After processing, start the next pass straight away (walkthrough, stairs) or wait for Start.
-    private var startNextRightAway = false
+    /// How long the last pass ran: a room started by mistake and ended at once isn't reported as lost.
+    private var lastPassLength: TimeInterval = 0
     /// Names of the rooms built so far, for the progress chip and list on the scan screen.
     @Published var finishedRooms: [String] = []
     private var cancelled = false
     private var started = false
     private var worldMap: ARWorldMap?
 
-    init(description: String, mode: ScanMode = .rooms) {
-        descriptions = [description]
-        self.mode = mode
+    /// The floor the scan started on: -1 basement, 0 main floor, 1 upstairs.
+    let startFloor: Int
+    /// The floor of the house the phone is on now.
+    var floor: Int { startFloor + level }
+
+    init(name: String, startFloor: Int) {
+        self.startFloor = startFloor
+        descriptions = [name]
+        parts = [Part(name: name)]
         super.init()
+        syncName()
         voice.sample = { [weak self] in self?.poseSample() }
     }
 
@@ -125,22 +159,54 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
         }
     }
 
-    /// Next room in the rooms flow: finish this one, then wait until the person is in the next room.
-    func nextRoom(description: String) {
-        nextRoom(description: description, level: level, rightAway: false)
+    private func syncName() {
+        let text = parts[partIndex].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentRoomName = text.isEmpty ? nil : text
     }
 
-    /// Name of the room being scanned now (for the chip), or nil when it has none yet.
-    var currentRoomName: String? {
-        guard rooms.count < descriptions.count else { return nil }
-        let text = descriptions[rooms.count].trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : RoomLibrary.roomName(from: text)
+    /// Every room and part named so far, the one being scanned included.
+    var usedNames: [String] {
+        finishedRooms + areas.filter { !$0.exclude }.map(\.name) + parts.map(\.name).filter { !$0.isEmpty }
     }
 
-    /// Tapped Start after walking to the next room.
-    func startNextRoom() {
-        guard phase == .waitingForNextRoom else { return }
-        beginPass()
+    /// Stepping into another room. `openPlan`: there is no wall between them, so it's scanned on as one space and
+    /// the hub cuts it where each part was walked. Otherwise this room is built and the next starts on its own.
+    func nextRoom(name: String, openPlan: Bool) {
+        guard phase == .scanning else { return }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastMark = nil
+        if openPlan, !name.isEmpty {
+            if let back = parts.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                partIndex = back   // walked back into a part they already named
+            } else {
+                parts.append(Part(name: name))
+                partIndex = parts.count - 1
+            }
+            syncName()
+            notice = "Now scanning \(name). Keep walking."
+            return
+        }
+        startNextPass(name: name, level: level)
+        notice = name.isEmpty ? "Walk into the next room." : "Walk into \(name)."
+    }
+
+    /// Fix or fill in the name of the room being scanned.
+    func renameCurrent(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, parts.indices.contains(partIndex) else { return }
+        parts[partIndex].name = name
+        if partIndex == 0 { descriptions[descriptions.count - 1] = name }
+        syncName()
+    }
+
+    /// Fix the name of a room already finished in this scan.
+    func renameFinished(_ index: Int, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, finishedRooms.indices.contains(index), descriptions.indices.contains(index) else { return }
+        let old = finishedRooms[index]
+        for i in areas.indices where areas[i].roomIndex == index && areas[i].name == old { areas[i].name = name }
+        finishedRooms[index] = name
+        descriptions[index] = name
     }
 
     private func beginPass() {
@@ -151,40 +217,44 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
         phase = .scanning
     }
 
-    private func nextRoom(description: String, level newLevel: Int, rightAway: Bool) {
+    private func startNextPass(name: String, level newLevel: Int) {
         guard phase == .scanning else { return }
-        startNextRightAway = rightAway
-        descriptions.append(description)
+        finishing = currentRoomName ?? "the room"
+        closeParts()
+        descriptions.append(name)
         levels.append(newLevel)
+        parts = [Part(name: name)]
+        partIndex = 0
+        syncName()
         liveRoom = nil
         continueAfterProcessing = true
+        lastPassLength = Date().timeIntervalSince(passStarted)
         phase = .processing
         // No photos while walking to the next room: they would count against the room just finished.
         photos.pause()
         captureView.captureSession.stop(pauseARSession: false)
     }
 
-    func finish() {
-        if phase == .waitingForNextRoom {
-            // Done while between rooms: the rooms so far are built, nothing more to capture.
-            levelTimer?.invalidate()
-            photos.stop()
-            voice.stop()
-            descriptions = Array(descriptions.prefix(rooms.count))
-            levels = Array(levels.prefix(rooms.count))
-            phase = .processing
-            arSession.getCurrentWorldMap { [weak self] map, _ in
-                DispatchQueue.main.async {
-                    self?.worldMap = map
-                    self?.arSession.pause()
-                    self?.complete()
-                }
-            }
-            return
+    /// The pass is over: when it held several parts, mark each one where it was walked, for the hub to cut it there.
+    private func closeParts() {
+        guard parts.count > 1 else { return }
+        for (i, part) in parts.enumerated() {
+            guard let p = part.middle else { continue }
+            let name = part.name.isEmpty ? "Room \(rooms.count + 1)" : part.name
+            if i == 0 { descriptions[descriptions.count - 1] = name }
+            areas.append(AreaMarker(name: name, position: [p.x, p.y, p.z], roomIndex: rooms.count, exclude: false,
+                                    timestamp: part.time))
         }
+    }
+
+    func finish() {
         guard phase == .scanning else { return }
         levelTimer?.invalidate()
+        finishing = currentRoomName ?? "the room"
+        finishingScan = true
+        closeParts()
         continueAfterProcessing = false
+        lastPassLength = Date().timeIntervalSince(passStarted)
         phase = .processing
         photos.stop()
         voice.stop()
@@ -208,27 +278,8 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
         captureView.captureSession.stop()
     }
 
-    /// Mark the spot the phone is standing in as a named area of the room being scanned.
-    func markArea(name: String, exclude: Bool) {
-        guard phase == .scanning else { return }
-        // A spot marked while tracking is lost can land metres away; ask again instead.
-        guard let frame = arSession.currentFrame, case .normal = frame.camera.trackingState else {
-            notice = "Hold still a moment, then mark again."
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            return
-        }
-        let p = frame.camera.transform.columns.3
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let label = trimmed.isEmpty ? (exclude ? "Not this room" : "Area \(areas.count + 1)") : trimmed
-        areas.append(AreaMarker(name: label, position: [p.x, p.y, p.z], roomIndex: rooms.count, exclude: exclude,
-                                timestamp: frame.timestamp))
-        areaCount = areas.count
-        notice = exclude ? "Marked here as not this room." : "Marked \(label)."
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-    }
-
     /// True once there is something a Cancel would throw away.
-    var hasProgress: Bool { photoCount > 0 || !rooms.isEmpty || !areas.isEmpty }
+    var hasProgress: Bool { photoCount > 0 || !rooms.isEmpty }
 
     /// RoomPlan's own errors are terse ("The operation couldn't be completed"); add what to try.
     static func friendly(_ error: Error) -> String {
@@ -257,6 +308,7 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
     func markDoor(leadsTo: String, outside: Bool) {
         guard phase == .scanning, let frame = arSession.currentFrame else { return }
         guard case .normal = frame.camera.trackingState else {
+            lastMark = nil
             notice = "Hold still a moment, then mark again."
             return
         }
@@ -266,29 +318,42 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
                                   leadsTo: name.isEmpty ? (outside ? "Outside" : "Another room") : name,
                                   leadsToRoomIndex: nil, outside: outside, position: [p.x, p.y, p.z],
                                   source: .marked, timestamp: frame.timestamp))
-        markCount = doorMarks.count + stairMarks.count
-        notice = "Door marked: leads to \(doorMarks.last?.leadsTo ?? "")."
+        lastMark = .door
+        notice = "Marked: this door goes to \(doorMarks.last?.leadsTo ?? "")."
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
     /// Standing on the bottom or top step.
     func markStairs(_ end: StairMark.End) {
         guard phase == .scanning, let frame = arSession.currentFrame else { return }
         guard case .normal = frame.camera.trackingState else {
+            lastMark = nil
             notice = "Hold still a moment, then mark again."
             return
         }
         let p = frame.camera.transform.columns.3
         stairMarks.append(StairMark(position: [p.x, p.y, p.z], roomIndex: rooms.count, end: end,
                                     timestamp: frame.timestamp, source: "marked"))
-        markCount = doorMarks.count + stairMarks.count
-        notice = end == .bottom ? "Bottom of the stairs marked." : "Top of the stairs marked."
+        lastMark = .stairs
+        notice = end == .bottom ? "Marked: stairs go up from here." : "Marked: stairs go down from here."
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
-    /// Walkthrough: start the next room without asking anything. It's named later from a marker,
-    /// a voice note, the Doors list or what's in it.
-    func newRoomQuietly() {
-        nextRoom(description: "", level: level, rightAway: true)
-        notice = "Room \(rooms.count + 2) started. Keep walking."
+    func clearNotice() {
+        notice = nil
+        lastMark = nil
+    }
+
+    /// Take back the door or stairs marked last (Undo in the notice).
+    func undoLastMark() {
+        switch lastMark {
+        case .door: _ = doorMarks.popLast()
+        case .stairs:
+            if let i = stairMarks.lastIndex(where: { $0.source == "marked" }) { stairMarks.remove(at: i) }
+        case nil: return
+        }
+        lastMark = nil
+        notice = "Mark taken back."
     }
 
     private func watchLevel() {
@@ -297,32 +362,33 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
         if phase == .scanning, !longPassNoticed, Date().timeIntervalSince(passStarted) > 4 * 60 {
             // RoomPlan is happiest with passes under about five minutes.
             longPassNoticed = true
-            notice = mode == .walkthrough ? "Long scan: tap New room as you step into the next room."
-                                          : "Long scan: tap Next room as you step into the next room."
+            lastMark = nil
+            notice = "Long scan. Tap Next room when you step into another room."
         }
         let p = frame.camera.transform.columns.3
+        if phase == .scanning, parts.indices.contains(partIndex) {
+            parts[partIndex].trail.append(SIMD3<Float>(p.x, p.y, p.z))
+            parts[partIndex].time = frame.timestamp
+        }
         guard let climb = levelWatcher.update(position: SIMD3<Float>(p.x, p.y, p.z), time: frame.timestamp) else { return }
         level = climb.level
-        // The climb started in the pass being scanned and ends in the next one. Between rooms (waiting
-        // for Start) both ends belong to the room about to start.
+        // The climb started in the pass being scanned and ends in the next one.
         let from = rooms.count
-        let to = phase == .waitingForNextRoom ? from : from + 1
+        let to = from + 1
         stairMarks.append(StairMark(position: [climb.start.x, climb.start.y, climb.start.z], roomIndex: from,
                                     end: climb.up ? .bottom : .top, timestamp: climb.startTime, source: "auto"))
         stairMarks.append(StairMark(position: [climb.end.x, climb.end.y, climb.end.z], roomIndex: to,
                                     end: climb.up ? .top : .bottom, timestamp: climb.endTime, source: "auto"))
-        markCount = doorMarks.count + stairMarks.count
         guard phase == .scanning else {
             // Still processing the last room: the next pass will be on the new floor anyway.
             if levels.count > rooms.count { levels[levels.count - 1] = climb.level }
             return
         }
         // RoomPlan builds one floor per pass, so a new floor starts a new room on its own.
-        let floorName = LevelWatcher.levelName(climb.level)
-        let way = climb.up ? "up the stairs" : "down the stairs"
-        // They're already on the new floor, so capture starts again straight away.
-        nextRoom(description: mode == .walkthrough ? "" : "\(floorName), \(way)", level: climb.level, rightAway: true)
-        notice = "Went \(climb.up ? "up" : "down") a floor: started a new room (\(floorName.lowercased()))."
+        startNextPass(name: "", level: climb.level)
+        lastMark = nil
+        notice = "You went \(climb.up ? "up" : "down") a floor, so a new room started."
+        askRoomName = true
     }
 
     // MARK: RoomCaptureViewDelegate
@@ -340,13 +406,16 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
                 roomCount = rooms.count
                 let text = index < descriptions.count ? descriptions[index] : ""
                 finishedRooms.append(text.trimmingCharacters(in: .whitespaces).isEmpty
-                                     ? Self.quietName(index: index, areas: areas, levels: levels)
+                                     ? Self.quietName(index: index, areas: areas, levels: levels.map { $0 + startFloor })
                                      : RoomLibrary.roomName(from: text))
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 guard !cancelled else { return }
-                let name = index < descriptions.count ? RoomLibrary.roomName(from: descriptions[index]) : "Room \(index + 1)"
-                skippedRooms.append(name)
+                let given = index < descriptions.count ? descriptions[index].trimmingCharacters(in: .whitespaces) : ""
+                let name = given.isEmpty ? "Room \(index + 1)" : RoomLibrary.roomName(from: given)
+                // A few seconds is a room started by mistake (Next room, then Done), not one to report as lost.
+                let meant = lastPassLength > 8 || (rooms.isEmpty && !continueAfterProcessing)
+                if meant { skippedRooms.append(name) }
                 // Drop everything that belonged to the room that failed: its description (not the
                 // next room's), its photos and its area markers, so later rooms keep their own labels.
                 if index < descriptions.count { descriptions.remove(at: index) }
@@ -355,11 +424,9 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
                 doorMarks = doorMarks.map { var d = $0; if d.roomIndex > index { d.roomIndex -= 1 }; return d }
                 // Stairs marks of a failed pass are kept on the pass before it: they still show where stairs are.
                 stairMarks = stairMarks.map { var m = $0; if m.roomIndex >= index { m.roomIndex = max(0, m.roomIndex - 1) }; return m }
-                markCount = doorMarks.count + stairMarks.count
                 photos.discardRoom(index)
                 areas.removeAll { $0.roomIndex == index }
                 areas = areas.map { var a = $0; if a.roomIndex > index { a.roomIndex -= 1 }; return a }
-                areaCount = areas.count
                 voice.dropRoom(index)
                 if rooms.isEmpty && !continueAfterProcessing {
                     voice.stop()
@@ -367,17 +434,15 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
                     phase = .failed(Self.friendly(error))
                     return
                 }
-                alertNotice = "RoomPlan couldn't build \(name), so it was left out. "
-                    + (continueAfterProcessing ? "Keep scanning the next room, or scan \(name) again later." : "The other rooms are saved.")
+                if meant {
+                    alertNotice = "\(name) couldn't be built, so it was left out. "
+                        + (continueAfterProcessing ? "Keep going, and scan it again later." : "The other rooms are saved.")
+                }
             }
             if continueAfterProcessing {
                 continueAfterProcessing = false
                 liveRoom = nil
-                if startNextRightAway {
-                    beginPass()
-                } else {
-                    phase = .waitingForNextRoom
-                }
+                beginPass()
             } else {
                 complete()
             }
@@ -410,7 +475,7 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
         // A door that names another pass of this scan joins the two.
         var names = Array(descriptions.prefix(count))
         for i in names.indices where names[i].trimmingCharacters(in: .whitespaces).isEmpty {
-            names[i] = Self.quietName(index: i, areas: kept, levels: levels)
+            names[i] = Self.quietName(index: i, areas: kept, levels: levels.map { $0 + startFloor })
         }
         let roomNames = names.map(RoomLibrary.roomName(from:))
         for i in links.indices {
@@ -426,9 +491,9 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
                                 voiceNotes: voice.collect().filter { $0.roomIndex < count },
                                 voiceDirectory: voice.directory,
                                 skippedRooms: skippedRooms)
-        output.mode = mode
         output.doorLinks = links
         output.stairs = stairMarks.filter { $0.roomIndex < count }
+        output.startFloor = startFloor
         output.levels = (0..<count).map { $0 < levels.count ? levels[$0] : 0 }
         onComplete?(output)
     }

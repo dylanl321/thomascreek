@@ -27,7 +27,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from .. import wallidle, wallphotos
+from .. import wallidle, wallphotos, wallsleep
 from .. import wallscreens as ws
 from ..policy import WALL_PLATFORM
 from ..state import Hub
@@ -451,6 +451,27 @@ def _edit_form(h: Hub, csrf: str, t: dict[str, Any]) -> str:
             f"<button class=ghost2>Allow changes at the tablet for {OPEN_S // 60} minutes</button></form>")
 
 
+def _sleep_form(h: Hub, csrf: str, t: dict[str, Any]) -> str:
+    """When this tablet's screen is off. The same setting as the moon on the tablet's own bottom bar."""
+    row = h.wall_sleep.get(t["id"])
+    if row is None:
+        return ""
+    old = "" if h.wall_sleep.draws(t["id"]) else (
+        f"<br>Works from app {'.'.join(str(n) for n in wallsleep.SINCE)} on. This tablet has "
+        f"{html.escape(str(t.get('app_version') or 'an unknown version'))}.")
+    return (f"<div style='margin-top:10px'><b>Screen at night</b> "
+            f"<span class=dim>{wallsleep.words(row)}{old}</span></div>"
+            f"<form method=post action={PATH}/sleep class=fform style='margin:6px 0'><input type=hidden name=csrf "
+            f"value={csrf}><input type=hidden name=device value='{html.escape(t['id'])}'>"
+            f"<label><input type=checkbox name=on value=1{' checked' if row['on'] else ''}> "
+            f"Turn it off at night</label>"
+            f"<label>Off at <input type=time name=from value='{row['from']}' required></label>"
+            f"<label>On at <input type=time name=to value='{row['to']}' required></label>"
+            f"<label>Seconds lit after a touch <input type=number name=wake_s min={wallsleep.WAKE_MIN} "
+            f"max={wallsleep.WAKE_MAX} value={row['wake_s']} required style='width:5em'></label>"
+            f"<button>Save</button></form>")
+
+
 def _title(t: dict[str, Any], room_list: list[tuple[str, str]]) -> str:
     """What the card is called: the room, because two tablets of one model carry the same name."""
     names = dict(room_list)
@@ -534,7 +555,7 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
             f"<label>Its own screen <select name=screen>"
             f"{_screen_options(screens, assign, auto='Automatic: the screen for its room')}</select></label>"
             f"<button>Save</button> <a href='{PATH}?edit={quote(str(home or 'default'))}#editor'>Edit this screen</a>"
-            f"</form>{_edit_form(h, csrf, t) if now else ''}{room_move}"
+            f"</form>{_sleep_form(h, csrf, t)}{_edit_form(h, csrf, t) if now else ''}{room_move}"
             f"{_remove_form(csrf, t['id']) if t['ours'] else ''}</div>")
 
 
@@ -819,6 +840,22 @@ async def allow_edit(request: Request, h: Hub = Depends(hub)) -> Response:
     h.wall_edit.allow(device["id"], _who(claims))
     return _go(f"{device['name']} can be changed for {OPEN_S // 60} minutes: press and hold the bar at the bottom.",
                anchor=f"#t-{device['id']}")
+
+
+@pages.post(PATH + "/sleep")
+async def sleep(request: Request, h: Hub = Depends(hub)) -> Response:
+    """When a tablet's screen is off at night."""
+    claims, form = await _form_session(request, h)
+    d = h.db.device(str(form.get("device") or ""))
+    if d is None or d["status"] != "active":
+        return _go("That tablet isn't on the hub any more.")
+    try:
+        row = h.wall_sleep.save(d["id"], {"on": bool(form.get("on")), "from": str(form.get("from") or ""),
+                                          "to": str(form.get("to") or ""), "wake_s": form.get("wake_s")})
+    except wallsleep.SleepError as exc:
+        return _go(f"Not saved: {exc.message}.", anchor=f"#t-{d['id']}")
+    h.db.log("wall.sleep", "saved", person_id=_who(claims), target=d["id"], params=row, source="web")
+    return _go(f"{d['name']}: {wallsleep.words(row)}", anchor=f"#t-{d['id']}")
 
 
 @pages.get(PATH + "/photo/{pid}")
