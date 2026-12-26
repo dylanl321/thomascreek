@@ -9,7 +9,8 @@ set -euo pipefail
 export PATH=/opt/homebrew/bin:$PATH
 cd "$(dirname "$0")/.."
 BUILD="${BUILD:?set BUILD}"
-VERSION="${VERSION:-0.2.0}"
+# The version is the one in project.yml, so an upload never goes out below the one people already have.
+VERSION="${VERSION:-$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"/\1/p' project.yml)}"
 [ -f "$HOME/.appstoreconnect/config" ] && . "$HOME/.appstoreconnect/config"
 : "${ASC_KEY_ID:?}"; : "${ASC_ISSUER_ID:?}"
 KEY="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
