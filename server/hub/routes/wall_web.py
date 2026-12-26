@@ -119,8 +119,8 @@ def _ago(ts: float | None) -> str:
 def tablets(h: Hub) -> list[dict[str, Any]]:
     """Devices that are wall tablets: our wall app, or any device given to a Shared tablet person."""
     out = []
-    for d in h.db.all("SELECT id, name, model, platform, app_version, person_id, status, last_seen_at, created_at "
-                      "FROM devices WHERE status='active'"):
+    for d in h.db.all("SELECT id, name, model, platform, app_version, person_id, status, last_seen_at, created_at, "
+                      "enrolled_ip FROM devices WHERE status='active'"):
         person = h.db.person(d["person_id"]) if d.get("person_id") else None
         ours = d.get("platform") == WALL_PLATFORM
         if not ours and not (person and person.get("role") == "tablet"):
@@ -451,6 +451,20 @@ def _edit_form(h: Hub, csrf: str, t: dict[str, Any]) -> str:
             f"<button class=ghost2>Allow changes at the tablet for {OPEN_S // 60} minutes</button></form>")
 
 
+def _title(t: dict[str, Any], room_list: list[tuple[str, str]]) -> str:
+    """What the card is called: the room, because two tablets of one model carry the same name."""
+    names = dict(room_list)
+    rooms = [names.get(a) or a.replace("_", " ").capitalize() for a in t["areas"]]
+    role = (t["person"] or {}).get("role")
+    return ", ".join(rooms) if rooms and role == "tablet" else "No room yet"
+
+
+def _joined(t: dict[str, Any]) -> str:
+    """When and from which address it joined: the same address twice is one tablet with an old and a new install."""
+    where = f" from {html.escape(str(t['enrolled_ip']))}" if t.get("enrolled_ip") else ""
+    return f"{html.escape(str(t['name']))}, joined {_ago(t.get('created_at'))}{where}"
+
+
 def _remove_form(csrf: str, device_id: str) -> str:
     """Take a joined tablet off the hub: an old install or a test one that nobody uses any more. The question carries
     no name, because a tablet picks its own and that text would end up inside the script."""
@@ -467,8 +481,8 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
     now = showing(h, t)
     person = t["person"]
     if person is None:
-        return (f"<div class='card wcard'><h3>{e(str(t['name']))} {_state_dot('bad')}</h3>"
-                f"<p>Not in a room yet.</p>"
+        return (f"<div class='card wcard'><h3>No room yet {_state_dot('bad')}</h3>"
+                f"<p class=dim>{_joined(t)} · app {e(str(t.get('app_version') or 'unknown'))}</p>"
                 f"{_room_form(csrf, t['id'], room_list, None, action='move', button='Put it in this room')}"
                 f"{_remove_form(csrf, t['id']) if t['ours'] else ''}</div>")
     extra = (now or {}).get("_extra") or {}
@@ -491,7 +505,7 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
         if t["areas"]:
             room_move = _who_form(h, csrf, t["id"], t["areas"][0]) + room_move
     pr = problems(h, t["id"])
-    bits = [f"room {e(rooms)}", f"app {e(str(t.get('app_version') or 'unknown'))}",
+    bits = [_joined(t), f"room {e(rooms)}", f"app {e(str(t.get('app_version') or 'unknown'))}",
             f"last call {_ago(t.get('last_seen_at'))}"]
     if pr["crashes"] or pr["errors"]:
         bits.append(f"<a href='/admin/metrics?device={quote(t['id'])}'>{pr['crashes']} crashes, {pr['errors']} "
@@ -512,7 +526,8 @@ def _tablet_card(h: Hub, t: dict[str, Any], csrf: str, screens: dict[str, dict[s
                    f"<br><span class=why>{_why(extra.get('picked'), home, str(shown), mode_name)}"
                    f"{light_html}</span></p>"
                    f"{draw(sc, _theme(h, sc), width=360)}")
-    return (f"<div class='card wcard' id='t-{e(t['id'])}'><h3>{e(str(t['name']))} {_state_dot(t['state'])}</h3>"
+    return (f"<div class='card wcard' id='t-{e(t['id'])}'><h3>{e(_title(t, room_list))} "
+            f"{_state_dot(t['state'])}</h3>"
             f"<p class=dim>{' · '.join(bits)}</p>{drawing}"
             f"<form method=post action={PATH}/assign class=fform style='margin-top:10px'>"
             f"<input type=hidden name=csrf value={csrf}><input type=hidden name=device value='{e(t['id'])}'>"
