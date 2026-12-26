@@ -20,15 +20,19 @@ Thomas Creek box (firewalla.box: its gid or name). Devices, rules and alarms
 are asked for by box and filtered again by gid, so another box's devices,
 alarms or rules never reach the app or push alerts.
 
-Firewalla answers a token only so many times in a few minutes, then refuses with
-429 and says when to come back. So reads that several parts of the hub want
-(devices, rules, alarms) are shared for a short while, and after a refusal
-nothing at all is sent until the time Firewalla gave (kept over a restart).
+Firewalla answers one token 3,000 times a day and 100 times in five minutes (its
+support, 2026), then refuses with 429. The hub used to ask 7,000 to 8,600 times a
+day. So reads that several parts of the hub want (devices, rules, alarms) are
+shared for minutes (SHARE_S), which with the polls comes to about 1,200 a day;
+from CAREFUL on they are shared for half an hour. After a refusal nothing is sent
+until the time Firewalla gave, looking again once an hour (kept over a restart).
+Adding a loop that asks Firewalla? Count what it costs in a day first.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -44,21 +48,30 @@ from .base import AdapterError
 
 log = logging.getLogger("hub.firewalla")
 
-SHARE_S = 50.0            # a read younger than this answers the next caller too (Wi-Fi presence asks every 60 s)
+DAY_MAX = 3000            # Firewalla's answers a day for one token
+CAREFUL = 2000            # from this many in the last 24 hours the hub shares reads for CAREFUL_S
+CAREFUL_S = 1800.0
+# A read younger than this answers the next caller too. The polls are a little slower than these.
+SHARE_S = {"devices": 230.0, "rules": 290.0, "alarms": 290.0, "boxes": 0.0}
+BOX_S = 1800.0
 WINDOW_S = 300.0          # Firewalla counts requests over five minutes
 HOLD_S = 300.0            # how long to stay quiet after a refusal that doesn't say
-HOLD_MAX_S = 3600.0
-KV_HOLD = "firewalla.hold_until"
+HOLD_MAX_S = 3600.0       # ask again this soon at the latest, whatever Firewalla says
+SAYS_MAX_S = 48 * 3600.0
+KV_HOLD = "firewalla.hold"      # {"until", "says", "key"}
+KV_USED = "firewalla.used"      # {"key", "hours": {hour number: requests}}
 
 
 class RateLimited(AdapterError):
-    """Firewalla refused, or would refuse, because the token asked too often. Nothing is sent until `until`."""
+    """Firewalla refused, or would refuse, because the token asked too often. Nothing is sent until `until`.
+    `says` is when Firewalla itself said it answers again, which can be much later."""
 
-    def __init__(self, until: float):
+    def __init__(self, until: float, says: float | None = None):
         self.until = until
-        mins = max(1, round((until - time.time()) / 60))
+        mins = max(1, round((max(until, says or 0.0) - time.time()) / 60))
+        n, unit = (mins, "minute") if mins < 100 else (round(mins / 60), "hour")
         super().__init__("Firewalla is limiting how often the hub may ask it. Try again in about "
-                         f"{mins} minute{'s' if mins != 1 else ''}")
+                         f"{n} {unit}{'s' if n != 1 else ''}")
 
 
 _MAC = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
@@ -82,16 +95,60 @@ class Firewalla:
         self._epoch = 0                                          # goes up with every change the hub makes
         self._asked: deque[tuple[float, str]] = deque(maxlen=1000)   # (when, what), for the log line on a refusal
         self._hold_until: float | None = None                    # None = not looked up in the database yet
+        self._says = 0.0
+        self._token = ""
+        self._used: dict[int, int] | None = None                 # hour number -> requests; None = not looked up yet
 
     # -- the request limit ----------------------------------------------------
     @property
     def limited_until(self) -> float | None:
         """When Firewalla will answer again, while it is refusing; None when it isn't."""
         if self._hold_until is None:
-            kept = self.db.kv_get(KV_HOLD) if self.db is not None else None
-            until = float(kept) if isinstance(kept, (int, float)) else 0.0
+            kept = (self.db.kv_get(KV_HOLD) if self.db is not None else None) or {}
+            mine = kept.get("key") == self._key_mark()   # another token has its own limit
+            until = float(kept.get("until") or 0) if mine else 0.0
             self._hold_until = until if until <= time.time() + HOLD_MAX_S else 0.0
+            self._says = float(kept.get("says") or 0) if mine else 0.0
         return self._hold_until if self._hold_until > time.time() else None
+
+    @property
+    def limited_says(self) -> float | None:
+        """The time to show: when Firewalla said it answers again, while it is refusing."""
+        until = self.limited_until
+        return max(until, self._says) if until is not None else None
+
+    def _key_mark(self) -> str:
+        """Tells one token from another without keeping it."""
+        token = str(self.vault.get(self.cfg.token_secret) or "")
+        return hashlib.sha256(token.encode()).hexdigest()[:12] if token else ""
+
+    def _hours(self) -> dict[int, int]:
+        if self._used is None:
+            kept = (self.db.kv_get(KV_USED) if self.db is not None else None) or {}
+            mine = kept.get("key") == self._key_mark()
+            self._used = {int(k): int(n) for k, n in (kept.get("hours") or {}).items()} if mine else {}
+        return self._used
+
+    def _count(self, what: str) -> None:
+        now = time.time()
+        self._asked.append((now, what))
+        hours, hour = self._hours(), int(now // 3600)
+        hours[hour] = hours.get(hour, 0) + 1
+        for old in [k for k in hours if k <= hour - 24]:
+            del hours[old]
+        if self.db is not None:
+            self.db.kv_set(KV_USED, {"key": self._key_mark(), "hours": hours})
+
+    def used_today(self) -> int:
+        """How many requests the hub sent in the last 24 hours."""
+        hour = int(time.time() // 3600)
+        return sum(n for k, n in self._hours().items() if k > hour - 24)
+
+    def forget(self) -> None:
+        """Someone pressed Read again: the next reads are new ones, unless the day's requests are running out."""
+        if self.used_today() < CAREFUL:
+            self._shared.clear()
+            self._epoch += 1
 
     def asked_lately(self) -> dict[str, int]:
         """How many requests the hub sent in the last five minutes, by kind."""
@@ -108,15 +165,17 @@ class Firewalla:
                 wait = float(resp.headers["x-ratelimit-reset"]) - now
         except ValueError:
             pass
-        wait = min(HOLD_MAX_S, max(10.0, wait))
+        self._says = now + min(SAYS_MAX_S, max(10.0, wait))
+        said, wait = wait, min(HOLD_MAX_S, max(10.0, wait))
         self._hold_until = max(self._hold_until or 0.0, now + wait)
         if self.db is not None:
-            self.db.kv_set(KV_HOLD, self._hold_until)
+            self.db.kv_set(KV_HOLD, {"until": self._hold_until, "says": self._says, "key": self._key_mark()})
         asked = self.asked_lately()
-        log.warning("Firewalla refused (429) for %d s. The hub sent %d requests in the last 5 minutes: %s",
-                    int(wait), sum(asked.values()), ", ".join(f"{k} {n}" for k, n in sorted(asked.items())))
+        log.warning("Firewalla refused (429) for %d s. The hub sent %d requests in the last 24 hours and %d in "
+                    "the last 5 minutes: %s", int(said), self.used_today(), sum(asked.values()),
+                    ", ".join(f"{k} {n}" for k, n in sorted(asked.items())))
         self.last_error = "Firewalla answered 429"
-        return RateLimited(self._hold_until)
+        return RateLimited(self._hold_until, self._says)
 
     @property
     def enabled(self) -> bool:
@@ -125,10 +184,11 @@ class Firewalla:
     def _c(self) -> httpx.AsyncClient:
         if not self.enabled:
             raise AdapterError("Network control is not set up")
-        if self._client is None:
-            token = self.vault.get(self.cfg.token_secret)
-            if not token:
-                raise AdapterError("Firewalla token is not in the vault")
+        token = str(self.vault.get(self.cfg.token_secret) or "")
+        if not token:
+            raise AdapterError("Firewalla token is not in the vault")
+        if self._client is None or token != self._token:
+            self._token = token
             self._client = httpx.AsyncClient(
                 base_url=f"https://{self.cfg.msp_domain}/v2",
                 headers={"Authorization": f"Token {token}"},
@@ -137,12 +197,15 @@ class Firewalla:
         return self._client
 
     async def _req(self, method: str, path: str, **kw: Any) -> Any:
+        if self._token and self._token != str(self.vault.get(self.cfg.token_secret) or ""):
+            self._hold_until = self._used = None   # a new token was saved: it has its own limit, so ask right away
+            self._says = 0.0
         until = self.limited_until
         if until is not None:
             self.last_error = "Firewalla answered 429"
-            raise RateLimited(until)
+            raise RateLimited(until, self._says)
         client = self._c()
-        self._asked.append((time.time(), path.split("/")[1] if method == "GET" else "changes"))
+        self._count(path.split("/")[1] if method == "GET" else "changes")
         try:
             resp = await client.request(method, path, **kw)
         except httpx.HTTPError as exc:
@@ -159,8 +222,11 @@ class Firewalla:
             self._shared.clear()  # the hub changed something: the next read is a new one
         return resp.json() if resp.content else None
 
-    async def _get(self, path: str, params: dict[str, Any] | None = None, *, share_s: float = SHARE_S) -> Any:
+    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         """A read several parts of the hub want: one request, and its answer serves the others for a moment."""
+        share_s = SHARE_S.get(path.strip("/"), 0.0)
+        if share_s and self.used_today() >= CAREFUL:
+            share_s = CAREFUL_S
         key = f"{path}?{sorted((params or {}).items())}"
         kept = self._shared.get(key)
         if kept and time.time() - kept[0] < share_s:
@@ -195,8 +261,8 @@ class Firewalla:
         return "".join(str(v or "").lower().split())
 
     async def box(self) -> dict[str, Any]:
-        """The Thomas Creek box: {gid, name, online, ...}. Cached for 10 minutes."""
-        if self._box and time.time() - self._box_at < 600:
+        """The Thomas Creek box: {gid, name, online, ...}. Cached for half an hour."""
+        if self._box and time.time() - self._box_at < BOX_S:
             return self._box
         boxes = await self.boxes()
         want = self._key(self.cfg.box)
@@ -240,7 +306,7 @@ class Firewalla:
         await self.box()
 
     async def boxes(self) -> list[dict[str, Any]]:
-        return self._rows(await self._get("/boxes", share_s=0))
+        return self._rows(await self._get("/boxes"))
 
     async def devices(self) -> list[dict[str, Any]]:
         gid = await self.gid()

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import netview
+from ..adapters.firewalla import DAY_MAX
 from ..state import Hub
 from .admin_health import ago
 from .deps import hub
@@ -289,6 +290,8 @@ def _head(title: str, lede: str, snap: dict[str, Any] | None, *, fresh_href: str
         took = f"Read {ago(snap['at'])}"
         if snap.get("internet", {}).get("answered_ms") is not None:
             took += f" · the Firewalla answered in {snap['internet']['answered_ms'] / 1000:.1f} s"
+        if snap.get("used") is not None:
+            took += f" · {snap['used']:,} of {DAY_MAX:,} Firewalla requests used in a day"
     return (f"<div class=nv-head><div><h1>{e(title)}</h1><div class=lede style='margin-bottom:0'>{e(lede)}</div></div>"
             f"<div style='display:flex;gap:10px;align-items:center'><span class=when>{e(took)}</span>"
             f"<a class='btn light small' href='{fresh_href}'>Read again</a></div></div>")

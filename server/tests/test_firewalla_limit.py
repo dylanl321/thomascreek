@@ -10,8 +10,9 @@ import httpx
 import pytest
 import respx
 
-from hub import netview
-from hub.adapters.firewalla import KV_HOLD, Firewalla, RateLimited
+from hub import netsense, netview, presence
+from hub.adapters import firewalla
+from hub.adapters.firewalla import CAREFUL, DAY_MAX, KV_HOLD, SHARE_S, Firewalla, RateLimited
 from tests.test_netsense import net  # noqa: F401  (fixture)
 from tests.test_tv_downloads import _sign_in
 
@@ -62,7 +63,7 @@ async def test_a_refusal_stops_every_request_until_the_time_given(hub, fw, msp, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("headers", "low", "high"), [
-    ({}, 290, 310), ({"Retry-After": "soon"}, 290, 310), ({"Retry-After": "999999"}, 3590, 3610),
+    ({}, 290, 310), ({"Retry-After": "soon"}, 290, 310), ({"Retry-After": "40000"}, 3590, 3610),
     ({"X-RateLimit-Reset": str(int(time.time()) + 900)}, 600, 910)])
 async def test_how_long_to_wait(fw, msp, headers, low, high):
     msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(429, headers=headers))
@@ -81,7 +82,7 @@ async def test_reads_are_shared_and_a_change_reads_again(fw, msp):
     msp.rules.mock(return_value=httpx.Response(200, json=[{"id": "r1", "status": "active"}]))
     assert (await fw.rules())[0]["status"] == "active"
     for kept in fw._shared.copy():
-        fw._shared[kept] = (time.time() - 60, fw._shared[kept][1])
+        fw._shared[kept] = (time.time() - 600, fw._shared[kept][1])
     await fw.devices()
     assert msp.devices.call_count == 2
 
@@ -104,7 +105,7 @@ async def test_a_childs_internet_still_changes_back_after_the_limit(hub, fw, msp
 
 def test_the_page_says_so_and_keeps_what_it_had(net, hub, fw, msp, people, home_client):  # noqa: F811
     _sign_in(home_client, people)
-    hub.db.kv_set(KV_HOLD, time.time() + 600)
+    hub.db.kv_set(KV_HOLD, {"until": time.time() + 600, "says": time.time() + 40000, "key": fw._key_mark()})
     fw._hold_until = None
     empty = home_client.get("/admin/network/part").text
     assert "limiting how often the hub may ask it" in empty and "fills itself in" in empty
@@ -118,3 +119,51 @@ def test_the_page_says_so_and_keeps_what_it_had(net, hub, fw, msp, people, home_
     snap = asyncio.run(netview.snapshot(hub, fresh=True))
     assert snap["errors"] and snap["rules"]["total"] == 1 and snap["alarms_read"] and snap["kept_at"]
     assert "Some of what's shown is from" in snap["needs"][0]["text"]
+    assert "1 of 1" in home_client.get("/admin/network").text     # the devices came with the first good answer
+    assert "Firewalla requests used in a day" in home_client.get("/admin/network").text
+
+
+@pytest.mark.asyncio
+async def test_it_says_when_firewalla_said_but_looks_every_hour(fw, msp):
+    msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(429, headers={"Retry-After": "40000"}))
+    with pytest.raises(RateLimited, match="about 11 hours"):
+        await fw.devices()
+    assert fw.limited_until - time.time() < 3610 < 39000 < fw.limited_says - time.time()
+
+
+@pytest.mark.asyncio
+async def test_a_new_token_is_used_right_away(hub, fw, msp):
+    refused = msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(429, headers={"Retry-After": "40000"}))
+    with pytest.raises(RateLimited):
+        await fw.devices()
+    hub.vault.set("firewalla.msp_token", "second-token")
+    again = Firewalla(hub.config.firewalla, hub.vault, hub.db)   # the same after a restart
+    assert again.limited_until is None and again.used_today() == 0
+    msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(200, json=[]))
+    assert await fw.devices() == [] and fw.used_today() == 1
+    assert refused.calls.last.request.headers["authorization"] == "Token second-token"
+    assert "second-token" not in repr(hub.db.kv_get(firewalla.KV_USED)) + repr(hub.db.kv_get(KV_HOLD))
+
+
+@pytest.mark.asyncio
+async def test_near_the_days_limit_reads_are_shared_longer(fw, msp):
+    await fw.devices()
+    for kept in fw._shared.copy():
+        fw._shared[kept] = (time.time() - 600, fw._shared[kept][1])
+    fw._hours()[int(time.time() // 3600) - 2] = CAREFUL
+    fw.forget()                                   # Read again doesn't spend the last of them either
+    await fw.devices()
+    assert msp.devices.call_count == 1
+    fw._hours()[int(time.time() // 3600) - 30] = 900
+    assert fw.used_today() == CAREFUL + 2         # only the last 24 hours count
+
+
+def test_a_quiet_day_of_polls_stays_well_under_the_limit():
+    """Every loop that asks Firewalla, counted for a day. A new loop, or a faster one, belongs in this sum."""
+    day = 86400
+    devices = day / min(presence.WIFI_POLL_S, SHARE_S["devices"])     # presence, smart and the device list share it
+    rules = day / SHARE_S["rules"]
+    alarms = day / SHARE_S["alarms"] + day / netview.STALE_S          # alerts (50 rows) and the overview (500)
+    flows = 4 * day / netsense.WARM_S
+    boxes = day / firewalla.BOX_S
+    assert devices + rules + alarms + flows + boxes < DAY_MAX / 2

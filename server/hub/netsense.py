@@ -45,8 +45,8 @@ ASK = aiusage.register("network_ask", "Questions about the kids online",
 PERIODS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400}
 FRESH_S = 600          # a picture younger than this is served as is
 KEEP_S = 3600          # older than FRESH_S but younger than this: served, refreshed behind
-WARM_S = 480           # the keep-warm loop re-reads this often (Firewalla takes 3-4 s, so nobody waits for it)
-WARM_LOOKED_S = 6 * 3600  # 1h and 7d are kept warm only this long after someone last opened them
+WARM_S = 1800          # the keep-warm loop re-reads this often (Firewalla takes 3-4 s, so nobody waits for it)
+WARM_LOOKED_S = 3600      # 1h and 7d are kept warm only this long after someone last opened them
 DAILY_KV = "netsense.daily"
 DAILY_KEEP = 15
 SUMMARY_KV = "netsense.summary"
@@ -270,7 +270,7 @@ class Sense:
 
     # -- keep warm ------------------------------------------------------------
     def start(self) -> None:
-        """Read the last day every few minutes while the kids have devices, so opening the page never waits on
+        """Read the last day every half hour while the kids have devices, so opening the page never waits on
         Firewalla and the daily history fills even on days nobody looks. The last hour and week are kept warm only
         for a while after someone opened them."""
         hub_fw = getattr(self.hub, "firewalla", None)

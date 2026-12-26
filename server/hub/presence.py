@@ -33,7 +33,7 @@ log = logging.getLogger("hub.presence")
 WIFI_GRACE_S = 15 * 60       # off Wi-Fi this long before Wi-Fi alone says "away"
 LEAVE_LAG_S = 10 * 60        # Wi-Fi seen this long after a geofence "leave" means they came back
 LOCATION_TTL_S = 18 * 3600   # a phone's arrive/leave counts this long without a newer report
-WIFI_POLL_S = 60             # how often the hub asks the Firewalla for its devices
+WIFI_POLL_S = 240            # how often the hub asks the Firewalla for its devices (3,000 requests a day in all)
 LEARNED_KEEP_S = 45 * 86400  # a learned device address is forgotten after this long unseen at home
 SKIP_ROLES = ("tablet", "pending", "guest")
 
