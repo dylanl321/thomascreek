@@ -696,7 +696,16 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             sub = now.get("line") or ("Going to rest mode" if now["state"] == "resting" else sub)
         card = {"icon": "🎮", "big": big, "sub": sub, "tone": "accent",
                 "buttons": [b for b in (*buttons, *switches) if b]}
-        return {"title": c["game"] or c["words"], "card": card, "stage": self._stage(s, c, big, sound)}
+        return {"title": c["game"] or c["words"], "card": card, "stage": self._stage(s, c, big, sound),
+                **self.beside(s, p)}
+
+    def beside(self, s: Subject, params: dict[str, Any]) -> dict[str, Any]:
+        """The lights on the page of what is on (`params.lights`), as the card `media_lights` has them."""
+        want = params.get("lights")
+        if not isinstance(want, dict):
+            return {}
+        got = self.hub.wall_lights.tile(s, want, self._button)
+        return {} if got.get("hide") else {"lights": {"title": got["title"], "buttons": got["card"]["buttons"]}}
 
     def _stage(self, s: Subject, c: dict[str, Any], since: str, sound: dict[str, Any] | None) -> dict[str, Any]:
         """The console's own page, laid out as a film's: what it is, the room's volume, its controller in place of the

@@ -317,6 +317,10 @@ has a `page_name`. Only a view with another grid than the tablet's keeps a link 
 - A console's tile carries `stage` beside `card`, its page laid out as a film's: `{icon, title, line, note?, main?, volume?:
   {words, down, mute, up}, pad?: [{key, ...}], keys?: [...], off?: [{sub, ...}]}`. `main` is the one press that matters now (show it), `pad`
   the controller, `keys` the other presses in words (Open game), `off` what "Turn off" offers. Every button is one of the card's. An app before 0.9.4 gets the Controller page.
+- The view's page is one tile over the whole screen. Its `params.clock` asks for the time beside the title, `params.lights`
+  (`{area, kind}`) for the lights in the tile's own data: `lights {title, buttons}`, as the card `media_lights` has them, absent
+  where the room has no lamps. An app before 0.9.5 draws neither inside: the lights get
+  a line of their own under the page while there are lamps to set, and the clock stands beside it on the screensaver (`wallon.beside`).
 
 - What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.

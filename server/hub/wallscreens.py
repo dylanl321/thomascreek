@@ -97,6 +97,7 @@ CARDS_FROM = (0, 3, 0)
 SKY_FROM = (0, 8, 0)            # and the first that draws the weather behind the tiles without painting them again
 PLAN_FROM = (0, 9, 0)           # and the first that draws the floor plan
 STAGE_FROM = (0, 9, 4)          # and the first with a console's own page, its controller on it
+FULL_FROM = (0, 9, 5)           # and the first that has the clock and the lights inside the page of what is on
 PLAN_TILES = ("floor", "coming_up")
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
 MAX_PAGES = 8                   # besides the first
@@ -775,6 +776,8 @@ class WallScreens:
         if not view or not view.get("idle") or (view.get("grid") or grid) != (home.get("grid") or grid):
             return None
         idle = copy.deepcopy(view["idle"])
+        if not self._draws(device_id, FULL_FROM):
+            idle["layout"] = self.hub.wall_on.beside(s, idle["layout"], idle=True)
         self._pictures(idle, (home.get("grid") or grid)["rows"] > (home.get("grid") or grid)["cols"])
         return {"after_s": idle.get("after_s"), "dim": idle.get("dim") or 0, "background": idle.get("background"),
                 "layout": self._for(s, idle["layout"])}
@@ -818,6 +821,10 @@ class WallScreens:
                 part["layout"] = before  # the main page as it was, for an app that can't draw the new one
         if self._draws(device_id, STAGE_FROM):  # the controller is on the console's own page there
             screen["pages"] = [p for p in screen.get("pages") or [] if not _controller(p)]
+        if not self._draws(device_id, FULL_FROM):
+            screen["layout"] = self.hub.wall_on.beside(s, screen["layout"])
+            if screen.get("idle"):
+                screen["idle"]["layout"] = self.hub.wall_on.beside(s, screen["idle"]["layout"], idle=True)
         hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM,
                                      **dict.fromkeys(PLAN_TILES, PLAN_FROM)}.items()
                   if not self._draws(device_id, since)}
