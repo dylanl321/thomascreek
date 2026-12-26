@@ -159,6 +159,8 @@ ACTIONS: dict[str, ActionSpec] = {
         ActionSpec("switch.set", "everyday", ("lights.all",), ("lights.own_room",), askable=True),
         ActionSpec("select.set", "everyday", ("lights.all",), ("lights.own_room",), askable=True),
         ActionSpec("scene.run", "everyday", ("lights.all",), ("lights.own_room",), askable=True),
+        # A room's lights for a film, a show or a game (hub/walllights.py). Each lamp is asked for on its own as well.
+        ActionSpec("lights.scene", "everyday", ("lights.all",), ("lights.own_room",)),
         ActionSpec("mode.run", "everyday", ("lights.all",)),
         ActionSpec("climate.set", "everyday", ("climate.all",), ("climate.own_room",), askable=True),
         ActionSpec("lock.set", "secure", ("doors",), tier_fn=_lock_tier),

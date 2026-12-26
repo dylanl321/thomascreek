@@ -201,6 +201,8 @@ class WallOn:
         if s.is_child_like or not self.hub.policy.has(s, "media.all"):
             return theme
         moment = screen.get("moment")
+        if moment in ("console", "playing"):
+            self._home_page(screen)
         if moment == "console":
             return _tinted(theme, CONSOLE)
         if moment == "playing":
@@ -221,6 +223,16 @@ class WallOn:
             return theme
         self._corner(screen, corner, params)
         return _tinted(theme, self.look(s, params).service)
+
+    def _home_page(self, screen: dict[str, Any]) -> None:
+        """The room's own main page, one of the pages of the view of what is on, helps the same way there."""
+        home = self.hub.wall.screens().get(screen.get("home_screen") or "")
+        page = next((p for p in screen.get("pages") or [] if home and p.get("layout") == home["layout"]), None)
+        corner = next((t for t in (page or {}).get("layout") or [] if t["tile"] == "console" and
+                       (t.get("params") or {}).get("style") == "power"), None)
+        params = self._params(home) if home else None
+        if page is not None and corner is not None and params is not None and self.lit():
+            self._corner(page, corner, params)
 
     def _corner(self, screen: dict[str, Any], corner: dict[str, Any], params: dict[str, Any]) -> None:
         from .wallcards import CARDS
@@ -280,13 +292,16 @@ class WallOn:
 
     def _keys(self, s: "Subject", on: On, params: dict[str, Any], make: Any) -> list[dict[str, Any] | None]:
         out: list[dict[str, Any] | None] = []
-        if self.hub.wall_picture.sound():
+        ps = self.hub.playstation
+        if on.front == "console" and ps.ready() and ps.shown()["state"] == "off":
+            out += ps.buttons(s, make)      # its input is up and it rests: waking it matters more than the volume
+        elif self.hub.wall_picture.sound():
             out += [make(s, "Quieter", "receiver.volume", None, {"by": -1}),
                     make(s, "Louder", "receiver.volume", None, {"by": 1})]
         where = {k: params[k] for k in ("player", "name", "input") if params.get(k)}
         if on.front != "tv":
             out.append(make(s, "Apple TV", "projector.show", None, {**where, "to": "tv"}))
-        elif self.hub.playstation.ready() and self.hub.playstation.shown()["state"] in ("on", "off"):
+        elif ps.ready() and ps.shown()["state"] in ("on", "off"):
             out.append(make(s, "PlayStation", "projector.show", None, {**where, "to": "console"}))
         if dark := make(s, "All off", "projector.off", None, where):
             out.append({**dark, "confirm": "Tap again"})

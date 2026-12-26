@@ -10,7 +10,7 @@ from hub import wallon
 from hub.wallon import by_id, service
 
 from .test_playstation import _does, _job, _switches, _tiles, helper, linked  # noqa: F401
-from .test_wall_activity import _plays, _screen, tablet  # noqa: F401
+from .test_wall_activity import RESTING, _plays, _screen, tablet  # noqa: F401
 from .test_wall_playing import AVR, _now, _shows
 
 EID = "media_player.basement_apple_tv"
@@ -155,6 +155,11 @@ async def test_the_main_page_while_the_projector_is_on(hub, tablet, linked, lamp
         "service": "house"})
     assert card("room")["card"]["big"] == "Monk"
     assert card("room")["card"]["sub"] == f"S1 E3 · Three · {by_id('house').name} · volume 54"
+    linked.says = RESTING
+    await hub.wall_activity.refresh()
+    assert _switches(card("keys"))[2] == "PlayStation"
+    _receiver(hub, "PS5")
+    assert _switches(card("keys")) == ["Turn on", "Play", "Apple TV", "All off"], "it rests on the projector's input"
 
 
 async def test_a_paused_film_gives_way_to_the_console(hub, tablet, linked, lamp):  # noqa: F811
@@ -205,6 +210,14 @@ def test_a_page_laid_out_by_hand_keeps_its_shape(hub, tablet, lamp):  # noqa: F8
     hub.wall.save_screen("basement", {**own, "layout": layout})
     kinds = _kinds(_screen(tablet, "?id=basement"))
     assert ("console", "room") in kinds and ("console", "keys") not in kinds and len(kinds) == 3
+
+
+def test_the_main_page_helps_beside_the_film_too(hub, tablet, lamp):  # noqa: F811
+    _plays(hub, "playing", "Dune")
+    screen = _screen(tablet)["screen"]
+    assert screen["moment"] == "playing" and screen["pages"][0]["name"] == "Home"
+    kinds = [(t["tile"], (t.get("params") or {}).get("style")) for t in screen["pages"][0]["layout"]]
+    assert ("console", "room") in kinds and ("console", "keys") in kinds and ("console", "power") not in kinds
 
 
 async def test_a_tile_never_says_silent_before_anybody_listened(hub, tablet, linked, monkeypatch):  # noqa: F811

@@ -79,8 +79,28 @@ def test_off_takes_it_along_unless_it_shows_something_else(hub, tablet, source, 
     hub.projector = Told("on")
     _avr(hub, source)
     _plays(hub, title="Dune", movie_id=FILM)
+    assert [x["title"] for x in _get(tablet, "/now").json()["off"]] == [
+        "Stop the film", "Everything off" if goes else "Turn off the Apple TV"]
     assert _press(tablet, "power_off").status_code == 200
     assert (("turn_off", None) in _asked(hub)) is goes
+
+
+def test_everything_off_takes_a_console_along(hub, tablet, monkeypatch):  # noqa: F811
+    hub.projector = Told("on")
+    _avr(hub, "APPLE")
+    _plays(hub, title="Dune", movie_id=FILM)
+    monkeypatch.setattr(hub.playstation, "ready", lambda: True)
+    monkeypatch.setattr(hub.playstation, "shown", lambda: {"state": "on"})
+    asked = []
+
+    async def run(_s, action, params):
+        asked.append((action, params["player"]))
+        return "Turning everything off"
+
+    monkeypatch.setattr(hub.wall_on, "run", run)
+    assert _get(tablet, "/now").json()["off"][-1]["key"] == "all_off"
+    assert _press(tablet, "all_off").json()["message"] == "Turning everything off"
+    assert asked == [("projector.off", "Theater Box")]
 
 
 async def test_the_consoles_input_is_learned_from_a_game(hub, linked, monkeypatch):  # noqa: F811

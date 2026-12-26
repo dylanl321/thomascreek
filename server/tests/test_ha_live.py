@@ -153,3 +153,37 @@ async def test_adapter_tells_no_connection_from_no_answer(hub):
         await ha.call_service("light", "turn_on", {"entity_id": "light.kitchen"})
     assert err.value.status == 500 and err.value.reason == "Bulb unreachable"
     await ha.close()
+
+
+@pytest.mark.parametrize("stuck", [[], ["light.b"], ["light.a", "light.b", "light.c"]])
+def test_one_slow_lamp_doesnt_fail_a_whole_room(hub, people, home_client, monkeypatch, stuck):
+    """Thirteen lamps changed, the last one late: that was "13 lights is slow to answer" over a room that had."""
+    from hub import actions
+
+    monkeypatch.setattr(actions, "LAMPS_SETTLE_S", 0.3)
+    hub.config.hub.dry_run = False
+    room = next(iter(hub.home.areas))
+    for eid in [e for e, a in hub.home.entity_area.items() if a == room and e.startswith("light.")]:
+        del hub.home.entity_area[eid]
+    for x in "abc":
+        hub.home.states[f"light.{x}"] = {"entity_id": f"light.{x}", "state": "on", "attributes": {
+            "friendly_name": f"Lamp {x.upper()}", "brightness": 255, "supported_color_modes": ["brightness"]}}
+        hub.home.entity_area[f"light.{x}"] = room
+    sent = []
+
+    async def slow(domain, service, data):
+        sent.append(data)
+        for eid in data["entity_id"]:
+            if eid not in stuck:
+                hub.home.states[eid]["attributes"]["brightness"] = 77
+        raise NoAnswer("no answer from Home Assistant in time")
+    hub.ha.call_service = slow
+    ph = people["phones"]["Dylan"]
+    r = home_client.post("/v1/actions", headers=ph.h, json={"action": "room.lights", "target": room,
+                                                            "params": {"brightness": 30}})
+    assert len(sent) == 1, "never sent twice"
+    if len(stuck) == 3:
+        assert r.status_code == 504 and "slow to answer" in r.json()["message"]
+    else:
+        assert r.status_code == 200, r.text
+        assert r.json()["message"] == ("Done, but Lamp B is slow to answer." if stuck else "Done")

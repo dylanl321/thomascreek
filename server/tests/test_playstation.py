@@ -164,12 +164,12 @@ async def test_the_game_view_rests_it_and_switches_to_it(hub, tablet, linked, he
     await hub.wall_activity.refresh()
     _shows(hub, "APPLE")
     screen = _screen(tablet)["screen"]
-    assert screen["id"] == "basement_game" and [p["name"] for p in screen["pages"]] == ["Controller"]
-    card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,1"]["card"]
+    assert screen["id"] == "basement_game" and [p["name"] for p in screen["pages"]][:2] == ["Home", "Watch"]
+    card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,0"]["card"]
     rest = card["buttons"][-2]
     assert [b["title"] for b in card["buttons"]][-2:] == ["Rest mode", "Show it"] and rest["confirm"]
     _shows(hub, "PS5")
-    card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,1"]["card"]
+    card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,0"]["card"]
     assert "Show it" not in [b["title"] for b in card["buttons"]]
 
     helper.refuse["/rest"] = ConsoleError(503, "refused", "Something else is using Remote Play on it.")
@@ -183,9 +183,38 @@ async def test_the_game_view_rests_it_and_switches_to_it(hub, tablet, linked, he
     assert hub.playstation.shown() == {"state": "off"}
 
 
+async def test_its_page_has_everything_in_reach(hub, tablet, linked, helper):  # noqa: F811
+    """Dylan, Dec 26 2026: "How do i turn it off ... Same things with ps5"."""
+    linked.says = ON
+    await hub.wall_activity.refresh()
+    _shows(hub, "PS5")
+    hub.home.states["media_player.receiver"]["attributes"].update(volume_level=0.4, is_volume_muted=False)
+
+    def stage():
+        return tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,0"]["stage"]
+
+    got = stage()
+    assert got["title"] == "Astro Bot" and got["line"] == "PlayStation 5, on for 0 min" and "main" not in got
+    assert got["volume"]["words"] == "Volume 40" and got["volume"]["up"]["params"] == {"by": 1}
+    assert [b["key"] for b in got["pad"]] == list(playstation.BUTTONS)
+    assert [b["action"] for b in got["keys"]] == ["console.play"]
+    assert [(b["title"], b["params"]) for b in got["off"]] == [
+        ("Rest mode", {"on": False}), ("Everything off", {"on": False, "all": True})]
+    _shows(hub, "APPLE")
+    assert stage()["main"]["action"] == "console.show"
+    # The screensaver works the same way, and has no buttons in an app that can't draw them there.
+    from hub.policy import Subject
+
+    look = await hub.wall_tiles.cards.make("console", Subject(person_id=None, role="admin", at_home=True),
+                                     {"params": {"style": "look"}})
+    assert look["stage"]["off"] and not look["card"]["buttons"]
+
+
 async def test_the_controller_page(hub, tablet, linked, helper):  # noqa: F811
     linked.says = ON
     await hub.wall_activity.refresh()
+    assert _tiles(tablet, "remote") is None, "it is on the console's own page"
+    hub.db.update("devices", "id", tablet.device_id, {"app_version": "0.9.3"})
     tile = _tiles(tablet, "remote")
     assert tile["card"]["choices"] and _switches(tile)[:2] == ["PS", "▲"] and len(_switches(tile)) == 10
     assert await hub.playstation.run("console.press", {"button": "ps"}) is None
