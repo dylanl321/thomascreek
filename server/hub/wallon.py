@@ -267,6 +267,30 @@ class WallOn:
             *([put(LIGHTS, 0, 5, 4, 3, {"bare": True})] if LIGHTS in CARDS else []),
             *([put("floor", 4, 0, 8, 8, was["floor"])] if "floor" in was else [])]
 
+    def beside(self, s: "Subject", layout: list[dict[str, Any]], *, idle: bool = False) -> list[dict[str, Any]]:
+        """The page of what is on for an app that can't draw the clock and the lights inside it. The lights get a line
+        of their own while there are lamps to set, and the clock its place on the screensaver: nothing is kept empty."""
+        out = []
+        for t in layout:
+            p = dict(t.get("params") or {})
+            clock, lights = p.pop("clock", None), p.pop("lights", None)
+            t = {**t, "params": p}
+            out.append(t)
+            if len(layout) > 1 or t["w"] < 9 or t["h"] < 8:
+                continue        # somebody laid this page out
+            x, y, bare = t["x"], t["y"], {"bare": True}
+            if idle and clock:
+                t["w"] -= 3
+                out.append({"tile": "clock", "x": x + t["w"], "y": y + 3, "w": 3, "h": 2, "params": bare})
+            elif not idle and lights and self._lamps(s, lights):
+                t["h"] -= 1
+                out.append({"tile": LIGHTS, "x": x, "y": y + t["h"], "w": t["w"], "h": 1, "params": dict(lights)})
+        return out
+
+    def _lamps(self, s: "Subject", lights: dict[str, Any]) -> bool:
+        area = self.hub.wall_lights.area(s, lights.get("area"))
+        return area is not None and bool(self.hub.wall_lights.lamps(s, area))
+
     # ------------------------------------------------------------ its cards
 
     def card(self, s: "Subject", params: dict[str, Any], make: Any) -> dict[str, Any]:

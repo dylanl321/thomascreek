@@ -1121,34 +1121,18 @@
      "tile": "media",
      "x": 0,
      "y": 0,
-     "w": 8,
+     "w": 12,
      "h": 8,
      "params": {
       "bare": true,
       "player": "Basement Apple TV",
       "name": "Projector",
-      "style": "now"
-     }
-    },
-    {
-     "tile": "clock",
-     "x": 8,
-     "y": 0,
-     "w": 4,
-     "h": 2,
-     "params": {
-      "bare": true
-     }
-    },
-    {
-     "tile": "media_lights",
-     "x": 8,
-     "y": 2,
-     "w": 4,
-     "h": 4,
-     "params": {
-      "area": "Basement Main Room",
-      "kind": "film"
+      "style": "now",
+      "clock": true,
+      "lights": {
+       "area": "Basement Main Room",
+       "kind": "film"
+      }
      }
     }
    ],
@@ -1166,23 +1150,18 @@
       "tile": "media",
       "x": 0,
       "y": 0,
-      "w": 9,
+      "w": 12,
       "h": 8,
       "params": {
        "bare": true,
        "player": "Basement Apple TV",
        "name": "Projector",
-       "style": "now"
-      }
-     },
-     {
-      "tile": "clock",
-      "x": 9,
-      "y": 3,
-      "w": 3,
-      "h": 2,
-      "params": {
-       "bare": true
+       "style": "now",
+       "clock": true,
+       "lights": {
+        "area": "Basement Main Room",
+        "kind": "film"
+       }
       }
      }
     ]
@@ -1207,41 +1186,18 @@
      "tile": "console",
      "x": 0,
      "y": 0,
-     "w": 8,
+     "w": 12,
      "h": 8,
      "params": {
       "bare": true,
       "console": "PS5",
-      "volume": "Denon AVR-S730H"
+      "volume": "Denon AVR-S730H",
+      "clock": true,
+      "lights": {
+       "area": "Basement Main Room",
+       "kind": "game"
+      }
      }
-    },
-    {
-     "tile": "clock",
-     "x": 8,
-     "y": 0,
-     "w": 4,
-     "h": 2,
-     "params": {
-      "bare": true
-     }
-    },
-    {
-     "tile": "media_lights",
-     "x": 8,
-     "y": 2,
-     "w": 4,
-     "h": 3,
-     "params": {
-      "area": "Basement Main Room",
-      "kind": "game"
-     }
-    },
-    {
-     "tile": "games",
-     "x": 8,
-     "y": 5,
-     "w": 4,
-     "h": 3
     }
    ],
    "page_name": "PlayStation",
@@ -1277,22 +1233,17 @@
       "tile": "console",
       "x": 0,
       "y": 0,
-      "w": 9,
+      "w": 12,
       "h": 8,
       "params": {
        "bare": true,
        "console": "PS5",
-       "style": "look"
-      }
-     },
-     {
-      "tile": "clock",
-      "x": 9,
-      "y": 3,
-      "w": 3,
-      "h": 2,
-      "params": {
-       "bare": true
+       "style": "look",
+       "clock": true,
+       "lights": {
+        "area": "Basement Main Room",
+        "kind": "game"
+       }
       }
      }
     ]
