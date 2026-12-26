@@ -11,6 +11,7 @@ import re
 import sys
 import types
 import zipfile
+from typing import Any
 
 import pytest
 
@@ -704,6 +705,8 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     assert abs((max(bx) - min(bx)) - (max(oz2) - min(oz2))) < 0.05  # as wide now as it was deep
     ox, oz = [p[0] for p in office["outline"]], [p[1] for p in office["outline"]]
     assert abs(max(ox) - (min(bx) - 0.15)) < 0.05 and abs(max(oz) - max(bz)) < 0.05, built
+    bad = avery.client.put("/v1/scans/house/layout", headers=avery.h, json={"rooms": {"Basement Bath": {"story": 9}}})
+    assert bad.status_code == 400
     bad = avery.client.put("/v1/scans/house/layout", headers=avery.h, json={"rooms": {"Basement Bath": {"turn": 45}}})
     assert bad.status_code == 400 and "90" in bad.text
     assert avery.client.put("/v1/scans/house/layout", headers=avery.h,
@@ -720,6 +723,16 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     assert rooms["Basement Bath"]["placed_by"] == "unplaced"
     kid = people["phones"]["Theo"]
     assert kid.client.put("/v1/scans/house/layout", headers=kid.h, json={"rooms": {}}).status_code == 403
+
+
+def test_a_floor_given_by_hand_moves_the_whole_scan():
+    def plan(name: str, scan: str, **more: Any) -> dict[str, Any]:
+        return {"name": name, "slug": name.lower(), "scan_id": scan, "openings": [], **more}
+
+    plans = [plan("Guest Room", "a", story=0), plan("Guest Bath", "a", story=0), plan("Attic", "a", story=1),
+             plan("Kitchen", "b", story=0)]
+    scans._set_floors(plans, {"guest room": {"story": 1}, "Guest Bath": {"story": 1}, "Kitchen": {"turn": 90}})
+    assert [p["story"] for p in plans] == [1, 1, 2, 0]
 
 
 def test_corrections_by_hand_are_drawn_on_the_house_plan(hub, people, tmp_path, home_client):

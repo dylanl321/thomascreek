@@ -205,6 +205,13 @@ class SeparationTests(unittest.TestCase):
         plans, _ = build_plans(self.pkg([("Great Room", "", wide)], name="p3"))
         self.assertEqual(sorted(a["name"] for a in plans[0]["areas"]), ["Kitchen", "Living Room"])
 
+    def test_the_floor_picked_before_the_scan_is_where_it_starts(self):
+        cap = capture_json(World(angle_deg=5), TWO, TWO_WALLS)
+        plans, _ = build_plans(self.pkg([("Guest Room", "", cap)], name="up", extra={"startFloor": 1}))
+        self.assertEqual({p["story"] for p in plans}, {1})
+        plans, _ = build_plans(self.pkg([("Guest Room", "", cap)], name="odd", extra={"startFloor": "up"}))
+        self.assertFalse(any("story" in p for p in plans))
+
     def test_no_split_rooms_keeps_the_capture_whole(self):
         w = World(angle_deg=5)
         plans, _ = build_plans(self.pkg([("Walk", "", three_room_walk(w))]), split_rooms=False)
