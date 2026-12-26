@@ -37,6 +37,8 @@ struct ScanOutput {
     var stairs: [StairMark] = []
     /// Floor of each room (pass), 0 where the scan started.
     var levels: [Int] = []
+    /// The floor the scan started on: -1 basement, 0 main floor, 1 upstairs.
+    var startFloor = 0
 }
 
 /// Drives one RoomPlan session: the standard coaching UI, automatic photos, "Next room" (same AR session, so
@@ -128,7 +130,13 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
     private var started = false
     private var worldMap: ARWorldMap?
 
-    init(name: String) {
+    /// The floor the scan started on: -1 basement, 0 main floor, 1 upstairs.
+    let startFloor: Int
+    /// The floor of the house the phone is on now.
+    var floor: Int { startFloor + level }
+
+    init(name: String, startFloor: Int) {
+        self.startFloor = startFloor
         descriptions = [name]
         parts = [Part(name: name)]
         super.init()
@@ -398,7 +406,7 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
                 roomCount = rooms.count
                 let text = index < descriptions.count ? descriptions[index] : ""
                 finishedRooms.append(text.trimmingCharacters(in: .whitespaces).isEmpty
-                                     ? Self.quietName(index: index, areas: areas, levels: levels)
+                                     ? Self.quietName(index: index, areas: areas, levels: levels.map { $0 + startFloor })
                                      : RoomLibrary.roomName(from: text))
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
@@ -467,7 +475,7 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
         // A door that names another pass of this scan joins the two.
         var names = Array(descriptions.prefix(count))
         for i in names.indices where names[i].trimmingCharacters(in: .whitespaces).isEmpty {
-            names[i] = Self.quietName(index: i, areas: kept, levels: levels)
+            names[i] = Self.quietName(index: i, areas: kept, levels: levels.map { $0 + startFloor })
         }
         let roomNames = names.map(RoomLibrary.roomName(from:))
         for i in links.indices {
@@ -485,6 +493,7 @@ final class ScanController: NSObject, ObservableObject, @preconcurrency RoomCapt
                                 skippedRooms: skippedRooms)
         output.doorLinks = links
         output.stairs = stairMarks.filter { $0.roomIndex < count }
+        output.startFloor = startFloor
         output.levels = (0..<count).map { $0 < levels.count ? levels[$0] : 0 }
         onComplete?(output)
     }

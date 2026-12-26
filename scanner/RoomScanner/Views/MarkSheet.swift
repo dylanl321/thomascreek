@@ -4,20 +4,25 @@ import SwiftUI
 /// old one), then common ones. The last list is kept for when the hub can't be reached.
 @MainActor
 final class HouseNames: ObservableObject {
-    @Published private var house: [String] = UserDefaults.standard.stringArray(forKey: "houseRoomNames") ?? []
+    /// Room name -> floor.
+    @Published private var house = UserDefaults.standard.dictionary(forKey: "houseRooms") as? [String: Int] ?? [:]
     private static let common = ["Kitchen", "Living Room", "Dining Room", "Hallway", "Entry", "Bedroom", "Bathroom",
                                  "Office", "Laundry", "Closet", "Garage"]
 
     func load() async {
         guard HouseLink.isSetUp, let names = try? await HouseLink.roomNames(), !names.isEmpty else { return }
         // "Room 4" is a name the hub made up for a room nobody named.
-        house = names.filter { $0.range(of: #"^(room|area|scan)( \d+)?$"#, options: [.regularExpression, .caseInsensitive]) == nil }
-        UserDefaults.standard.set(house, forKey: "houseRoomNames")
+        let real = names.filter {
+            $0.name.range(of: #"^(room|area|scan)( \d+)?$"#, options: [.regularExpression, .caseInsensitive]) == nil
+        }
+        house = Dictionary(real.map { ($0.name, $0.floor) }, uniquingKeysWith: { first, _ in first })
+        UserDefaults.standard.set(house, forKey: "houseRooms")
     }
 
-    func suggestions(leavingOut used: [String]) -> [String] {
+    func suggestions(floor: Int, leavingOut used: [String]) -> [String] {
+        let here = house.filter { $0.value == floor }.map(\.key).sorted()
         var seen = Set(used.map { $0.lowercased() })
-        return (house + Self.common).filter { seen.insert($0.lowercased()).inserted }
+        return (here + Self.common).filter { seen.insert($0.lowercased()).inserted }
     }
 }
 
