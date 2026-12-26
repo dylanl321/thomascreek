@@ -64,7 +64,7 @@ class HouseGuide(Adapter):
         super().__init__(cfg, vault)
         self.folder = folder
         self._files: dict[str, tuple[str, int]] = {}
-        self._listed = 0.0
+        self._listed = float("-inf")
         self._down_until = 0.0
         self._lock = asyncio.Lock()
         self._fetching: dict[str, asyncio.Lock] = {}
@@ -133,7 +133,7 @@ class HouseGuide(Adapter):
             if data is None or hashlib.sha256(data).hexdigest() != sha:
                 data = await self._site("/" + name)
                 if hashlib.sha256(data).hexdigest() != sha:
-                    self._listed = 0.0  # the site changed since the list was read
+                    self._listed = float("-inf")  # the site changed since the list was read
                     raise GuideError(409, "changed", "The house guide was just updated. Try again.")
                 await asyncio.to_thread(self._write, sha, data)
         self._fetching.pop(sha, None)

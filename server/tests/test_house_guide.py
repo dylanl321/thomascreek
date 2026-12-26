@@ -146,3 +146,15 @@ def test_the_tile_shows_only_when_it_is_set_up(people, hub, site):
     f = ph.client.get("/v1/home", headers=ph.h).json()["features"]["house_guide"]
     assert f == {"state": "off", "title": "House guide", "hidden": True}
     assert ph.client.get("/v1/house-guide", headers=ph.h).status_code == 404
+
+
+def test_a_hub_on_a_machine_that_just_started_still_reads_the_new_list(people, site, hub, monkeypatch):
+    """time.monotonic() counts from the machine's start: 0 is not "long ago" in its first five minutes."""
+    monkeypatch.setattr(houseguide.time, "monotonic", lambda: 40.0)
+    ph = people["phones"]["Avery"]
+    gone = sha(site.files["app.js"])
+    ph.client.get("/v1/house-guide", headers=ph.h)
+    site.files["app.js"] = b"let b"
+    assert ph.client.get("/v1/house-guide/file/" + gone, headers=ph.h).status_code == 409
+    files = ph.client.get("/v1/house-guide", headers=ph.h).json()["files"]
+    assert gone not in {f["sha"] for f in files}
