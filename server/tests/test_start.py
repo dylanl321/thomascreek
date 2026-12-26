@@ -103,6 +103,7 @@ def test_the_hub_itself_starts_from_a_bundle(tmp_path):
 def test_each_start_step_is_timed(monkeypatch, caplog):
     monkeypatch.setattr(startlog, "_STEPS", [])
     monkeypatch.setattr(startlog, "_LAST", {})
+    monkeypatch.setattr(startlog, "_process_age", lambda: 2.0)  # a Mac has no /proc to read it from
     startlog.step("before the count")  # an app built in a test counts nothing
     assert startlog.summary()["steps"] == []
     with caplog.at_level("INFO", logger="hub.start"):
@@ -113,7 +114,7 @@ def test_each_start_step_is_timed(monkeypatch, caplog):
         startlog.step("a second app")
     body = startlog.summary()
     assert [r["step"] for r in body["steps"]] == ["libraries", "database"]
-    assert body["steps"][0]["s"] > 0  # from when the process started
+    assert body["steps"][0]["s"] >= 2  # from when the process started
     assert body["total_s"] >= body["steps"][0]["s"] - 0.1
     assert "start: database took" in caplog.text
 
