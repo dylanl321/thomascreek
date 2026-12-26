@@ -678,10 +678,14 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             return {"title": "PlayStation", "card": {"icon": "🎮", "big": words, "sub": sub, "buttons": switches}}
         minutes = max(0, int((time.time() - c["since"]) / 60))
         big = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
-        entity = self.hub.wall_tiles._entity(str(p["volume"]), "media_player") if p.get("volume") else None
-        steps = (("Quieter", "volume_down"), ("Louder", "volume_up")) if entity else ()
-        buttons = [self._button(s, title, "media.command", entity, {"command": cmd}) for title, cmd in steps]
+        sound = self.hub.wall_picture.sound() if p.get("volume") else None
+        steps = (("Quieter", -1), ("Louder", 1)) if sound else ()
+        buttons = [self._button(s, title, "receiver.volume", None, {"by": by}) for title, by in steps]
         sub = f"On since {self._clock(iso(c['since']))}"
+        if sound:
+            sub += " · muted" if sound["muted"] else f" · volume {sound['volume']}"
+            if self.hub.wall_picture.elsewhere():
+                sub = f"The projector shows the {sound['input']}"
         if linked:
             now = ps.shown()
             sub = now.get("line") or ("Going to rest mode" if now["state"] == "resting" else sub)

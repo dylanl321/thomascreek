@@ -317,6 +317,13 @@ on, and back when that is over. The tablet gets the other screen from the same `
   Watch tile's `params.input`). When it isn't the Apple TV's, `line` says so and the button `show_here` switches it. For
   two and a half minutes after a start on the wall the hub switches back by itself, at most twice, and never while the
   PlayStation runs a game or an app (`hub/wallpicture.py`).
+- The receiver itself (Dylan, Dec 26 2026: "We will now need to include the dennon reciever since we disabled the hdmi cec
+  stuff"): a start on the wall, or `power_on`, turns it on and puts it on the Apple TV. `power_off` turns it off with the
+  Apple TV and the projector, unless it shows something else. While it is on, `now.receiver` is `{"volume": 54, "muted":
+  false, "input": "Apple TV"}` as on its own display, and the volume buttons are the receiver's, two points a press and
+  never past 80 from a wall. The `mute` button's title is the volume.
+- The console's input may be called anything ("Fire TV"). It is told from a name like PS5, picked on the Connections page,
+  set as `playstation.receiver_input`, or learned after a game has run for 90 s with the receiver on one input that isn't the Apple TV's.
 - `glow` on a screen (`{"color": "#5FD0B2", "level": 0.5}`, or false) is the everyday colour of the tablets whose own screen
   it is, when nothing above lights them. Off in quiet hours, at bedtime, while nobody is home and during a film.
 - During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.
@@ -331,7 +338,10 @@ console's 8 digits), the `console` tile gets buttons; nothing changes for the ap
   A `power` or `remote` tile isn't sent while the console isn't linked or the helper doesn't answer.
 - `console.power {on}`, `console.show`, `console.press {button}`: whoever may switch every TV, so never a child's tablet.
   Turning on wakes the console, turns on the projector if it is off, and puts the receiver on the console's input, turning
-  the receiver on first. What went wrong stands on the tile for a minute.
+  the receiver on first. For 75 s it takes the picture back, at most twice, when the waking projector wakes the Apple TV
+  too. What went wrong stands on the tile for a minute.
+  `{on: false, all: true}` (`All off`, only while its picture is up) also turns off the projector and the receiver.
+- `receiver.volume {by: 1|-1|0}`: a step louder, quieter, or mute.
 - The helper (`playstation/`, the `playstation` service in `server/compose.yaml`) is a programme of its own under GPL-3.0. A
   press opens a Remote Play session, which closes 45 s after the last one. The console allows one such session at a time.
 

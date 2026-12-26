@@ -84,6 +84,7 @@ PRESSES = frozenset(key for key, _ in (*BUTTONS, *PAD)) | {"seek", "track"}
 # What these do shows by itself, on the wall or on the TV: the answer needs no words.
 QUIET = PRESSES - {"stop", "power_on", "power_off", "next", "another"}
 OFF = ("off", "standby", "unavailable", "unknown")
+LOUD = {"volume_down": -1, "mute": 0, "volume_up": 1}
 
 
 def _year(value: object) -> str:
@@ -549,6 +550,10 @@ class WallMedia:
         self.hub.wall_signals.nudge()   # every tablet that shows this TV has it at once
         return {"ok": True, "message": f"Starting {title}", "now": self.now(s, sc)}
 
+    def starting(self) -> bool:
+        """A film was asked for on a wall and is on its way."""
+        return any(j.phase == "working" for j in self.jobs.values())
+
     def _drop(self, tv_id: str) -> None:
         """The start before this one, if it is still under way: whoever pressed last wins."""
         old = self.jobs.pop(tv_id, None)
@@ -787,11 +792,16 @@ class WallMedia:
                 out["line"] = f"{out['line']}, but {_the(sc.name)} shows the {pic.words}"
                 if self._may_switch(s, sc):
                     controls.add("show_here")
+        if sc.projector and out["state"] != "off" and (sound := h.wall_picture.sound()):
+            out["receiver"] = sound
+            if self._may_switch(s, sc):
+                controls |= {"volume_down", "mute", "volume_up"}
         job = self.jobs.get(sc.tv_id)
         if job is not None and job.why and (job.phase == "working" or self._still(job, on)):
             controls.add("another")
             out["why"] = job.why
-        out["buttons"] = [{"key": k, "title": t} for k, t in BUTTONS if k in controls]
+        said = {"mute": volume_words(out["receiver"])} if out.get("receiver") else {}
+        out["buttons"] = [{"key": k, "title": said.get(k, t)} for k, t in BUTTONS if k in controls]
         if job is not None and (job.phase == "working" or job.phase == "failed" and now - job.at < KEEP_S):
             out.update(state=job.phase, line=job.line, title=job.title)
         return {k: v for k, v in out.items() if v is not None}
@@ -875,6 +885,8 @@ class WallMedia:
                 return await self._lamp(s, sc, key == "power_on")
         if key == "show_here":
             return await self._show_here(s, sc)
+        if key in LOUD and sc.projector and self.hub.wall_picture.sound():
+            return await self._louder(s, sc, LOUD[key])
         if key == "next":
             after = self.now(s, sc).get("next")
             if not after:
@@ -884,6 +896,7 @@ class WallMedia:
             return await self.something(s, params)
         body: dict[str, Any] = {"key": key}
         before = self.now(s, sc)
+        pic = self.hub.wall_picture.look(sc.input) if sc.projector else None
         place: int | None = None
         if key in ("skip_back", "skip_forward", "seek"):
             place = self._place(before, key, position_s)
@@ -900,8 +913,13 @@ class WallMedia:
             raise TileError(exc.status, exc.code, exc.message) from None
         if out.get("ok"):
             self._note(sc.tv_id, key, place, track)
-            if key == "power_off" and sc.projector and self.hub.actions.is_live("media.command"):
+            # What shows the console, or anything else on the receiver, stays on.
+            if key == "power_off" and sc.projector and (pic is None or pic.ours) \
+                    and self.hub.actions.is_live("media.command"):
+                if pic is not None:
+                    self.hub.projector.learn()
                 self.hub.projector.want(False, lambda: self._player(sc).get("state") in OFF)
+                await self._receiver_off()
         said = None if out.get("ok") and key in QUIET else out.get("message")
         return {"ok": bool(out.get("ok")), "message": said, "now": self.now(s, sc)}
 
@@ -920,8 +938,30 @@ class WallMedia:
             raise TileError(503, "unavailable", str(exc)) from None
         if on:
             self._hold_picture(sc)
+        elif not await h.wall_picture.in_use():
+            await self._receiver_off()
         said = "Turning on the projector. It takes about half a minute" if on else "Turning off the projector"
         return {"ok": True, "message": said, "now": self.now(s, sc)}
+
+    async def _receiver_off(self) -> None:
+        try:
+            await self.hub.wall_picture.off()
+        except Exception as exc:  # noqa: BLE001  the TV is off already: that is what was asked
+            log.warning("receiver not turned off: %s", type(exc).__name__)
+
+    async def _louder(self, s: Subject, sc: Screen, by: int) -> dict[str, Any]:
+        h = self.hub
+        if not self._may_switch(s, sc):
+            raise TileError(403, "forbidden", "This tablet can't change the volume")
+        if not h.actions.is_live("media.volume"):
+            return {"ok": True, "dry_run": True, "message": "Practice mode: the volume was left as it is",
+                    "now": self.now(s, sc)}
+        try:
+            await h.wall_picture.louder(by)
+        except Exception as exc:  # noqa: BLE001  whatever Home Assistant says, the wall gets words
+            log.warning("receiver volume: %s", type(exc).__name__)
+            raise TileError(503, "unavailable", "The receiver didn't answer. Try again.") from None
+        return {"ok": True, "message": None, "now": self.now(s, sc)}
 
     def _may_switch(self, s: Subject, sc: Screen) -> bool:
         """Whoever may switch this TV may switch what shows it, the projector and the receiver."""
@@ -1018,6 +1058,11 @@ class WallMedia:
         """The same posters, with what the TV does this second."""
         now = self.now(s, self.screen(s, dict(tile.get("params") or {})))
         return {**last, "media": {**(last.get("media") or {}), "now": now}}
+
+
+def volume_words(sound: dict[str, Any]) -> str:
+    """Between quieter and louder, where a press mutes."""
+    return "Muted" if sound["muted"] else f"Volume {sound['volume']}"
 
 
 def _the(name: str) -> str:
