@@ -785,6 +785,8 @@ class WallScreens:
         themes = self.themes()
         theme = self.hub.wall_kids.theme(s, themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]])
         wallidle.dress(self.hub, screen)
+        if not self.hub.wall_kids.on(s) and self._draws(device_id, PLAN_FROM):
+            theme = self.hub.wall_on.dress(s, screen, theme, STARTERS.get(screen["id"]))
         screen.pop("kids", None)
         screen.pop("glow", None)  # it reaches the tablet as the light of /now
         cards = self._draws(device_id, CARDS_FROM)
@@ -820,7 +822,7 @@ class WallScreens:
         self._data_keys([screen["layout"], (screen.get("idle") or {}).get("layout") or [],
                          ((screen.get("idle") or {}).get("night") or {}).get("layout") or [],
                          *(p["layout"] for p in screen.get("pages") or [])])
-        self.hours.seen(device_id if not want else None, screen)
+        self.hours.seen(device_id if not want else None, screen, theme["colors"].get("accent"))
         screen.pop("updated_at", None)
         # What this screen opens (a pill on the top strip); a screen opened that way links nowhere, it goes back.
         names = self.screens()

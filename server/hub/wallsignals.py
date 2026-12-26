@@ -70,9 +70,10 @@ class WallSignals:
     # ------------------------------------------------------------ what a tablet shows
 
     def now(self, s: Subject, mode_light: Light | None = None,
-            going: str | None = None, glow: Light | None = None) -> dict[str, Any]:
+            going: str | None = None, glow: Light | None = None, on: Light | None = None) -> dict[str, Any]:
         """`going` is what the room is at (hub/wallactivity.py): a film wants the dark, a game its own blue. `glow` is
-        the tablet's everyday colour, for when nothing else lights it."""
+        the tablet's everyday colour, for when nothing else lights it, `on` the one of the service that plays
+        (hub/wallon.py)."""
         at = time.time()
         # A child is asleep beside this one: from bedtime to waking only an alarm lights it, with no camera over it.
         asleep = self.hub.wall_kids.on(s) and self.hub.wall_kids.moment(s) == "night"
@@ -85,10 +86,13 @@ class WallSignals:
             if going == "playing":
                 if light and not light["pulse"] and not (alert and alert["big"]):
                     light["level"] = min(light["level"], FILM_LEVEL)
+                light = light or on
             elif going == "console":
                 light = light or _light(GAME, 0.35, "The PlayStation is on")
             else:
-                light = light or mode_light or self._finished() or self._everyday(glow)
+                if self.hub.home_alerts.quiet(None):
+                    on = None
+                light = light or on or mode_light or self._finished() or self._everyday(glow)
             out["light"] = light
         except Exception as exc:  # noqa: BLE001  the light never costs a tablet its doorbell
             log.warning("wall light failed: %s", type(exc).__name__)

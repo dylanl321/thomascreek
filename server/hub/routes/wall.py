@@ -137,7 +137,13 @@ async def now(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, A
     going = body["screen"].get("moment") if picked.get("by") == "activity" else None
     timers = h.wall_timers.view(c.subject)  # a kitchen timer shows, and rings, over whatever is up
     glow = h.wall.glow(c.subject, c.device.get("id"))
-    out = {**h.wall_signals.now(c.subject, body.get("light"), going, glow), **({"timers": timers} if timers else {})}
+    try:
+        on = h.wall_on.light(c.subject, c.device.get("id"))
+    except Exception as exc:  # noqa: BLE001  nor does a colour that can't be told
+        note("wall light", exc)
+        on = None
+    out = {**h.wall_signals.now(c.subject, body.get("light"), going, glow, on),
+           **({"timers": timers} if timers else {})}
     try:
         playing = h.wall_media.playing(c.subject, c.device.get("id"))
     except Exception as exc:  # noqa: BLE001  a player that can't be read never costs a tablet its doorbell

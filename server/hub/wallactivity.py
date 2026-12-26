@@ -25,12 +25,14 @@ from typing import Any
 
 from .policy import Subject
 from .wallkitchen import cooking
+from .wallpicture import NAMED
 
 log = logging.getLogger("hub.wallactivity")
 
 HOLD_S = 120.0          # between two episodes the film view stays; an oven that drops out for a moment is still on
 HELD = {"playing": "Something was just playing", "oven": "The oven was just on"}
-PAUSED_S = 30 * 60.0    # paused longer than this, nobody is watching
+PAUSED_S = 30 * 60.0    # paused longer than this, nobody is watching: the film view gives the wall back
+WAY_BACK_S = 4 * 3600.0     # but a film left for dinner or a game keeps its line on the other pages this long
 LOOK_S = 15.0           # how often a console is asked, while a tablet wants to know
 LISTEN_S = 1.5
 MISSED_S = 60.0         # a console that stopped answering is off after this long
@@ -95,6 +97,7 @@ class WallActivity:
         self.hub = hub
         self.consoles: dict[str, dict[str, Any]] = {}
         self._looked = 0.0
+        self.asked = 0.0        # when the last search ended; a console is judged by that, not by when a tablet asks
         self._task: asyncio.Task[None] | None = None
         self._was_on: dict[tuple[str, int], float] = {}     # (screen, place in its list): last time it was going on
         self._paused: dict[str, float] = {}
@@ -123,6 +126,10 @@ class WallActivity:
         now, before = time.time(), {k for k, c in self.consoles.items() if self._on(c)}
         known = {c["id"] for c in self.answering()}
         since = self.hub.db.kv_get(KV_SINCE) or {}
+        if now - self.asked > MISSED_S:     # no tablet was awake: one lost answer now doesn't make it silent
+            for old in self.answering():
+                old["at"] = max(old["at"], now - MISSED_S / 2)
+        self.asked = now
         for c in found:
             self.consoles[c["id"]] = {**c, "at": now}
         on = {k for k, c in self.consoles.items() if self._on(c)}
@@ -130,19 +137,21 @@ class WallActivity:
         if keep != since:
             self.hub.db.kv_set(KV_SINCE, keep)      # a hub restart doesn't start an evening of playing over
         going = [self.consoles[k] for k in on]
-        self.hub.wall_picture.learn(len(going) == 1 and bool(going[0]["game"]))
+        self.hub.wall_picture.learn(len(going) == 1 and bool(going[0]["game"] or self.game()))
         if on != before:
             self.hub.wall_signals.nudge()
         if on != before or known != {c["id"] for c in self.answering()}:
             self.hub.bus.publish({"type": "wall_data", "data": {}})      # its tile says something else now
 
-    @staticmethod
-    def _on(c: dict[str, Any]) -> bool:
-        return bool(c["on"]) and time.time() - c["at"] < MISSED_S
+    def _on(self, c: dict[str, Any]) -> bool:
+        return bool(c["on"]) and self._heard(c)
+
+    def _heard(self, c: dict[str, Any]) -> bool:
+        return bool(self.asked - c["at"] < MISSED_S)
 
     def answering(self) -> list[dict[str, Any]]:
         """Every console that answered lately, on or resting."""
-        return [c for c in self.consoles.values() if time.time() - c["at"] < MISSED_S]
+        return [c for c in self.consoles.values() if self._heard(c)]
 
     def known(self, console_id: str) -> dict[str, Any] | None:
         self._look()
@@ -155,12 +164,24 @@ class WallActivity:
         for c in self.consoles.values():
             if self._on(c) and (not called or called in (c["type"].casefold(), c["name"].casefold())):
                 since = (self.hub.db.kv_get(KV_SINCE) or {}).get(c["id"]) or c["at"]
-                return {**c, "since": since, "words": WORDS[c["type"]]}
+                return {**c, "game": c["game"] or self.game(), "since": since, "words": WORDS[c["type"]]}
+        return None
+
+    def game(self) -> str | None:
+        """What runs on it, from Home Assistant's PlayStation Network player where somebody signed in to it. The
+        console itself doesn't say (a PlayStation 5 was on with system 14.42, Dec 26 2026)."""
+        for eid, st in self.hub.home.states.items():
+            a = st.get("attributes") or {}
+            if eid.startswith("media_player.") and st.get("state") == "playing" and a.get("media_title") and \
+                    not a.get("source_list") and a.get("media_content_type") == "game" and \
+                    NAMED.search(f"{eid.replace('_', ' ')} {a.get('friendly_name') or ''}"):
+                return str(a["media_title"])[:80]
         return None
 
     # ------------------------------------------------------------ what plays
 
-    def plays(self, s: Subject, player: str) -> tuple[bool, str | None]:
+    def plays(self, s: Subject, player: str, within: float = PAUSED_S) -> tuple[bool, str | None]:
+        """Whether it plays, or stands still for less than `within`, and what."""
         media = self.hub.wall_media
         sc = media.screen(s, {"player": player})
         if sc.why_not:      # our app isn't on that box: Home Assistant still says what it does
@@ -175,13 +196,17 @@ class WallActivity:
                 was, since = self._places.get(player, (None, 0.0))
                 if was != place:
                     self._places[player] = (place, time.time())
-                elif time.time() - since > PAUSED_S:
+                elif time.time() - since > within:
                     return False, None
         if state != "paused":
             self._paused.pop(player, None)
-        elif time.time() - self._paused.setdefault(player, time.time()) > PAUSED_S:
+        elif time.time() - self._paused.setdefault(player, time.time()) > within:
             return False, None
         return state in ("playing", "paused", "working"), title
+
+    def gives_way(self, player: str) -> bool:
+        """It is paused, and the projector shows a console that is on."""
+        return player in self._paused and self.hub.wall_picture.console_up() and self.console("") is not None
 
     # ------------------------------------------------------------ which view
 
@@ -199,6 +224,9 @@ class WallActivity:
                 else:
                     on, title = self.plays(s, str(a.get("player") or ""))
                     why = f"Playing {title}" if title else "Something is playing"
+                    # A film left paused gives way to the console somebody switched to.
+                    on = on and not (self.gives_way(str(a.get("player") or ""))
+                                     and any(r["when"] == "console" for r in rows))
             except Exception as exc:  # noqa: BLE001  a view that can't be judged never blanks a wall
                 log.warning("wall activity %s: %s", a["when"], type(exc).__name__)
                 continue

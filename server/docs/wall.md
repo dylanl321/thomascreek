@@ -292,7 +292,7 @@ about every 15 s, and on the `wall_now` event.
   on Close. Anything else is movement (people, animals, packages; never traffic): a small card in a corner that goes
   after `left_s`, takes no touches but its own, and never wakes a tablet that is dark. No `camera`: this caller may not see it.
 - It follows the door alerts' switch, quiet hours and kids switch. Movement is never shown in quiet hours; the doorbell is.
-- `playing` is there only while this tablet's TV plays, is paused (for up to half an hour) or is starting something: `now`
+- `playing` is there only while this tablet's TV plays, is paused (for up to four hours) or is starting something: `now`
   is the body of `GET /v1/wall/media/now`, `idle` the screensaver of the room's film view. A page without the Watch tile
   shows `now` in one line with its pause, and that line opens the remote: the way back from any page. The screensaver
   while it is there is `idle`, with its controls working at a touch.
@@ -311,7 +311,7 @@ on, and back when that is over. The tablet gets the other screen from the same `
 - What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
 - A PlayStation is asked on the home network every 15 s while a tablet wants to know (UDP 9302 and 987, no sign-in): on or
-  resting, and the game when it says so. No answer for a minute is off.
+  resting. No answer to the searches of a whole minute is off; until the first one ended the tile says `Looking for it`.
 - On a projector `now.showing` says whose picture the receiver shows (`{"name": "PlayStation", "ours": false}`), read from
   Home Assistant's one media player of class `receiver`, whose input called Apple something is the Apple TV's (or the
   Watch tile's `params.input`). When it isn't the Apple TV's, `line` says so and the button `show_here` switches it. For
@@ -326,7 +326,23 @@ on, and back when that is over. The tablet gets the other screen from the same `
   set as `playstation.receiver_input`, or learned after a game has run for 90 s with the receiver on one input that isn't the Apple TV's.
 - `glow` on a screen (`{"color": "#5FD0B2", "level": 0.5}`, or false) is the everyday colour of the tablets whose own screen
   it is, when nothing above lights them. Off in quiet hours, at bedtime, while nobody is home and during a film.
-- During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.
+- During a film the edge light is dim, in the colour of the service that plays; alarms and the doorbell still come first.
+
+**In the colour of what is on, and a main page for it** (Dylan, Dec 26 2026: "I like the blue accents and led when its on.
+Do we do the same to apple, plex, or any other service"; `hub/wallon.py`). The app draws a theme and a light as before.
+
+- `now.service` is who plays it: `plex`, `house` (our own app's IPTV), `netflix`, `youtube`, `disney` and so on, told from
+  the Apple TV's app; `appletv` for one the hub doesn't know. The film view's ground, the theme's `accent` and `light` take
+  its colour: 0.12 while it runs, 0.35 while it is paused. The night colours stay.
+- A game's name comes from Home Assistant's PlayStation Network integration, where somebody signed in to it. The console
+  itself only says that it is on. Without it the tile reads "PlayStation".
+- A film left paused gives the view to the console as soon as the receiver shows that; its line stays on every page.
+- While the projector is on, a main page made of `clock`, `console` (`style: "power"`), `coming_up` and `floor` gets the left
+  third for it: `console` `style: "room"` (title, service, volume, how far along), `style: "keys"` (Quieter, Louder, the
+  other box, All off) and the lights, with the house beside it. A page laid out differently only has its `power` tile
+  become `room`. From 0.9.0 on; never on a child's tablet.
+- `projector.show {to: "tv"|"console", player}` puts that box on the projector and wakes it when it sleeps; `projector.off
+  {player}` turns off the Apple TV, the PlayStation, the receiver and the projector.
 
 **Switching the PlayStation** (Dylan, Dec 25 2026: "I still want to control the ps5 tho"; `hub/playstation.py`). No HDMI is
 involved, so the console's HDMI Device Link can stay off. Linked once on the Connections page (Sony's sign-in, then the
@@ -336,7 +352,8 @@ console's 8 digits), the `console` tile gets buttons; nothing changes for the ap
 - `params.style`: none is the time with volume, `Show it` (only while the receiver shows something else) and `Rest mode`
   (asks once more); `power` is the main page's small one, `Turn on`; `remote` is the Controller page; `look` has no buttons.
   A `power` or `remote` tile isn't sent while the console isn't linked or the helper doesn't answer.
-- `console.power {on}`, `console.show`, `console.press {button}`: whoever may switch every TV, so never a child's tablet.
+- `console.power {on}`, `console.show`, `console.press {button}`, `console.play` (on if it rests, the
+  picture, its home screen, then the game selected there): whoever may switch every TV, so never a child's tablet.
   Turning on wakes the console, turns on the projector if it is off, and puts the receiver on the console's input, turning
   the receiver on first. For 75 s it takes the picture back, at most twice, when the waking projector wakes the Apple TV
   too. What went wrong stands on the tile for a minute.
