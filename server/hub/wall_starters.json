@@ -1088,6 +1088,10 @@
      "when": "console",
      "console": "PS5",
      "screen": "basement_game"
+    },
+    {
+     "when": "steam",
+     "screen": "steam_shower"
     }
    ],
    "glow": {
@@ -1099,6 +1103,11 @@
     "motion": "weather",
     "glass": 0.74,
     "dim": 0.35
+   },
+   "bed_scene": {
+    "ends_with": "Sleep",
+    "after_min": 15,
+    "to": "06:30"
    }
   },
   "basement_movie": {

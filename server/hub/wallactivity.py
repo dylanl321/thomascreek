@@ -9,7 +9,8 @@ the ps5 is on. For basement." A screen lists them in `activities`, the most impo
      {"when": "console", "console": "PS5", "screen": "basement_game"}]
 
 The kitchen has `{"when": "oven", "screen": "kitchen_cooking"}`: an oven is on around dinner time and tonight's dinner
-has a recipe (hub/wallkitchen.py).
+has a recipe (hub/wallkitchen.py). The basement has `{"when": "steam", "screen": "steam_shower"}` last: while the steam
+shower is on and nothing is watched or played, its controls are up. Home Assistant did that through Fully Kiosk before.
 
 What plays is the Watch tile's own answer (hub/wallmedia.py). A PlayStation says by itself whether it is on: it answers
 a search on the home network (UDP 9302, the one its own phone app uses), with no sign-in and nothing sent to Sony.
@@ -227,6 +228,8 @@ class WallActivity:
                 elif a["when"] == "oven":
                     dish = cooking(self.hub)
                     on, why = dish is not None, f"Tonight: {dish}"
+                elif a["when"] == "steam":
+                    on, why = bool(self.hub.wall_tiles.steam(s).get("on")), "The steam shower is on"
                 else:
                     on, title = self.plays(s, str(a.get("player") or ""))
                     why = f"Playing {title}" if title else "Something is playing"

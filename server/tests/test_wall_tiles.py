@@ -58,6 +58,22 @@ def test_the_basement_opens_the_steam_screen_and_others_do_not(tablet, hub, home
     assert tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]["links"][0]["id"] == "steam_shower"
 
 
+def test_the_steam_screen_comes_up_by_itself_while_it_is_on_and_a_film_comes_first(tablet, hub, monkeypatch):
+    def shown():
+        return tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]
+
+    assert shown()["id"] == "basement"
+    hub.home.states["climate.steam_shower"]["state"] = "heat"
+    got = shown()
+    assert got["id"] == "steam_shower" and got["pages"][0]["name"] == "Home", "the room's own pages stay a touch away"
+    monkeypatch.setattr(hub.wall_activity, "plays", lambda *a, **k: (True, "Dune"))
+    assert shown()["id"] == "basement_movie"
+    monkeypatch.undo()
+    hub.wall_activity._was_on.clear()
+    hub.home.states["climate.steam_shower"]["state"] = "off"
+    assert shown()["id"] == "basement"
+
+
 def _steam(people, body):
     avery = people["phones"]["Avery"]
     return avery.client.post("/v1/wall/steam", headers=avery.h, json=body)
