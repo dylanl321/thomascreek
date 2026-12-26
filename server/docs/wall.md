@@ -378,6 +378,9 @@ none run our app, draws every screen, and edits screens (tiles, theme, night, id
 `PUT /v1/wall/screens`) and themes. The drawings are the layout the hub sends; tablet cameras are never used.
 "Remove this tablet" on a joined tablet's card signs it out for good (an old install or a test one); it joins again
 from home Wi-Fi if it should come back.
+An agent login with `wall.tablets` does the same from the home network: `GET /v1/agent/wall/tablets` lists the joined
+tablets and the rooms, `POST /v1/agent/wall/tablets/{id}/move` takes `{"room": id}`, `DELETE /v1/agent/wall/tablets/{id}`
+removes one. It can't approve a waiting tablet, and each use is in the activity log.
 
 The starter screen `all_tiles` holds the tiles no room uses yet. It is there to look at on an admin's or test device
 (`?id=all_tiles`); no moment, rule or model puts it on a wall, though an admin may still assign it.
