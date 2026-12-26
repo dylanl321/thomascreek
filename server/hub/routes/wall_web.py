@@ -593,7 +593,7 @@ def _right_now(h: Hub, screens: dict[str, dict[str, Any]], mode: dict[str, Any] 
         rows.append(f"<li><b>{e(str(home.get('room') or home.get('name')))}</b>: {what}</li>")
     return (f"{head}<p class=dim>A tablet in each room would show:</p><ul class=plain>{''.join(rows)}</ul>"
             f"<p class=dim>House mode rules decide first; the hub's AI may pick among the saved screens once per mode "
-            f"change. A landscape screen never lands on the portrait Master panel.</p>")
+            f"change. A landscape screen never lands on an upright panel.</p>")
 
 
 def _gallery(h: Hub, screens: dict[str, dict[str, Any]], used: dict[str, list[str]]) -> str:

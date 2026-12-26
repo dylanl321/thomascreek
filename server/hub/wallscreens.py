@@ -365,7 +365,7 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     theme = raw.get("theme") or DEFAULT_THEME["id"]
     if not isinstance(theme, str):
         raise WallError(400, "bad_screen", "theme is a theme id")
-    # 12 x 8 landscape by default; the Master panel hangs portrait (800 x 1280), so a screen may say 8 x 12.
+    # 12 x 8 landscape by default; a panel hung upright (800 x 1280) takes a screen that says 8 x 12.
     grid = raw.get("grid") or {"cols": COLS, "rows": ROWS}
     if not isinstance(grid, dict):
         raise WallError(400, "bad_screen", "grid is {cols, rows}")
@@ -736,7 +736,7 @@ class WallScreens:
         other = screens.get(pick_id or "")
         landscape = {"cols": COLS, "rows": ROWS}
         if other and (other.get("grid") or landscape) != (home.get("grid") or landscape):
-            other = None  # a landscape screen never lands on the portrait Master panel, or the other way round
+            other = None  # a landscape screen never lands on an upright panel, or the other way round
         if not other or other["id"] == home["id"]:
             return {**home, "_extra": extra}
         hm_body = extra.get("house_mode")
