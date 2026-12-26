@@ -18,6 +18,7 @@ import asyncio
 import logging
 import random
 import time
+import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,12 +37,14 @@ from . import (
     tvs,
     tvwho,
     upnext,
+    wallactivity,
 )
 from .actions import ActionError
 from .adapters.base import AdapterError
 from .policy import Subject, Target
 from .projector import ProjectorError
 from .tvapp_common import TvAppError
+from .wallon import service
 from .walltiles import TileError
 
 log = logging.getLogger("hub.wallmedia")
@@ -702,20 +705,22 @@ class WallMedia:
     # ------------------------------------------------------------ what is on
 
     def playing(self, s: Subject, device_id: str | None) -> dict[str, Any] | None:
-        """What this tablet's TV plays, for any page of the wall: {now, idle?}. None when nothing does, or when nobody
-        has been watching for long (hub/wallactivity.py decides that)."""
+        """What this tablet's TV plays, for any page of the wall: {now, idle?}. A film left standing keeps its line, the
+        way back to it, long after the film view and its screensaver (`idle`) gave the wall back."""
         h = self.hub
         if not s.at_home or not h.policy.has(s, "media.all"):
             return None
         try:
             params = self.params(s, device_id, None)
-            if not h.wall_activity.plays(s, str(params.get("player") or ""))[0]:
+            player = str(params.get("player") or "")
+            if not h.wall_activity.plays(s, player, wallactivity.WAY_BACK_S)[0]:
                 return None
             sc = self.screen(s, params)
             if sc.why_not:
                 return None
             out: dict[str, Any] = {"now": self.now(s, sc)}
-            if idle := h.wall.film_idle(s, device_id):
+            in_view = h.wall_activity.plays(s, player)[0] and not h.wall_activity.gives_way(player)
+            if in_view and (idle := h.wall.film_idle(s, device_id)):
                 out["idle"] = idle
             return out
         except TileError:       # this tablet has no Watch page
@@ -741,7 +746,7 @@ class WallMedia:
         if on:
             title = on.get("title") or on.get("name") or "Something"
             paused = self._paused(sc.tv_id, tv, on)
-            out.update(state="paused" if paused else "playing", title=title,
+            out.update(state="paused" if paused else "playing", title=title, service=service(attrs, on).id,
                        line=f"Paused: {title}" if paused else f"Playing {title}")
             for k in ("poster_url", "position_s", "duration_s", "position_age_s"):
                 if on.get(k) is not None:
@@ -763,7 +768,11 @@ class WallMedia:
         elif st.get("state") in ("playing", "paused"):  # another app on the same box
             title = attrs.get("media_series_title") or attrs.get("media_title") or attrs.get("app_name")
             words = "Playing" if st["state"] == "playing" else "Paused:"
-            out.update(state=st["state"], title=title, line=f"{words} {title}" if title else "Something is playing")
+            out.update(state=st["state"], title=title, line=f"{words} {title}" if title else "Something is playing",
+                       service=service(attrs).id)
+            if str(attrs.get("entity_picture") or "").startswith("/api/") and sc.entity:
+                # The address changes with the title, or a tablet would keep the last one's picture.
+                out["poster_url"] = f"/v1/media/player-art/{sc.entity}?v={zlib.crc32(str(title).encode()):x}"
         elif st.get("state") not in OFF if st else row["online"]:
             out.update(state="idle", line="On, nothing playing")
         else:

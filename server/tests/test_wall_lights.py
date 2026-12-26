@@ -10,6 +10,7 @@ from hub import walllights
 from hub.walllights import KV_NOW
 
 from .test_playstation import _does, helper, linked  # noqa: F401
+from .test_wall_on import lamp  # noqa: F401
 from .test_wall_media import EID, FILM, ROOM, _box, _get, _plays, _until, tablet  # noqa: F401
 
 UP = "vod:plex:70"
@@ -234,6 +235,19 @@ async def test_the_playstation_sets_its_own(hub, room, linked):  # noqa: F811
     _wait(lambda: _now(hub)["led"] == 70)
     assert hub.home.states["light.led"]["attributes"]["rgb_color"] in ((47, 107, 255), [47, 107, 255])
     assert hub.db.kv_get(KV_NOW)[ROOM]["kind"] == "game"
+
+
+async def test_all_off_brings_the_lamps_back_at_once(hub, room, linked, lamp, helper):  # noqa: F811
+    _house(hub)
+    hub.wall_lights.pick(ROOM, "game", "game")
+    r = _does(room, "projector.show", {"player": "Basement TV", "to": "console"})
+    assert r.status_code == 200, r.text
+    _wait(lambda: _now(hub)["front"] == 0)
+    assert hub.db.kv_get(KV_NOW)[ROOM]["kind"] == "game"
+    r = _does(room, "projector.off", {"player": "Basement TV"})
+    assert r.status_code == 200, r.text
+    _wait(lambda: _now(hub)["front"] == 100)
+    assert hub.db.kv_get(KV_NOW) == {}
 
 
 def test_a_room_scene_of_the_house_works_too(hub, room):

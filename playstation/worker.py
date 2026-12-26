@@ -33,6 +33,8 @@ LEAVE_S = 45.0      # a session closes this long after its last press: nothing o
 READY_S = 15.0
 REST_S = 25.0
 HOLD_S = 0.1        # how long a button is down
+HOME_HOLD_S = 1.5   # PS held this long is the home screen; tapped, it is the control center
+HOME_S = 4.0        # until the home screen stands with its game selected
 NAME = "Thomas Creek"
 
 RESTING = "It is in rest mode. Turn it on first."
@@ -126,6 +128,15 @@ class Consoles:
         await self.open(host, keys)
         assert self.controller is not None
         await self.controller.async_button(button, "tap", HOLD_S)
+        self._later()
+
+    async def play(self, host: str, keys: dict[str, Any]) -> None:
+        """The game its home screen has selected: home first, from wherever it is, then X."""
+        await self.open(host, keys)
+        assert self.controller is not None
+        await self.controller.async_button("PS", "tap", HOME_HOLD_S)
+        await asyncio.sleep(HOME_S)
+        await self.controller.async_button("CROSS", "tap", HOLD_S)
         self._later()
 
     async def rest(self, host: str, keys: dict[str, Any]) -> None:
@@ -245,6 +256,12 @@ def app() -> web.Application:
             await consoles.press(text(body, "host", HOST.pattern), keys_of(body), button)
         return web.json_response({"ok": True})
 
+    async def play(request: web.Request) -> web.Response:
+        body = await read(request)
+        async with consoles.lock:
+            await consoles.play(text(body, "host", HOST.pattern), keys_of(body))
+        return web.json_response({"ok": True})
+
     async def leave(_: web.Request) -> web.Response:
         async with consoles.lock:
             consoles.leave()
@@ -256,7 +273,8 @@ def app() -> web.Application:
     out = web.Application(middlewares=[words], client_max_size=16 * 1024)
     out.add_routes([web.get("/health", health), web.get("/sign-in", sign_in), web.post("/account", account),
                     web.post("/pair", pair), web.post("/wake", wake), web.post("/rest", rest),
-                    web.post("/press", press), web.post("/leave", leave)])
+                    web.post("/press", press), web.post("/play", play),
+                    web.post("/leave", leave)])
     out.on_cleanup.append(closing)
     return out
 

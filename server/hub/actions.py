@@ -24,7 +24,7 @@ from .home import MP_PAUSE, MP_STOP, MP_TURN_OFF, MP_TURN_ON, iso, kind_for
 from .policy import TIERS, Decision, Subject, Target
 from .tvapp import TvAppError
 from .upnext import remember
-from . import playstation, tvwho, wallkids, wallplay, walltimers
+from . import playstation, tvwho, wallkids, wallon, wallplay, walltimers
 
 if TYPE_CHECKING:
     from .state import Hub
@@ -174,6 +174,13 @@ class ActionRunner:
             target = Target(area=area, kind="scene")
             return Plan(action, target, p, self.hub.policy.decide(s, action, target, p), custom={"lights": True},
                         label=f"{name} lights")
+        if action in wallon.ACTIONS:
+            try:
+                p = self.hub.wall_on.check(action, params)
+            except ValueError as exc:
+                raise ActionError(400, "bad_params", str(exc)) from None
+            return Plan(action, Target(kind="media"), p, self.hub.policy.decide(s, action, Target(kind="media"), p),
+                        custom={"projector": True}, label="The projector")
         if action == wallplay.PLAY:
             if not self.hub.wall_kids.on(s):
                 raise ActionError(403, "forbidden", "That is for the tablet in a child's room")
@@ -1186,14 +1193,30 @@ class ActionRunner:
             self.hub.bus.publish({"type": "wall_data", "data": {}})
             return None
         if plan.action in playstation.ACTIONS:
-            if plan.action == "console.power" and plan.params["on"]:
+            if plan.action in ("console.play", "console.show") or \
+                    plan.action == "console.power" and plan.params["on"]:
                 self.hub.wall_lights.started(s, "game")
             try:
-                return await self.hub.playstation.run(plan.action, plan.params)
+                said: str | None = await self.hub.playstation.run(plan.action, plan.params)
             except playstation.ConsoleError as exc:
                 raise ActionError(exc.status, exc.code, exc.message) from None
+            if plan.action == "console.power" and plan.params.get("all") is True:
+                self.hub.wall_lights.ended(s)
+            return said
         if plan.action == "lights.scene":
             return await self.hub.wall_lights.run(s, plan.params)
+        if plan.action in wallon.ACTIONS:
+            from .walltiles import TileError    # it needs this module
+
+            if plan.params.get("to") == "console":
+                self.hub.wall_lights.started(s, "game")
+            try:
+                said = await self.hub.wall_on.run(s, plan.action, dict(plan.params))
+            except (playstation.ConsoleError, TileError) as exc:
+                raise ActionError(exc.status, exc.code, exc.message) from None
+            if plan.action == "projector.off":
+                self.hub.wall_lights.ended(s)
+            return said
         if plan.action == "grownup.call":
             return await self.hub.wall_kids.call(s, plan.params["why"])
         if plan.action in walltimers.ACTIONS or plan.action == "shopping.recipe":

@@ -660,6 +660,9 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
         (hub/playstation.py), it also switches: `style: "power"` is that alone, `"remote"` the controller's
         buttons, `"look"` (the screensaver) none."""
         p = tile.get("params") or {}
+        if p.get("style") in ("room", "keys"):      # the main page while the projector is on
+            got: dict[str, Any] = self.hub.wall_on.card(s, p, self._button)
+            return got
         c = self.hub.wall_activity.console(p.get("console"))
         ps = self.hub.playstation
         linked, style = ps.ready(), p.get("style")
@@ -669,12 +672,13 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             keys = [self._button(s, title, "console.press", None, {"button": k}) for k, title in BUTTONS.items()]
             return {"title": "Controller", "line": ps.shown().get("line"),
                     "card": {"choices": True, "buttons": [b for b in keys if b]}}
-        switches = ps.buttons(s, self._button) if linked and style != "look" else []
+        switches = ps.buttons(s, self._button, style == "power") if linked and style != "look" else []
         if c is None:
             if not linked:
                 return {"line": "Switched off"}
             now = ps.shown()
-            words = {"off": "Resting", "starting": "Turning on"}.get(now["state"], "Not answering")
+            words = {"off": "Resting", "starting": "Turning on", "looking": "Looking for it"}.get(
+                now["state"], "Not answering")
             sub = now.get("line") or ("Press its power button once" if now["state"] == "silent" else None)
             return {"title": "PlayStation", "card": {"icon": "🎮", "big": words, "sub": sub, "buttons": switches}}
         minutes = max(0, int((time.time() - c["since"]) / 60))

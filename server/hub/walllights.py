@@ -300,6 +300,20 @@ class WallLights:
         except Exception as exc:  # noqa: BLE001  the film goes on without its lights
             log.warning("lights for a start: %s", type(exc).__name__)
 
+    def ended(self, s: Subject) -> None:
+        """"All off" on the wall: with the projector dark the room needs its lamps now, not in two minutes."""
+        area = self.area(s) if s.wall else None
+        row = self.on(area) if area else None
+        if area is None or row is None:
+            return
+        self._quiet.pop(area, None)
+        self._keep(area, None)
+        if self.hub.wall.mode() != "away":
+            task = asyncio.get_running_loop().create_task(self._back(area, row))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        self._changed()
+
     async def _start(self, s: Subject, area: str, kind: str, scene: str) -> None:
         try:
             _, p, _ = self.plan(s, {"scene": scene, "area": area, "kind": kind})

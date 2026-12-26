@@ -206,21 +206,24 @@ def overview_body(h: Hub, snap: dict[str, Any]) -> str:
                                       .replace("gse", "Gold SE"), net.get("version") and f"v{net['version']}") if x)
     if net.get("last_change"):
         inet_sub += f" · line changed {ago(net['last_change'])}"
+    read = d.get("read_at") is not None          # False: the hub hasn't had the device list since it started
     kid_devs = sum(len(k["devices"]) for k in snap["kids"])
     kid_on = sum(k["online"] for k in snap["kids"])
     stats = [
         ("/admin/network/security", "Internet", inet, inet_sub or "The 140Thomas Firewalla",
          "color:var(--bad)" if online is False else ""),
-        ("/admin/network/devices?f=online", "Devices online", f"{d['online']} of {d['total']}",
-         f"{d['put_away']} put away · {d['old']} not seen for a month", ""),
-        ("/admin/network/devices?f=new", "New this week", str(len(d["new"])),
-         (f"{d['unowned_personal']} phones, tablets or computers have no owner" if d["unowned_personal"] != 1
+        ("/admin/network/devices?f=online", "Devices online", f"{d['online']} of {d['total']}" if read else "–",
+         f"{d['put_away']} put away · {d['old']} not seen for a month" if read else "Not read yet", ""),
+        ("/admin/network/devices?f=new", "New this week", str(len(d["new"])) if read else "–",
+         "Not read yet" if not read else (
+          f"{d['unowned_personal']} phones, tablets or computers have no owner" if d["unowned_personal"] != 1
           else "1 phone, tablet or computer has no owner"), ""),
-        ("/admin/network/kids", "Kids' devices", f"{kid_on} of {kid_devs} online",
+        ("/admin/network/kids", "Kids' devices", f"{kid_on} of {kid_devs} online" if read else "–",
          ", ".join(k["name"].split()[0] for k in snap["kids"]) or "No children yet", ""),
-        ("/admin/network/security", "Security alarms", str(sec_day) + " today",
+        ("/admin/network/security", "Security alarms", str(sec_day) + " today" if snap["alarms_read"] else "–",
          # The Firewalla sends only its newest alarms; when they stop short of 30 days, say how far back they go.
-         (f"{month} since {when(h, snap['alarms_since'])}" if snap.get("alarms_since")
+         "Couldn't read the alarms" if not snap["alarms_read"] else (
+          f"{month} since {when(h, snap['alarms_since'])}" if snap.get("alarms_since")
           else f"{month} in the last 30 days"),
          "color:var(--bad)" if sec_day else ""),
         ("/admin/network/security#rules", "Rules", str(rules["active"]) if rules else "–",
@@ -239,7 +242,9 @@ def overview_body(h: Hub, snap: dict[str, Any]) -> str:
         rules_html = bars([(netview.ACTION_WORDS.get(a, a.title()), n, None, str(n)) for a, n in rules["by_action"]])
     line = "".join(f"<div class=item><div class=grow><div>{e(a['detail'] or a['words'])}</div>"
                    f"<div class=s>{e(when(h, a['at']))}</div></div></div>" for a in net["changes"][:5]) or \
-        "<div class=item><div class='grow dim'>No changes to the internet line in the Firewalla's alarms.</div></div>"
+        ("<div class=item><div class='grow dim'>"
+         + ("No changes to the internet line in the Firewalla's alarms." if snap["alarms_read"]
+            else "The Firewalla didn't send its alarms.") + "</div></div>")
     return f"""{_head("Network", "The house's internet, every device on it, the kids' internet and what the Firewalla "
                       "caught, in one place.", snap)}
 {subnav("/admin/network")}
@@ -378,11 +383,15 @@ def security_body(h: Hub, snap: dict[str, Any]) -> str:
         f"<td class='s wide'>{e(a['detail'] or '')}</td></tr>" for a in alarms[:300])
     table = (f"<div class=scroll style='max-height:560px;overflow:auto'><table class=nv-t><thead><tr><th>When</th>"
              f"<th>What</th><th>Device</th><th class=wide>Detail</th></tr></thead><tbody id=al>{rows}</tbody></table>"
-             f"</div>") if rows else "<div class=nv-empty>No alarms from the Firewalla.</div>"
+             f"</div>") if rows else (
+        "<div class=nv-empty>No alarms from the Firewalla.</div>" if snap["alarms_read"]
+        else "<div class=nv-empty>The Firewalla didn't send its alarms.</div>")
     kinds = bars([(k, n, None, str(n)) for k, n in snap["alarm_kinds"]])
     ports = "".join(f"<div class=item><div class=grow><div><b>{e(p['device'])}</b></div><div class=s>"
                     f"{e(p['detail'] or '')} · {e(when(h, p['at']))}</div></div></div>" for p in snap["ports"]) or \
-        "<div class=item><div class='grow dim'>No open ports reported.</div></div>"
+        (
+        "<div class=item><div class='grow dim'>No open ports reported.</div></div>" if snap["alarms_read"]
+        else "<div class=item><div class='grow dim'>The Firewalla didn't send its alarms.</div></div>")
     rules = snap.get("rules")
     if rules:
         rules_html = (f"<div class=nv-stats style='grid-template-columns:repeat(3,1fr)'>"

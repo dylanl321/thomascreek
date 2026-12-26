@@ -98,7 +98,7 @@ async def test_nothing_to_press_until_it_is_linked(hub, tablet, helper):  # noqa
 
 async def test_the_main_page_turns_it_on(hub, tablet, linked):  # noqa: F811
     tile = _tiles(tablet, "power")
-    assert tile["card"]["big"] == "Resting" and _switches(tile) == ["Turn on"]
+    assert tile["card"]["big"] == "Resting" and _switches(tile) == ["Turn on", "Play"]
     linked.says = None
     hub.wall_activity.consoles.clear()
     tile = _tiles(tablet, "power")
@@ -137,6 +137,20 @@ async def test_on_brings_the_projector_and_the_picture(hub, linked, helper, monk
     assert hub.playstation.shown() == {"state": "on"}
 
 
+async def test_one_press_turns_it_on_and_opens_its_game(hub, tablet, linked, helper):  # noqa: F811
+    assert _does(tablet, "console.play", {}).status_code == 200
+    linked.says = ON
+    helper.calls.clear()
+    assert await hub.playstation.run("console.play", {}) and helper.of("/wake")
+    await _job(hub)
+    assert len(helper.of("/play")) == 1 and hub.playstation.shown() == {"state": "on"}
+    helper.refuse["/play"] = ConsoleError(503, "refused", "It didn't let the hub in")
+    helper.calls.clear()
+    assert await hub.playstation.run("console.play", {}) == "Opening the game"
+    await _job(hub)
+    assert len(helper.of("/play")) == 1 and hub.playstation.shown()["line"] == "It didn't let the hub in"
+
+
 async def test_one_that_never_wakes_says_what_to_set(hub, linked, helper):
     await hub.playstation.run("console.power", {"on": True})
     await _job(hub)
@@ -152,8 +166,8 @@ async def test_the_game_view_rests_it_and_switches_to_it(hub, tablet, linked, he
     screen = _screen(tablet)["screen"]
     assert screen["id"] == "basement_game" and [p["name"] for p in screen["pages"]] == ["Controller"]
     card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,1"]["card"]
-    rest = card["buttons"][-1]
-    assert [b["title"] for b in card["buttons"]][-2:] == ["Show it", "Rest mode"] and rest["confirm"]
+    rest = card["buttons"][-2]
+    assert [b["title"] for b in card["buttons"]][-2:] == ["Rest mode", "Show it"] and rest["confirm"]
     _shows(hub, "PS5")
     card = tablet.client.get("/v1/wall/data", headers=tablet.h).json()["tiles"]["console@0,1"]["card"]
     assert "Show it" not in [b["title"] for b in card["buttons"]]

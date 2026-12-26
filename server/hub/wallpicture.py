@@ -73,9 +73,11 @@ class WallPicture:
         self._seen: tuple[str, float] | None = None         # the input a game was seen on, and since when
 
     def _receivers(self) -> list[tuple[str, str, dict[str, Any]]]:
+        """Those with inputs: Home Assistant calls the player of a PlayStation Network account a receiver too."""
         return [(eid, str(st.get("state")), st.get("attributes") or {}) for eid, st in self.hub.home.states.items()
                 if eid.startswith("media_player.") and
-                (st.get("attributes") or {}).get("device_class") == "receiver"]
+                (st.get("attributes") or {}).get("device_class") == "receiver" and
+                (st.get("attributes") or {}).get("source_list")]
 
     def _console_input(self, attrs: dict[str, Any]) -> str | None:
         names = [str(x) for x in attrs.get("source_list") or []]
@@ -96,6 +98,12 @@ class WallPicture:
             return False
         state, attrs, mine = rows[0]
         return state not in AWAY and bool(attrs.get("source")) and attrs["source"] != mine
+
+    def console_up(self) -> bool:
+        """The receiver shows the console's input."""
+        rows = [(state, a) for _, state, a in self._receivers()]
+        return len(rows) == 1 and rows[0][0] not in AWAY and bool(rows[0][1].get("source")) and \
+            rows[0][1]["source"] == self._console_input(rows[0][1])
 
     async def to_console(self) -> bool:
         """The console's picture, because somebody asked for it: the receiver comes on for it where it is off."""
