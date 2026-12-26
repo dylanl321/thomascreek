@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -40,6 +41,8 @@ WARM = "#ffce92"
 TOGETHER = {"living_room": (0.0, 0.0), "kitchen": (0.0, 6.82)}
 # What a scan calls a room that has a model under another name, both of them in the basement.
 SCANNED_AS = {"movieroom": "basement_main_room", "basementbedroom": "dylans"}
+# Scanned rooms that are part of another room's model, by what the scan calls them: the kitchen's has the laundry in it.
+PART_OF = {"laundry": "kitchen", "laundryroom": "kitchen"}
 
 WALL, LOW, SILL, SEAT, STEP = 2.3, 0.25, 0.9, 0.55, 0.18     # heights in metres
 THICK = 0.1
@@ -170,6 +173,12 @@ def footprint(floor: list[float], turn: int = 0) -> tuple[float, float, float, f
 STRETCH = (0.7, 1.4)    # beyond this the scan and the model are not of the same room as it is now
 STANDS = (0.3, 1.2)     # metres off the floor where furniture is told from walls and lamps
 FREE = 0.45             # and this far from the walls
+GIVES = 1.0             # a side gives way to a neighbour by this much at most
+
+
+def _stretches(model: Model, size: tuple[float, float], turn: int) -> bool:
+    x0, z0, x1, z1 = footprint(model.about["floor"], turn)
+    return all(STRETCH[0] <= k <= STRETCH[1] for k in (size[0] / (x1 - x0), size[1] / (z1 - z0)))
 
 
 def fitted(model: Model, size: tuple[float, float], turn: int) -> Model:
@@ -177,7 +186,7 @@ def fitted(model: Model, size: tuple[float, float], turn: int) -> Model:
     x0, z0, x1, z1 = model.about["floor"]
     want = size if turn % 2 == 0 else (size[1], size[0])
     kx, kz = want[0] / (x1 - x0), want[1] / (z1 - z0)
-    if not all(STRETCH[0] <= k <= STRETCH[1] for k in (kx, kz)):
+    if not _stretches(model, size, turn):
         return model
     most = max(kx, kz, 1.0)
     corners, count, scale, wide = struct.unpack_from("<IIfI", model.body, 4)
@@ -224,6 +233,40 @@ def likely_turn(model: Model, room: dict[str, Any]) -> int:
             hits += any(shapes.inside(o, p) for o in room.get("furniture") or [])
         best = max(best, (hits / max(1, len(spots)) - squeeze, -turn))
     return -best[1]
+
+
+def beside(model: Model, room: dict[str, Any], turn: int, others: list[Any]
+           ) -> tuple[float, float, float, float] | None:
+    """Where a model goes that covers several scanned rooms: over all of them, but where they step back for a neighbour
+    the box doesn't, so a side gives way when the model's own floor would lie in that neighbour. None
+    when the model is too far off their size."""
+    whole = x0, z0, x1, z1 = shapes.bounds([room["outline"]]) or (0, 0, 1, 1)
+    corners, _, scale, _ = struct.unpack_from("<IIfI", model.body, 4)
+    at = array("h", model.body[20:20 + corners * 20])
+    f = footprint(model.about["floor"], turn)
+    floor = set()       # where it has floor, from 0 to 1 along its sides
+    for i in range(0, corners * 10, 10):
+        if at[i + 1] * scale < 0.1:
+            x, z = turned((at[i] * scale, at[i + 2] * scale), turn)
+            floor.add((round((x - f[0]) / (f[2] - f[0]), 2), round((z - f[1]) / (f[3] - f[1]), 2)))
+    sides: list[set[float]] = [{v} for v in whole]
+    for a0, b0, a1, b1 in (b for o in others if (b := shapes.bounds([o]))):
+        if min(x1, a1) - max(x0, a0) <= 0 or min(z1, b1) - max(z0, b0) <= 0:
+            continue
+        for k, edge, deep in ((0, a1, a1 - x0), (1, b1, b1 - z0), (2, a0, x1 - a0), (3, b0, z1 - b0)):
+            if 0 < deep <= GIVES:
+                sides[k].add(edge + (THICK if k < 2 else -THICK))
+    best: tuple[float, tuple[float, float, float, float]] | None = None
+    for box in itertools.product(sides[0], sides[1], sides[2], sides[3]):
+        w, d = box[2] - box[0], box[3] - box[1]
+        if not _stretches(model, (w + THICK, d + THICK), turn):
+            continue
+        spots = [(box[0] + u * w, box[1] + v * d) for u, v in floor]
+        lost = sum(any(shapes.inside(o, p) for o in others) for p in spots) / max(1, len(floor))
+        given = 1 - w * d / ((x1 - x0) * (z1 - z0))
+        if best is None or (lost + given / 10, box) < best:
+            best = lost + given / 10, box
+    return best[1] if best else None
 
 
 # ----------------------------------------------------------------------------------------- raising a room from its plan

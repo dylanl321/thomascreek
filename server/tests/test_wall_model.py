@@ -134,6 +134,42 @@ def test_a_new_scan_never_takes_the_place_of_a_hand_made_model(hub, tablet, monk
     assert tablet.client.get(room["model"]["url"], headers=tablet.h).status_code == 200
 
 
+def _scan(name, *outline, **more):
+    return {"outline": list(outline), "walls": [], "doors": [], "windows": [], "furniture": [], "stairs": [],
+            "name": name, "story": 0, **more}
+
+
+def test_the_kitchens_model_stands_over_the_laundry_scanned_beside_it(hub, tablet, monkeypatch):
+    """The model has both rooms in it. The kitchen steps back for the hall, and the model doesn't lie in it."""
+    kitchen = _scan("Kitchen", [0, 0], [5, 0], [5, 4], [4.5, 4], [4.5, 8], [0, 8])
+    laundry = _scan("Laundry", *shapes.box(0, 8.15, 4.5, 2.2))
+    hall = _scan("Hall", *shapes.box(4.65, 4.1, 2, 6))
+    scans = [kitchen, laundry, hall]
+    monkeypatch.setattr(hub.wall_map, "_scanned", lambda: scans)
+    hub.wall_map.arrange({"rooms": {"kitchen": {"turn": 0}}})
+    rooms = _rooms(_get(tablet, MAP))
+    x0, z0, x1, z1 = shapes.bounds([rooms["kitchen"]["outline"]])
+    assert rooms["kitchen"]["drawn"] == "model" and (x0, z0, z1) == (0, 0, 10.35) and x1 <= 4.65
+    names = [r["name"] for r in rooms.values()]
+    assert "Laundry" not in names and "Hall" in names
+
+    # Far from the kitchen it is another laundry.
+    laundry["outline"] = shapes.box(0, 30, 4.5, 2.2)
+    hub.wall_map.arrange({"rooms": {"kitchen": {"turn": 180}}})
+    rooms = _rooms(_get(tablet, MAP))
+    assert "Laundry" in [r["name"] for r in rooms.values()]
+    assert shapes.bounds([rooms["kitchen"]["outline"]]) == (0, 0, 5, 8)
+
+
+def test_a_rooms_very_name_goes_before_a_longer_one(hub, tablet, monkeypatch):
+    hub.home.areas["master"] = {"id": "master", "name": "Master", "floor_id": "main"}
+    monkeypatch.setattr(hub.wall_map, "_scanned", lambda: [_scan("Master Closet", *shapes.box(6, 0, 2, 2)),
+                                                           _scan("Master", *shapes.box(0, 0, 5, 5))])
+    rooms = _rooms(_get(tablet, MAP))
+    assert shapes.bounds([rooms["master"]["outline"]]) == (0, 0, 5, 5)
+    assert "Master Closet" in [r["name"] for r in rooms.values()]
+
+
 # ------------------------------------------------------------------------------------------------- a room from its plan
 
 def _room(outline, **more):

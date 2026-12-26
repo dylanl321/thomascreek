@@ -122,6 +122,8 @@ scan has it (`spaces` in `/v1/scans/house/fixes`) stands where it was drawn; the
 A scan of several rooms that the hub cut by itself stays off this map while any of them still has a made-up name ("Room 4",
 "Bathroom 2") that is no room of the house: the floor stays as it was and its `note` says a new scan is waiting. It shows
 once its rooms are drawn (`PUT /v1/scans/<id>/areas`) or `links` says which rooms they are ("" for none of them).
+The kitchen's model has the laundry in it: a scanned Laundry beside the kitchen is part of the kitchen here (`PART_OF`),
+and the model stands over both.
 The Movie Room and Basement Bedroom scans belong to the models `basement_main_room` and `dylans` unless a link says otherwise
 (`SCANNED_AS`), and those two are in the basement. Rooms without a floor are called Main Floor when Home Assistant has no floor there.
 
