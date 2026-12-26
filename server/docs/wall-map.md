@@ -46,7 +46,7 @@ a room is scanned, moved, renamed or gets a device, so keep the last one and dra
   `model` is a room with a hand-made 3D model, also where it was scanned: the scan says where it is and how large, the
   model how it looks. `sketch` is a guess: draw it dashed. `yard` and `house` make the outside, which is never to scale.
 - `open` null means a press does nothing: a scanned room with no room in the app, a contact, a movement sensor.
-- Pin kinds: `light lock garage door climate media speaker fan motion camera`. At most 14 a room; the room's page has
+- Pin kinds: `light lock garage door climate media speaker fan motion camera`. At most 14 a room, its lights first; the room's page has
   the rest. `placed` false is the hub's own arrangement.
 - `message` is the sentence to show when there are no floors.
 
@@ -72,6 +72,9 @@ ETag. Ask every `every_s` while the map shows, and right after an action.
   the room as one; the app adds only the number. A room whose lamps are only on or off has `switch` instead, the same three
   fields; the app adds true or false (tablets from the version after 0.9.1). `open_line` says in a few words what stands open or unlocked.
 - `glow` 0 to 1 is how brightly the room is lit; `color` only when most of what is lit has one.
+- A light somebody may press has `switch` (param `on`), and `dim` (param `brightness`, 0 is off) where it can be dimmed: the
+  same three fields as a room's, for that one light. Tablets from the version after 0.9.9 bring a pressed room close and make
+  each of its lights a button there.
 - `tap` is what a press does. Without one a press opens `open`. `confirm` asks for a second press in those words
   (unlocking). The garage door has no `tap`: its page opens.
 - A room or pin missing here is drawn plain. A camera has `frame_url`.
