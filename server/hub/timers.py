@@ -9,6 +9,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+from .adapters.firewalla import RateLimited
 from .db import new_id
 
 if TYPE_CHECKING:
@@ -64,6 +65,13 @@ class Timers:
             self.hub.db.execute("DELETE FROM timers WHERE id=?", [t["id"]])
             try:
                 await self._fire(t["kind"], t["payload"])
+            except RateLimited as exc:
+                # Firewalla isn't answering for some minutes: a child's internet still changes back once it does,
+                # unless a grown-up set something newer in the meantime.
+                log.info("timer %s waits: %s", t["kind"], exc)
+                pid = t["payload"].get("person_id")
+                if not any(p["payload"].get("person_id") == pid for p in self.pending(t["kind"])):
+                    self.add(max(exc.until, now) + 5, t["kind"], t["payload"])
             except Exception as exc:  # noqa: BLE001
                 log.warning("timer %s failed: %s", t["kind"], exc)
                 self.hub.db.log(f"timer.{t['kind']}", "error", detail=str(exc)[:300], source="schedule")
