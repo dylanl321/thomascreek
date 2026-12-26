@@ -652,7 +652,7 @@ def _settle_stories(plans: list[dict[str, Any]], house_mod: Any) -> None:
 
 
 def layout(h: Any) -> dict[str, Any]:
-    """Rooms placed by hand on the whole-house plan: {"rooms": {name: {"beside", "side", "align", "turn"}}}."""
+    """Rooms placed by hand on the whole-house plan: {"rooms": {name: {"beside", "side", "align", "turn", "story"}}}."""
     raw = h.db.kv_get(KV_LAYOUT)
     return raw if isinstance(raw, dict) and isinstance(raw.get("rooms"), dict) else {"rooms": {}}
 
@@ -675,8 +675,12 @@ def set_layout(h: Any, rooms: dict[str, dict[str, Any] | None]) -> dict[str, Any
         turn = spot.get("turn")
         if turn is not None and turn not in (0, 90, 180, 270):
             raise ScanError(400, "bad_layout", "Turn the room by 0, 90, 180 or 270 degrees, clockwise on the plan.")
-        if not beside and turn is not None:
-            now[name] = {"turn": turn}  # stays where its doors put it, facing this way
+        story = spot.get("story")
+        if story is not None and not (isinstance(story, int) and -3 <= story <= 5):
+            raise ScanError(400, "bad_layout", "The floor is a number: -1 basement, 0 main floor, 1 upstairs.")
+        extra = {k: v for k, v in (("turn", turn), ("story", story)) if v is not None}
+        if not beside and extra:
+            now[name] = extra  # stays where its doors put it, facing this way or on this floor
             continue
         if not beside or _room_key(beside) == _room_key(name):
             raise ScanError(400, "bad_layout", f"Say which room {name} sits beside.")
@@ -684,8 +688,7 @@ def set_layout(h: Any, rooms: dict[str, dict[str, Any] | None]) -> dict[str, Any
             raise ScanError(400, "bad_layout", "The side is above, below, left or right, as seen on the plan.")
         if align not in ("start", "end", "center"):
             raise ScanError(400, "bad_layout", "Line it up with the start, the end or the center of that room.")
-        now[name] = {"beside": beside, "side": side, "align": align,
-                     **({"turn": turn} if turn is not None else {})}
+        now[name] = {"beside": beside, "side": side, "align": align, **extra}
     rec = {"rooms": now, "updated_at": time.time()}
     h.db.kv_set(KV_LAYOUT, rec)
     return rec
@@ -811,10 +814,26 @@ def _corrected(plans: list[dict[str, Any]], saved: dict[str, dict[str, Any]],
     return drawn, done
 
 
+def _set_floors(plans: list[dict[str, Any]], spots: dict[str, Any]) -> None:
+    """A floor given by hand for one room moves every room of that room's scan along: they were walked together."""
+    floors = {_room_key(name): spot["story"] for name, spot in spots.items() if spot.get("story") is not None}
+    moved: set[str] = set()
+    for p in plans:
+        floor = floors.get(_room_key(str(p["name"])))
+        if floor is None or p["scan_id"] in moved:
+            continue
+        moved.add(p["scan_id"])
+        shift = floor - p["story"]
+        for q in plans:
+            if q["scan_id"] == p["scan_id"]:
+                q["story"] += shift
+
+
 def joined(plans: list[dict[str, Any]], spots: dict[str, Any]) -> dict[str, Any]:
     """The room plans as one house (hub/roomkit/house.py), with the rooms placed by hand where they were put. Sync."""
     house_mod = __import__("hub.roomkit.house", fromlist=["assemble"])
     _settle_stories(plans, house_mod)
+    _set_floors(plans, spots)
     config = _house_config(plans, spots)
     # a room placed by hand goes on the floor of the room it sits beside
     story = {p["name"]: p["story"] for p in plans}
