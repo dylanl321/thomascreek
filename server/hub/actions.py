@@ -166,6 +166,11 @@ class ActionRunner:
             return Plan(action, Target(kind="media"), {"by": params["by"]},
                         self.hub.policy.decide(s, action, Target(kind="media"), {}), custom={"receiver": True},
                         label="The receiver")
+        if action == "lights.scene":
+            area, p, name = self.hub.wall_lights.plan(s, params)
+            target = Target(area=area, kind="scene")
+            return Plan(action, target, p, self.hub.policy.decide(s, action, target, p), custom={"lights": True},
+                        label=f"{name} lights")
         if action == wallplay.PLAY:
             if not self.hub.wall_kids.on(s):
                 raise ActionError(403, "forbidden", "That is for the tablet in a child's room")
@@ -519,9 +524,11 @@ class ActionRunner:
     def _calls(self, action: str, eid: str, kind: str, p: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
         t = {"entity_id": eid}
         if action == "light.set":
+            # A lamp that can't fade is just switched: Home Assistant leaves the time out for it.
+            fade = {"transition": max(0, min(10, int(p["fade_s"])))} if p.get("fade_s") else {}
             if p.get("on") is False:
-                return [("light", "turn_off", t)]
-            data = dict(t)
+                return [("light", "turn_off", {**t, **fade})]
+            data = {**t, **fade}
             if "brightness" in p:
                 data["brightness_pct"] = max(0, min(100, int(p["brightness"])))
             if p.get("color"):
@@ -1137,10 +1144,14 @@ class ActionRunner:
             self.hub.bus.publish({"type": "wall_data", "data": {}})
             return None
         if plan.action in playstation.ACTIONS:
+            if plan.action == "console.power" and plan.params["on"]:
+                self.hub.wall_lights.started(s, "game")
             try:
                 return await self.hub.playstation.run(plan.action, plan.params)
             except playstation.ConsoleError as exc:
                 raise ActionError(exc.status, exc.code, exc.message) from None
+        if plan.action == "lights.scene":
+            return await self.hub.wall_lights.run(s, plan.params)
         if plan.action == "grownup.call":
             return await self.hub.wall_kids.call(s, plan.params["why"])
         if plan.action in walltimers.ACTIONS or plan.action == "shopping.recipe":
