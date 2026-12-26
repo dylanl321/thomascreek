@@ -1193,21 +1193,30 @@ class ActionRunner:
             self.hub.bus.publish({"type": "wall_data", "data": {}})
             return None
         if plan.action in playstation.ACTIONS:
-            if plan.action == "console.power" and plan.params["on"]:
+            if plan.action in ("console.play", "console.show") or \
+                    plan.action == "console.power" and plan.params["on"]:
                 self.hub.wall_lights.started(s, "game")
             try:
-                return await self.hub.playstation.run(plan.action, plan.params)
+                said: str | None = await self.hub.playstation.run(plan.action, plan.params)
             except playstation.ConsoleError as exc:
                 raise ActionError(exc.status, exc.code, exc.message) from None
+            if plan.action == "console.power" and plan.params.get("all") is True:
+                self.hub.wall_lights.ended(s)
+            return said
         if plan.action == "lights.scene":
             return await self.hub.wall_lights.run(s, plan.params)
         if plan.action in wallon.ACTIONS:
             from .walltiles import TileError    # it needs this module
 
+            if plan.params.get("to") == "console":
+                self.hub.wall_lights.started(s, "game")
             try:
-                return await self.hub.wall_on.run(s, plan.action, dict(plan.params))
+                said = await self.hub.wall_on.run(s, plan.action, dict(plan.params))
             except (playstation.ConsoleError, TileError) as exc:
                 raise ActionError(exc.status, exc.code, exc.message) from None
+            if plan.action == "projector.off":
+                self.hub.wall_lights.ended(s)
+            return said
         if plan.action == "grownup.call":
             return await self.hub.wall_kids.call(s, plan.params["why"])
         if plan.action in walltimers.ACTIONS or plan.action == "shopping.recipe":

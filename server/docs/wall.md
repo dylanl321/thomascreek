@@ -379,8 +379,8 @@ on a page about one of them) hides itself while nothing is on. Its buttons are `
 - `movie`, `cozy`, `game` and `bright` are made from the lamps in the room, sorted by their names; the room's own Home
   Assistant scenes follow, by entity id; `as_it_was` puts the lamps back. A scene that is on has a tick.
 - The last pick for a film, a show and a game is kept per room. A film or show started on the wall sets it once it plays, a
-  PlayStation as it is turned on. Nothing picked yet, or started with another remote: the lamps are left alone.
-- When it is over (two minutes, at once when the TV goes off) the lamps go back, but for those changed by hand since. Not
+  PlayStation as it is turned on or its picture is brought up. Nothing picked yet, or started with another remote: the lamps are left alone.
+- When it is over (two minutes, at once when the TV goes off or with "All off") the lamps go back, but for those changed by hand since. Not
   brighter than 40% at bedtime, not at all while nobody is home.
 - `GET /v1/wall/media/title` has `lights {title, on, options [{id, name}]}` for a wall tablet in a room with lamps. `POST
   /v1/wall/media/play` takes the chosen id as `lights`; without it the last pick counts.
