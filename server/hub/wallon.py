@@ -257,8 +257,8 @@ class WallOn:
             *([put("floor", 4, 0, 8, 8, was["floor"])] if "floor" in was else [])]
 
     def beside(self, s: "Subject", layout: list[dict[str, Any]], *, idle: bool = False) -> list[dict[str, Any]]:
-        """The page of what is on for an app that can't draw the clock and the lights inside it. The lights get a line of
-        their own while there are lamps to set, and the clock its place on the screensaver: nothing is kept empty."""
+        """The page of what is on for an app that can't draw the clock and the lights inside it. The lights get a line
+        of their own while there are lamps to set, and the clock its place on the screensaver: nothing is kept empty."""
         out = []
         for t in layout:
             p = dict(t.get("params") or {})
