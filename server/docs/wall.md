@@ -352,7 +352,8 @@ console's 8 digits), the `console` tile gets buttons; nothing changes for the ap
 - `params.style`: none is the time with volume, `Show it` (only while the receiver shows something else) and `Rest mode`
   (asks once more); `power` is the main page's small one, `Turn on`; `remote` is the Controller page; `look` has no buttons.
   A `power` or `remote` tile isn't sent while the console isn't linked or the helper doesn't answer.
-- `console.power {on}`, `console.show`, `console.press {button}`: whoever may switch every TV, so never a child's tablet.
+- `console.power {on}`, `console.show`, `console.press {button}`, `console.play` (on if it rests, the
+  picture, its home screen, then the game selected there): whoever may switch every TV, so never a child's tablet.
   Turning on wakes the console, turns on the projector if it is off, and puts the receiver on the console's input, turning
   the receiver on first. For 75 s it takes the picture back, at most twice, when the waking projector wakes the Apple TV
   too. What went wrong stands on the tile for a minute.

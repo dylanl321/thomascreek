@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("hub.playstation")
 
 ACCOUNT, KEYS = "playstation.account", "playstation.keys"      # names in the vault
-ACTIONS = ("console.power", "console.show", "console.press")
+ACTIONS = ("console.power", "console.show", "console.press", "console.play")
 NOT_LINKED = "The PlayStation isn't linked yet. That is on the hub's Connections page"
 # What a hand on the wall needs to start or stop something. A game is played with its own controller.
 BUTTONS = {"ps": "PS", "up": "▲", "options": "Options", "cross": "✕", "circle": "◯",
@@ -43,6 +43,8 @@ WAKING_S = 60.0
 TROUBLE_S = 60.0        # how long a failure stays on the tile
 PRESS_QUEUE = 4         # an impatient hand never plays on for a minute
 CHECK_S = 3.0
+SETTLE_S = 8.0          # it answers "on" a while before it takes buttons
+PLAY_TRIES = 3
 UP_TTL_S, DOWN_TTL_S = 60.0, 15.0
 
 
@@ -216,6 +218,8 @@ class PlayStation:
     async def run(self, action: str, params: dict[str, Any]) -> str | None:
         """What to say, or None when the screen itself is the answer."""
         self._trouble = None
+        if action == "console.play":
+            return await self._play()
         if action == "console.power":
             return await (self._wake() if params["on"] else self._rest(everything=params.get("all") is True))
         if action == "console.show":
@@ -250,6 +254,30 @@ class PlayStation:
             await self.pause(CHECK_S)
         raise ConsoleError(504, "slow", "The PlayStation didn't wake. In its settings, Features Available in Rest "
                                         "Mode, turn on both network options")
+
+    async def _play(self) -> str:
+        """On if it rests, its picture on the projector, and the game its home screen has selected."""
+        keys, console = await self._there()
+        if console["on"]:
+            self._start("play", self._open_game(keys, self._picture()))
+            return "Opening the game"
+        await self._call("POST", "/wake", {"host": console["host"], "keys": keys}, wait=5.0)
+        self._start("on", self._open_game(keys, self._bring(keys, console), woken=True))
+        return "Turning on the PlayStation, then its game"
+
+    async def _open_game(self, keys: dict[str, Any], first: Any, *, woken: bool = False) -> None:
+        await first
+        for left in reversed(range(PLAY_TRIES if woken else 1)):
+            if woken:
+                await self.pause(SETTLE_S)
+            _, console = await self._there()
+            try:
+                async with self._order:
+                    await self._call("POST", "/play", {"host": console["host"], "keys": keys})
+                return
+            except ConsoleError:
+                if not left:
+                    raise
 
     async def _lamp(self) -> None:
         lamp = self.hub.projector
@@ -358,13 +386,16 @@ class PlayStation:
 
     # ------------------------------------------------------------ the tile's buttons
 
-    def buttons(self, s: "Subject", make: Any) -> list[dict[str, Any]]:
-        """`make` is the cards' own: it leaves out what this caller may not press."""
+    def buttons(self, s: "Subject", make: Any, small: bool = False) -> list[dict[str, Any]]:
+        """`make` is the cards' own: it leaves out what this caller may not press. A `small` tile has room for two."""
         state = self.shown()["state"]
         out = []
         if state == "off":
             out.append(make(s, "Turn on", "console.power", None, {"on": True}))
+            out.append(make(s, "Play", "console.play", None, {}))
         elif state == "on":
+            if not small:
+                out.append(make(s, "Open game", "console.play", None, {}))
             # Rest mode keeps its place: it slid under the finger that had just pressed "Show it" (Dec 26 2026).
             if rest := make(s, "Rest mode", "console.power", None, {"on": False}):
                 out.append({**rest, "confirm": "Tap again"})

@@ -671,7 +671,7 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             keys = [self._button(s, title, "console.press", None, {"button": k}) for k, title in BUTTONS.items()]
             return {"title": "Controller", "line": ps.shown().get("line"),
                     "card": {"choices": True, "buttons": [b for b in keys if b]}}
-        switches = ps.buttons(s, self._button) if linked and style != "look" else []
+        switches = ps.buttons(s, self._button, style == "power") if linked and style != "look" else []
         if c is None:
             if not linked:
                 return {"line": "Switched off"}
