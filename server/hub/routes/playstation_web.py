@@ -1,5 +1,6 @@
 """Linking the PlayStation on the Connections page (hub/playstation.py): sign in at Sony, paste the address it ends on,
-type the console's 8 digits. Nothing here shows or logs any of them."""
+type the console's 8 digits. The address can be read while it is pasted; once sent,
+nothing here shows or logs any of them."""
 
 from __future__ import annotations
 
@@ -49,7 +50,8 @@ def link_html(h: Hub, csrf: str) -> str:
                 f"page that only says redirect. Copy that page's whole address and paste it here. "
                 f"The hub never sees your password.</div>"
                 f"<div class=factions><form method=post action=/admin/playstation/account class=fform>{hid}"
-                f"<input name=address type=password autocomplete=off "
+                f"<input name=address autocomplete=off autocapitalize=off spellcheck=false "
+                f"style='flex:1;min-width:200px' "
                 f"placeholder='https://remoteplay.dl.playstation.net/…' "
                 f"required><button>Next</button></form></div>")
         badge = "<span class=pill-miss>Not linked</span>"
