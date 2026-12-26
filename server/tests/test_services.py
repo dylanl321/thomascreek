@@ -752,6 +752,86 @@ def test_admin_web_page_code_sign_in_and_secrets(hub, people, home_client, away_
     assert "not JSON" in r.text
 
 
+IPHONE_SAFARI = ("Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                 "Version/26.1 Mobile/15E148 Safari/604.1")
+MAC_CHROME = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/142.0.0.0 Safari/537.36")
+
+
+def _signin_page(client, path="/admin"):
+    import re as _re
+
+    page = client.get(path).text
+    code = _re.search(r"class=code>([A-Z0-9-]+)<", page).group(1)
+    assert f'href="thomascreek://hubweb?code={code.replace("-", "")}"' in page and "<svg" in page
+    return code, _re.search(r"const id='([^']+)'", page).group(1)
+
+
+def _look(phone, code):
+    return phone.client.get("/v1/admin/web-signin", params={"code": code}, headers=phone.h)
+
+
+def test_admin_web_sign_in_from_a_link_says_who_is_asking(hub, people, app, home_client):
+    from fastapi.testclient import TestClient
+
+    from tests.conftest import HOME_IP
+
+    dylan = people["phones"]["Dylan"]
+    # The page open on the phone itself.
+    code, pid = _signin_page(home_client, "/admin/connections")
+    look = {"code": code}
+    # Nobody has the page open yet, as far as the hub can tell: nothing to show, so nothing to approve.
+    assert _look(dylan, code).status_code == 409
+    home_client.get(f"/admin/login/poll?id={pid}", headers={"user-agent": IPHONE_SAFARI})
+    body = _look(dylan, code).json()
+    assert body["same_device"] is True and body["browser"] == "Safari on iPhone" and body["address"] == HOME_IP[0]
+    assert 0 < body["expires_in"] <= 300
+    # Only an admin's app may look or approve, and looking approves nothing.
+    for name in ("Avery", "Theo"):
+        assert _look(people["phones"][name], code).status_code == 403
+    assert home_client.get(f"/admin/login/poll?id={pid}").json() == {"ok": False}
+    assert dylan.client.post("/v1/admin/web-approve", headers=dylan.h, json=look).status_code == 428  # Face ID
+    assert dylan.secure_post("/v1/admin/web-approve", look).status_code == 200
+    # Used once.
+    assert _look(dylan, code).status_code == 404
+    assert dylan.secure_post("/v1/admin/web-approve", look).status_code == 404
+    assert home_client.get(f"/admin/login/poll?id={pid}").json() == {"ok": True}
+
+    # The page open on another computer: never taken for this phone, and named from the network list.
+    other = HOME_IP[0].rsplit(".", 1)[0] + ".77"
+    hub.household.wifi.by_ip[other] = "AA:BB:CC:00:11:22"
+    hub.household.wifi.devices["AA:BB:CC:00:11:22"] = {"name": "Study computer"}
+    with TestClient(app, client=(other, 50000), base_url="https://hub.test") as computer:
+        code, pid = _signin_page(computer)
+        computer.get(f"/admin/login/poll?id={pid}", headers={"user-agent": MAC_CHROME})
+        # Whoever polls first is who is shown; a later poll can't rename it.
+        home_client.get(f"/admin/login/poll?id={pid}", headers={"user-agent": IPHONE_SAFARI})
+    body = _look(dylan, code).json()
+    assert body["same_device"] is False and body["address"] == other
+    assert body["browser"] == "Chrome on Mac" and body["device"] == "Study computer"
+
+
+def test_admin_web_sign_in_link_expires_and_never_carries_an_ai_app(hub, people, home_client):
+    from hub.routes import admin_web
+
+    dylan = people["phones"]["Dylan"]
+    code, pid = _signin_page(home_client)
+    home_client.get(f"/admin/login/poll?id={pid}")
+    admin_web._pending[code.replace("-", "")]["exp"] = 0
+    assert _look(dylan, code).status_code == 404
+    hub.mcp_oauth.pending["ABCDEFGH"] = {"id": "x", "exp": 9e12, "approved": None}
+    assert hub.mcp_oauth.is_pending("ABCDEFGH")
+    assert _look(dylan, "ABCDEFGH").status_code == 404
+
+
+def test_admin_web_browser_names_are_the_hubs_own_words():
+    from hub.routes.admin_web import _browser
+
+    assert _browser(MAC_CHROME, touch=False) == "Chrome on Mac"
+    assert _browser(MAC_CHROME.replace("Chrome/142.0.0.0 ", ""), touch=True) == "Safari on iPad"
+    assert _browser("<b>Your bank</b>", touch=False) == "A browser on an unknown device"
+
+
 def test_admin_web_link_is_one_time(hub, people, home_client):
     dylan = people["phones"]["Dylan"]
     url = dylan.secure_post("/v1/admin/web-link", {}).json()["url"]
