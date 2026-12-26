@@ -417,7 +417,7 @@ serif; `background.image` a hub path or https; `night.colors` overrides any subs
 ## Starters
 
 The hub ships direction A (Calm) as starters in `server/hub/wall_starters.json` (screens default, kitchen, master,
-basement; themes calm_dark, calm_light). Swapping the look is replacing that file, or saving screens and themes on the
+master_upright for a panel hung upright, basement; themes calm_dark, calm_light). Swapping the look is replacing that file, or saving screens and themes on the
 hub with the same ids.
 
 ## Hardware to design for

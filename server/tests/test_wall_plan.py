@@ -12,7 +12,7 @@ from .test_wall_cards import _at, _show
 from .test_wall_kitchen import _Mealie
 from .test_wall_screens import _tablet
 
-MAIN = ("kitchen", "basement", "master", "default")
+MAIN = ("kitchen", "basement", "master", "master_upright", "default")
 
 
 class _Board:
