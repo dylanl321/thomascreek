@@ -6,7 +6,8 @@ import time
 
 import pytest
 
-from hub import walllights
+from hub import actions, walllights
+from hub.adapters.base import NoAnswer
 from hub.walllights import KV_NOW
 
 from .test_playstation import _does, helper, linked  # noqa: F401
@@ -124,7 +125,7 @@ def test_a_scene_sets_each_lamp_by_what_it_is(hub, room):
     steps = next(c[2] for c in hub.calls if c[2]["entity_id"] == "light.steps")
     assert "rgb_color" not in steps and steps["transition"] == walllights.FADE_S
     buttons = {b["title"]: b["icon"] for b in _tile(hub, room)["card"]["buttons"]}
-    assert buttons["Movie"] == "✓" and "As it was" in buttons
+    assert buttons["Movie"] == "✅" and "As it was" in buttons
     assert _pick(room, "as_it_was").json()["message"] == "The lights are as they were"
     assert _now(hub)["front"] == 100 and _now(hub)["couch"] == 50
     assert "As it was" not in {b["title"] for b in _tile(hub, room)["card"]["buttons"]}
@@ -266,3 +267,48 @@ def test_practice_mode_changes_and_keeps_nothing(hub, room):
     hub.calls.clear()
     assert _pick(room, "movie").status_code == 200
     assert not hub.calls and not hub.db.kv_get(KV_NOW)
+
+
+def test_the_tick_shows_before_a_slow_plug_has_answered(hub, room, monkeypatch):
+    """The two plug lamps in the real room took 14 to 18 s, one after the other, and nothing showed meanwhile."""
+    hub.home.states["switch.circle"] = {"entity_id": "switch.circle", "state": "off", "attributes": {
+        "friendly_name": "Basement Main Room Circle Lamp"}}
+    hub.home.entity_area["switch.circle"] = ROOM
+    hub.home.states["switch.candle"]["state"] = "off"
+    _plays(hub, title="Dune", movie_id=FILM)
+    hub.home.states[EID]["state"] = "playing"
+    _house(hub)
+    does, seen, told = hub.ha.call_service, [], []
+    publish = hub.bus.publish
+    monkeypatch.setattr(hub.bus, "publish", lambda e, **k: (told.append(e.get("type")), publish(e, **k))[1])
+
+    async def slow(domain, service, data):
+        await does(domain, service, data)
+        if domain == "switch":
+            seen.append((data["entity_id"], hub.wall_lights.on(ROOM)["scene"], "wall_data" in told))
+            raise NoAnswer("Home Assistant didn't answer in time")
+        return None
+
+    hub.ha.call_service = slow
+    r = _pick(room, "bright")
+    assert r.json()["message"] == "Bright lights", r.text
+    assert len(seen) == 1 and sorted(seen[0][0]) == ["switch.candle", "switch.circle"], "both plugs in one call"
+    assert seen[0][1:] == ("bright", True)
+
+
+def test_a_plug_that_never_comes_on_is_named_alone(hub, room, monkeypatch):
+    monkeypatch.setattr(actions, "LAMPS_SETTLE_S", 0.2)
+    hub.home.states["switch.candle"]["state"] = "off"
+    _plays(hub, title="Dune", movie_id=FILM)
+    hub.home.states[EID]["state"] = "playing"
+    _house(hub)
+    does = hub.ha.call_service
+
+    async def dead(domain, service, data):
+        if domain == "switch":
+            raise NoAnswer("Home Assistant didn't answer in time")
+        return await does(domain, service, data)
+
+    hub.ha.call_service = dead
+    said = _pick(room, "bright").json()["message"]
+    assert "Candle Lamp is slow to answer" in said and "Couch" not in said

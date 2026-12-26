@@ -377,7 +377,9 @@ when we are starting a media thing like a show or ps5"; `hub/walllights.py`). Th
 on a page about one of them) hides itself while nothing is on. Its buttons are `lights.scene {scene, kind, area?}`:
 
 - `movie`, `cozy`, `game` and `bright` are made from the lamps in the room, sorted by their names; the room's own Home
-  Assistant scenes follow, by entity id; `as_it_was` puts the lamps back. A scene that is on has a tick.
+  Assistant scenes follow, by entity id; `as_it_was` puts the lamps back. A scene that is on has a tick,
+  from the press on. Lamps and plugs that get the same setting go to Home Assistant in one call, and all calls at once; only a
+  lamp that hasn't changed after about ten seconds is named.
 - The last pick for a film, a show and a game is kept per room. A film or show started on the wall sets it once it plays, a
   PlayStation as it is turned on or its picture is brought up. Nothing picked yet, or started with another remote: the lamps are left alone.
 - When it is over (two minutes, at once when the TV goes off or with "All off") the lamps go back, but for those changed by hand since. Not

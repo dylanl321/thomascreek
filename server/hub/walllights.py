@@ -241,6 +241,7 @@ class WallLights:
         if scene == AS_WAS:
             if was:
                 self._keep(area, None)
+                self._changed()
                 await self._back(area, was, all_of_them=True)
             self._changed()
             return "The lights are as they were" if was else "The lights stay as they are"
@@ -253,7 +254,8 @@ class WallLights:
                         if str(e).startswith(("light.", "switch."))}
         actions = self.hub.actions
         plan = actions.plan(s, "scene.run", scene, {}) if own else \
-            actions.plan(s, "steps.run", None, {"label": f"{SCENES[scene][0]} lights", "steps": steps})
+            actions.plan(s, "steps.run", None, {"label": f"{SCENES[scene][0]} lights", "together": True,
+                                                "steps": steps})
         if not plan.decision.allowed:
             raise ActionError(403, "forbidden", "This tablet can't set those lights")
         if (kind or was) and actions.is_live(plan.action):
@@ -264,11 +266,13 @@ class WallLights:
             self._keep(area, {**there, "kind": kind or old.get("kind"), "scene": scene, "put": put, "at": time.time(),
                               "before": {**before, **(old.get("before") or {})}})
             self._quiet.pop(area, None)
+            self._changed()     # the tick shows at once; a slow lamp may take ten seconds
         try:
             got = await actions.run(s, plan, source="wall")
         except ActionError:
             if (kind or was) and actions.is_live(plan.action):
                 self._keep(area, was)
+                self._changed()
             raise
         self._changed()
         said = str(got.get("message") or "")
@@ -390,7 +394,7 @@ class WallLights:
         for x in self.options(s, area, kind):
             b = make(s, x["name"], ACTION, None, {"scene": x["id"], "kind": kind})
             if b:
-                buttons.append({**b, "icon": "✓" if row and row["scene"] == x["id"] else x["icon"]})
+                buttons.append({**b, "icon": "✅" if row and row["scene"] == x["id"] else x["icon"]})
         if row and buttons and (b := make(s, "As it was", ACTION, None, {"scene": AS_WAS, "kind": kind})):
             buttons.append({**b, "icon": "↩️"})
         if not buttons:

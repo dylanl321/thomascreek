@@ -399,7 +399,7 @@ class ActionRunner:
         try:
             reply = await self.hub.ha.call_service(dom, svc, data)
         except NoAnswer:
-            if dom != "light" or svc not in ("turn_on", "turn_off"):
+            if dom not in ("light", "switch") or svc not in ("turn_on", "turn_off"):
                 raise
             # Home Assistant answers when the last lamp of the call has: one slow lamp of thirteen and there is no
             # answer in time, though the room changed long ago. The lamps' own states say which ones are late.
@@ -725,6 +725,7 @@ class ActionRunner:
             raise ActionError(400, "bad_params", f"steps must be a list of 1 to {MAX_STEPS} actions")
         tier = "everyday"
         calls: list[tuple[str, str, dict[str, Any]]] = []
+        plans = []
         for step in steps:
             if not isinstance(step, dict) or step.get("action") not in STEP_ACTIONS:
                 raise ActionError(400, "bad_params", "That step can't be combined")
@@ -735,8 +736,13 @@ class ActionRunner:
             if TIERS.index(sub.decision.tier) > TIERS.index(tier):
                 tier = sub.decision.tier
             calls.extend(sub.calls)
-        return Plan("steps.run", Target(), {"label": label, "steps": steps}, Decision(True, tier, "steps"), calls,
-                    label=label)
+            plans.append(sub)
+        # A room's scene has no order: lamps that get the same setting share a call, and all calls go at once.
+        together = params.get("together") is True
+        if together:
+            calls = self.combine(plans).calls
+        return Plan("steps.run", Target(), {"label": label, "steps": steps, **({"together": True} if together else {})},
+                    Decision(True, tier, "steps"), calls, label=label)
 
     def _plan_room_lights(self, s: Subject, area: str | None, params: dict[str, Any]) -> Plan:
         """All lamps of a room as one: on, off, or as bright as asked. Every lamp is a `light.set` of its own to
@@ -1128,6 +1134,7 @@ class ActionRunner:
         """Every step gets its go: one device that fails doesn't stop the rest ("Turn off" on two TVs)."""
         replied, done, first = True, 0, None
         missed: list[str] = []
+        slow: list[str] = []
 
         async def run(call: tuple[str, str, dict[str, Any]]) -> bool | Exception:
             try:
@@ -1136,8 +1143,8 @@ class ActionRunner:
                 return exc
 
         # In the order given, except that lights next to each other in the list go together.
-        batches: list[list[tuple[str, str, dict[str, Any]]]] = []
-        for call in plan.calls:
+        batches: list[list[tuple[str, str, dict[str, Any]]]] = [plan.calls] if plan.params.get("together") else []
+        for call in plan.calls if not batches else []:
             last = batches[-1] if batches else []
             if last and call[0] == "light" == last[0][0] and len(last) < LIGHTS_AT_ONCE:
                 last.append(call)
@@ -1151,6 +1158,10 @@ class ActionRunner:
             else:
                 log.info("step %s.%s failed: %s", dom, svc, answer)
                 first = first or answer
+                if isinstance(answer, LampsLate):
+                    slow += answer.late
+                    done += len(answer.late) < answer.asked
+                    continue
                 ids = data.get("entity_id")
                 for eid in ids if isinstance(ids, list) else [ids]:
                     missed.append(self._name(str(eid)) or "one device" if eid else "one device")
@@ -1158,7 +1169,9 @@ class ActionRunner:
             return replied, "Done"
         if not done:
             raise first
-        names = ", ".join(dict.fromkeys(missed))
+        if not missed:
+            return replied, self._late_words(slow)
+        names = ", ".join(dict.fromkeys([*missed, *(self._name(e) or "one light" for e in slow)]))
         return replied, f"Done, but {names} didn't change."
 
     def _oven_message(self, plan: Plan) -> str:
