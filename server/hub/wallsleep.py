@@ -7,11 +7,16 @@ One setting per tablet, kept here, changed on the tablet (the moon on its bottom
 Wall tablets page. It reaches the tablet with its screen, so both always show the same. The tablet keeps the time by
 itself: a hub that is away changes nothing. A tablet in a bedroom starts with the night off, every other one stays on
 until somebody chooses. A child's tablet is set on the Wall tablets page only.
+
+A shared room has no fixed bedtime, but its floor may have a scene for one: a screen's `bed_scene` {ends_with,
+after_min, to} makes its tablet dark once such a scene of that floor ran in the evening or at night, until the
+morning. Hours somebody chose win. (Before this, Home Assistant switched the basement's screen off through Fully Kiosk.)
 """
 
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from typing import Any
 
 from .policy import WALL_PLATFORM, Subject
@@ -28,6 +33,10 @@ NOT_BEDROOM_RE = re.compile(r"(^|_)(bath|bathroom|closet|hall|hallway)(_|$)")
 FROM = [f"{h:02d}:{m:02d}" for h in (20, 21, 22, 23) for m in (0, 30)] + ["00:00"]
 TO = [f"{h:02d}:{m:02d}" for h in (5, 6, 7, 8) for m in (0, 30)] + ["09:00"]
 WAKE = [5, 10, 15, 30, 60]
+
+
+BED_FROM, BED_TO = 20 * 60, 5 * 60      # a bed scene counts when it ran between these; an afternoon nap doesn't
+BED_WAKE_S = 60                         # somebody still up has this long after each touch
 
 
 class SleepError(Exception):
@@ -57,6 +66,16 @@ def check(raw: dict[str, Any]) -> dict[str, Any]:
     if not WAKE_MIN <= wake <= WAKE_MAX:        # also false for a NaN
         raise SleepError(400, "bad_params", f"After a touch it stays lit for {WAKE_MIN} to {WAKE_MAX} seconds")
     return {"on": raw["on"], "from": raw["from"], "to": raw["to"], "wake_s": round(wake)}
+
+
+def check_scene(raw: Any) -> dict[str, Any]:
+    from .wallscreens import WallError
+
+    after = raw.get("after_min", 0) if isinstance(raw, dict) else None
+    if not isinstance(raw, dict) or not str(raw.get("ends_with") or "").strip() or isinstance(after, bool) or \
+            not isinstance(after, int) or not 0 <= after <= 120 or not TIME_RE.fullmatch(str(raw.get("to"))):
+        raise WallError(400, "bad_screen", "bed_scene is {ends_with, after_min from 0 to 120, to as HH:MM}")
+    return {"ends_with": str(raw["ends_with"]).strip()[:40], "after_min": after, "to": raw["to"]}
 
 
 def words(row: dict[str, Any]) -> str:
@@ -112,10 +131,45 @@ class WallSleep:
         """Whoever stands at a shared tablet. Not a child's own one: its night belongs to the grown-ups."""
         return not s.is_child_like and not s.tv and self._device(s.device_id) is not None
 
-    def body(self, s: Subject, device_id: str | None) -> dict[str, Any] | None:
+    def body(self, s: Subject, device_id: str | None, screen: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """What goes along with the tablet's screen: `set` says whether it may be changed there."""
         row = self.get(device_id)
-        return {**row, "set": self.may(s)} if row else None
+        if row is None:
+            return None
+        bed = None if row["on"] or screen is None else self._after_scene(screen)
+        return {**row, **(bed or {}), "set": self.may(s)}
+
+    def _after_scene(self, screen: dict[str, Any]) -> dict[str, Any] | None:
+        """The rest of this night, once somebody's bed scene ran on the screen's floor. Chosen hours beat it."""
+        from .wallscreens import STARTERS, _slug
+
+        rule = screen.get("bed_scene") or STARTERS.get(screen["id"], {}).get("bed_scene")
+        home = self.hub.home
+        here = next((a for a in home.areas.values() if screen.get("room") and
+                     _slug(screen["room"]) in (_slug(a["id"]), _slug(a["name"]))), None)
+        if not rule or here is None or not here.get("floor_id"):
+            return None
+        now, last = self.hub.policy.now(), None
+        for eid, st in home.states.items():
+            name = str((st.get("attributes") or {}).get("friendly_name") or "")
+            area = home.areas.get(home.entity_area.get(eid) or "") or {}
+            if not eid.startswith("scene.") or not name.lower().endswith(rule["ends_with"].lower()) or \
+                    area.get("floor_id") != here["floor_id"]:
+                continue
+            try:
+                ran = datetime.fromisoformat(str(st.get("state"))).astimezone(self.hub.policy.tz)
+            except ValueError:      # never used: "unknown"
+                continue
+            last = max(last or ran, ran)
+        if last is None or BED_TO <= last.hour * 60 + last.minute < BED_FROM:
+            return None
+        h, m = (int(x) for x in rule["to"].split(":"))
+        up = last.replace(hour=h, minute=m, second=0, microsecond=0)
+        up += timedelta(days=1) if up <= last else timedelta()
+        if not last <= now < up:
+            return None
+        return {"on": True, "from": f"{last + timedelta(minutes=rule['after_min']):%H:%M}", "to": rule["to"],
+                "wake_s": BED_WAKE_S}
 
     # ------------------------------------------------------------ changed on the tablet
 

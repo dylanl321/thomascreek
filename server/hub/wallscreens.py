@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import wallidle, wallphotos
+from . import wallidle, wallphotos, wallsleep
 from .db import new_id
 from .policy import WALL_PLATFORM, Subject
 from .wallcards import CARDS
@@ -338,7 +338,7 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
 
 def _activities(raw: Any) -> list[dict[str, Any]]:
     """Which screen shows while something goes on in the room (hub/wallactivity.py), the most important first."""
-    names = {"playing": "player", "console": "console", "oven": None}
+    names = {"playing": "player", "console": "console", "oven": None, "steam": None}
     if not isinstance(raw, list) or len(raw) > 6:
         raise WallError(400, "bad_screen", "activities is a list of at most 6")
     out = []
@@ -348,7 +348,7 @@ def _activities(raw: Any) -> list[dict[str, Any]]:
         named = when in names and (kind is None or isinstance(a.get(kind), str))
         if not named or not ID_RE.match(str(a.get("screen") or "")):
             raise WallError(400, "bad_screen", "An activity is {when: playing, player, screen}, "
-                                               "{when: console, console, screen} or {when: oven, screen}")
+                                               "{when: console, console, screen} or {when: oven or steam, screen}")
         out.append({"when": when, **({kind: a[kind][:80]} if kind else {}), "screen": a["screen"]})
     return out
 
@@ -427,6 +427,8 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     activities = raw.get("activities")
     if activities is not None:
         screen["activities"] = _activities(activities)
+    if raw.get("bed_scene") is not None:
+        screen["bed_scene"] = wallsleep.check_scene(raw["bed_scene"])
     idle = raw.get("idle")
     if idle is not None:
         if not isinstance(idle, dict):
@@ -813,6 +815,7 @@ class WallScreens:
         if not self.hub.wall_kids.on(s) and self._draws(device_id, PLAN_FROM):
             theme = self.hub.wall_on.dress(s, screen, theme, STARTERS.get(screen["id"]))
         screen.pop("kids", None)
+        screen.pop("bed_scene", None)
         screen.pop("glow", None)  # it reaches the tablet as the light of /now
         cards = self._draws(device_id, CARDS_FROM)
         for part in (screen, *(screen.get("pages") or [])):
@@ -879,7 +882,7 @@ class WallScreens:
                                 # For what the tablet lists by itself from /v1/home: rooms, lamps.
                                 "opens": self.hub.wall_pages.kinds_for(s),
                                 **extra}
-        if sleep := self.hub.wall_sleep.body(s, device_id):
+        if sleep := self.hub.wall_sleep.body(s, device_id, home):
             body["sleep"] = sleep  # the hours its screen is off, whichever screen is up (hub/wallsleep.py)
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
