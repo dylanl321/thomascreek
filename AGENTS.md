@@ -110,6 +110,9 @@ here behind an endpoint.
   login's name. Dylan turns the login off on the web page (Security, Agent logins).
   The same login takes its test TVs away again (`DELETE /v1/agent/tv/<id>`): only a TV an agent login let in,
   never one a person approved, and each removal is in the activity log.
+  With the `wall.tablets` scope the login also lists, moves and removes joined wall tablets
+  (`/v1/agent/wall/tablets`, `hub/routes/agentwall.py`; Dylan, Dec 26 2026, about the Wall tablets page: "you should
+  be able to manage it"). It never lets a waiting tablet in: that stays with an admin.
 - Alert media (doorbell, cameras) follows the person's role. Phone pushes with a picture, the doorbell Live
   Activity and camera history go to admins and adults only (`ALERT_ROLES`); a Home Assistant alert sent to
   the kids reaches them as words, without the picture or the camera link. TV door alerts and their picture,

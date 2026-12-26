@@ -16,7 +16,8 @@ Face ID sign-in. An agent login lets a Claude session on the home network do jus
     and remove; routes/agentrooms.py, Dylan, Dec 6 2026) and `scans.read` (list Room Scanner uploads and download
     their zips and room plans for the Mac tools; routes/scans.py, Dylan, Dec 23 2026) and `scans.layout` (place rooms
     by hand on the whole-house plan and draw a scan's rooms and name its doors on its plan, as Dylan describes
-    them; nothing else). No secrets, no people, no keys.
+    them; nothing else) and `wall.tablets` (list the joined wall tablets, move one to a room, remove one; never let a
+    waiting one in; routes/agentwall.py, Dylan, Dec 26 2026). No secrets, no people, no keys.
   - A login the NAS env names is given any scope added since it was made (never one turned off).
   - Every use is written to the activity log with source "agent" and the login's name.
   - Dylan turns one off on the hub web page (Security, Agent logins) or with `hub agent-login revoke ID`.
@@ -34,7 +35,8 @@ from .db import new_id
 
 PREFIX = "tcagent_"
 KV = "agent.logins"
-SCOPES = ("admin.read", "cloud.approve", "test.pair", "home.rooms", "scans.read", "scans.layout")
+SCOPES = ("admin.read", "cloud.approve", "test.pair", "home.rooms", "scans.read", "scans.layout",
+          "wall.tablets")
 DEFAULT_DAYS = 180
 
 
