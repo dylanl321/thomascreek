@@ -253,7 +253,7 @@ class WallOn:
             put("clock", 0, 0, 4, 2, was.get("clock") or {"bare": True}),
             put("console", 0, 2, 4, 2, {**base, "style": "room"}),
             put("console", 0, 4, 4, 1, {**base, "style": "keys"}),
-            *([put(LIGHTS, 0, 5, 4, 2, {"bare": True})] if LIGHTS in CARDS else []),
+            *([put(LIGHTS, 0, 5, 4, 3, {"bare": True})] if LIGHTS in CARDS else []),
             *([put("floor", 4, 0, 8, 8, was["floor"])] if "floor" in was else [])]
 
     # ------------------------------------------------------------ its cards
