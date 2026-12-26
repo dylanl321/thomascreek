@@ -1,9 +1,10 @@
 """Corrections a person made to the whole-house plan, for what a scan missed or got wrong.
 
 A scan sees only what the phone saw: a door behind a curtain, the far half of a flight of stairs or a garage nobody
-walked into stay off the plan. Corrections say what to leave out (`hide`, by id) and what to draw (`openings`,
-`stairs`, `items`, and `spaces` nobody scanned), room by room. They come in and go out in the house plan's metres, as
-drawn, and are kept in the room's own frame, so moving or turning the room on the plan takes them along.
+walked into stay off the plan. Corrections say what to leave out (`hide`, by id) and what to draw (`walls` where the
+scan saw an open side, `openings`, `stairs`, `items`, and `spaces` nobody scanned), room by room. They come in and go
+out in the house plan's metres, as drawn, and are kept in the room's own frame, so moving or turning the room on the
+plan takes them along.
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ def to_room(placement: Dict[str, Any]) -> Move:
 def moved(fix: Dict[str, Any], move: Move) -> Dict[str, Any]:
     """The same corrections in another frame."""
     out = copy.deepcopy(fix)
-    for key in ("openings", "stairs"):
+    for key in ("walls", "openings", "stairs"):
         for part in out.get(key) or []:
             part["a"], part["b"] = list(move(tuple(part["a"]))), list(move(tuple(part["b"])))
     for key in ("items", "spaces"):
@@ -62,9 +63,10 @@ def _along(p: Pt, a: Pt, b: Pt) -> float:
     return ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / length
 
 
-def _on_wall(plan: Dict[str, Any], part: Dict[str, Any]) -> Tuple[str, float, float]:
+def _on_wall(plan: Dict[str, Any], part: Dict[str, Any], what: str = "") -> Tuple[str, float, float]:
     """The wall an opening sits on, its offset and its width: the wall both its ends are nearest to."""
     ends: List[Pt] = [tuple(part["a"]), tuple(part["b"])]
+    what = what or part["kind"]
     best = None
     for w in plan["walls"]:
         a, b = tuple(w["a"]), tuple(w["b"])
@@ -72,11 +74,11 @@ def _on_wall(plan: Dict[str, Any], part: Dict[str, Any]) -> Tuple[str, float, fl
         if best is None or off < best[0]:
             best = (off, w["id"], a, b)
     if best is None or best[0] > WALL_REACH:
-        raise FixError(f"A {part['kind']} of {plan['name']} isn't on any of its walls.")
+        raise FixError(f"A {what} of {plan['name']} isn't on any of its walls.")
     _, wall, a, b = best
     lo, hi = sorted(min(max(_along(p, a, b), 0.0), g.dist(a, b)) for p in ends)
     if hi - lo < 0.3:
-        raise FixError(f"A {part['kind']} of {plan['name']} is under 30 cm wide.")
+        raise FixError(f"A {what} of {plan['name']} is under 30 cm wide.")
     return wall, round(lo, 3), round(hi - lo, 3)
 
 
@@ -99,6 +101,10 @@ def apply(plan: Dict[str, Any], fix: Dict[str, Any], rooms: Dict[str, str]) -> D
     hide = set(fix.get("hide") or [])
     out["openings"] = [o for o in out.get("openings") or [] if o["id"] not in hide]
     out["objects"] = [o for o in out.get("objects") or [] if o["id"] not in hide]
+    closed = {_on_wall(plan, part, "wall")[0] for part in fix.get("walls") or []}
+    for w in out["walls"]:
+        if w["id"] in closed:
+            w["open"] = False
     for i, part in enumerate(fix.get("openings") or []):
         wall, offset, width = _on_wall(plan, part)
         o = {"id": f"fixed_{part['kind']}_{i + 1}", "kind": part["kind"], "wall": wall, "offset": offset,

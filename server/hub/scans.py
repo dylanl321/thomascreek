@@ -748,7 +748,7 @@ def check_fixes(h: Any, rooms: dict[str, dict[str, Any] | None]) -> dict[str, di
             continue
         if key not in plans or key not in built:
             raise ScanError(400, "bad_fixes", f"There's no room called {name[:80]} on the plan.")
-        points = [p for k in ("openings", "stairs") for part in fix[k] for p in (part["a"], part["b"])]
+        points = [p for k in ("walls", "openings", "stairs") for part in fix[k] for p in (part["a"], part["b"])]
         points += [p for k in ("items", "spaces") for part in fix[k] for p in part["outline"]]
         points += [fix["label"]] if fix.get("label") else []
         if any(not math.isfinite(v) or abs(v) > 500 for p in points for v in p):
