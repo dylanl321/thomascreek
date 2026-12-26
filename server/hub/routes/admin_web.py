@@ -1,9 +1,11 @@
 """A small web page on the hub for Dylan: status, and replacing keys and tokens.
 
 Open https://<hub>:8443/admin on the home network. Signing in goes through the
-app: the page shows a short code, Dylan types it in the app (Systems, Hub web
-page) and confirms with Face ID. The app can also open the page already signed
-in. The session is a cookie for /admin only, home network or home VPN only. It
+app: the page shows a QR code (scan it with the iPhone's camera), a button that
+opens the app when the page is on the phone itself, and a short code to type in
+the app (Systems, Hub web page). All three end the same way: the app shows which
+browser is asking (GET /v1/admin/web-signin) and an admin confirms with Face ID.
+The app can also open the page already signed in. The session is a cookie for /admin only, home network or home VPN only. It
 lasts 7 days from the last visit (renewed at most hourly) and never more than
 30 days from the code sign-in. It is signed with the hub's stored key, so a hub
 restart or update keeps it. Signing out revokes it on the hub, and it stops
@@ -36,7 +38,7 @@ from ..iptvcanon import fold_stats as catalog_fold_stats
 from ..iptvplay import accounts as iptv_accounts
 from ..iptvplay import add_login
 from ..iptvplay import logins as iptv_logins
-from .. import catalogread, iptvaddr, iptvplay
+from .. import catalogread, iptvaddr, iptvplay, netdevices, tvbuilds
 from ..bambu_cloud import token_expiry
 from ..crypto import CryptoError
 from ..mcp_oauth import OAuthError
@@ -62,7 +64,7 @@ CODE_TTL_S = 300
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 _RETURN: contextvars.ContextVar[str] = contextvars.ContextVar("admin_return", default="/admin")
 
-# Pending sign-in codes: code -> {"id", "exp", "approved": claims | None}
+# Pending sign-in codes: code -> {"id", "at", "exp", "approved": claims | None, "seen": who has the page open | None}
 _pending: dict[str, dict[str, Any]] = {}
 
 # What each known secret is for, shown on the page.
@@ -236,6 +238,50 @@ class CodeBody(BaseModel):
     code: str = Field(max_length=20)
 
 
+def _browser(agent: str, touch: bool) -> str:
+    """"Safari on iPhone" from a User-Agent. Only words from these lists, never the browser's own text: the app
+    shows it to the person approving."""
+    def first(table: tuple[tuple[str, str], ...], other: str) -> str:
+        return next((name for mark, name in table if mark in agent), other)
+
+    system = first((("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Macintosh", "Mac"),
+                    ("Windows", "Windows"), ("CrOS", "Chromebook"), ("Linux", "Linux")), "an unknown device")
+    if system == "Mac" and touch:  # an iPad asks for desktop pages and calls itself a Mac
+        system = "iPad"
+    name = first((("Edg", "Edge"), ("OPR/", "Opera"), ("Firefox", "Firefox"), ("FxiOS", "Firefox"),
+                  ("CriOS", "Chrome"), ("Chrome", "Chrome"), ("Safari", "Safari")), "A browser")
+    return f"{name} on {system}"
+
+
+def _device_at(h: Hub, ip: str | None) -> str | None:
+    """The household's name for the device at this address (the network list), when the hub knows it."""
+    mac = h.household.wifi.by_ip.get(ip or "")
+    if not mac:
+        return None
+    name = netdevices.display_name(h, mac, (h.household.wifi.devices.get(mac) or {}).get("name"))
+    return None if name == mac else name
+
+
+@api.get("/web-signin")
+async def web_signin(code: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """What a scanned or tapped sign-in link would approve, for the app to show before Face ID.
+
+    A link can come from anybody, so the app never approves one unseen: it names the browser, the device and its
+    address as the hub saw them. `same_device` means the page is open on the phone that asks. Codes of AI apps
+    (hub/mcp_oauth.py) are not answered here: those are typed, never opened from a link."""
+    need(h, c, "people")
+    p = _pending.get(re.sub(r"[^A-Z0-9]", "", code.upper()))
+    now = time.time()
+    if not p or p["exp"] < now or p["approved"]:
+        raise error(404, "not_found", "That code is not valid any more. Reload the web page for a new one.")
+    seen = p["seen"]
+    if not seen:
+        raise error(409, "not_open", "The hub can't tell which browser that code is for. Reload the web page and try again.")
+    return {"browser": seen["browser"], "device": _device_at(h, seen["ip"]), "address": seen["ip"],
+            "same_device": bool(seen["ip"]) and seen["ip"] == c.ip,
+            "asked_s": int(now - p["at"]), "expires_in": int(p["exp"] - now)}
+
+
 @api.post("/web-approve")
 async def web_approve(body: CodeBody, request: Request, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """Dylan typed the code the web page shows; Face ID confirms.
@@ -260,7 +306,8 @@ async def web_approve(body: CodeBody, request: Request, c: Caller = Depends(call
     if not p or p["exp"] < time.time() or p["approved"]:
         raise error(404, "not_found", "That code is not valid any more. Reload the web page for a new one.")
     p["approved"] = {"dev": c.device["id"], "per": c.subject.person_id}
-    h.db.log("admin.web_signin", "ok", person_id=c.subject.person_id, device_id=c.device["id"])
+    h.db.log("admin.web_signin", "ok", person_id=c.subject.person_id, device_id=c.device["id"],
+             detail=(p["seen"] or {}).get("browser"))
     return {"ok": True}
 
 
@@ -317,13 +364,17 @@ async def login_link(t: str, request: Request, h: Hub = Depends(hub)) -> Respons
 
 
 @pages.get("/admin/login/poll")
-async def login_poll(id: str, request: Request, h: Hub = Depends(hub)) -> Response:
+async def login_poll(id: str, request: Request, touch: bool = False, h: Hub = Depends(hub)) -> Response:
     _home_only(request, h)
     for code, p in list(_pending.items()):
         if p["exp"] < time.time():
             _pending.pop(code, None)
             continue
-        if secrets.compare_digest(p["id"], id) and p["approved"]:
+        if not secrets.compare_digest(p["id"], id):
+            continue
+        if p["seen"] is None:
+            p["seen"] = {"ip": caller_ip(request, h), "browser": _browser(request.headers.get("user-agent", ""), touch)}
+        if p["approved"]:
             _pending.pop(code, None)
             resp = JSONResponse({"ok": True})
             _set_session(resp, h, p["approved"]["dev"], p["approved"]["per"])
@@ -660,19 +711,36 @@ def _headers() -> dict[str, str]:
 
 
 def _login_page() -> str:
+    """Every /admin page shows this when signed out; once approved it loads the page that was asked for."""
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
     pid = secrets.token_urlsafe(18)
-    _pending[code] = {"id": pid, "exp": time.time() + CODE_TTL_S, "approved": None}
+    now = time.time()
+    _pending[code] = {"id": pid, "at": now, "exp": now + CODE_TTL_S, "approved": None, "seen": None}
     shown = f"{code[:4]}-{code[4:]}"
+    link = f"thomascreek://hubweb?code={code}"
     return _page("Thomas Creek Hub", f"""
 <h1>Thomas Creek Hub</h1><p class=dim>Sign in with the app.</p>
-<div class=card style="padding:20px 16px"><p>In the Thomas Creek app, open <b>Systems → Hub web page</b>, type this code and confirm with Face ID.</p>
-<p class=code>{shown}</p><p class=dim id=s>Waiting for the app… the code works for 5 minutes.</p></div>
+<div class=card style="padding:20px 16px">
+<div id=here hidden><p><a class=btn style="padding:12px 20px" href="{link}">Open the app to sign in</a></p>
+<p class=dim>Confirm with Face ID, then come back to this page.</p></div>
+<div id=scan><p>Scan this with your iPhone's camera, then confirm with Face ID in the Thomas Creek app.</p>
+<div class=qr>{tvbuilds.qr_svg(link)}</div></div>
+<details id=typed style="margin-top:16px"><summary>Type a code instead</summary>
+<p>In the app, open <b>Systems → Hub web page</b>, type this code and confirm with Face ID.</p>
+<p class=code>{shown}</p></details>
+<p class=dim id=s role=status>Waiting for the app… this works for 5 minutes.</p></div>
 <script>
-const id={pid!r};let n=0;
-async function poll(){{n++;try{{const r=await fetch('/admin/login/poll?id='+encodeURIComponent(id),{{credentials:'same-origin'}});
-const j=await r.json();if(j.ok){{location.replace('/admin');return}}}}catch(e){{}}
-if(n<150)setTimeout(poll,2000);else document.getElementById('s').textContent='Code expired. Reload the page for a new one.'}}
+const id={pid!r},end=Date.now()+{CODE_TTL_S * 1000},$=i=>document.getElementById(i);
+const pad=/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1;
+if(pad||/iPhone|iPad/.test(navigator.userAgent)){{$('here').hidden=false;$('scan').hidden=true}}
+let timer,busy=false,done=false;
+async function poll(){{if(busy||done)return;busy=true;clearTimeout(timer);
+try{{const r=await fetch('/admin/login/poll?id='+encodeURIComponent(id)+(pad?'&touch=1':''),{{credentials:'same-origin',cache:'no-store'}});
+if((await r.json()).ok){{done=true;$('s').textContent='Signed in.';location.reload();return}}}}catch(e){{}}finally{{busy=false}}
+if(Date.now()<end)timer=setTimeout(poll,2000);
+else{{done=true;$('here').hidden=$('scan').hidden=$('typed').hidden=true;$('s').innerHTML='That code expired. <a href="">Get a new one</a>'}}}}
+// Coming back from the app: ask at once instead of at the next tick.
+document.addEventListener('visibilitychange',()=>{{if(!document.hidden)poll()}});
 poll();
 </script>""")
 

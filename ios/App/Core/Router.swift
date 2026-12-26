@@ -80,6 +80,8 @@ final class Router {
     var tvApprove: String?
     /// `thomascreek://hubweb?next=/admin/...` (the "Needs you" card): open that hub web page in Safari, signed in.
     var hubWebNext: String?
+    /// `thomascreek://hubweb?code=ABCDEFGH` (the QR code or the button on the hub's sign-in page): show who is asking.
+    var hubWebCode: String?
 
     /// Ask Thomas Creek, the quick chat and voice panel.
     var showAssistant = false
@@ -213,7 +215,7 @@ final class Router {
     func reset() {
         paths = [:]; tab = .home
         showInbox = false; showProfile = false; showVPN = false; showOffline = false; showSearch = false; showAssistant = false
-        showEditHome = false; showViewAs = false; youtubeAdd = nil; tvApprove = nil
+        showEditHome = false; showViewAs = false; youtubeAdd = nil; tvApprove = nil; hubWebCode = nil
     }
 
     /// thomascreek://room/kitchen, thomascreek://inbox, christmaslights://show ...
@@ -328,7 +330,10 @@ final class Router {
         case "kidsipads", "sends": kid ? show(.watch) : show(.media, .kidsIPads)
         case "hubweb":
             // thomascreek://hubweb, /hubweb?next=/admin/connections%23keys (a "Needs you" line opens the page it names)
-            let next = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "next" }?.value
+            // /hubweb?code=ABCDEFGH: a browser asks to be signed in. The sheet shows which one; nothing happens unseen.
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty { hubWebCode = code; break }
+            let next = items.first { $0.name == "next" }?.value
             hubWebNext = (role == .admin && next?.hasPrefix("/admin") == true) ? next : nil
             show(.systems, .hubWeb)
         case "vpnpool": show(.systems, .vpnPool)

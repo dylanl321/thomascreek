@@ -71,6 +71,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "digest": ("/v1/digest", {}),
     # The AI page in Systems > House brain: every AI feature, its cost, its switch and the monthly limit (admins).
     "ai": ("/v1/ai", {}),
+    # The hub's web page asking to be signed in (a scanned QR code or "Open the app"): which browser it is (admins).
+    "web_signin": ("/v1/admin/web-signin", {"code": "ABCDEFGH"}),
     # Systems > House upkeep: chores off Home, what the hub is fixing and what it fixed (hub/selffix.py, admins).
     "upkeep": ("/v1/upkeep", {}),
     # Home network in plain words (hub/netsense.py): a fake Firewalla, AI off in the test house so rules word it.
@@ -247,6 +249,14 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     hub.db.kv_set("devices.tidy_done", {"switch.vv142830_ice_boost": {
         "old": None, "new": "Ice boost", "shown_before": "VV142830 Fridge Ice Boost", "at": 1765000000.0}})
     assert ph.client.post("/v1/tv/rows", headers=ph.h, json={"text": "cartoon shows"}).status_code == 200
+    from hub.routes import admin_web
+
+    now = _time.time()
+    monkeypatch.setitem(admin_web._pending, "ABCDEFGH", {
+        "id": "x", "at": now, "exp": now + 300, "approved": None,
+        "seen": {"ip": "192.168.1.77", "browser": "Chrome on Mac"}})
+    monkeypatch.setitem(hub.household.wifi.by_ip, "192.168.1.77", "AA:BB:CC:00:11:22")
+    monkeypatch.setitem(hub.household.wifi.devices, "AA:BB:CC:00:11:22", {"name": "Study computer"})
     out = {}
     for name, (path, query) in ROUTES.items():
         r = ph.client.get(path, params=query, headers=ph.h)

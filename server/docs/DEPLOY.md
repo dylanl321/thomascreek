@@ -107,8 +107,10 @@ service every two minutes) and one labelled box per key, grouped by service, wit
 VPN `.conf` files, the `AuthKey_XXXXXXXXXX.p8` push key (key ID read from its name),
 `house-model-web.json`, and text files named after a key (`trek.api_key.txt`). A VPN file named
 after someone in the hub (`LAUREN.conf`) is kept for that person; `Client3.conf` becomes client 3;
-anything else takes the next free number. Sign in with the app (Systems, Hub web page): type the code
-the page shows and confirm with Face ID. The browser warns about the hub's own certificate the first
+anything else takes the next free number. Sign in with the app: scan the page's QR code with the
+iPhone's camera, or press "Open the app to sign in" when the page is open on the phone itself, check
+which browser is asking and confirm with Face ID. The code under "Type a code instead" still works in
+the app under Systems, Hub web page. The browser warns about the hub's own certificate the first
 time; that is expected (the app pins it instead).
 
 ## 6. Turn things on, one at a time

@@ -1633,3 +1633,16 @@ struct UseProfile: Codable, Hashable {
         var id: String { useKey }
     }
 }
+
+/// A browser waiting to be signed in to the hub's web page (GET /v1/admin/web-signin), shown before Face ID.
+struct WebSignIn: Codable, Hashable {
+    /// "Chrome on Mac", in the hub's own words.
+    var browser: String
+    /// The household's name for that device, when the hub knows it.
+    var device: String?
+    var address: String?
+    /// The page is open on this very phone.
+    var sameDevice: Bool
+    var askedS: Int
+    var expiresIn: Int
+}

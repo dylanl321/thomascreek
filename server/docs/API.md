@@ -278,6 +278,9 @@ upcoming:[{kind,title,detail,at,has_file,source}], failures:[{source,error}], se
 Hub web page (`https://<hub>:8443/admin`, home network only): status plus write-only editing of keys and
 tokens. Sign-in goes through the app, admin tier (Face ID):
 `POST /v1/admin/web-approve {code}` approves the 8-character code the page shows (dash optional);
+`GET /v1/admin/web-signin?code=` -> `{browser, device, address, same_device, asked_s, expires_in}`: which browser a
+scanned or tapped `thomascreek://hubweb?code=` link would sign in, shown before Face ID (404 for a used, expired or
+AI app code, 409 when no browser has the page open);
 `POST /v1/admin/web-link` -> `{url, expires_in}`: a one-time, one-minute path that opens the page signed in.
 
 ## VPN
