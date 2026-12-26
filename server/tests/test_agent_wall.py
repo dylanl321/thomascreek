@@ -18,7 +18,9 @@ def _join(hub, client, name, person=None, **row):
     return ph
 
 
-def test_an_agent_moves_a_tablet_to_a_room_and_it_shows_that_room(hub, people, home_client):
+def test_an_agent_moves_a_tablet_to_a_room_and_it_shows_that_room(hub, people, home_client, monkeypatch):
+    # whatever the hour: at dinner time the Kitchen shows its dinner screen instead of its own
+    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: {"screen": own, "light": None})
     _, key = agentlogins.create(hub.db, "claude-mac")
     dylan = hub.db.people_with_role("admin")[0]
     ph = _join(hub, home_client, "Test wall", dylan["id"], kind="test", app_version="0.9.3")
