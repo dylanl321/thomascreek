@@ -289,6 +289,8 @@ class PlayStationConfig(BaseModel):
     enabled: bool = True
     host: str = "127.0.0.1"
     port: int = 10311
+    # The receiver's name for its input, where no input is called after it. The Connections page can pick another.
+    receiver_input: str = "Fire TV"
 
 
 class McpConfig(BaseModel):

@@ -129,6 +129,8 @@ class WallActivity:
         keep = {k: since.get(k) or now for k in on}
         if keep != since:
             self.hub.db.kv_set(KV_SINCE, keep)      # a hub restart doesn't start an evening of playing over
+        going = [self.consoles[k] for k in on]
+        self.hub.wall_picture.learn(len(going) == 1 and bool(going[0]["game"]))
         if on != before:
             self.hub.wall_signals.nudge()
         if on != before or known != {c["id"] for c in self.answering()}:

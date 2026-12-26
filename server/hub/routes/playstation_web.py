@@ -54,7 +54,25 @@ def link_html(h: Hub, csrf: str) -> str:
                 f"required><button>Next</button></form></div>")
         badge = "<span class=pill-miss>Not linked</span>"
     return (f"<details class=key open><summary><span>Link the PlayStation</span>{badge}</summary>"
-            f"<div class=kbody>{body}</div></details>")
+            f"<div class=kbody>{body}</div></details>{_input_html(h, hid)}")
+
+
+def _input_html(h: Hub, hid: str) -> str:
+    """Which of the receiver's inputs is the console's: it may be called anything."""
+    got = h.wall_picture.inputs()
+    if got is None:
+        return ""
+    mine, picked = got["console"], got["picked"]
+    rows = "".join(
+        f"<option value='{e(n)}'{' selected' if picked and n == mine else ''}>{e(n)}"
+        f"{' (showing now)' if n == got['shows'] else ''}</option>" for n in got["names"])
+    auto = f"By itself: {e(mine)}" if mine and not picked else "By itself"
+    badge = f"<span class=pill-ok>{e(mine)}</span>" if mine else "<span class=pill-miss>Not known yet</span>"
+    return (f"<details class=key open><summary><span>Its input on the receiver</span>{badge}</summary><div class=kbody>"
+            f"<div class=dim>The receiver's name for the input the PlayStation is plugged into. Without it the tablet "
+            f"can't bring up its picture. The hub also learns it while a game runs.</div><div class=factions>"
+            f"<form method=post action=/admin/playstation/input class=fform>{hid}<select name=input>"
+            f"<option value=''>{auto}</option>{rows}</select><button>Save</button></form></div></div></details>")
 
 
 @router.get("/admin/connections/playstation")
@@ -99,6 +117,16 @@ async def unlink(request: Request, h: Hub = Depends(hub)) -> Response:
     h.playstation.unlink()
     _log(h, "admin.playstation_unlink", claims)
     return _back("The PlayStation is forgotten. Its own Remote Play settings list the hub until you remove it there.")
+
+
+@router.post("/admin/playstation/input")
+async def choose_input(request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    name = str(form.get("input") or "")
+    if not h.wall_picture.choose(name):
+        return _back("The receiver has no input of that name now")
+    _log(h, "admin.playstation_input", claims)
+    return _back(f"The PlayStation is on {name}." if name else "The hub tells the PlayStation's input by itself.")
 
 
 def _log(h: Hub, what: str, claims: dict[str, Any]) -> None:

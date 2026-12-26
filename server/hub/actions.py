@@ -160,6 +160,12 @@ class ActionRunner:
                 raise ActionError(exc.status, exc.code, exc.message) from None
             return Plan(action, Target(kind="media"), p, self.hub.policy.decide(s, action, Target(kind="media"), p),
                         custom={"console": True}, label="The PlayStation")
+        if action == "receiver.volume":
+            if params.get("by") not in (-1, 0, 1) or isinstance(params.get("by"), bool):
+                raise ActionError(400, "bad_params", "Say a step louder, quieter or mute")
+            return Plan(action, Target(kind="media"), {"by": params["by"]},
+                        self.hub.policy.decide(s, action, Target(kind="media"), {}), custom={"receiver": True},
+                        label="The receiver")
         if action == wallplay.PLAY:
             if not self.hub.wall_kids.on(s):
                 raise ActionError(403, "forbidden", "That is for the tablet in a child's room")
@@ -1124,6 +1130,12 @@ class ActionRunner:
         return f"Told {plan.label} to play {command.get('name') or command.get('title') or 'that'}"
 
     async def _run_custom(self, s: Subject, plan: Plan) -> str | None:
+        if plan.action == "receiver.volume":
+            sound = await self.hub.wall_picture.louder(plan.params["by"])
+            if sound is None:
+                raise ActionError(503, "unavailable", "The receiver is off or doesn't answer")
+            self.hub.bus.publish({"type": "wall_data", "data": {}})
+            return None
         if plan.action in playstation.ACTIONS:
             try:
                 return await self.hub.playstation.run(plan.action, plan.params)

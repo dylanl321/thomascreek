@@ -9,6 +9,7 @@ Linking it is once, on the Connections page: sign in at Sony, paste the address 
 The vault keeps the account's id and the console's keys. No password reaches the hub, and none of it is logged.
 
 Turning it on also turns on the projector and puts the receiver on the console's input, since somebody asked for it.
+"All off" rests it and turns off the projector and the receiver with it.
 Nothing here runs by itself: every switch and press comes from a button.
 """
 
@@ -203,7 +204,7 @@ class PlayStation:
         if action == "console.power":
             if not isinstance(params.get("on"), bool):
                 raise ConsoleError(400, "bad_params", "Say on or off")
-            return {"on": params["on"]}
+            return {"on": params["on"], **({"all": True} if params.get("all") is True and not params["on"] else {})}
         if action == "console.press":
             if params.get("button") not in BUTTONS:
                 raise ConsoleError(400, "bad_params", "That button isn't on the wall")
@@ -214,7 +215,7 @@ class PlayStation:
         """What to say, or None when the screen itself is the answer."""
         self._trouble = None
         if action == "console.power":
-            return await (self._wake() if params["on"] else self._rest())
+            return await (self._wake() if params["on"] else self._rest(everything=params.get("all") is True))
         if action == "console.show":
             if not await self.hub.wall_picture.to_console():
                 raise ConsoleError(503, "unavailable",
@@ -263,17 +264,40 @@ class PlayStation:
         try:
             if not await self.hub.wall_picture.to_console():
                 log.info("no receiver input is the console's")
+                return
+            self.hub.wall_picture.keep_console(self.hub.wall_media.starting)
         except Exception as exc:  # noqa: BLE001  the wall still offers the switch
             log.warning("picture not switched: %s", type(exc).__name__)
 
-    async def _rest(self) -> str:
+    async def _rest(self, *, everything: bool = False) -> str:
         keys, console = await self._there()
-        self._start("off", self._to_rest(keys, console))
-        return "The PlayStation is going to rest mode"
+        self.hub.wall_picture.let_go()
+        self._start("off", self._to_rest(keys, console, everything=everything))
+        return "Turning everything off" if everything else "The PlayStation is going to rest mode"
 
-    async def _to_rest(self, keys: dict[str, Any], console: dict[str, Any]) -> None:
-        await self._call("POST", "/rest", {"host": console["host"], "keys": keys})
+    async def _to_rest(self, keys: dict[str, Any], console: dict[str, Any], *, everything: bool = False) -> None:
+        try:
+            await self._call("POST", "/rest", {"host": console["host"], "keys": keys})
+        finally:
+            # A console that won't rest is said on the tile; the lamp needn't burn for it.
+            if everything and not self.hub.wall_picture.elsewhere():
+                await self._dark()
         await self.hub.wall_activity.refresh()
+
+    async def _dark(self) -> None:
+        lamp = self.hub.projector
+        try:
+            await self.hub.wall_picture.off()
+        except Exception as exc:  # noqa: BLE001  the projector still goes off
+            log.warning("receiver not turned off: %s", type(exc).__name__)
+        if not lamp.enabled:
+            return
+        lamp.forget_wish()
+        try:
+            if await lamp.look() == "on":
+                await lamp.turn(False)
+        except ProjectorError as exc:
+            log.info("the projector stayed as it was: %s", exc)
 
     def _start(self, what: str, work: Any) -> None:
         """One at a time: the newest wish wins."""
@@ -343,4 +367,7 @@ class PlayStation:
                 out.append(make(s, "Show it", "console.show", None, {}))
             if rest := make(s, "Rest mode", "console.power", None, {"on": False}):
                 out.append({**rest, "confirm": "Tap again to rest"})
+            if not self.hub.wall_picture.elsewhere() and \
+                    (dark := make(s, "All off", "console.power", None, {"on": False, "all": True})):
+                out.append({**dark, "confirm": "Tap again for all off"})
         return [b for b in out if b]
