@@ -1010,7 +1010,7 @@ class Alerts:
             await asyncio.sleep(30)
             n += 1
             for name, job, every in (("garage check", self.check_garages, 1),
-                                     ("Firewalla alarms", self.poll_firewalla, 2), ("media ready", self.poll_media, 4),
+                                     ("Firewalla alarms", self.poll_firewalla, 10), ("media ready", self.poll_media, 4),
                                      ("overnight cameras", self.hub.camera_sense.morning, 2)):
                 if n % every:
                     continue

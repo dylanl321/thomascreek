@@ -1,7 +1,7 @@
 """The Network area's overview: the internet, the devices, the kids' internet, security and rules on one page.
 
 One snapshot, read from the 140Thomas Firewalla in parallel (the box, its alarms and its rules) plus the device list
-the hub already keeps (hub/netdevices.py), cached for two minutes so the page opens in well under a second.
+the hub already keeps (hub/netdevices.py), cached for five minutes so the page opens in well under a second.
 
 Kids only for anything about what someone does online (Dylan, Dec 23 2026: "Just kids for now. No adults anything"):
  - Video, gaming and adult-site alarms are kept only for a child's device. Every other device's are dropped.
@@ -24,7 +24,7 @@ from .adapters.base import AdapterError
 
 log = logging.getLogger("hub.netview")
 
-TTL_S = 120.0
+TTL_S = 300.0
 RETRY_S = 30.0              # a snapshot with a part missing is read again this soon
 KEEP_PART_S = 12 * 3600.0   # a part that fails shows its last answer, this old at most
 STALE_S = 1800.0
@@ -300,7 +300,7 @@ async def _call(name: str, coro: Any, errors: dict[str, str]) -> Any:
 
 
 async def snapshot(hub: Any, *, fresh: bool = False) -> dict[str, Any]:
-    """The overview's facts. Fresh for two minutes; up to half an hour old it is shown at once while a new read
+    """The overview's facts. Fresh for five minutes; up to half an hour old it is shown at once while a new read
     runs behind it, so the page never waits on the Firewalla except the very first time (or on Read again)."""
     if not fresh:
         snap = peek(hub)
@@ -313,7 +313,7 @@ async def snapshot(hub: Any, *, fresh: bool = False) -> dict[str, Any]:
 
 
 def peek(hub: Any) -> dict[str, Any] | None:
-    """The last snapshot if it is under half an hour old, at once. Older than two minutes, a new read starts behind
+    """The last snapshot if it is under half an hour old, at once. Older than five minutes, a new read starts behind
     it. None when there is nothing to show yet (the page then shows a placeholder that fills itself)."""
     hub._netview_seen = time.time()
     cache = getattr(hub, "_netview_cache", None)
@@ -331,6 +331,9 @@ def refresh(hub: Any, *, drop: bool = False) -> asyncio.Task[dict[str, Any]]:
     """Start a read behind the page unless one is already running. drop=True forgets the old snapshot first."""
     if drop:
         hub._netview_cache = None
+        forget = getattr(hub.firewalla, "forget", None)
+        if forget:
+            forget()
     task = getattr(hub, "_netview_task", None)
     if task is None or task.done():
         task = asyncio.create_task(_read(hub))
@@ -339,7 +342,7 @@ def refresh(hub: Any, *, drop: bool = False) -> asyncio.Task[dict[str, Any]]:
 
 
 async def warm_loop(hub: Any) -> None:
-    """Keep the snapshot warm: every two minutes while someone looked in the last half hour, else every ten, so
+    """Keep the snapshot warm: every five minutes while someone looked in the last half hour, else every half hour, so
     the first look after a quiet spell is still instant."""
     await asyncio.sleep(WARM_FIRST_S)
     while True:
@@ -348,7 +351,7 @@ async def warm_loop(hub: Any) -> None:
         except Exception as exc:  # noqa: BLE001 - try again next time
             log.warning("netview: warm read failed (%s)", type(exc).__name__)
         seen = getattr(hub, "_netview_seen", 0.0) or 0.0
-        await asyncio.sleep(TTL_S if time.time() - seen < STALE_S else 600.0)
+        await asyncio.sleep(TTL_S if time.time() - seen < STALE_S else STALE_S)
 
 
 def start(hub: Any) -> None:
@@ -364,6 +367,12 @@ async def _read(hub: Any) -> dict[str, Any]:
     box, alarms, rules = await asyncio.gather(
         _call("box", fw.box(), errors), _call("alarms", fw.alarms(limit=ALARM_LIMIT), errors),
         _call("rules", fw.rules(), errors))
+    if not hub.netdevices.rows and not errors:
+        # The device list's own sweep runs every half hour: after a refusal it would stay empty that long.
+        try:
+            await asyncio.wait_for(hub.netdevices.sweep(ai=False), CALL_S)
+        except Exception as exc:  # noqa: BLE001 - the tiles say the list isn't read yet
+            log.info("netview: device list not read (%s)", type(exc).__name__)
     took = time.monotonic() - started
     # A part Firewalla didn't answer keeps its last answer, so a refusal never empties the page.
     kept: dict[str, tuple[float, Any]] = hub.__dict__.setdefault("_netview_parts", {})
@@ -377,10 +386,11 @@ async def _read(hub: Any) -> dict[str, Any]:
             parts[name] = kept[name][1]
     box, alarms, rules = parts["box"], parts["alarms"], parts["rules"]
     tz = getattr(getattr(hub, "policy", None), "tz", None)
-    until = getattr(fw, "limited_until", None)
+    until = getattr(fw, "limited_says", None)
 
     def clock(ts: float) -> str:
-        return datetime.fromtimestamp(ts, tz).strftime("%-I:%M %p")
+        at = datetime.fromtimestamp(ts, tz)
+        return at.strftime("%-I:%M %p" if at.date() == datetime.fromtimestamp(now, tz).date() else "%A %-I:%M %p")
 
     rules = rules or []
     kids = _rule_kids(hub, rules)
@@ -400,6 +410,7 @@ async def _read(hub: Any) -> dict[str, Any]:
     snap = {
         "at": now, "took": round(took, 2), "errors": errors,
         "limited": clock(until) if errors and until else None, "kept_at": clock(min(old)) if old else None,
+        "used": fw.used_today() if hasattr(fw, "used_today") else None,
         "alarms_read": alarms is not None,
         "internet": {
             "online": None if not box else bool(box.get("online", True)),
