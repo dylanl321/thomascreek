@@ -245,3 +245,18 @@ def test_tiles_are_read_again_when_something_else_is_on(hub, tablet, monkeypatch
     _plays(hub, "playing", "Dune")
     _now(tablet)
     assert "wall_data" in told
+
+
+def test_pages_are_read_again_once_the_projector_is_known(hub, tablet, lamp, monkeypatch):  # noqa: F811
+    lamp["state"] = None        # the hub has just started
+    assert ("console", "room") not in _kinds(_screen(tablet, "?id=basement"))
+    told = []
+    publish = hub.bus.publish
+    monkeypatch.setattr(hub.bus, "publish", lambda ev: (told.append((ev.get("data") or {}).get("reason")), publish(ev)))
+    _now(tablet)
+    assert "projector" not in told
+    lamp["state"] = "on"
+    _now(tablet)
+    assert told.count("projector") == 1 and ("console", "room") in _kinds(_screen(tablet, "?id=basement"))
+    _now(tablet)
+    assert told.count("projector") == 1
