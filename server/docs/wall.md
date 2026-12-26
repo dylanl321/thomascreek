@@ -28,6 +28,7 @@ draws.
   "picked": {"screen": "family_day", "why": "School morning", "by": "rules|ai|moments"},
   "house_mode": {"id": "morning_rush", "name": "Morning rush", "...": "..."},
   "light": {"color": "#FFAA00", "level": 0.5, "pulse": true},
+  "sleep": {"on": true, "from": "22:00", "to": "06:30", "wake_s": 10, "set": true},
   "rev": "3f2a9c01d4e5b6a7"
 }
 ```
@@ -42,6 +43,19 @@ RGB strip, never a house light.
 
 When an admin saves a screen or theme, `/v1/events` sends `{"type":"wall_screen","data":{"id":..}}` and the tablet
 asks again with `If-None-Match`. It also asks again on every `house_mode` event, since the mode can swap the screen.
+
+## Hours with the screen off
+
+`sleep` (`hub/wallsleep.py`, app 0.9.7) is one setting per tablet, whichever screen is up. While `on`, the screen is off from
+`from` to `to`, by the tablet's own clock in the house's time zone, so a hub that is away changes nothing. A touch lights it and
+does nothing else; `wake_s` after the last touch it is off again. The doorbell lights it, and so does a kitchen timer started
+on that tablet; movement and somebody walking past don't. The tablet's edge light is off with it. Without a screen from the hub (just started, not joined) the
+tablet stays lit, so it never stands dark in the day.
+
+A tablet in a bedroom, or in a child's room, starts with 10 PM to 6:30 AM; every other one stays on until somebody chooses. It is
+set on the Wall tablets page and, where `set` is true, on the tablet: the moon on the bottom bar opens the page `sleep:`, whose
+controls send the action `wall.sleep` with one of `on, from, to, wake_s`. It changes only the tablet it is sent from. A child's
+tablet can't. A change sends `wall_screen` and `wall_page`.
 
 ## A child's own room: the kids' version
 
