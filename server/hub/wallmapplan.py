@@ -70,6 +70,11 @@ def inside(poly: Any, p: Pt) -> bool:
     return hit
 
 
+def near(a: Any, b: Any, reach: float = 0.6) -> bool:
+    """Two rooms with no more than a wall between them."""
+    return any(edge_gap(b, p) < reach for p in a) or any(edge_gap(a, p) < reach for p in b)
+
+
 def edge_gap(poly: Any, p: Pt) -> float:
     """How far a point is from the nearest wall."""
     best = math.inf
