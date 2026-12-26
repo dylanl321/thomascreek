@@ -170,6 +170,38 @@ def test_a_rooms_very_name_goes_before_a_longer_one(hub, tablet, monkeypatch):
     assert "Master Closet" in [r["name"] for r in rooms.values()]
 
 
+@pytest.mark.parametrize("floors", [[], [{"id": "main", "name": "Main Floor"}]])
+def test_the_story_above_is_never_drawn_on_the_main_floor(hub, tablet, monkeypatch, floors):
+    """Home Assistant has no upstairs, and may even have the guest room on the main floor."""
+    hub.home.floors = floors
+    for a in hub.home.areas.values():
+        a["floor_id"] = "main" if floors else None
+    hub.home.areas["guest"] = {"id": "guest", "name": "Guest", "floor_id": "main" if floors else None}
+    monkeypatch.setattr(hub.wall_map, "_scanned", lambda: [
+        _scan("Kitchen", *shapes.box(0, 0, 5, 10)), _scan("Guest Room", *shapes.box(0, 0, 4, 4), story=1),
+        _scan("Guest Closet", *shapes.box(4.2, 0, 2, 2), story=1)])
+    got = _get(tablet, MAP)
+    up, main = got["floors"][0], got["floors"][1]
+    assert (up["id"], up["name"], up["level"]) == ("upstairs", "Upstairs", 2)
+    assert {r["name"] for r in up["rooms"]} == {"Guest", "Guest Closet"}
+    assert main["name"] == "Main Floor" and got["start"] == main["id"]
+    assert "Kitchen" in {r["name"] for r in main["rooms"]}
+    # A room nobody scanned can be put there by hand.
+    hub.wall_map.arrange({"rooms": {"theo_room": {"floor": "upstairs"}}})
+    assert "theo_room" in {r["id"] for r in _get(tablet, MAP)["floors"][0]["rooms"]}
+
+
+def test_a_speakers_place_is_no_room(hub, tablet):
+    hub.home.areas["kitchen_connect"] = {"id": "kitchen_connect", "name": "Kitchen Connect", "floor_id": "main"}
+    hub.home.states["media_player.amp"] = {"entity_id": "media_player.amp", "state": "idle",
+                                           "attributes": {"friendly_name": "Amp", "device_class": "speaker"}}
+    hub.home.entity_area["media_player.amp"] = "kitchen_connect"
+    assert "kitchen_connect" not in _rooms(_get(tablet, MAP))
+    hub.home.states["light.pantry"] = {"entity_id": "light.pantry", "state": "off", "attributes": {}}
+    hub.home.entity_area["light.pantry"] = "kitchen_connect"
+    assert "kitchen_connect" in _rooms(_get(tablet, MAP)), "a room with a light is a room"
+
+
 # ------------------------------------------------------------------------------------------------- a room from its plan
 
 def _room(outline, **more):
