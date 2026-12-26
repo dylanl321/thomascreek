@@ -34,7 +34,7 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
                  "bins")),
     ("The house", ("floor", "summary", "house_3d", "heads_up", "alerts", "room", "rooms_bar", "scenes", "thermostats",
                    "room_temps", "lights_on", "open_things", "glance", "doors", "cameras", "activity", "house_mode",
-                   "systems", "energy", "batteries", "printer", "console", "media_lights")),
+                   "systems", "energy", "batteries", "goodnight", "printer", "console", "media_lights")),
     ("Fun and more", ("media", "music", "now_playing", "tree", "steam", "ask")),
 )
 SIZES = {"clock": (4, 2), "weather": (4, 2), "cameras": (8, 4), "alerts": (12, 1), "rooms_bar": (8, 1),

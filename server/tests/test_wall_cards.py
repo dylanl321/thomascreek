@@ -8,6 +8,7 @@ from datetime import date, datetime
 import pytest
 
 from hub import wallscreens as ws
+from hub.config import ModeConfig
 from hub.routes import wall_editor
 from hub.wallcards import CARDS, next_holiday
 
@@ -147,6 +148,33 @@ def test_one_lock_under_two_entities_is_one_door_and_two_rooms_are_two(tablet, h
     rooms = [hub.home.areas[x]["name"] for x in (a, b)]
     assert [r["name"] for r in rows] == [f"Model 620 Smart Lock ({room}) is unlocked" for room in rooms]
     assert [r["buttons"][0]["params"] for r in rows] == [{"locked": True}] * 2
+
+
+def test_goodnight_turns_the_lights_off_and_locks_up_on_a_second_tap(tablet, hub, people):
+    hub.home.states.clear()
+    _state(hub, "light.one", "on", friendly_name="One")
+    _state(hub, "light.child", "on", friendly_name="Night light")
+    kids = {a for p in hub.db.people_with_role("child") for a in p["areas"]}
+    hub.home.entity_area.update({"light.one": "kitchen", "light.child": sorted(kids)[0]})
+    _state(hub, "lock.front", "unlocked", friendly_name="Front door")
+    _state(hub, "cover.garage", "open", friendly_name="Large Garage Door Garage Door", device_class="garage")
+    button, = _show(hub, tablet, {"tile": "goodnight"})["goodnight"]["card"]["buttons"]
+    assert button["title"] == "Goodnight" and button["confirm"] == "Tap again: lights off and doors locked"
+    assert [x["target"] for x in button["params"]["steps"]] == ["lock.front", "light.one"], "no garage, no child's lamp"
+    # One light left still asks twice, and with nothing left there is no button, only a garage nobody closed.
+    _state(hub, "lock.front", "locked", friendly_name="Front door")
+    button, = _show(hub, tablet, {"tile": "goodnight"})["goodnight"]["card"]["buttons"]
+    assert button["confirm"] == "Tap again: lights off"
+    _state(hub, "light.one", "off", friendly_name="One")
+    got = _show(hub, tablet, {"tile": "goodnight"})["goodnight"]
+    assert got["line"] == "Large Garage Door is open" and not got["card"].get("buttons")
+    _state(hub, "cover.garage", "closed", friendly_name="Garage", device_class="garage")
+    assert _show(hub, tablet, {"tile": "goodnight"})["goodnight"]["line"] == "All set for the night"
+    hub.config.modes = [ModeConfig(id="night", name="Night", roles=["tablet"], steps=[
+        {"action": "light.set", "target": "light.one", "params": {"on": False}}])]
+    hub.config.smart.goodnight_mode = "night"
+    button, = _show(hub, tablet, {"tile": "goodnight"})["goodnight"]["card"]["buttons"]
+    assert (button["action"], button["target"], button["confirm"]) == ("mode.run", "night", "Tap again")
 
 
 def test_all_off_asks_for_a_second_tap_and_one_light_does_not(tablet, hub):

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from . import devnames
 from .forecast import with_rain_seen
 from .policy import Subject, Target
 
@@ -675,7 +676,7 @@ class HomeModel:
         out = {
             "id": eid,
             "kind": kind,
-            "name": st.get("attributes", {}).get("friendly_name", eid),
+            "name": devnames.once(str(st.get("attributes", {}).get("friendly_name") or eid)),
             "room_id": area,
             "state": state,
             "updated_at": st.get("last_updated"),

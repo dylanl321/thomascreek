@@ -132,6 +132,11 @@ class Ctx:
 class Smart:
     REFRESH_S = 120
 
+    def lights_for_the_night(self, s: "Subject", now: datetime) -> list[str]:
+        """The lights Goodnight turns off: every one that is on, outside the children's rooms."""
+        c = Ctx(self, s, now)
+        return _lights_on(self, c, skip_kids=True) if c.has("lights.all") else []
+
     def __init__(self, hub: "Hub"):
         self.hub = hub
         self.weather = Weather(hub)
