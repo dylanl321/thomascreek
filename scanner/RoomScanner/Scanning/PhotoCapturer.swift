@@ -40,12 +40,17 @@ struct CapturedPhoto {
 }
 
 /// Grabs a photo from the RoomPlan AR session every ~1.5 s when the camera has moved or turned
-/// enough, up to `maxPerRoom` per room. Polls `currentFrame` so RoomPlan keeps its own delegate.
+/// enough. After `closePerRoom` photos of one room it keeps going, but only for views it doesn't have yet, so
+/// a walk through a whole floor is photographed to the end. Polls `currentFrame` so RoomPlan keeps its own
+/// delegate.
 final class PhotoCapturer {
     let directory: URL
-    /// A big room or open plan takes minutes; 40 ran out before the last walls. Samples are 1/8 size, so 90 is
-    /// about 15 MB of memory per room.
-    let maxPerRoom = 90
+    /// Close-together photos per room. A walk through a whole floor used these up in 2.5 minutes and the second
+    /// half of the house had no photos at all, so after this only new views are taken (`isNewView`).
+    let closePerRoom = 90
+    /// The end of it, to keep the package under the hub's 600 MB: a photo is about 1.5 MB. Samples are 1/8 size,
+    /// so this is about 45 MB of memory.
+    let maxPerRoom = 260
     /// Slower when the phone runs hot (LiDAR + RoomPlan + JPEG encoding on a long walk), none when it's critical.
     var interval: TimeInterval {
         switch ProcessInfo.processInfo.thermalState {
@@ -60,6 +65,7 @@ final class PhotoCapturer {
     private var lastTransform: simd_float4x4?
     private var lastTime: TimeInterval = 0
     private var countThisRoom = 0
+    private var viewsThisRoom: [simd_float4x4] = []
     private var totalCount = 0
     private var roomIndex = 0
     private var inFlight = false
@@ -101,6 +107,7 @@ final class PhotoCapturer {
     func beginRoom(_ index: Int) {
         roomIndex = index
         countThisRoom = 0
+        viewsThisRoom = []
         lastTransform = nil
         paused = false
     }
@@ -128,6 +135,15 @@ final class PhotoCapturer {
         }
     }
 
+    /// No photo of this room was taken from within 80 cm looking within 30 degrees of the same way.
+    private func isNewView(_ transform: simd_float4x4) -> Bool {
+        let forward = simd_normalize(simd_make_float3(transform.columns.2))
+        return !viewsThisRoom.contains { view in
+            simd_distance(view.columns.3, transform.columns.3) < 0.8
+                && simd_dot(simd_normalize(simd_make_float3(view.columns.2)), forward) > 0.866
+        }
+    }
+
     private func tick() {
         guard !paused, !inFlight, countThisRoom < maxPerRoom, let frame = session?.currentFrame else { return }
         guard case .normal = frame.camera.trackingState else { return }
@@ -140,8 +156,10 @@ final class PhotoCapturer {
             let angle = acos(max(-1, min(1, simd_dot(f1, f0))))
             if moved < 0.3 && angle < 0.26 { return }   // < 30 cm and < 15 degrees: too similar
         }
+        if countThisRoom >= closePerRoom && !isNewView(transform) { return }
         lastTime = frame.timestamp
         lastTransform = transform
+        viewsThisRoom.append(transform)
         countThisRoom += 1
         inFlight = true
 

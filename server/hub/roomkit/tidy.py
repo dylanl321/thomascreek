@@ -581,6 +581,8 @@ def tidy_room(pkg: ScanPackage, room: ScannedRoom, opts: Optional[TidyOptions] =
     }
     if room.split_from:
         base["split_from"] = room.split_from
+    if room.drawn:
+        base["drawn"] = True
     if not opts.split_areas or len(areas) < 2:
         return [base]
     return [_split_plan(base, ar, opts) for ar in areas]

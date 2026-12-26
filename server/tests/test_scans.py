@@ -16,6 +16,7 @@ import pytest
 
 import hub.roomkit
 from hub import agentlogins, scans, scanvoice
+from hub.roomkit import fixes as roomkit_fixes
 from hub.roomkit.scan import load_package
 from tests.roomkit_fixtures import World, room_json, write_package
 
@@ -773,6 +774,18 @@ def test_corrections_by_hand_are_drawn_on_the_house_plan(hub, people, tmp_path, 
     room = turned["rooms"][0]
     space = turned["fixes"]["Basement Office"]["spaces"][0]["outline"]
     assert max(p[0] for p in space) < min(p[0] for p in room["outline"])
+
+    # A wall the scan missed on a side drawn open: closed, in the plan's own metres, and only on a real side.
+    plan = {"name": "Den", "openings": [], "objects": [],
+            "walls": [{"id": "wall_1", "a": [0, 0], "b": [3, 0], "open": True},
+                      {"id": "wall_2", "a": [3, 0], "b": [3, 3], "open": True}]}
+    shut = {"walls": [{"a": [0.2, 0.1], "b": [2.8, 0.1]}], "openings": [{"kind": "door", "a": [1, 0], "b": [1.8, 0]}]}
+    fixed = roomkit_fixes.apply(plan, shut, {})
+    assert [w["open"] for w in fixed["walls"]] == [False, True] and fixed["openings"][0]["wall"] == "wall_1"
+    assert plan["walls"][0]["open"] is True
+    side = {"walls": [{"a": [x0, z0], "b": [x1, z0]}]}
+    assert avery.client.put(url, headers=avery.h, json={"rooms": {"Basement Office": side}}).status_code == 400
+    assert roomkit_fixes.moved(shut, lambda q: (q[0] + 1, q[1]))["walls"] == [{"a": [1.2, 0.1], "b": [3.8, 0.1]}]
 
     # Mistakes are refused with a reason, and nothing changes.
     far = {"openings": [{"a": [x1 + 9, z1 + 9], "b": [x1 + 10, z1 + 9]}]}

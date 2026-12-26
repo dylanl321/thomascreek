@@ -386,7 +386,11 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                               g.mat_from_list(p["to_session"]))
                 cand = Placement.from_matrix(m, grid)
                 others = [_placed_outline(x, xp) for x, xp in placed.values()]
-                cand = _settle(p, Placement(cand.q, cand.x, cand.z), others, grid)
+                cand = Placement(cand.q, cand.x, cand.z)
+                # rooms drawn by hand on one scan already meet where they were drawn; nudging them by their
+                # bounding boxes pulls an L-shaped room away from the ones around it
+                if not (p.get("drawn") and o.get("drawn")):
+                    cand = _settle(p, cand, others, grid)
                 placed[p["name"]] = (p, cand)
                 method[p["name"]] = "same scan"
                 linked[p["name"]] = o["name"]

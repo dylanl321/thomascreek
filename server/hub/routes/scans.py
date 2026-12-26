@@ -210,6 +210,11 @@ class FixedOpening(BaseModel):
     double: bool = False
 
 
+class FixedWall(BaseModel):
+    a: Point
+    b: Point
+
+
 class FixedStairs(BaseModel):
     a: Point  # the foot of the flight
     b: Point  # the top
@@ -229,6 +234,7 @@ class FixedSpace(BaseModel):
 
 class RoomFixes(BaseModel):
     hide: list[str] = Field(default_factory=list, max_length=100)
+    walls: list[FixedWall] = Field(default_factory=list, max_length=20)  # a side drawn open that has a wall
     openings: list[FixedOpening] = Field(default_factory=list, max_length=40)
     stairs: list[FixedStairs] = Field(default_factory=list, max_length=6)
     items: list[FixedItem] = Field(default_factory=list, max_length=80)
