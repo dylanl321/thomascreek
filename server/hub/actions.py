@@ -52,6 +52,9 @@ MEDIA_COMMANDS = {
 MAX_STEPS = 200
 # Lights of one step list told at once, so a whole house goes dark in a moment instead of one by one.
 LIGHTS_AT_ONCE = 8
+# How long lamps may still be on their way after Home Assistant gave no answer in time.
+LAMPS_SETTLE_S = 2.0
+LAMP_NEAR_PCT = 5
 OFFLINE_CHECKED = frozenset({"light.set", "switch.set", "fan.set"})
 ASLEEP_STATES = ("off", "standby", "unavailable", "unknown")
 # A call the hub runs itself instead of sending to Home Assistant: power for a Thomas Creek TV box over
@@ -386,11 +389,39 @@ class ActionRunner:
         if dom == HUB_DOMAIN:
             await self._hub_call(svc, data)
             return False
-        reply = await self.hub.ha.call_service(dom, svc, data)
+        try:
+            reply = await self.hub.ha.call_service(dom, svc, data)
+        except NoAnswer:
+            if dom != "light" or svc not in ("turn_on", "turn_off"):
+                raise
+            # Home Assistant answers when the last lamp of the call has: one slow lamp of thirteen and there is no
+            # answer in time, though the room changed long ago. The lamps' own states say which ones are late.
+            late = await self._late_lamps(svc, data)
+            if late:
+                ids = data.get("entity_id")
+                raise LampsLate(late, len(ids) if isinstance(ids, list) else 1) from None
+            return True     # their states came in by themselves, and went out to the phones with that
         if not isinstance(reply, list):
             return False
         self.hub.home.publish_soon(self.hub.home.merge_states(reply))
         return True
+
+    async def _late_lamps(self, svc: str, data: dict[str, Any]) -> list[str]:
+        ids = data.get("entity_id")
+        lamps = [str(e) for e in (ids if isinstance(ids, list) else [ids]) if e]
+
+        def there(eid: str) -> bool:
+            st = self.hub.home.states.get(eid) or {}
+            if st.get("state") != ("on" if svc == "turn_on" else "off"):
+                return False
+            want, now = data.get("brightness_pct"), (st.get("attributes") or {}).get("brightness")
+            return svc == "turn_off" or want is None or now is None or abs(now / 2.55 - want) <= LAMP_NEAR_PCT
+
+        for _ in range(int(LAMPS_SETTLE_S / 0.2)):
+            if all(map(there, lamps)):
+                break
+            await asyncio.sleep(0.2)
+        return [e for e in lamps if not there(e)]
 
     async def _hub_call(self, svc: str, data: dict[str, Any]) -> None:
         from . import tvs
@@ -995,6 +1026,7 @@ class ActionRunner:
         # a device that reports back later arrives through the event stream. Only without a list (an older
         # path, or a custom action) does the target's current state go out straight away as before.
         replied = True
+        late: list[str] = []
         try:
             if not live:
                 msg = f"Practice mode: {plan.label or plan.action} was not changed"
@@ -1010,9 +1042,15 @@ class ActionRunner:
                     replied, msg = await self._run_steps(plan)
                 else:
                     for dom, svc, data in plan.calls:
-                        replied = await self._call(dom, svc, data) and replied
+                        try:
+                            replied = await self._call(dom, svc, data) and replied
+                        except LampsLate as exc:
+                            if len(exc.late) == exc.asked:
+                                raise
+                            log.info("%s: %s", plan.label or plan.action, exc)
+                            late += exc.late
                 if plan.action != "steps.run":
-                    msg = "Done"
+                    msg = self._late_words(late) if late else "Done"
                 outcome = "ok"
                 if plan.action == "oven.set":
                     await self.hub.kitchen.after_run(s, plan.target.entity_id, plan.params)  # type: ignore[arg-type]
@@ -1074,6 +1112,10 @@ class ActionRunner:
 
     def _name(self, eid: str) -> str | None:
         return ((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("friendly_name")
+
+    def _late_words(self, late: list[str]) -> str:
+        names = ", ".join(dict.fromkeys(self._name(e) or "one light" for e in late))
+        return f"Done, but {names} {'is' if len(late) == 1 else 'are'} slow to answer."
 
     async def _run_steps(self, plan: Plan) -> tuple[bool, str]:
         """Every step gets its go: one device that fails doesn't stop the rest ("Turn off" on two TVs)."""
@@ -1262,6 +1304,14 @@ def _channel_for(hub: "Hub", key: str) -> dict[str, Any]:
     if found is None:
         raise TvAppError(404, "not_found", "That channel isn't in the lineup")
     return found
+
+
+class LampsLate(NoAnswer):
+    """Home Assistant gave no answer in time, and these of the lamps haven't changed. The others have."""
+
+    def __init__(self, late: list[str], asked: int) -> None:
+        super().__init__(f"no answer from Home Assistant in time; not changed yet: {', '.join(late)}")
+        self.late, self.asked = late, asked
 
 
 _ENTITY = re.compile(r"\b([a-z_]+\.[a-z0-9_]+)\b")
