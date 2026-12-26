@@ -24,7 +24,7 @@ from .home import MP_PAUSE, MP_STOP, MP_TURN_OFF, MP_TURN_ON, iso, kind_for
 from .policy import TIERS, Decision, Subject, Target
 from .tvapp import TvAppError
 from .upnext import remember
-from . import playstation, tvwho, wallkids, wallon, wallplay, walltimers
+from . import playstation, tvwho, wallkids, wallon, wallplay, wallsleep, walltimers
 
 if TYPE_CHECKING:
     from .state import Hub
@@ -154,7 +154,7 @@ class ActionRunner:
                 raise ActionError(400, "bad_params", "Pick one of the buttons")
             return Plan(action, Target(), {"why": why}, self.hub.policy.decide(s, action, Target(), {}),
                         custom={"grownup_call": True}, label="Call a grown-up")
-        if action in walltimers.ACTIONS or action == "shopping.recipe":
+        if action in walltimers.ACTIONS or action in ("shopping.recipe", wallsleep.ACTION):
             return self._plan_wall(s, action, target_id, params)
         if action in playstation.ACTIONS:
             try:
@@ -226,11 +226,18 @@ class ActionRunner:
         return plan
 
     def _plan_wall(self, s: Subject, action: str, target_id: str | None, params: dict[str, Any]) -> Plan:
-        """What the family's pages on the wall do (hub/wallfamily.py): kitchen timers, a recipe onto the list."""
+        """What the family's pages on the wall do (hub/wallfamily.py): kitchen timers, a recipe onto the list,
+        and when its own screen is off (hub/wallsleep.py)."""
         if action == "shopping.recipe":
             if params or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,200}", target_id or ""):
                 raise ActionError(400, "bad_target", "Name the recipe")
             label = "the shopping list"
+        elif action == wallsleep.ACTION:
+            try:
+                self.hub.wall_sleep.check_action(s, params)
+            except wallsleep.SleepError as exc:
+                raise ActionError(exc.status, exc.code, exc.message) from None
+            label = "this tablet's screen"
         else:
             try:
                 self.hub.wall_timers.check(s, action, target_id, params)
@@ -246,8 +253,10 @@ class ActionRunner:
         try:
             if plan.action == "shopping.recipe":
                 return await self.hub.wall_family.add_recipe(s, plan.custom["wall_id"])
+            if plan.action == wallsleep.ACTION:
+                return self.hub.wall_sleep.run(s, plan.params)
             return self.hub.wall_timers.run(s, plan.action, plan.custom["wall_id"], plan.params)
-        except (walltimers.TimerError, FamilyError) as exc:
+        except (walltimers.TimerError, wallsleep.SleepError, FamilyError) as exc:
             raise ActionError(exc.status, exc.code, exc.message) from None
         except AdapterError as exc:
             log.info("wall shopping: %s", type(exc).__name__)
@@ -1232,7 +1241,7 @@ class ActionRunner:
             return said
         if plan.action == "grownup.call":
             return await self.hub.wall_kids.call(s, plan.params["why"])
-        if plan.action in walltimers.ACTIONS or plan.action == "shopping.recipe":
+        if plan.action in walltimers.ACTIONS or plan.action in ("shopping.recipe", wallsleep.ACTION):
             return await self._run_wall(s, plan)
         if isinstance(plan.custom, dict) and plan.custom.get("tv_command"):
             return self._deliver_tv(plan, s)

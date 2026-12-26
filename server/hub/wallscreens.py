@@ -879,6 +879,8 @@ class WallScreens:
                                 # For what the tablet lists by itself from /v1/home: rooms, lamps.
                                 "opens": self.hub.wall_pages.kinds_for(s),
                                 **extra}
+        if sleep := self.hub.wall_sleep.body(s, device_id):
+            body["sleep"] = sleep  # the hours its screen is off, whichever screen is up (hub/wallsleep.py)
         body["rev"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         return body
 

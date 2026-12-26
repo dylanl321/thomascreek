@@ -43,6 +43,7 @@ from .wallmusic import WallMusic
 from .wallpages import WallPages
 from .wallpicture import WallPicture
 from .wallsignals import WallSignals
+from .wallsleep import WallSleep
 from .wallfamily import FamilyPages
 from .wallnotes import WallNotes
 from .wallon import WallOn
@@ -155,6 +156,7 @@ class Hub:
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)
         self.wall_devices = WallDevices(self)  # a device, a room and their history on the wall (hub/walldevices.py)
+        self.wall_sleep = WallSleep(self)  # when a tablet's screen is off (hub/wallsleep.py)
         self.wall_timers = WallTimers(self)  # kitchen timers every shared tablet sees (hub/walltimers.py)
         self.wall_notes = WallNotes(self)  # notes left on the wall (hub/wallnotes.py)
         self.wall_family = FamilyPages(self)  # calendar, chores, dinner and the rest as pages (hub/wallfamily.py)

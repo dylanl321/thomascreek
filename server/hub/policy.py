@@ -192,6 +192,8 @@ ACTIONS: dict[str, ActionSpec] = {
         ActionSpec("timer.more", "everyday", ("family.view",)),
         ActionSpec("timer.pause", "everyday", ("family.view",)),
         ActionSpec("timer.stop", "everyday", ("family.view",)),
+        # When a wall tablet's own screen is off (hub/wallsleep.py says who may).
+        ActionSpec("wall.sleep", "everyday", ("family.view",)),
         ActionSpec("shopping.recipe", "everyday", ("shopping.add",)),
         # The timer, quiz and jokes there (hub/wallplay.py): nothing in the house moves.
         ActionSpec("kid.play", "everyday", ("chores.do",)),
