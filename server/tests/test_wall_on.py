@@ -181,3 +181,11 @@ def test_a_page_laid_out_by_hand_keeps_its_shape(hub, tablet, lamp):  # noqa: F8
     hub.wall.save_screen("basement", {**own, "layout": layout})
     kinds = _kinds(_screen(tablet, "?id=basement"))
     assert ("console", "room") in kinds and ("console", "keys") not in kinds and len(kinds) == 3
+
+
+def test_the_main_page_helps_beside_the_film_too(hub, tablet, lamp):  # noqa: F811
+    _plays(hub, "playing", "Dune")
+    screen = _screen(tablet)["screen"]
+    assert screen["moment"] == "playing" and screen["pages"][0]["name"] == "Home"
+    kinds = [(t["tile"], (t.get("params") or {}).get("style")) for t in screen["pages"][0]["layout"]]
+    assert ("console", "room") in kinds and ("console", "keys") in kinds and ("console", "power") not in kinds

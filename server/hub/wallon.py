@@ -186,6 +186,8 @@ class WallOn:
         if s.is_child_like or not self.hub.policy.has(s, "media.all"):
             return theme
         moment = screen.get("moment")
+        if moment in ("console", "playing"):
+            self._home_page(screen)
         if moment == "console":
             return _tinted(theme, CONSOLE)
         if moment == "playing":
@@ -206,6 +208,16 @@ class WallOn:
             return theme
         self._corner(screen, corner, params)
         return _tinted(theme, self.look(s, params).service)
+
+    def _home_page(self, screen: dict[str, Any]) -> None:
+        """The room's own main page, one of the pages of the view of what is on, helps the same way there."""
+        home = self.hub.wall.screens().get(screen.get("home_screen") or "")
+        page = next((p for p in screen.get("pages") or [] if home and p.get("layout") == home["layout"]), None)
+        corner = next((t for t in (page or {}).get("layout") or [] if t["tile"] == "console" and
+                       (t.get("params") or {}).get("style") == "power"), None)
+        params = self._params(home) if home else None
+        if page is not None and corner is not None and params is not None and self.lit():
+            self._corner(page, corner, params)
 
     def _corner(self, screen: dict[str, Any], corner: dict[str, Any], params: dict[str, Any]) -> None:
         from .wallcards import CARDS

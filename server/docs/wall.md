@@ -306,7 +306,17 @@ about every 15 s, and on the `wall_now` event.
 
 The basement turns to `basement_movie` while something plays on its Apple TV and to `basement_game` while the PlayStation is
 on, and back when that is over. The tablet gets the other screen from the same `GET /v1/wall/screen`, with `moment`
-(`playing` or `console`), `home_screen`, `picked.by: "activity"` and a `Main screen` link; a `wall_screen` event says when.
+(`playing` or `console`), `home_screen` and `picked.by: "activity"`; a `wall_screen` event says when.
+
+**One row of pages.** Nothing takes the wall over: the view's page (`On now`, `PlayStation`) stands in front of the tablet's
+own pages, `Home` first among them, all as they always are. Every tablet's own first page is called Home on the bar unless it
+has a `page_name`. Only a view with another grid than the tablet's keeps a link home. Stop on the wall ends the view at once.
+
+- `now.about` is the page of what plays, for a press on its picture: `{id, kind, episode?, shuffled?}`; `id` goes to `/title`.
+  `now.off` is what "Turn off" offers: `[{key, title, sub?}]`, each `key` a press.
+- A console's tile carries `stage` beside `card`, its page laid out as a film's: `{icon, title, line, note?, main?, volume?:
+  {words, down, mute, up}, pad?: [{key, ...}], off?: [{sub, ...}]}`. `main` is the one press that matters now (show it), `pad`
+  the controller, `off` what "Turn off" offers. Every button is one of the card's. An app before 0.9.4 gets the Controller page.
 
 - What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
@@ -350,7 +360,7 @@ console's 8 digits), the `console` tile gets buttons; nothing changes for the ap
 /v1/actions`):
 
 - `params.style`: none is the time with volume, `Show it` (only while the receiver shows something else) and `Rest mode`
-  (asks once more); `power` is the main page's small one, `Turn on`; `remote` is the Controller page; `look` has no buttons.
+  (asks once more); `power` is the main page's small one, `Turn on`; `remote` is the Controller page; `look` has no buttons on its card.
   A `power` or `remote` tile isn't sent while the console isn't linked or the helper doesn't answer.
 - `console.power {on}`, `console.show`, `console.press {button}`: whoever may switch every TV, so never a child's tablet.
   Turning on wakes the console, turns on the projector if it is off, and puts the receiver on the console's input, turning

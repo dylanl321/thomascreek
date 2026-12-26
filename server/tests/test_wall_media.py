@@ -336,6 +336,10 @@ def test_next_episode(hub, tablet):
     now = next_of("ep:thomas-creek:501")
     assert now["next"] == {"id": "ep:thomas-creek:502", "title": "S1 E2 · Two"}
     assert "next" in [b["key"] for b in now["buttons"]]
+    assert now["about"] == {"id": SHOW, "kind": "series", "episode": "ep:thomas-creek:501"}, "nothing about a shuffle"
+    page = _get(tablet, "/title", ref=now["about"]["id"]).json()
+    # A press on its picture opens this
+    assert "ep:thomas-creek:501" in [e["id"] for x in page["seasons"] for e in x["episodes"]]
     _box(hub)
     assert _press(tablet, "next").json()["message"] == "Starting Monk · S1 E2 · Two"
     assert "next" not in next_of("ep:thomas-creek:502"), "the last one"

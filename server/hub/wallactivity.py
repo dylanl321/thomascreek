@@ -30,6 +30,7 @@ from .wallpicture import NAMED
 log = logging.getLogger("hub.wallactivity")
 
 HOLD_S = 120.0          # between two episodes the film view stays; an oven that drops out for a moment is still on
+STOPPING_S = 30.0       # a TV that was told to stop still says that it plays for this long
 HELD = {"playing": "Something was just playing", "oven": "The oven was just on"}
 PAUSED_S = 30 * 60.0    # paused longer than this, nobody is watching: the film view gives the wall back
 WAY_BACK_S = 4 * 3600.0     # but a film left for dinner or a game keeps its line on the other pages this long
@@ -102,6 +103,7 @@ class WallActivity:
         self._paused: dict[str, float] = {}
         self._places: dict[str, tuple[tuple[Any, Any] | None, float]] = {}  # where a film stood, and since when
         self._shown: dict[str, str | None] = {}
+        self._over = 0.0
 
     # ------------------------------------------------------------ consoles
 
@@ -197,6 +199,10 @@ class WallActivity:
             return False, None
         return state in ("playing", "paused", "working"), title
 
+    def over(self) -> None:
+        """Somebody pressed Stop: no waiting for a next episode, the wall is the room's own again."""
+        self._over = time.time()
+
     def _standing(self, player: str) -> bool:
         return player in self._paused
 
@@ -228,7 +234,9 @@ class WallActivity:
                 found = {"when": a["when"], "screen": a["screen"], "why": why}
                 break
             # Held only for the one that was up, and only while nothing else goes on.
-            if a["when"] in HELD and at - self._was_on.get(key, 0) < HOLD_S and \
+            was = self._was_on.get(key, 0)
+            stopped = a["when"] == "playing" and was < self._over + STOPPING_S
+            if a["when"] in HELD and at - was < HOLD_S and not stopped and \
                     self._shown.get(home["id"]) == a["screen"]:
                 later = self.now(s, {"id": f"{home['id']}+"}, rows[i + 1:])
                 found = later or {"when": a["when"], "screen": a["screen"], "why": HELD[a["when"]]}

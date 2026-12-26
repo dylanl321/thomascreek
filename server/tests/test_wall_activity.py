@@ -63,13 +63,43 @@ def test_a_film_takes_the_wall_and_gives_it_back(hub, tablet, monkeypatch):
     assert got["screen"]["id"] == "basement_movie" and got["screen"]["home_screen"] == "basement"
     assert got["picked"] == {"screen": "basement_movie", "why": "Playing Paddington", "by": "activity"}
     assert "wall_screen" in told, "the other tablets in the room hear of it"
-    assert got["screen"]["links"][0] == {"id": "basement", "name": "Main screen"}
-    assert _screen(tablet, "?id=basement")["screen"]["id"] == "basement", "one tap away"
+    home = _screen(tablet, "?id=basement")["screen"]
+    assert home["id"] == "basement" and home["page_name"] == "Home"
+    # One row of pages: what is on, then the tablet's own, all of them and as they always are.
+    first, *rest = got["screen"]["pages"]
+    assert got["screen"]["page_name"] == "On now" and "basement" not in [x["id"] for x in got["screen"]["links"]]
+    assert first["name"] == "Home" and first["layout"] == home["layout"] and first["background"] == home["background"]
+    assert [p["name"] for p in rest] == [p["name"] for p in home["pages"]] and rest[0]["background"]
     _plays(hub, "off")
     assert _screen(tablet)["screen"]["id"] == "basement_movie", "between two episodes it stays"
     later = time.time() + 200
     monkeypatch.setattr(wallactivity.time, "time", lambda: later)
     assert _screen(tablet)["screen"]["id"] == "basement"
+
+
+def test_an_older_app_gets_the_home_it_can_draw(hub, tablet):
+    _plays(hub, "playing", "Paddington")
+    hub.db.update("devices", "id", tablet.device_id, {"app_version": "0.8.2"})
+    page = _screen(tablet)["screen"]["pages"][0]
+    assert page["name"] == "Home" and "floor" not in [t["tile"] for t in page["layout"]] and "before" not in page
+
+
+def test_stop_gives_the_wall_back_at_once(hub, tablet):
+    _plays(hub, "playing", "Paddington")
+    assert _screen(tablet)["screen"]["id"] == "basement_movie"
+    hub.wall_activity.over()
+    assert _screen(tablet)["screen"]["id"] == "basement_movie", "the TV hasn't said yet that it stopped"
+    _plays(hub, "off")
+    assert _screen(tablet)["screen"]["id"] == "basement", "no waiting for a next episode"
+
+
+def test_another_panel_keeps_a_way_home(hub, tablet):
+    """A film view laid out for another panel can't take the tablet's pages: a link leads home."""
+    hub.wall.save_screen("basement_movie", {"grid": {"cols": 8, "rows": 12}, "layout": [
+        {"tile": "clock", "x": 0, "y": 0, "w": 4, "h": 2}]})
+    _plays(hub, "playing", "Paddington")
+    got = _screen(tablet)["screen"]
+    assert not got.get("pages") and got["links"][0] == {"id": "basement", "name": "Home"}
 
 
 def test_paused_for_long_is_over(hub, tablet, monkeypatch):

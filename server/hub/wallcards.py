@@ -682,8 +682,8 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             return {"title": "PlayStation", "card": {"icon": "🎮", "big": words, "sub": sub, "buttons": switches}}
         minutes = max(0, int((time.time() - c["since"]) / 60))
         big = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
-        sound = self.hub.wall_picture.sound() if p.get("volume") else None
-        steps = (("Quieter", -1), ("Louder", 1)) if sound else ()
+        sound = self.hub.wall_picture.sound() if p.get("volume") or style == "look" else None
+        steps = (("Quieter", -1), ("Louder", 1)) if sound and p.get("volume") else ()
         buttons = [self._button(s, title, "receiver.volume", None, {"by": by}) for title, by in steps]
         sub = f"On since {self._clock(iso(c['since']))}"
         if sound:
@@ -693,8 +693,38 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
         if linked:
             now = ps.shown()
             sub = now.get("line") or ("Going to rest mode" if now["state"] == "resting" else sub)
-        return {"title": c["game"] or c["words"], "card": {
-            "icon": "🎮", "big": big, "sub": sub, "tone": "accent", "buttons": [b for b in (*buttons, *switches) if b]}}
+        card = {"icon": "🎮", "big": big, "sub": sub, "tone": "accent",
+                "buttons": [b for b in (*buttons, *switches) if b]}
+        return {"title": c["game"] or c["words"], "card": card, "stage": self._stage(s, c, big, sound)}
+
+    def _stage(self, s: Subject, c: dict[str, Any], since: str, sound: dict[str, Any] | None) -> dict[str, Any]:
+        """The console's own page, laid out as a film's: what it is, the room's volume, its controller in place of the
+        picture, and everything that ends it behind one "Turn off". Drawn by the app from 0.9.4 on."""
+        ps = self.hub.playstation
+        now = ps.shown() if ps.ready() else {"state": "on"}
+        out: dict[str, Any] = {"icon": "🎮", "title": c["game"] or c["words"],
+                               "line": f"{c['words']}, on for {since}" if c["game"] else f"On for {since}"}
+        if now["state"] == "resting":
+            out["line"] = "Going to rest mode"
+        if now.get("line"):
+            out["note"] = now["line"]
+        elif sound and self.hub.wall_picture.elsewhere():
+            out["note"] = f"The projector shows the {sound['input']}"
+        if sound:
+            steps = {k: self._button(s, title, "receiver.volume", None, {"by": by})
+                     for k, title, by in (("down", "Quieter", -1), ("mute", "Mute", 0), ("up", "Louder", 1))}
+            if all(steps.values()):
+                out["volume"] = {**steps, "words": "Muted" if sound["muted"] else f"Volume {sound['volume']}"}
+        if ps.ready() and now["state"] == "on":
+            if self.hub.wall_picture.elsewhere():
+                out["main"] = self._button(s, "Show the PlayStation", "console.show", None, {})
+            out["pad"] = [{**b, "key": k} for k, title in BUTTONS.items()
+                          if (b := self._button(s, title, "console.press", None, {"button": k}))]
+            off = (("Rest mode", "The projector stays on", {"on": False}),
+                   ("Everything off", "The projector and the receiver too", {"on": False, "all": True}))
+            out["off"] = [{**b, "sub": sub} for title, sub, params in off
+                          if (b := self._button(s, title, "console.power", None, params))]
+        return {k: v for k, v in out.items() if v}
 
     def media_lights(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         return self.hub.wall_lights.tile(s, tile.get("params") or {}, self._button)  # type: ignore[no-any-return]

@@ -84,9 +84,9 @@ BUTTONS = (("rewind", "Back a bit"), ("skip_back", f"Back {BACK_S} s"), ("play_p
 # The TV's own remote, for its menus and for another app on the same box.
 PAD = (("up", "Up"), ("left", "Left"), ("select", "OK"), ("right", "Right"), ("down", "Down"), ("back", "Back"),
        ("home", "Home"))
-PRESSES = frozenset(key for key, _ in (*BUTTONS, *PAD)) | {"seek", "track"}
+PRESSES = frozenset(key for key, _ in (*BUTTONS, *PAD)) | {"seek", "track", "all_off"}
 # What these do shows by itself, on the wall or on the TV: the answer needs no words.
-QUIET = PRESSES - {"stop", "power_on", "power_off", "next", "another"}
+QUIET = PRESSES - {"stop", "power_on", "power_off", "all_off", "next", "another"}
 OFF = ("off", "standby", "unavailable", "unknown")
 LOUD = {"volume_down": -1, "mute": 0, "volume_up": 1}
 
@@ -772,6 +772,8 @@ class WallMedia:
             if after := self._next(s, sc, tv, on):
                 controls.add("next")
                 out["next"] = {"id": after[0], "title": after[1]}
+            if about := self._about(tv, on):
+                out["about"] = about
             tracks = tv.get("tracks") or []
             for kind in ("audio", "subtitles"):
                 if rows := [{k: v for k, v in t.items() if k != "kind"} for t in tracks if t["kind"] == kind]:
@@ -817,6 +819,8 @@ class WallMedia:
             out["receiver"] = sound
             if self._may_switch(s, sc):
                 controls |= {"volume_down", "mute", "volume_up"}
+        if off := self._off(sc, controls, out):
+            out["off"] = off
         job = self.jobs.get(sc.tv_id)
         if job is not None and job.why and (job.phase == "working" or self._still(job, on)):
             controls.add("another")
@@ -826,6 +830,37 @@ class WallMedia:
         if job is not None and (job.phase == "working" or job.phase == "failed" and now - job.at < KEEP_S):
             out.update(state=job.phase, line=job.line, title=job.title)
         return {k: v for k, v in out.items() if v is not None}
+
+    def _off(self, sc: Screen, controls: set[str], now: dict[str, Any]) -> list[dict[str, str]]:
+        """What "Turn off" offers. Somebody may mean the film or the whole room: the wall asks instead of guessing."""
+        what = {"series": "the show", "movie": "the film"}.get(str((now.get("about") or {}).get("kind")), "it")
+        out = []
+        if "stop" in controls and now["state"] in ("playing", "paused"):
+            name = _the(sc.name)
+            out.append({"key": "stop", "title": f"Stop {what}", "sub": f"{name[:1].upper()}{name[1:]} stays on"})
+        if "power_off" in controls and not (now.get("showing") or {}).get("ours", True):
+            # Somebody else's picture keeps the projector and the receiver (`press`).
+            out.append({"key": "power_off", "title": "Turn off the Apple TV", "sub": "What is on screen stays on"})
+        elif "power_off" in controls and sc.projector and self.hub.playstation.ready() \
+                and self.hub.playstation.shown()["state"] == "on":
+            out.append({"key": "all_off", "title": "Everything off", "sub": "The PlayStation too"})
+        elif "power_off" in controls:
+            out.append({"key": "power_off", "title": "Everything off",
+                        "sub": "The Apple TV, the projector and the receiver"}
+                       if sc.projector else {"key": "power_off", "title": f"Turn off {_the(sc.name)}"})
+        return out
+
+    def _about(self, tv: dict[str, Any], on: dict[str, Any]) -> dict[str, Any] | None:
+        """The page of what plays, for a press on its picture: {id, kind, episode?, shuffled?}."""
+        ep, film = str(on.get("episode_id") or ""), str(on.get("movie_id") or "")
+        if ep:
+            series = str(on.get("series_id") or (self.hub.tv_catalog.episode(ep) or {}).get("series_id") or "")
+            if not series:
+                return None
+            order = ((tv.get("playing") or {}).get("shuffle") or {}).get("order") or []
+            return {"id": f"series:plex:{series}" if series.isdigit() else series, "kind": "series", "episode": ep,
+                    **({"shuffled": True} if ep in order else {})}
+        return {"id": film, "kind": "movie"} if film.startswith("vod:") else None
 
     @staticmethod
     def _still(job: Job, on: dict[str, Any] | None) -> bool:
@@ -905,6 +940,10 @@ class WallMedia:
             off = self._player(sc).get("state") in OFF
             if key == "power_on" or off and self.hub.projector.shown() in ("on", "warming"):
                 return await self._lamp(s, sc, key == "power_on")
+        if key == "all_off":
+            words = await self.hub.wall_on.run(s, "projector.off", params)
+            self.hub.wall_activity.over()
+            return {"ok": True, "message": words, "now": self.now(s, sc)}
         if key == "show_here":
             return await self._show_here(s, sc)
         if key in LOUD and sc.projector and self.hub.wall_picture.sound():
@@ -942,6 +981,8 @@ class WallMedia:
                     self.hub.projector.learn()
                 self.hub.projector.want(False, lambda: self._player(sc).get("state") in OFF)
                 await self._receiver_off()
+            if key in ("stop", "power_off"):
+                self.hub.wall_activity.over()
         said = None if out.get("ok") and key in QUIET else out.get("message")
         return {"ok": bool(out.get("ok")), "message": said, "now": self.now(s, sc)}
 

@@ -96,6 +96,7 @@ CHILD_NOT = frozenset((
 CARDS_FROM = (0, 3, 0)
 SKY_FROM = (0, 8, 0)            # and the first that draws the weather behind the tiles without painting them again
 PLAN_FROM = (0, 9, 0)           # and the first that draws the floor plan
+STAGE_FROM = (0, 9, 4)          # and the first with a console's own page, its controller on it
 PLAN_TILES = ("floor", "coming_up")
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
 MAX_PAGES = 8                   # besides the first
@@ -151,6 +152,7 @@ def _load_starters() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any
 
 STARTERS, STARTER_THEMES = _load_starters()
 # Every tile no room uses yet, to look at on a test device (?id=all_tiles). No moment, rule or model picks it.
+HOME = "Home"                   # what a tablet's own first page is called on every wall's bar
 TEST_SCREEN = "all_tiles"
 # How the app behaves around the screen, from the design (walk-up brightness by proximity, the moment-switch strip and
 # cross-fade) and the tablet RGB colour per moment (read by house mode's `light`). Sent as they are; the app ignores
@@ -254,6 +256,12 @@ def check_background(raw: Any, where: str) -> dict[str, Any] | None:
     out.update(motion=motion, dim=float(num("dim", 0, 0.9, 0.0)), blur=int(num("blur", 0, 25, 0)),
                glass=float(num("glass", 0, 1, 0.75)))
     return out
+
+
+def _controller(page: dict[str, Any]) -> bool:
+    """A page that is a console's buttons and nothing else."""
+    return bool(page["layout"]) and all(
+        t["tile"] == "console" and (t.get("params") or {}).get("style") == "remote" for t in page["layout"])
 
 
 def _live_sky(bg: Any) -> bool:
@@ -640,8 +648,22 @@ class WallScreens:
         if act is None:
             return moment
         extra = {**moment["_extra"], "picked": {"screen": act["screen"], "why": act["why"], "by": "activity"}}
-        return {**screens[act["screen"]], "room": home.get("room"), "moment": act["when"], "home_screen": home["id"],
-                "_extra": extra}
+        view = screens[act["screen"]]
+        return {**view, "pages": [*(view.get("pages") or []), *self._home_pages(view, home)], "room": home.get("room"),
+                "moment": act["when"], "home_screen": home["id"], "_extra": extra}
+
+    @staticmethod
+    def _home_pages(view: dict[str, Any], home: dict[str, Any]) -> list[dict[str, Any]]:
+        """The tablet's own pages, all of them, after the page of what is on: one wall with one more button on its bar.
+        Dylan, Dec 26 2026: ""main screen" is confusing i didnt realize that was like the "exit"". Not where the two
+        are laid out for different panels: there a link leads home."""
+        grid = {"cols": COLS, "rows": ROWS}
+        if (view.get("grid") or grid) != (home.get("grid") or grid):
+            return []
+        first = {"name": HOME, "layout": home["layout"], "background": home.get("background"),
+                 "icon": home.get("page_icon"), "before": home.get("before")}
+        own = {"background": home.get("background")}     # else they would take the film's black
+        return [first, *({**own, **p} for p in home.get("pages") or [])]
 
     @staticmethod
     def _links(screen: dict[str, Any]) -> list[str]:
@@ -790,9 +812,12 @@ class WallScreens:
         screen.pop("kids", None)
         screen.pop("glow", None)  # it reaches the tablet as the light of /now
         cards = self._draws(device_id, CARDS_FROM)
-        before = screen.pop("before", None)
-        if before and not self._draws(device_id, PLAN_FROM):
-            screen["layout"] = before  # the main page as it was, for an app that can't draw the new one
+        for part in (screen, *(screen.get("pages") or [])):
+            before = part.pop("before", None)
+            if before and not self._draws(device_id, PLAN_FROM):
+                part["layout"] = before  # the main page as it was, for an app that can't draw the new one
+        if self._draws(device_id, STAGE_FROM):  # the controller is on the console's own page there
+            screen["pages"] = [p for p in screen.get("pages") or [] if not _controller(p)]
         hidden = {k for k, since in {**dict.fromkeys(CARDS, CARDS_FROM), "media": MEDIA_FROM,
                                      **dict.fromkeys(PLAN_TILES, PLAN_FROM)}.items()
                   if not self._draws(device_id, since)}
@@ -828,9 +853,12 @@ class WallScreens:
         names = self.screens()
         home = self._home_screen(s, device_id, names)
         links = [] if want else self._links(home)
-        if (extra.get("picked") or {}).get("by") == "activity":
+        view = (extra.get("picked") or {}).get("by") == "activity"
+        if view and not self._home_pages(screen, home):
             links.insert(0, home["id"])     # the room's own screen stays one tap away
-        screen["links"] = [{"id": i, "name": "Main screen" if i == home["id"] else names[i].get("name") or i}
+        elif home["id"] == screen["id"] and screen.get("pages"):
+            screen.setdefault("page_name", HOME)
+        screen["links"] = [{"id": i, "name": HOME if i == home["id"] else names[i].get("name") or i}
                            for i in links
                            if i in names and i != screen["id"]]
         if self.hub.wall_edit.can_ask(s):
