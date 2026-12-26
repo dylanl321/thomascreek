@@ -98,6 +98,7 @@ class WallActivity:
         self.hub = hub
         self.consoles: dict[str, dict[str, Any]] = {}
         self._looked = 0.0
+        self.asked = 0.0        # when the last search ended; a console is judged by that, not by when a tablet asks
         self._task: asyncio.Task[None] | None = None
         self._was_on: dict[tuple[str, int], float] = {}     # (screen, place in its list): last time it was going on
         self._paused: dict[str, float] = {}
@@ -127,6 +128,10 @@ class WallActivity:
         now, before = time.time(), {k for k, c in self.consoles.items() if self._on(c)}
         known = {c["id"] for c in self.answering()}
         since = self.hub.db.kv_get(KV_SINCE) or {}
+        if now - self.asked > MISSED_S:     # no tablet was awake: one lost answer now doesn't make it silent
+            for old in self.answering():
+                old["at"] = max(old["at"], now - MISSED_S / 2)
+        self.asked = now
         for c in found:
             self.consoles[c["id"]] = {**c, "at": now}
         on = {k for k, c in self.consoles.items() if self._on(c)}
@@ -140,13 +145,15 @@ class WallActivity:
         if on != before or known != {c["id"] for c in self.answering()}:
             self.hub.bus.publish({"type": "wall_data", "data": {}})      # its tile says something else now
 
-    @staticmethod
-    def _on(c: dict[str, Any]) -> bool:
-        return bool(c["on"]) and time.time() - c["at"] < MISSED_S
+    def _on(self, c: dict[str, Any]) -> bool:
+        return bool(c["on"]) and self._heard(c)
+
+    def _heard(self, c: dict[str, Any]) -> bool:
+        return bool(self.asked - c["at"] < MISSED_S)
 
     def answering(self) -> list[dict[str, Any]]:
         """Every console that answered lately, on or resting."""
-        return [c for c in self.consoles.values() if time.time() - c["at"] < MISSED_S]
+        return [c for c in self.consoles.values() if self._heard(c)]
 
     def known(self, console_id: str) -> dict[str, Any] | None:
         self._look()
@@ -203,8 +210,9 @@ class WallActivity:
         """Somebody pressed Stop: no waiting for a next episode, the wall is the room's own again."""
         self._over = time.time()
 
-    def _standing(self, player: str) -> bool:
-        return player in self._paused
+    def gives_way(self, player: str) -> bool:
+        """It is paused, and the projector shows a console that is on."""
+        return player in self._paused and self.hub.wall_picture.console_up() and self.console("") is not None
 
     # ------------------------------------------------------------ which view
 
@@ -223,8 +231,8 @@ class WallActivity:
                     on, title = self.plays(s, str(a.get("player") or ""))
                     why = f"Playing {title}" if title else "Something is playing"
                     # A film left paused gives way to the console somebody switched to.
-                    on = on and not (self._standing(str(a.get("player") or "")) and self.hub.wall_picture.console_up()
-                                     and any(self.console(r.get("console")) for r in rows if r["when"] == "console"))
+                    on = on and not (self.gives_way(str(a.get("player") or ""))
+                                     and any(r["when"] == "console" for r in rows))
             except Exception as exc:  # noqa: BLE001  a view that can't be judged never blanks a wall
                 log.warning("wall activity %s: %s", a["when"], type(exc).__name__)
                 continue

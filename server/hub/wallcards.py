@@ -672,12 +672,13 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             keys = [self._button(s, title, "console.press", None, {"button": k}) for k, title in BUTTONS.items()]
             return {"title": "Controller", "line": ps.shown().get("line"),
                     "card": {"choices": True, "buttons": [b for b in keys if b]}}
-        switches = ps.buttons(s, self._button) if linked and style != "look" else []
+        switches = ps.buttons(s, self._button, style == "power") if linked and style != "look" else []
         if c is None:
             if not linked:
                 return {"line": "Switched off"}
             now = ps.shown()
-            words = {"off": "Resting", "starting": "Turning on"}.get(now["state"], "Not answering")
+            words = {"off": "Resting", "starting": "Turning on", "looking": "Looking for it"}.get(
+                now["state"], "Not answering")
             sub = now.get("line") or ("Press its power button once" if now["state"] == "silent" else None)
             return {"title": "PlayStation", "card": {"icon": "🎮", "big": words, "sub": sub, "buttons": switches}}
         minutes = max(0, int((time.time() - c["since"]) / 60))
@@ -720,6 +721,7 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
                 out["main"] = self._button(s, "Show the PlayStation", "console.show", None, {})
             out["pad"] = [{**b, "key": k} for k, title in BUTTONS.items()
                           if (b := self._button(s, title, "console.press", None, {"button": k}))]
+            out["keys"] = [b for b in (self._button(s, "Open game", "console.play", None, {}),) if b]
             off = (("Rest mode", "The projector stays on", {"on": False}),
                    ("Everything off", "The projector and the receiver too", {"on": False, "all": True}))
             out["off"] = [{**b, "sub": sub} for title, sub, params in off

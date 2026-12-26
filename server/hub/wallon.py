@@ -112,6 +112,7 @@ class WallOn:
     def __init__(self, hub: Any):
         self.hub = hub
         self._lit: tuple[bool, float] | None = None
+        self._told: dict[str, str] = {}     # {device: what was on when it last asked}
 
     # ------------------------------------------------------------ what is on
 
@@ -172,11 +173,18 @@ class WallOn:
         if params is None or not self.hub.policy.has(s, "media.all"):
             return None
         on = self.look(s, params)
+        self._tell(device_id, repr((on.front, on.state, on.title, on.console is not None)))
         if on.state not in ("playing", "paused", "on") or not (on.state != "on" or on.console):
             return None
         level = {"playing": FILM_LEVEL, "paused": PAUSED_LEVEL}.get(on.state, ON_LEVEL)
         why = f"{on.service.name} is {'paused' if on.state == 'paused' else 'on'}"
         return {"color": on.service.color, "level": level, "pulse": False, "why": why}
+
+    def _tell(self, device_id: str | None, now: str) -> None:
+        """Its tiles are read again as soon as something else is on. They stood 20 s behind the picture without."""
+        was, self._told[device_id or ""] = self._told.get(device_id or ""), now
+        if was not in (None, now):
+            self.hub.bus.publish({"type": "wall_data", "data": {}})
 
     # ------------------------------------------------------------ the pages
 
@@ -285,7 +293,7 @@ class WallOn:
         elif self.hub.playstation.ready() and self.hub.playstation.shown()["state"] in ("on", "off"):
             out.append(make(s, "PlayStation", "projector.show", None, {**where, "to": "console"}))
         if dark := make(s, "All off", "projector.off", None, where):
-            out.append({**dark, "confirm": "Tap again for all off"})
+            out.append({**dark, "confirm": "Tap again"})
         return out
 
     # ------------------------------------------------------------ its presses

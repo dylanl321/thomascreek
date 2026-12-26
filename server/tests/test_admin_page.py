@@ -442,7 +442,7 @@ def test_pia_refusal_says_what_to_fix():
 def test_metadata_sources_section_and_key_checks(hub, people, home_client):
     csrf = _sign_in(people, home_client)
     page = home_client.get("/admin/connections").text
-    assert "Artwork, ratings and subtitles" in page
+    assert "Artwork and ratings" in page
     assert "Edit on Connections" in home_client.get("/admin/watching").text
     for name in ("tmdb.api_key", "fanart.api_key", "omdb.api_key", "opensubtitles.api_key", "subdl.api_key"):
         assert f"name='v:{name}'" in page

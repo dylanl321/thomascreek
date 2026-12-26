@@ -315,13 +315,13 @@ has a `page_name`. Only a view with another grid than the tablet's keeps a link 
 - `now.about` is the page of what plays, for a press on its picture: `{id, kind, episode?, shuffled?}`; `id` goes to `/title`.
   `now.off` is what "Turn off" offers: `[{key, title, sub?}]`, each `key` a press.
 - A console's tile carries `stage` beside `card`, its page laid out as a film's: `{icon, title, line, note?, main?, volume?:
-  {words, down, mute, up}, pad?: [{key, ...}], off?: [{sub, ...}]}`. `main` is the one press that matters now (show it), `pad`
-  the controller, `off` what "Turn off" offers. Every button is one of the card's. An app before 0.9.4 gets the Controller page.
+  {words, down, mute, up}, pad?: [{key, ...}], keys?: [...], off?: [{sub, ...}]}`. `main` is the one press that matters now (show it), `pad`
+  the controller, `keys` the other presses in words (Open game), `off` what "Turn off" offers. Every button is one of the card's. An app before 0.9.4 gets the Controller page.
 
 - What plays is the Watch tile's answer (`hub/wallmedia.py`), or Home Assistant's player when our app isn't on that box.
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
 - A PlayStation is asked on the home network every 15 s while a tablet wants to know (UDP 9302 and 987, no sign-in): on or
-  resting, and the game when it says so. No answer for a minute is off.
+  resting. No answer to the searches of a whole minute is off; until the first one ended the tile says `Looking for it`.
 - On a projector `now.showing` says whose picture the receiver shows (`{"name": "PlayStation", "ours": false}`), read from
   Home Assistant's one media player of class `receiver`, whose input called Apple something is the Apple TV's (or the
   Watch tile's `params.input`). When it isn't the Apple TV's, `line` says so and the button `show_here` switches it. For
@@ -362,7 +362,8 @@ console's 8 digits), the `console` tile gets buttons; nothing changes for the ap
 - `params.style`: none is the time with volume, `Show it` (only while the receiver shows something else) and `Rest mode`
   (asks once more); `power` is the main page's small one, `Turn on`; `remote` is the Controller page; `look` has no buttons on its card.
   A `power` or `remote` tile isn't sent while the console isn't linked or the helper doesn't answer.
-- `console.power {on}`, `console.show`, `console.press {button}`: whoever may switch every TV, so never a child's tablet.
+- `console.power {on}`, `console.show`, `console.press {button}`, `console.play` (on if it rests, the
+  picture, its home screen, then the game selected there): whoever may switch every TV, so never a child's tablet.
   Turning on wakes the console, turns on the projector if it is off, and puts the receiver on the console's input, turning
   the receiver on first. For 75 s it takes the picture back, at most twice, when the waking projector wakes the Apple TV
   too. What went wrong stands on the tile for a minute.

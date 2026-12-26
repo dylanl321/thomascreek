@@ -147,7 +147,7 @@ async def test_the_game_view_has_volume_and_all_off(hub, basement, linked, helpe
     linked.says = ON
     await hub.wall_activity.refresh()
     tile = _tiles(basement, None)
-    assert _switches(tile) == ["Quieter", "Louder", "Rest mode", "All off"]
+    assert _switches(tile) == ["Quieter", "Louder", "Open game", "Rest mode", "All off"]
     assert tile["card"]["sub"].endswith("volume 54")
     r = basement.client.post("/v1/actions", headers=basement.h, json={
         "action": "receiver.volume", "target": None, "params": {"by": 1}})

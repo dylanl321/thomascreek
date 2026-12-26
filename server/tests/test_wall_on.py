@@ -142,6 +142,7 @@ async def test_a_paused_film_gives_way_to_the_console(hub, tablet, linked, lamp)
     assert _screen(tablet)["screen"]["id"] == "basement_movie"
     _receiver(hub, "PS5")
     assert _screen(tablet)["screen"]["id"] == "basement_game"
+    assert hub.wall_activity.gives_way("Basement Apple TV"), "nor does its remote stay on standby"
     _plays(hub, "playing", "Dune")
     assert _screen(tablet)["screen"]["id"] == "basement_movie"
 
@@ -189,3 +190,30 @@ def test_the_main_page_helps_beside_the_film_too(hub, tablet, lamp):  # noqa: F8
     assert screen["moment"] == "playing" and screen["pages"][0]["name"] == "Home"
     kinds = [(t["tile"], (t.get("params") or {}).get("style")) for t in screen["pages"][0]["layout"]]
     assert ("console", "room") in kinds and ("console", "keys") in kinds and ("console", "power") not in kinds
+
+
+async def test_a_tile_never_says_silent_before_anybody_listened(hub, tablet, linked, monkeypatch):  # noqa: F811
+    seen = dict(hub.wall_activity.consoles)
+    later = time.time() + 600       # no tablet was awake for ten minutes
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert _tiles(tablet, "power")["card"]["big"] == "Resting"
+    linked.says = None
+    await hub.wall_activity.refresh()
+    assert _tiles(tablet, "power")["card"]["big"] == "Resting", "one answer went missing"
+    monkeypatch.setattr(time, "time", lambda: later + 45)
+    await hub.wall_activity.refresh()
+    assert _tiles(tablet, "power")["card"]["big"] == "Not answering"
+    hub.wall_activity.consoles, hub.wall_activity.asked = {}, 0.0
+    assert seen and _tiles(tablet, "power")["card"]["big"] == "Looking for it"
+
+
+def test_tiles_are_read_again_when_something_else_is_on(hub, tablet, monkeypatch):  # noqa: F811
+    _now(tablet)
+    told = []
+    publish = hub.bus.publish
+    monkeypatch.setattr(hub.bus, "publish", lambda ev: (told.append(ev["type"]), publish(ev)))
+    _now(tablet)
+    assert "wall_data" not in told
+    _plays(hub, "playing", "Dune")
+    _now(tablet)
+    assert "wall_data" in told

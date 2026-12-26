@@ -724,7 +724,8 @@ class WallMedia:
             if sc.why_not:
                 return None
             out: dict[str, Any] = {"now": self.now(s, sc)}
-            if h.wall_activity.plays(s, player)[0] and (idle := h.wall.film_idle(s, device_id)):
+            in_view = h.wall_activity.plays(s, player)[0] and not h.wall_activity.gives_way(player)
+            if in_view and (idle := h.wall.film_idle(s, device_id)):
                 out["idle"] = idle
             return out
         except TileError:       # this tablet has no Watch page
