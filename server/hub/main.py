@@ -230,6 +230,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
                 "start": startlog.summary(),
                 "proxies": len(hub._proxies), "callers": tally, "now_playing": _now_playing(),
                 "sidecar": _sidecar(), "canon": _canon(), "find": _find(),
+                "firewalla": hub.firewalla.tally(),
                 "host": host.last(), "host_hour": host.hour(),
                 "pool": _pool(window), "routes": t.summary(window_s=float(window) if window else None),
                 "slow": t.slow()}

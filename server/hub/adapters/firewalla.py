@@ -144,6 +144,13 @@ class Firewalla:
         hour = int(time.time() // 3600)
         return sum(n for k, n in self._hours().items() if k > hour - 24)
 
+    def tally(self) -> dict[str, Any]:
+        """For /v1/ping/timings: counts only. `hours` runs from 23 hours ago to the hour now."""
+        hour, hours = int(time.time() // 3600), self._hours()
+        return {"used_24h": self.used_today(), "day_max": DAY_MAX,
+                "hours": [hours.get(h, 0) for h in range(hour - 23, hour + 1)],
+                "last_5_min": self.asked_lately(), "limited": self.limited_until is not None}
+
     def forget(self) -> None:
         """Someone pressed Read again: the next reads are new ones, unless the day's requests are running out."""
         if self.used_today() < CAREFUL:

@@ -167,3 +167,14 @@ def test_a_quiet_day_of_polls_stays_well_under_the_limit():
     flows = 4 * day / netsense.WARM_S
     boxes = day / firewalla.BOX_S
     assert devices + rules + alarms + flows + boxes < DAY_MAX / 2
+
+
+@pytest.mark.asyncio
+async def test_the_days_count_is_on_the_timing_page_and_survives_a_restart(hub, fw, msp, home_client):
+    fw._used = {int(time.time() // 3600) - 3: 40}
+    await fw.devices()
+    body = home_client.get("/v1/ping/timings").json()["firewalla"]
+    assert body["used_24h"] == sum(body["hours"]) == 42 and body["day_max"] == DAY_MAX
+    assert len(body["hours"]) == 24 and body["hours"][-4] == 40
+    assert body["last_5_min"] == {"boxes": 1, "devices": 1} and body["limited"] is False
+    assert Firewalla(hub.config.firewalla, hub.vault, hub.db).tally()["used_24h"] == 42
