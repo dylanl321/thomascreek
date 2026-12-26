@@ -1,0 +1,120 @@
+"""Firewalla's request limit (Dec 25 2026: the Network page stood empty for an hour after a 429, while the hub kept
+asking): after a refusal nothing is sent until the time Firewalla gave, and reads are shared between callers."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+import httpx
+import pytest
+import respx
+
+from hub import netview
+from hub.adapters.firewalla import KV_HOLD, Firewalla, RateLimited
+from tests.test_netsense import net  # noqa: F401  (fixture)
+from tests.test_tv_downloads import _sign_in
+
+BASE = "https://box.example.invalid/v2"
+
+
+@pytest.fixture
+def fw(hub):
+    hub.config.firewalla.enabled = True
+    hub.config.firewalla.msp_domain = "box.example.invalid"
+    hub.vault.set("firewalla.msp_token", "fw-token")
+    return hub.firewalla
+
+
+@pytest.fixture
+def msp():
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{BASE}/boxes").mock(return_value=httpx.Response(200, json=[{"gid": "g", "name": "140Thomas"}]))
+        mock.devices = mock.get(f"{BASE}/devices").mock(return_value=httpx.Response(200, json=[
+            {"mac": "AA:BB:CC:DD:EE:01", "name": "iPad", "gid": "g", "online": True}]))
+        mock.rules = mock.get(f"{BASE}/rules").mock(return_value=httpx.Response(200, json=[
+            {"id": "r1", "status": "paused"}]))
+        mock.alarms = mock.get(f"{BASE}/alarms").mock(return_value=httpx.Response(200, json=[]))
+        yield mock
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_stops_every_request_until_the_time_given(hub, fw, msp, caplog):
+    await fw.rules()
+    refused = msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(429, headers={"Retry-After": "600"}))
+    with pytest.raises(RateLimited, match="about 10 minutes"):
+        await fw.devices()
+    assert "devices 1" in caplog.text and "rules 1" in caplog.text      # the log says who used it up
+    sent = len(msp.calls)
+    for ask in (fw.devices, fw.alarms, lambda: fw.pause_rule("r1")):
+        with pytest.raises(RateLimited):
+            await ask()
+    assert len(msp.calls) == sent and refused.call_count == 1
+    assert fw.health()["error"] == "Firewalla answered 429"             # Home's "service answered" rule reads this
+    # A restart in the middle doesn't start asking again.
+    again = Firewalla(hub.config.firewalla, hub.vault, hub.db)
+    assert again.limited_until == pytest.approx(time.time() + 600, abs=5)
+    # Once the time is over it asks, and is fine.
+    fw._hold_until = time.time() - 1
+    msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(200, json=[]))
+    assert await fw.devices() == [] and fw.health()["ok"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("headers", "low", "high"), [
+    ({}, 290, 310), ({"Retry-After": "soon"}, 290, 310), ({"Retry-After": "999999"}, 3590, 3610),
+    ({"X-RateLimit-Reset": str(int(time.time()) + 900)}, 600, 910)])
+async def test_how_long_to_wait(fw, msp, headers, low, high):
+    msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(429, headers=headers))
+    with pytest.raises(RateLimited) as got:
+        await fw.devices()
+    assert low <= got.value.until - time.time() <= high
+
+
+@pytest.mark.asyncio
+async def test_reads_are_shared_and_a_change_reads_again(fw, msp):
+    await asyncio.gather(fw.rules(), fw.rules(), fw.devices(), fw.devices())
+    await fw.rules()
+    assert msp.rules.call_count == 1 and msp.devices.call_count == 1
+    msp.post(f"{BASE}/rules/r1/resume").mock(return_value=httpx.Response(200))
+    await fw.resume_rule("r1")
+    msp.rules.mock(return_value=httpx.Response(200, json=[{"id": "r1", "status": "active"}]))
+    assert (await fw.rules())[0]["status"] == "active"
+    for kept in fw._shared.copy():
+        fw._shared[kept] = (time.time() - 60, fw._shared[kept][1])
+    await fw.devices()
+    assert msp.devices.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_childs_internet_still_changes_back_after_the_limit(hub, fw, msp, people):
+    hub.config.hub.live_actions = ["network.grant"]
+    theo = people["theo"]["id"]
+    hub.config.firewalla.person_rules = {theo: ["r1"]}
+    until = fw._hold_until = time.time() + 300
+    hub.timers.add(0, "network.restore", {"person_id": theo, "to": "off"})
+    await hub.timers.tick()
+    left = hub.timers.pending("network.restore")
+    assert len(left) == 1 and left[0]["due_at"] == pytest.approx(until + 5) and left[0]["payload"]["to"] == "off"
+    fw._hold_until = 0.0
+    resume = msp.post(f"{BASE}/rules/r1/resume").mock(return_value=httpx.Response(200))
+    await hub.timers.tick(now=until + 6)
+    assert resume.called and not hub.timers.pending("network.restore")
+
+
+def test_the_page_says_so_and_keeps_what_it_had(net, hub, fw, msp, people, home_client):  # noqa: F811
+    _sign_in(home_client, people)
+    hub.db.kv_set(KV_HOLD, time.time() + 600)
+    fw._hold_until = None
+    empty = home_client.get("/admin/network/part").text
+    assert "limiting how often the hub may ask it" in empty and "fills itself in" in empty
+    assert "0 today" not in empty and "Couldn&#x27;t read the alarms" in empty.replace("'", "&#x27;")
+    assert "limiting how often" in home_client.get("/admin/network/devices").text
+    fw._hold_until = 0.0
+    hub._netview_cache = None
+    assert asyncio.run(netview.snapshot(hub, fresh=True))["rules"]["total"] == 1
+    fw._shared.clear()
+    fw._hold_until = time.time() + 600
+    snap = asyncio.run(netview.snapshot(hub, fresh=True))
+    assert snap["errors"] and snap["rules"]["total"] == 1 and snap["alarms_read"] and snap["kept_at"]
+    assert "Some of what's shown is from" in snap["needs"][0]["text"]
