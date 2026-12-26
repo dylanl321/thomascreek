@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .playstation import ConsoleError
+from .upnext import _episode_line
 
 if TYPE_CHECKING:
     from .policy import Subject
@@ -145,7 +146,13 @@ class WallOn:
         if state not in ("playing", "paused"):
             return {"state": "off" if state in AWAY else "idle"}
         title = attrs.get("media_series_title") or attrs.get("media_title") or attrs.get("app_name")
-        return {"state": state, "title": title, "service": service(attrs).id}
+        out = {"state": state, "title": title, "service": service(attrs).id}
+        if attrs.get("media_series_title"):     # the title is the show: which episode goes under it
+            line = _episode_line({"season": attrs.get("media_season"), "number": attrs.get("media_episode"),
+                                  "title": attrs.get("media_title") or ""})
+            if line:
+                out["episode_line"] = line
+        return out
 
     def look(self, s: "Subject", params: dict[str, Any]) -> On:
         now = self._view(s, params)
@@ -173,7 +180,7 @@ class WallOn:
         if params is None or not self.hub.policy.has(s, "media.all"):
             return None
         on = self.look(s, params)
-        self._tell(device_id, repr((on.front, on.state, on.title, on.console is not None)))
+        self._tell(device_id, repr((on.front, on.state, on.title, on.now.get("episode_line"), on.console is not None)))
         if on.state not in ("playing", "paused", "on") or not (on.state != "on" or on.console):
             return None
         level = {"playing": FILM_LEVEL, "paused": PAUSED_LEVEL}.get(on.state, ON_LEVEL)
@@ -279,7 +286,8 @@ class WallOn:
         if on.state == "working":
             return str(on.now.get("line") or "Starting")
         if on.state in ("playing", "paused"):
-            return f"Paused on {on.service.name}" if on.state == "paused" else on.service.name
+            where = f"Paused on {on.service.name}" if on.state == "paused" else on.service.name
+            return " · ".join(w for w in (on.now.get("episode_line"), where) if w)
         return "" if on.front == "other" else "Nothing playing"
 
     def _keys(self, s: "Subject", on: On, params: dict[str, Any], make: Any) -> list[dict[str, Any] | None]:

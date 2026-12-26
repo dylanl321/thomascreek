@@ -751,14 +751,14 @@ class WallMedia:
         if on:
             title = on.get("title") or on.get("name") or "Something"
             paused = self._paused(sc.tv_id, tv, on)
+            out["service"] = service(attrs, on).id
             if on.get("show") and on.get("episode_line"):
                 # An episode: the show is the title, and the line under it says which one
                 out.update(state="paused" if paused else "playing", title=on["show"],
-                           service=service(attrs, on).id,
                            line=f"Paused: {title}" if paused else title,
                            **{key: on[key] for key, _ in tvs.EPISODE_WORDS if key in on})
             else:
-                out.update(state="paused" if paused else "playing", title=title, service=service(attrs, on).id,
+                out.update(state="paused" if paused else "playing", title=title,
                            line=f"Paused: {title}" if paused else f"Playing {title}")
             for k in ("poster_url", "position_s", "duration_s", "position_age_s"):
                 if on.get(k) is not None:

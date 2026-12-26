@@ -95,6 +95,19 @@ def test_tablets_hear_that_the_colour_changed(hub, tablet, monkeypatch):  # noqa
     assert told.count("wall_screen") == 1
 
 
+def test_tablets_hear_that_the_next_episode_began(hub, tablet, monkeypatch):  # noqa: F811
+    _plays(hub, "playing", "Two")
+    hub.home.states[EID]["attributes"].update(media_series_title="Monk", media_season=1, media_episode=2)
+    _now(tablet)
+    told = []
+    monkeypatch.setattr(hub.bus, "publish", lambda ev: told.append(ev["type"]))
+    _now(tablet)
+    assert told == []
+    hub.home.states[EID]["attributes"].update(media_episode=3, media_title="Three")
+    _now(tablet)
+    assert told, "the show's name is the same, the episode isn't"
+
+
 async def test_the_game_has_a_name_where_home_assistant_knows_it(hub, tablet, linked, lamp):  # noqa: F811
     linked.says = b"HTTP/1.1 200 Ok\nhost-id:AA00\nhost-type:PS5\nhost-name:Den\n"
     await hub.wall_activity.refresh()
@@ -106,7 +119,7 @@ async def test_the_game_has_a_name_where_home_assistant_knows_it(hub, tablet, li
     assert hub.wall_activity.console("PS5")["game"] is None
 
 
-async def test_the_main_page_while_the_projector_is_on(hub, tablet, linked, lamp):  # noqa: F811
+async def test_the_main_page_while_the_projector_is_on(hub, tablet, linked, lamp, monkeypatch):  # noqa: F811
     lamp["state"] = "off"
     assert ("console", "power") in _kinds(_screen(tablet, "?id=basement"))
     lamp["state"] = "on"
@@ -132,6 +145,16 @@ async def test_the_main_page_while_the_projector_is_on(hub, tablet, linked, lamp
     hub.home.states[EID]["attributes"]["app_name"] = "Plex"
     assert card("room")["card"]["big"] == "Dune" and card("room")["card"]["sub"] == "Paused on Plex · volume 54"
     assert _switches(card("keys"))[2] == "PlayStation"
+    # An episode, in Home Assistant's words and in our own app's: the show, and which one under it.
+    hub.home.states[EID]["attributes"].update(media_series_title="Monk", media_season=1, media_episode=2,
+                                              media_title="Two")
+    assert card("room")["card"]["big"] == "Monk"
+    assert card("room")["card"]["sub"] == "S1 E2 · Two · Paused on Plex · volume 54"
+    monkeypatch.setattr(hub.wall_on, "_view", lambda s, params: {
+        "state": "playing", "title": "Monk", "line": "Monk · S1 E3 · Three", "episode_line": "S1 E3 · Three",
+        "service": "house"})
+    assert card("room")["card"]["big"] == "Monk"
+    assert card("room")["card"]["sub"] == f"S1 E3 · Three · {by_id('house').name} · volume 54"
 
 
 async def test_a_paused_film_gives_way_to_the_console(hub, tablet, linked, lamp):  # noqa: F811

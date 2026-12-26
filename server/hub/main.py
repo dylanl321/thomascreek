@@ -46,6 +46,7 @@ from .routes import ai as ai_routes
 from .routes import ai_web
 from .routes import upkeep as upkeep_routes
 from .routes import mediamap_web
+from .routes import agentwall as agentwall_routes
 from .routes import wall as wall_routes
 from .routes import wall_edit as walledit_routes
 from .routes import wallfamily as wallfamily_routes
@@ -400,6 +401,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(wallmusic_routes.router)  # music on the house speakers, from the wall (hub/wallmusic.py)
     app.include_router(walledit_routes.router)  # a screen changed on the tablet itself (hub/walledit.py)
     app.include_router(wallfamily_routes.router)  # notes on the wall (hub/wallnotes.py)
+    app.include_router(agentwall_routes.router)  # an agent login moves and removes wall tablets
     app.include_router(wall_routes.router)  # wall tablet screens (hub/wallscreens.py)
     for r in (auth.router, alerts.router, home.router, people.router, media_requests.router, media.router, family.router, feasts.router, trips.router, network.router,
               cameras.router, kitchen.router, nas.router, printers.router, remotes.router, tvapp.router, tvapp.tv_router, tvguide.router, tvphone.router, tvpress.router, phonelogs.router, phoneproviders.router, catalog.router, iptvplay.router, tvfleet.router, tvpair.router, tvs.router, tvs.tv_router, home_alerts.router, tvcameras.router, ambient.router, art.router, dvr.router, titles.router, layout.router, recipes.router, search.router, lights.router, tree.router, appupdate.router, lights.pages, admin_web.api, admin_web.pages, people_web.pages, netdevices_web.pages, links_web.pages, wall_web.pages, playlists_web.pages, playstation_web.router, ambient_web.pages, fleet_web.pages, downloads.router, cloud.router, agentpair.router, agentrooms.router, threadfin_routes.router, tvxtream_routes.router,
