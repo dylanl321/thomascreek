@@ -574,6 +574,7 @@ class WallMedia:
         try:
             job.line = await self._start(s, sc, job, command)
             job.phase = "playing"
+            self.hub.wall_lights.started(s, "movie" if command["kind"] == "movie" else "show")
         except TileError as exc:
             job.phase, job.line = "failed", exc.message
         except Exception as exc:  # noqa: BLE001  the wall always hears how it ended

@@ -33,6 +33,7 @@ from .wallfootage import WallFootage
 from .walldevices import WallDevices
 from .walledit import WallEdit
 from .wallkids import WallKids
+from .walllights import WallLights
 from .wallradar import WallRadar
 from .playstation import PlayStation
 from .projector import Projector
@@ -149,6 +150,7 @@ class Hub:
         self.playstation = PlayStation(self)  # the PlayStation over the network (hub/playstation.py)
         self.wall_on = WallOn(self)  # what the projector shows, and in whose colour (hub/wallon.py)
         self.wall_picture = WallPicture(self)  # the Apple TV or another box on the projector (hub/wallpicture.py)
+        self.wall_lights = WallLights(self)  # lights for a film, a show or a game (hub/walllights.py)
         self.wall_signals = WallSignals(self)  # movement, the doorbell and the light on the wall (hub/wallsignals.py)
         self.wall_pages = WallPages(self)  # what a tile opens, one thing in full (hub/wallpages)
         self.wall_tiles = WallTiles(self)  # steam, chores, countdowns on the wall (hub/walltiles.py)

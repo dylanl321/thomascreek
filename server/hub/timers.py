@@ -67,6 +67,10 @@ class Timers:
             except Exception as exc:  # noqa: BLE001
                 log.warning("timer %s failed: %s", t["kind"], exc)
                 self.hub.db.log(f"timer.{t['kind']}", "error", detail=str(exc)[:300], source="schedule")
+        try:
+            await self.hub.wall_lights.tick()   # the lamps go back when the film is over
+        except Exception as exc:  # noqa: BLE001
+            log.warning("the lights after a film failed: %s", exc)
         # Guests whose access ran out are cut off.
         for p in self.hub.db.all("SELECT * FROM people WHERE role='guest' AND expires_at IS NOT NULL AND expires_at <= ?", [now]):
             for d in self.hub.db.devices(p["id"]):

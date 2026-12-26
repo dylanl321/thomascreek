@@ -1143,19 +1143,14 @@
      "h": 2
     },
     {
-     "tile": "scenes",
+     "tile": "media_lights",
      "x": 8,
      "y": 3,
      "w": 4,
      "h": 4,
      "params": {
       "area": "Basement Main Room",
-      "scenes": [
-       "Movie",
-       "Calm",
-       "Bright",
-       "All off"
-      ]
+      "kind": "film"
      }
     },
     {
@@ -1264,19 +1259,14 @@
      "h": 6
     },
     {
-     "tile": "scenes",
+     "tile": "media_lights",
      "x": 0,
      "y": 4,
      "w": 8,
      "h": 3,
      "params": {
       "area": "Basement Main Room",
-      "scenes": [
-       "Movie",
-       "Calm",
-       "Bright",
-       "All off"
-      ]
+      "kind": "game"
      }
     },
     {

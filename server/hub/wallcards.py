@@ -76,6 +76,7 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "glance": ("At a glance", "The one thing worth knowing right now, in a line", 12, 1),
     "bins": ("Bins", "When trash and recycling go out", 3, 1),
     "trips": ("Next trip", "Days until the next trip", 3, 2),
+    "media_lights": ("Lights for watching", "Scenes for the film, show or game that is on; else hidden", 4, 4),
     "days_until": ("Days until", "Your own countdown, or the next holiday", 3, 2),
     "games": ("Games", "The family's teams, on now and next", 4, 3),
     "bedtimes": ("Bedtimes", "When each child goes to bed", 3, 2),
@@ -694,6 +695,9 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             sub = now.get("line") or ("Going to rest mode" if now["state"] == "resting" else sub)
         return {"title": c["game"] or c["words"], "card": {
             "icon": "🎮", "big": big, "sub": sub, "tone": "accent", "buttons": [b for b in (*buttons, *switches) if b]}}
+
+    def media_lights(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
+        return self.hub.wall_lights.tile(s, tile.get("params") or {}, self._button)  # type: ignore[no-any-return]
 
     def days_until(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         p = tile.get("params") or {}
