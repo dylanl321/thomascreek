@@ -147,7 +147,7 @@ class WallActivity:
 
     # ------------------------------------------------------------ what plays
 
-    def _plays(self, s: Subject, player: str) -> tuple[bool, str | None]:
+    def plays(self, s: Subject, player: str) -> tuple[bool, str | None]:
         media = self.hub.wall_media
         sc = media.screen(s, {"player": player})
         if sc.why_not:      # our app isn't on that box: Home Assistant still says what it does
@@ -184,7 +184,7 @@ class WallActivity:
                     dish = cooking(self.hub)
                     on, why = dish is not None, f"Tonight: {dish}"
                 else:
-                    on, title = self._plays(s, str(a.get("player") or ""))
+                    on, title = self.plays(s, str(a.get("player") or ""))
                     why = f"Playing {title}" if title else "Something is playing"
             except Exception as exc:  # noqa: BLE001  a view that can't be judged never blanks a wall
                 log.warning("wall activity %s: %s", a["when"], type(exc).__name__)

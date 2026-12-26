@@ -292,6 +292,10 @@ about every 15 s, and on the `wall_now` event.
   on Close. Anything else is movement (people, animals, packages; never traffic): a small card in a corner that goes
   after `left_s`, takes no touches but its own, and never wakes a tablet that is dark. No `camera`: this caller may not see it.
 - It follows the door alerts' switch, quiet hours and kids switch. Movement is never shown in quiet hours; the doorbell is.
+- `playing` is there only while this tablet's TV plays, is paused (for up to half an hour) or is starting something: `now`
+  is the body of `GET /v1/wall/media/now`, `idle` the screensaver of the room's film view. A page without the Watch tile
+  shows `now` in one line with its pause, and that line opens the remote: the way back from any page. The screensaver
+  while it is there is `idle`, with its controls working at a touch.
 - `light` is the whole answer for the tablet's edge light, the house mode's colour included; null is off. Most urgent first:
   red pulse for a leak, smoke, gas or carbon monoxide; white flash then blue for the doorbell; amber then red for the last
   minutes before school; soft blue for movement; orange from locking-up time for an open garage or unlocked door; teal
@@ -308,6 +312,11 @@ on, and back when that is over. The tablet gets the other screen from the same `
   Between two episodes the view holds for two minutes; paused for half an hour is over. A film comes before a game.
 - A PlayStation is asked on the home network every 15 s while a tablet wants to know (UDP 9302 and 987, no sign-in): on or
   resting, and the game when it says so. No answer for a minute is off.
+- On a projector `now.showing` says whose picture the receiver shows (`{"name": "PlayStation", "ours": false}`), read from
+  Home Assistant's one media player of class `receiver`, whose input called Apple something is the Apple TV's (or the
+  Watch tile's `params.input`). When it isn't the Apple TV's, `line` says so and the button `show_here` switches it. For
+  two and a half minutes after a start on the wall the hub switches back by itself, at most twice, and never while the
+  PlayStation runs a game or an app (`hub/wallpicture.py`).
 - `glow` on a screen (`{"color": "#5FD0B2", "level": 0.5}`, or false) is the everyday colour of the tablets whose own screen
   it is, when nothing above lights them. Off in quiet hours, at bedtime, while nobody is home and during a film.
 - During a film the edge light stays off but for alarms, the doorbell and dim warnings; during a game it is blue.

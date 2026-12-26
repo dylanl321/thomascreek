@@ -1181,9 +1181,9 @@
      {
       "tile": "media",
       "x": 0,
-      "y": 2,
+      "y": 1,
       "w": 8,
-      "h": 4,
+      "h": 6,
       "params": {
        "bare": true,
        "player": "Basement Apple TV",
