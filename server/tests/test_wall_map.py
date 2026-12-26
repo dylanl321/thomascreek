@@ -11,7 +11,7 @@ import pytest
 
 from hub import agentlogins, scans, wallmodel
 from hub import wallmapplan as shapes
-from tests.test_scans import DOOR, A, World, _one_room_scan, fake_convert  # noqa: F401
+from tests.test_scans import DOOR, A, World, _one_room_scan, _walk_scan, fake_convert  # noqa: F401
 from tests.test_wall_screens import _tablet
 
 MAP, NOW = "/v1/wall/map", "/v1/wall/map/now"
@@ -142,6 +142,50 @@ def test_scanned_rooms_are_real_and_the_others_go_beside_them(hub, tablet, peopl
     hub.wall_map.arrange({"links": {"Basement Entry Down Stairs": "bar"}})
     rooms = _rooms(_get(tablet, MAP))
     assert rooms["bar"]["drawn"] == "scan" and rooms["basement_entry"]["drawn"] == "sketch"
+
+
+def test_a_walk_nobody_named_the_rooms_of_stays_off_the_wall(hub, tablet, people, tmp_path):
+    """The first scan of a whole floor put "Room 4" over the kitchen for the family to see."""
+    avery = people["phones"]["Avery"]
+    _one_room_scan(tmp_path, avery, "Kitchen", A, [DOOR], World(), "20261115-090000-kitchen")
+    _one_room_scan(tmp_path, avery, "Bedroom", A, [DOOR], World(), "20261115-100000-bed")
+
+    def drawn():
+        got = _get(tablet, MAP)
+        return got, {r["name"]: (r["drawn"], r["outline"]) for f in got["floors"] for r in f["rooms"]}
+
+    _, before = drawn()
+    assert before["Kitchen"][0] == before["Bedroom"][0] == "scan"
+    sid = _walk_scan(tmp_path, avery, "Main Floor", "20261226-090000-walk")
+    assert "Bathroom" in [r["name"] for r in scans.get(hub, sid)["rooms"]]
+    got, now = drawn()
+    assert now == before, "and the walk's own Bedroom doesn't take the good one's place"
+    waits = "A new scan of this floor shows here once its rooms have names."
+    assert [f["note"].startswith(waits) for f in got["floors"] if any(r["name"] == "Kitchen" for r in f["rooms"])] \
+        == [True]
+    assert sum(waits in (f["note"] or "") for f in got["floors"]) == 1
+
+    # Somebody says which rooms they are.
+    hub.wall_map.arrange({"links": {"Living room": "", "Bathroom": "", "Bedroom": ""}})
+    got, now = drawn()
+    assert {"Kitchen", "Living room", "Bathroom", "Bedroom"} <= set(now) and waits not in json.dumps(got)
+    hub.wall_map.arrange({"links": {"Living room": None, "Bathroom": None, "Bedroom": None}})
+    assert drawn()[1] == before
+
+    # Or draws them, under any name.
+    room = [[-50, -50], [50, -50], [50, 50], [-50, 50]]
+    r = avery.client.put(f"/v1/scans/{sid}/areas", headers=avery.h,
+                         json={"areas": [{"name": "Sunroom", "outline": room}]})
+    assert r.status_code == 200, r.text
+    got, now = drawn()
+    assert now["Sunroom"][0] == "scan" and "Bathroom" not in now and waits not in json.dumps(got)
+
+
+def test_a_name_the_hub_made_up():
+    from hub.roomkit.separate import made_up
+
+    assert all(made_up(n) for n in ("Room 4", "Room", "Bathroom", "Bathroom 2", "Living room"))
+    assert not any(made_up(n) for n in ("Master Bathroom", "Library", "Main Floor", "Kids Living Room", "Hall 2"))
 
 
 def test_a_cameras_name_says_which_corner_of_the_house():

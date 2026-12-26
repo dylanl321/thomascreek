@@ -87,6 +87,7 @@ class WallMap:
         self.hub = hub
         self._drawn: dict[str, dict[str, Any]] = {}
         self._measured: tuple[Any, list[dict[str, Any]]] | None = None
+        self._waiting: set[int] = set()     # stories with a new scan whose rooms have no names yet
         self.models = wallmodel.load(wallmodel.FOLDER, wallmodel.own_folder(hub))
         self._raised: dict[str, wallmodel.Model] = {}       # by its file name: rooms without a model of their own
         self._settled: dict[str, tuple[wallmodel.Model, int]] = {}      # models made to fit where the room was scanned
@@ -164,13 +165,15 @@ class WallMap:
         floors = {f["id"] for f in self.hub.home.floors} | {OUTSIDE, BASEMENT, REST}
         for part, rows in change.items():
             for key, raw in list(rows.items())[:300]:
+                if part == "links":
+                    key = scans._room_key(str(key))
                 if raw is None:
                     now[part].pop(key, None)
                     continue
                 if part == "links":
                     if raw != "" and raw not in areas:
                         raise MapError(400, "bad_map", f"The hub has no room called {raw}")
-                    now[part][scans._room_key(str(key))] = raw
+                    now[part][key] = raw
                     continue
                 if not isinstance(raw, dict):
                     raise MapError(400, "bad_map", "Each place is x and z")
@@ -222,15 +225,29 @@ class WallMap:
     # ------------------------------------------------------------ the drawing
 
     def _scanned(self) -> list[dict[str, Any]]:
-        """Every measured room, in its place in the house. Read again only once the house was joined anew."""
-        stamp = scans.house(self.hub).get("built_at")
+        """Every measured room, in its place in the house. Read again only once the house was joined anew, or a room
+        got its name.
+
+        A first walk through a floor is cut into rooms by the hub alone: "Room 4", half a hall, two rooms in one. The
+        family sees this map on the wall, so such a scan stays off it, and the rooms stay as they were, until somebody
+        drew its rooms (PUT /v1/scans/<id>/areas) or said which rooms they are (`links`)."""
+        names = {scans._room_key(str(a["name"])) for a in self.hub.home.areas.values()} | set(self.layout()["links"])
+        stamp = scans.house(self.hub).get("built_at"), sorted(names)
         if self._measured and self._measured[0] == stamp:
             return self._measured[1]
         out: list[dict[str, Any]] = []
+        waiting: set[int] = set()
         try:
             built = json.loads((scans.house_dir(self.hub) / "house.json").read_text())
             ready = [r for r in scans.records(self.hub) if r.get("status") == "ready"]
+            rough = {str(r["id"]) for r in ready if scans.unnamed(r, lambda n: scans._room_key(n) in names)}
+            if rough:
+                waiting = {int(r.get("story") or 0) for r in scans.house(self.hub).get("rooms") or []
+                           if r.get("scan_id") in rough}
+                ready = [r for r in ready if str(r["id"]) not in rough]
             found = scans._gather_plans(self.hub, ready)
+            if rough:       # the house as it is without them: a rough room may also have taken a good one's name
+                built = scans.joined(found, scans.layout(self.hub)["rooms"]) if found else {}
             # what a person corrected on the house plan counts here too, with the rooms they drew that nobody scanned
             right, _ = scans._corrected(found, scans._saved_fixes(self.hub), [])
             plans = {p["slug"]: right[str(p["name"])] for p in found}
@@ -242,7 +259,7 @@ class WallMap:
                             "story": int(row.get("story") or 0)})
             except (KeyError, TypeError, ValueError, IndexError) as exc:
                 log.warning("wall map: a scanned room can't be drawn: %s", type(exc).__name__)
-        self._measured = (stamp, out)
+        self._measured, self._waiting = (stamp, out), waiting
         return out
 
     @staticmethod
@@ -373,6 +390,7 @@ class WallMap:
         out_cams = [c for c in cams if c["room_id"] not in indoors]
         if out_cams or (floors and LOT in self.models):
             floors.setdefault(OUTSIDE, [])
+        rough = {floor_for(story) for story in self._waiting}
         out: list[dict[str, Any]] = []
         # Rooms nobody gave a floor are the main floor, unless Home Assistant has one of its own.
         rest = "The house" if len(floors) - (OUTSIDE in floors) == 1 else \
@@ -392,7 +410,7 @@ class WallMap:
             for r in rows:
                 self._raise(r, saved.get(r["area"]) or {})
             out.append({"id": floor, "name": names[floor], "level": level(names[floor]) if floor != OUTSIDE else -9,
-                        "rooms": rows, "note": self._note(floor, rows, bare, adrift),
+                        "rooms": rows, "note": self._note(floor, rows, bare, adrift, floor in rough),
                         "model": self.models[LOT].placed(0, 0) if floor == OUTSIDE and LOT in self.models else None,
                         "bounds": [shapes.r2(v) for v in shapes.bounds([r["outline"] for r in rows]) or (0, 0, 1, 1)]})
         out.sort(key=lambda f: (-f["level"], f["id"] == REST, f["name"]))
@@ -403,12 +421,15 @@ class WallMap:
                 "message": None if out else "No rooms yet. They come from the areas in Home Assistant."}
 
     @staticmethod
-    def _note(floor: str, rows: list[dict[str, Any]], bare: list[str], adrift: list[str]) -> str | None:
+    def _note(floor: str, rows: list[dict[str, Any]], bare: list[str], adrift: list[str],
+              waiting: bool = False) -> str | None:
         if floor == OUTSIDE:
             return "Not to scale. Cameras are placed by their names."
+        new = "A new scan of this floor shows here once its rooms have names."
         if bare and len(bare) == len(rows):
-            return "Not scanned yet. Room sizes and places are a guess."
-        said = []
+            return f"{new} Until then room sizes and places are a guess." if waiting else \
+                "Not scanned yet. Room sizes and places are a guess."
+        said = [new] if waiting else []
         if bare:
             said.append(f"{listing(sorted(bare))} {'is' if len(bare) == 1 else 'are'} not scanned yet, so "
                         f"{'its' if len(bare) == 1 else 'their'} size and place are a guess.")
