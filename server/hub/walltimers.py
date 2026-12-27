@@ -2,11 +2,13 @@
 
 A timer is its end time, stored, so a hub restart or a tablet that was off loses nothing and no loop has to fire it. It
 rings from its end until somebody stops it, or for RING_S, and is gone after that. The tablet counts by itself from
-`left_s`, so its own clock may be wrong. No phone is told: whoever cooks stands at the wall.
+`left_s`, so its own clock may be wrong. Only the originating tablet rings. Adults can opt into quiet phone notices.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 from typing import Any
 
@@ -15,6 +17,8 @@ from .home import iso
 from .policy import Subject
 
 KV = "wall.timers"
+DELIVERED = "wall.timer_notices"
+PLAYER_NOTICE_S = 12
 MAX_TIMERS = 8
 MIN_S, MAX_S = 10, 12 * 3600
 RING_S = 5 * 60
@@ -44,6 +48,8 @@ def _number(v: Any) -> float | None:
 class WallTimers:
     def __init__(self, hub: Any):
         self.hub = hub
+        self._changed = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
 
     def may(self, s: Subject) -> bool:
         """Grown-ups and the shared tablets. A child's own tablet neither shows nor stops the dinner's timer."""
@@ -55,6 +61,7 @@ class WallTimers:
 
     def _save(self, rows: list[dict[str, Any]]) -> None:
         self.hub.db.kv_set(KV, rows)
+        self._changed.set()
         for kind, data in (("wall_now", {}), ("wall_data", {}), ("wall_page", {"ref": "timers:"})):
             self.hub.bus.publish({"type": kind, "data": data})
 
@@ -111,7 +118,8 @@ class WallTimers:
                    and abs(t["ends"] - total - now) < TWICE_S for t in rows):
                 return said
             rows.append({"id": new_id("wtm"), "title": name, "total": total,
-                         "ends": now + total, "paused": None, "device": s.device_id})
+                         "ends": now + total, "paused": None, "device": s.device_id,
+                         "person": s.person_id, "player": self._player(s)})
             self._save(rows)
             return said
         t = next((x for x in rows if x["id"] == target), None)
@@ -138,6 +146,116 @@ class WallTimers:
             t["paused"] = t["ends"] - now
         self._save(rows)
         return f"{t['title']} {'is waiting' if t['paused'] is not None else 'goes on'}"
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    async def _run(self) -> None:
+        while True:
+            self._changed.clear()
+            try:
+                # Calculate before awaiting pushes so another timer that finishes meanwhile still wakes us.
+                now = time.time()
+                deadlines = [t["ends"] + (RING_S if t["ends"] <= now else 0)
+                             for t in self._rows() if t.get("paused") is None]
+                await self.reconcile()
+                timeout = max(0, min(deadlines) - time.time()) if deadlines else None
+                await asyncio.wait_for(self._changed.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                pass
+            except Exception:
+                logging.getLogger(__name__).exception("Timer notification failed, retrying")
+                await asyncio.sleep(2)
+
+    def _player(self, s: Subject) -> str | None:
+        """Use the wall's existing Watch binding and its permission check. Never guess by display name."""
+        from .walltiles import TileError
+
+        if not s.wall or not self.may(s):
+            return None
+        try:
+            params = self.hub.wall_media.params(s, s.device_id, None)
+            sc = self.hub.wall_media.screen(s, params)
+        except TileError:
+            return None
+        if sc.why_not or sc.kids or not sc.tv_id:
+            return None
+        wanted = params.get("player")
+        if wanted:
+            return sc.tv_id if wanted in (sc.tv_id, sc.tv.get("media_entity")) else None
+        return sc.tv_id if sc.tv.get("room") in [*s.areas, *s.shared_areas] else None
+
+    def _ringing(self) -> dict[str, dict[str, Any]]:
+        now = time.time()
+        return {f"timer:{t['id']}:{int(t['ends'] * 1000)}": t for t in self._rows()
+                if t.get("paused") is None and t["ends"] <= now}
+
+    def player_alerts(self, tv_id: str) -> list[dict[str, Any]]:
+        """Only live occurrences, also used on SSE reconnect. The wall may have changed hands since start."""
+        h, now = self.hub, time.time()
+        tv = h.tv_app.tvs().get(tv_id) or {}
+        if (not tv_id or "room_alert_v1" not in (tv.get("caps") or []) or tv.get("foreground") is not True
+                or not h.home_alerts.shows_on(False) or h.home_alerts.quiet(now)):
+            return []
+        out = []
+        for key, t in self._ringing().items():
+            expires = int(t["ends"] + PLAYER_NOTICE_S)
+            if t.get("player") != tv_id or expires <= now or h.home_alerts.quiet(t["ends"]):
+                continue
+            device = h.db.device(t["device"])
+            if not device or device.get("status") != "active" or device.get("person_id") != t.get("person"):
+                continue
+            if self._player(h.subject_for(device, True)) == tv_id:
+                data = {"id": key, "kind": "timer", "title": "Kitchen timer finished", "silent": True,
+                        "ttl_s": max(1, int(expires - now)), "expires_at": expires}
+                out.append({"type": "home_alert", "data": data})
+        return out
+
+    async def reconcile(self) -> None:
+        """Durable delivery ledger, distinct from inbox read state. Adding time starts a new occurrence."""
+        h = self.hub
+        active = self._ringing()
+        sent = h.db.kv_get(DELIVERED) or {}
+        for key in list(sent):
+            if key not in active:
+                tv_id = sent[key]["player"]
+                if tv_id:
+                    h.bus.publish({"type": "home_alert_end", "data": {"id": key, "kind": "timer", "reason": "over"}},
+                                  device_id=f"tv:{tv_id}")
+                await h.notify.clear_group(key)
+                del sent[key]
+                h.db.kv_set(DELIVERED, sent)
+        for key, t in active.items():
+            if key not in self._ringing():
+                continue
+            if key not in sent:
+                tv_id = t.get("player")
+                if tv_id:
+                    for ev in self.player_alerts(tv_id):
+                        if ev["data"]["id"] == key:
+                            h.bus.publish(ev, device_id=f"tv:{tv_id}")
+                # Freeze the audience at completion. Recheck each role and preference before delivery.
+                people = [p["id"] for p in h.db.people_with_role("admin", "adult") if h.notify.wants(p, "wall_timer")]
+                sent[key] = {"player": tv_id, "pending": people}
+                h.db.kv_set(DELIVERED, sent)
+            pending = sent[key]["pending"]
+            while pending and key in self._ringing():
+                person = h.db.person(pending[0])
+                # A restart during push must not recreate an inbox row, including one already read.
+                if (person and person["role"] in ("admin", "adult")
+                        and not h.db.one("SELECT id FROM inbox WHERE person_id=? AND group_key=?", [pending[0], key])):
+                    await h.notify.send(title="Kitchen timer finished", body="Check the shared timers on the wall.",
+                                        person_ids=[pending[0]], cat="wall_timer", group_key=key, silent=True,
+                                        sort=False, rollup=False, extra={"expires": int(t["ends"] + RING_S)})
+                pending.pop(0)
+                h.db.kv_set(DELIVERED, sent)
 
     # ------------------------------------------------------------ as a card
 

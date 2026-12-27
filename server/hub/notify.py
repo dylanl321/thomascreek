@@ -37,6 +37,8 @@ CATEGORIES = [
      "roles": ("admin", "adult", "child")},
     {"id": "kitchen", "group": "household", "title": "Kitchen", "detail": "Oven preheated, timers, oven left on",
      "roles": ("admin", "adult")},
+    {"id": "wall_timer", "group": "household", "title": "Shared timers",
+     "detail": "A quiet notice when a kitchen timer finishes", "roles": ()},
     {"id": "kids", "group": "household", "title": "Kids' asks", "detail": "When a kid asks a grown-up for something",
      "roles": ("admin", "adult")},
     {"id": "family_call", "group": "household", "title": "Family calls",
@@ -76,6 +78,8 @@ def categories_for(role: str | None, prefs: dict[str, bool] | None = None) -> li
     """The category list a person sees: technical ones only for admins, or when an admin switched one on."""
     out = []
     for c in CATEGORIES:
+        if c["id"] == "wall_timer" and role not in ("admin", "adult"):
+            continue
         if c["group"] == "technical" and role != "admin" and not (prefs or {}).get(c["id"]):
             continue
         out.append({"id": c["id"], "title": c["title"], "detail": c["detail"], "group": c["group"],
