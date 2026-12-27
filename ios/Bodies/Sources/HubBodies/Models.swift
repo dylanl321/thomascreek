@@ -396,6 +396,10 @@ struct DeviceItem: Codable, Hashable, Identifiable {
     }
     var isOn: Bool { state["on"]?.bool ?? (state["state"]?.string == "on") }
     var brightness: Double? { state["brightness"]?.double }
+    /// The hub filters actions for this person and room. A visible tile alone doesn't grant control.
+    var canSetRoomLight: Bool {
+        kind == .light && isAvailable && self["available"]?.bool != false && actions?.contains("light.set") == true
+    }
     var isAvailable: Bool { available ?? true }
     var updated: Date? { updatedAt.flatMap(ISO.parse) }
 }

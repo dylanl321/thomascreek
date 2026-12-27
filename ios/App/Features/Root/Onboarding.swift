@@ -13,7 +13,6 @@ struct LaunchView: View {
 struct JoinHomeView: View {
     @Environment(HomeStore.self) private var store
     var error: String? = nil
-    @State private var tries = 0
     @State private var typing = false
     @State private var address = ""
 
@@ -37,23 +36,19 @@ struct JoinHomeView: View {
                         .padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
                     PrimaryButton(title: "Connect", symbol: "link") { connect() }
                         .disabled(Self.lanURL(address) == nil)
+                    Button("Cancel") { typing = false }
                 }
-            } else {
-                PrimaryButton(title: "Try again", symbol: "arrow.clockwise") {
-                    tries += 1
-                    Task { await store.start() }
-                }
-                .opacity(store.phase == .enrolling ? 0 : 1)
-                if store.phase == .findingHome {
-                    Button("Enter the hub address instead") { typing = true }.font(.subheadline)
-                }
+            } else if error != nil {
+                PrimaryButton(title: "Try again", symbol: "arrow.clockwise") { Task { await store.start() } }
+                Button("Enter the hub address instead") { typing = true }.font(.subheadline)
             }
         }
         .padding(24)
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
         .background(Backdrop())
-        .task { await store.start() }
+        // RootView creates a new JoinHomeView on failure. Leave the error visible until the person retries.
+        .task { if error == nil { await store.start() } }
     }
 
     /// Only private LAN addresses (10.x, 172.16-31.x, 192.168.x) or .local names; https on 8443 unless given.
@@ -80,7 +75,7 @@ struct JoinHomeView: View {
     }
 
     private var message: String {
-        if let error { return "Something went wrong joining the house: \(error)" }
+        if let error { return error }
         switch store.phase {
         case .enrolling: return "Found the house. Setting up this \(UIDevice.current.model)…"
         default: return "Looking for the house. Make sure this \(UIDevice.current.model) is on home Wi-Fi, and allow Local Network if iOS asks."

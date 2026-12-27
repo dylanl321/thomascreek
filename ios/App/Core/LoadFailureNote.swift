@@ -60,3 +60,17 @@ func hubAct<T>(_ title: String, _ work: () async throws -> T) async -> T? {
         return nil
     }
 }
+
+/// A temporary outage may leave useful rows on screen. A refusal must also clear the old rows.
+func screenRead<T>(_ work: () async throws -> T) async -> (value: T?, failure: String?, keepPrevious: Bool) {
+    do {
+        return (try await work(), nil, true)
+    } catch {
+        let keep: Bool
+        switch error {
+        case HubClient.HubError.unreachable, HubClient.HubError.server(500..., _): keep = true
+        default: keep = false
+        }
+        return (nil, HubFailure.line(error), keep)
+    }
+}

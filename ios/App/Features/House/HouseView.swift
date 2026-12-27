@@ -186,6 +186,7 @@ struct RoomDetailView: View {
         let room = store.home?.room(roomID)
         let devices = room.map { store.home?.devices(in: $0) ?? [] } ?? []
         let lights = devices.filter { [.light, .fan, .switch].contains($0.kind) }
+        let controllable = lights.filter(\.canSetRoomLight)
         let climate = devices.filter { $0.kind == .climate && ($0.available != false && $0["available"]?.bool != false) }
         let media = devices.filter { [.media, .speaker].contains($0.kind) }
         let other = devices.filter { ![.light, .fan, .switch, .climate, .media, .speaker, .camera, .select].contains($0.kind) }
@@ -198,14 +199,16 @@ struct RoomDetailView: View {
                 }
                 if !lights.isEmpty {
                     SectionHeader(title: "Lights", live: true) {
-                        let anyOn = lights.contains { $0.isOn && $0.kind == .light }
-                        Button(anyOn ? "All off" : "All on") {
-                            store.performBatch("light.set", items: lights.filter { $0.kind == .light }.map { l in
-                                (target: l.id, params: ["on": !anyOn] as [String: Any],
-                                 optimistic: { (d: inout DeviceItem) in d.state["on"] = .bool(!anyOn) })
-                            })
+                        if !controllable.isEmpty {
+                            let anyOn = controllable.contains(where: \.isOn)
+                            Button(anyOn ? "Lights off" : "Lights on") {
+                                store.performBatch("light.set", items: controllable.map { l in
+                                    (target: l.id, params: ["on": !anyOn] as [String: Any],
+                                     optimistic: { (d: inout DeviceItem) in d.state["on"] = .bool(!anyOn) })
+                                })
+                            }
+                            .font(.subheadline.weight(.medium))
                         }
-                        .font(.subheadline.weight(.medium))
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                         ForEach(lights) { DeviceTile(device: $0) }
@@ -308,23 +311,33 @@ struct DoorsView: View {
 }
 
 struct DoorHistory: View {
-    @State private var items: [ActivityEntry]?
+    @State private var history = ScreenLoad<ActivityList>()
+
     var body: some View {
-        Group {
-            if let items, !items.isEmpty {
+        VStack(spacing: 10) {
+            if let failure = history.failure {
+                LoadFailureNote(message: failure) { await load() }
+            }
+            if let items = history.value?.items, !items.isEmpty {
                 RowsCard {
                     ForEach(items.prefix(8)) { e in
                         InfoRow("clock", e.what, [e.who, e.date.formatted(date: .omitted, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
                     }
                 }
-            } else if items != nil {
-                EmptyCard(symbol: "clock", title: "No door activity today")
-            } else { LoadingCard() }
+            } else if history.confirmed {
+                EmptyCard(symbol: "clock", title: "No recent door activity")
+            } else if history.failure == nil { LoadingCard() }
         }
-        .task {
-            let l: ActivityList? = await hubQuiet("activity", { try await HubClient.shared.get("/v1/activity", ["category": "doors", "limit": "8"]) })
-            items = l?.items ?? []
+        .task { await load() }
+    }
+
+    private func load() async {
+        let id = history.begin("doors")
+        let got = await screenRead {
+            try await HubClient.shared.fetch("/v1/activity", ["category": "doors", "limit": "8"], as: ActivityList.self)
         }
+        guard !Task.isCancelled else { return }
+        history.finish(id, got.value, failure: got.failure, keepPrevious: got.keepPrevious)
     }
 }
 
@@ -379,10 +392,18 @@ struct ClipPlayer: View {
 struct WebPlayer: UIViewRepresentable {
     let url: URL
     var reload = 0
+    var onPicture: ((Bool) -> Void)?
+
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
+        if let onPicture {
+            context.coordinator.onPicture = onPicture
+            cfg.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "picture")
+            cfg.userContentController.addUserScript(WKUserScript(source: Self.pictureEvents,
+                injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        }
         let w = WKWebView(frame: .zero, configuration: cfg)
         w.navigationDelegate = context.coordinator
         w.isOpaque = false; w.backgroundColor = .black; w.scrollView.backgroundColor = .black
@@ -396,8 +417,36 @@ struct WebPlayer: UIViewRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    // Observe only the hub player's video and MJPEG fallback. No page contents or addresses leave WebKit.
+    private static let pictureEvents = """
+    const picture = ok => window.webkit.messageHandlers.picture.postMessage(ok);
+    document.addEventListener('playing', ({target: v}) => {
+        if (v instanceof HTMLVideoElement && v.videoWidth > 0 && v.readyState >= 2) picture(true);
+    }, true);
+    document.addEventListener('load', ({target: i}) => {
+        if (i instanceof HTMLImageElement && i.naturalWidth > 0) picture(true);
+    }, true);
+    document.addEventListener('error', ({target: i}) => {
+        if (i instanceof HTMLImageElement) picture(false);
+    }, true);
+    """
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var reload = 0
+        var onPicture: ((Bool) -> Void)?
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.frameInfo.isMainFrame, let ready = message.body as? Bool { onPicture?(ready) }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            onPicture?(false)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            onPicture?(false)
+        }
+
         func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                      completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
             let (d, c) = HubPinning.evaluate(challenge)
