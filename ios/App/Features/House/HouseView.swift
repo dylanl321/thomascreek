@@ -203,6 +203,25 @@ struct SectionTile: View {
 
 // MARK: - Room
 
+/// Rooms and groups show all their tiles, but only actionable lights set the button's direction and targets.
+struct RoomLightsButton: View {
+    @Environment(HomeStore.self) private var store
+    let devices: [DeviceItem]
+
+    var body: some View {
+        let lights = devices.filter(\.canSetRoomLight)
+        if !lights.isEmpty {
+            let turnOn = !lights.contains(where: \.isOn)
+            Button(turnOn ? "Lights on" : "Lights off") {
+                store.performBatch("light.set", items: lights.map { light in
+                    (target: light.id, params: ["on": turnOn] as [String: Any],
+                     optimistic: { (d: inout DeviceItem) in d.state["on"] = .bool(turnOn) })
+                })
+            }
+        }
+    }
+}
+
 struct RoomDetailView: View {
     @Environment(HomeStore.self) private var store
     let roomID: String
@@ -211,7 +230,6 @@ struct RoomDetailView: View {
         let room = store.home?.room(roomID)
         let devices = room.map { store.home?.devices(in: $0) ?? [] } ?? []
         let lights = devices.filter { [.light, .fan, .switch].contains($0.kind) }
-        let controllable = lights.filter(\.canSetRoomLight)
         let climate = devices.filter { $0.kind == .climate && ($0.available != false && $0["available"]?.bool != false) }
         let media = devices.filter { [.media, .speaker].contains($0.kind) }
         let other = devices.filter { ![.light, .fan, .switch, .climate, .media, .speaker, .camera, .select].contains($0.kind) }
@@ -224,16 +242,7 @@ struct RoomDetailView: View {
                 }
                 if !lights.isEmpty {
                     SectionHeader(title: "Lights", live: true) {
-                        if !controllable.isEmpty {
-                            let anyOn = controllable.contains(where: \.isOn)
-                            Button(anyOn ? "Lights off" : "Lights on") {
-                                store.performBatch("light.set", items: controllable.map { l in
-                                    (target: l.id, params: ["on": !anyOn] as [String: Any],
-                                     optimistic: { (d: inout DeviceItem) in d.state["on"] = .bool(!anyOn) })
-                                })
-                            }
-                            .font(.subheadline.weight(.medium))
-                        }
+                        RoomLightsButton(devices: lights).font(.subheadline.weight(.medium))
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                         ForEach(lights) { DeviceTile(device: $0, places: [room?.name ?? ""]) }
