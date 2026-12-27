@@ -499,6 +499,21 @@ struct NowPlaying: Codable, Hashable, Identifiable {
     var id: String { deviceId }
 }
 
+extension NowPlaying {
+    /// A player may not say what is on. That must never cost the phone the rest of the house, so a missing title gets a word.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceId = try c.decode(String.self, forKey: .deviceId)
+        roomId = try c.decodeIfPresent(String.self, forKey: .roomId)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Playing"
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        artUrl = try c.decodeIfPresent(String.self, forKey: .artUrl)
+        state = try c.decodeIfPresent(String.self, forKey: .state)
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress)
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume)
+    }
+}
+
 struct Today: Codable, Hashable {
     var events: [CalendarEvent]?
     var dinner: Dinner?

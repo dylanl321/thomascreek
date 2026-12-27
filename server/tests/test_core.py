@@ -354,3 +354,20 @@ def test_a_kept_device_row_follows_its_changes(hub, people):
     assert hub.db.device(row["id"])["app_version"] == "9.9.9"
     hub.db.execute("DELETE FROM devices WHERE id=?", [row["id"]])
     assert hub.db.device(row["id"]) is None
+
+
+def test_something_playing_always_has_a_title(people, hub, home_client):
+    """An iPhone up to build 63 drops the whole house when a title is missing."""
+    st = hub.home.states["media_player.theo_tv"]
+    old = dict(st["attributes"])
+
+    def playing(**attrs):
+        st.update(state="playing", attributes={**old, **attrs})
+        body = home_client.get("/v1/home", headers=people["phones"]["Dylan"].h).json()
+        return next(p for p in body["now_playing"] if p["device_id"] == "media_player.theo_tv")
+
+    named = playing(media_title=None, app_name="Our TV app")
+    assert (named["title"], named["subtitle"]) == ("Our TV app", None)
+    assert playing(media_title="", app_name=None)["title"] == "Theo's TV"
+    film = playing(media_title="A film", app_name="Our TV app")
+    assert (film["title"], film["subtitle"]) == ("A film", "Our TV app")
