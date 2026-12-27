@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("hub.household")
 
 HOME_STATES = ("home",)
+OPEN_DOMAINS = ("light.", "lock.", "cover.", "water_heater.")  # what can be left open or on
 DOORBELL_LIVE_S = 180  # a ring stays on the Lock Screen this long (the app tidies with the same number)
 INTERCOM_PHRASES = [
     {"id": "dinner", "emoji": "🍽️", "text": "Dinner's ready!"},
@@ -122,9 +123,13 @@ class Household:
         out: list[dict[str, Any]] = []
         lights: list[str] = []
         locks = self._unlocked()
-        for eid, st in sorted(self.hub.home.states.items()):
-            k = kind_for(st)
+        for eid, st in self._may_be_open():
             s = st.get("state")
+            if eid.startswith("light."):  # most of what is here, and it needs neither a kind nor a name
+                if s == "on" and eid in self.hub.home.entity_area:
+                    lights.append(eid)
+                continue
+            k = kind_for(st)
             name = devnames.once(str((st.get("attributes") or {}).get("friendly_name") or eid))
             if k == "lock" and s in ("unlocked", "open", "jammed"):
                 if eid in locks:
@@ -135,13 +140,16 @@ class Household:
             elif k == "oven" and oven_state(st)["on"]:
                 out.append({"id": eid, "kind": "oven", "title": f"{name} is on", "fix": "Turn off",
                             "action": "oven.set", "target": eid, "params": {"on": False}})
-            elif k == "light" and s == "on" and eid in self.hub.home.entity_area:
-                lights.append(eid)
         if lights:
             out.append({"id": "lights", "kind": "lights", "title": f"{len(lights)} light{'s' if len(lights) != 1 else ''} on",
                         "fix": "All off", "action": "steps.run", "target": None,
                         "params": {"label": "Lights off", "steps": self._lights_off_steps(lights)}})
         return out
+
+    def _may_be_open(self) -> list[tuple[str, dict[str, Any]]]:
+        """The entities `open_things` is about, by id. A wall tablet's page asks several times in one read, and going
+        through all of Home Assistant's sensors each time held the event loop over a second (Dec 27 2026)."""
+        return sorted((e, st) for e, st in self.hub.home.states.items() if e.startswith(OPEN_DOMAINS))
 
     def _unlocked(self) -> dict[str, dict[str, Any]]:
         """The row for each unlocked door, by its first lock. Home Assistant can list one lock twice under one name;
@@ -149,8 +157,8 @@ class Household:
         home = self.hub.home
         doors: dict[str, dict[str, list[str]]] = {}
         names: dict[str, str] = {}
-        for eid, st in sorted(home.states.items()):
-            if kind_for(st) != "lock" or st.get("state") not in ("unlocked", "open", "jammed"):
+        for eid, st in self._may_be_open():
+            if st.get("state") not in ("unlocked", "open", "jammed") or kind_for(st) != "lock":
                 continue
             name = devnames.once(str((st.get("attributes") or {}).get("friendly_name") or eid)).strip()
             room = str((home.areas.get(home.entity_area.get(eid) or "") or {}).get("name") or "")

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("hub.home")
 
+APPLIANCE_KINDS_S = 600.0  # how long the list of which devices are appliances is kept
 DOMAIN_KIND = {
     "light": "light", "fan": "fan", "switch": "switch", "climate": "climate", "lock": "lock",
     "camera": "camera", "vacuum": "vacuum", "valve": "valve", "water_heater": "shower",
@@ -881,12 +882,12 @@ class HomeModel:
                     for e, st in self.states.items() if e.startswith(("water_heater.", "vacuum."))}
         hidden = self.layout.hidden
         cards = []
-        # Which devices are appliances is worked out once a minute for the same devices and entities: matching every
-        # device's names against the appliance words on each /v1/home held the loop over a second (Nov 21 2026).
+        # Which devices are appliances is worked out once in ten minutes for the same devices and entities: matching
+        # every device's names against the appliance words on each /v1/home held the loop over a second (Nov 21 2026).
         mark = (id(devs), len(devs), id(self.states), len(self.states))
         memo = self.__dict__.get("_appliance_kinds")
         now = time.monotonic()
-        if memo is None or memo[0] != mark or now - memo[1] >= 60:
+        if memo is None or memo[0] != mark or now - memo[1] >= APPLIANCE_KINDS_S:
             found = {k: appliance_type(d, self.states) for k, d in devs.items()}
             memo = self.__dict__["_appliance_kinds"] = (mark, now, found)
         kinds = memo[2]

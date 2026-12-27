@@ -95,7 +95,13 @@ class WallTiles:
                   "ask": self.ask, "tree": self.tree}
         wanted = {key(t): t for layout in layouts for t in layout if t["tile"] in makers or t["tile"] in CARDS}
 
+        turn = asyncio.Lock()
+
         async def read(t: dict[str, Any], name: str | None) -> dict[str, Any]:
+            # One tile at a time up to its first wait, with everybody else's requests in between: a page of cards made
+            # in one go held the event loop for over a second on the NAS (Dec 27 2026, /v1/ping/stalls).
+            async with turn:
+                await asyncio.sleep(0)
             began = time.monotonic()
             try:
                 make = makers.get(t["tile"])
