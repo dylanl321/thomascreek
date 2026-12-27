@@ -1,0 +1,78 @@
+{
+ "rooms": [
+  {
+   "appearance": "den/appearance.json",
+   "devices": "den/devices.json",
+   "files": [
+    {
+     "bytes": 27,
+     "path": "den/appearance.json",
+     "sha": "b9147ddee4d57fe7551ac6c344670677bbc3b486bd2ebb447c5a5c177927fdd0"
+    },
+    {
+     "bytes": 2124,
+     "path": "den/den.usdz",
+     "sha": "0adeb1d03a74187d3c78e5b54c240a2424cac20f25f7e3a9cffe63e95ea97ca0"
+    },
+    {
+     "bytes": 255,
+     "path": "den/devices.json",
+     "sha": "3199c079ca6ecc3ad02a578eb4442f937900fbd5274694258b18865c5faf7fcc"
+    },
+    {
+     "bytes": 179,
+     "path": "den/hub-mapping.json",
+     "sha": "b75ecac4fe387d82f63facc2f50b460c212e1c9eb15c8547f73b491dbbedb81c"
+    }
+   ],
+   "id": "den",
+   "mapping": "den/hub-mapping.json",
+   "model": "den/den.usdz",
+   "order": 0,
+   "symbol": "sofa.fill",
+   "title": "Den",
+   "views": {
+    "close": {
+     "fov": 30.0,
+     "position": [
+      -6.0,
+      5.0,
+      6.0
+     ],
+     "target": [
+      -1.5,
+      0.9,
+      1.5
+     ]
+    },
+    "dollhouse": {
+     "fov": 30.0,
+     "position": [
+      -6.0,
+      5.0,
+      6.0
+     ],
+     "target": [
+      -1.5,
+      0.9,
+      1.5
+     ]
+    },
+    "top": {
+     "fov": 30.0,
+     "position": [
+      -6.0,
+      5.0,
+      6.0
+     ],
+     "target": [
+      -1.5,
+      0.9,
+      1.5
+     ]
+    }
+   }
+  }
+ ],
+ "version": "58787cca32bea4db"
+}

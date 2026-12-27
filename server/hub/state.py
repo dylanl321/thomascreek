@@ -71,6 +71,7 @@ from .kitchen import Kitchen
 from .bambu import Workshop
 from .speech import Speech
 from .houseguide import HouseGuide
+from .houserooms import HouseRooms
 from .treelights import TreeLights
 from .bambu_cloud import BambuCloud
 from .timers import Timers
@@ -138,6 +139,7 @@ class Hub:
         self.trek = Trek(config.trek, vault)
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
+        self.house_rooms = HouseRooms(self)
         self.house_guide = HouseGuide(config.house_guide, vault, data_dir() / "house_guide")
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_kids = WallKids(self)  # a wall tablet in a child's own room (hub/wallkids.py)

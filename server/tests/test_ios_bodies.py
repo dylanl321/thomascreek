@@ -49,6 +49,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tree": ("/v1/tree", {}),
     # The house guide's file list (a fake site, hub/houseguide.py).
     "house_guide": ("/v1/house-guide", {}),
+    # The dollhouse rooms this house keeps on its hub (a made-up one, hub/houserooms.py).
+    "house_rooms": ("/v1/house-rooms", {}),
     # Dinner's ready: what a tap would do (hub/dinnercall.py).
     "dinner": ("/v1/dinner", {}),
     # Follow my teams: the picker (a whole series needs no ESPN call) and "Your games" (one game, faked below).
@@ -134,6 +136,15 @@ def _fake_guide(hub) -> None:
     g = hub.house_guide
     g.cfg.enabled, g.cfg.url, g.folder = True, "https://guide.test", Path(mkdtemp())
     g.request = FakeSite().request
+
+
+def _fake_rooms(hub) -> None:
+    import shutil
+
+    from tests.test_house_rooms import sent
+
+    shutil.rmtree(hub.house_rooms.folder, ignore_errors=True)
+    hub.house_rooms.keep("den", sent())
 
 
 def _fake_sport(hub, people, monkeypatch) -> None:
@@ -236,6 +247,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     _catalog(hub)
     _fake_tree(hub)
     _fake_guide(hub)
+    _fake_rooms(hub)
     _fake_sport(hub, people, monkeypatch)
     _fake_cameras(hub)
     _, tv = _tv(hub, home_client)

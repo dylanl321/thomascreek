@@ -21,6 +21,7 @@ struct HouseView: View {
                     .buttonStyle(.plain).foregroundStyle(Theme.accent)
                     PlacesNow()
                 }
+                dollhouse
                 sections
                 if store.me?.can(.climateAll) == true, !thermostats.isEmpty {
                     SectionHeader("Thermostats", live: true)
@@ -45,7 +46,23 @@ struct HouseView: View {
         .background(Backdrop())
         .navigationTitle(NowLayout.on ? "Places" : "House")
         .topBar()
-        .refreshable { await store.loadHome() }
+        .refreshable { await store.loadHome(); await DollhouseStore.shared.sync() }
+        .task { await DollhouseStore.shared.sync(quietly: true) }
+    }
+
+    /// Every room with a model, in one row that scrolls sideways: a whole house of them would push the rest off the screen.
+    private var dollhouse: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader("In 3D", live: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(DollhouseCatalog.rooms) { room in
+                        SectionTile(symbol: room.symbol, title: room.title, detail: dollhouseDetail(room)) { router.go(.dollhouse(room.id)) }
+                            .frame(width: 124)
+                    }
+                }
+            }
+        }
     }
 
     private var grid: [GridItem] { [GridItem(.adaptive(minimum: 150), spacing: 10)] }
@@ -54,9 +71,6 @@ struct HouseView: View {
         let me = store.me
         let h = store.home
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
-            ForEach(DollhouseCatalog.rooms) { room in
-                SectionTile(symbol: room.symbol, title: room.title, detail: dollhouseDetail(room)) { router.go(.dollhouse(room.id)) }
-            }
             if me?.can(.climateAll) == true, !(h?.devices(kind: .climate).isEmpty ?? true) {
                 SectionTile(symbol: "thermometer.medium", title: "Climate", detail: climateLine) { router.go(.climate) }
             }

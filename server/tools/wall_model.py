@@ -4,9 +4,10 @@
     python tools/wall_model.py                 # every room, about half a minute
     python tools/wall_model.py Kitchen         # one
     python tools/wall_model.py Property --house house.json --out FOLDER
+    python tools/wall_model.py --rooms OUT/rooms/wall --out FOLDER     # rooms made with models/dollhouse/rooms
 
-The last one puts the real house on the lot in place of the plain blocks. Its shape is private: FOLDER is never in this
-repository, and the result goes to the hub with PUT /v1/agent/wall/map/model/property.
+The third puts the real house on the lot in place of the plain blocks. Its shape is private, and so are a real home's
+rooms: FOLDER is never in this repository, and the results go to the hub with PUT /v1/agent/wall/map/model/<name>.
 
 A wall tablet's graphics are weak, so everything costly is worked out here, once. The shade in the corners and what each
 lamp lights are traced against the real model and kept per corner of the mesh; the tablet only multiplies each lamp's
@@ -88,10 +89,10 @@ def material(prim: Any, zf: zipfile.ZipFile, cache: dict[str, Any]) -> tuple[np.
     return cache[key]
 
 
-def read(room: str) -> tuple[list[dict[str, Any]], dict[str, np.ndarray]]:
+def read(room: str, rooms: Path = ROOMS) -> tuple[list[dict[str, Any]], dict[str, np.ndarray]]:
     """Every mesh worth drawing in world metres, and where the model's own lights are."""
-    path = next((ROOMS / room).glob("*.usdz"))
-    kinds = {k: v["kind"] for k, v in json.loads((ROOMS / room / "appearance.json").read_text()).get("nodes", {}).items()}
+    path = next((rooms / room).glob("*.usdz"))
+    kinds = {k: v["kind"] for k, v in json.loads((rooms / room / "appearance.json").read_text()).get("nodes", {}).items()}
     stage, zf, cache = Usd.Stage.Open(str(path)), zipfile.ZipFile(path), {}
     xf = UsdGeom.XformCache()
     parts, lights = [], {}
@@ -224,12 +225,13 @@ def free(scene: Any, at: np.ndarray, way: np.ndarray, far: np.ndarray | None = N
     return out
 
 
-def bake(room: str, house: Path | None = None, out_: Path = OUT) -> None:
+def bake(room: str, house: Path | None = None, out_: Path = OUT, rooms: Path = ROOMS) -> None:
     began = time.time()
     lot = room == "Property"
-    parts, lights = read(room)
-    devices = json.loads((ROOMS / room / "devices.json").read_text())["devices"]
-    links = json.loads((ROOMS / room / "hub-mapping.json").read_text())
+    parts, lights = read(room, rooms)
+    about = json.loads((rooms / room / "devices.json").read_text())
+    devices, inward = about["devices"], bool(about.get("inward"))     # inward: its walls have no outside to leave out
+    links = json.loads((rooms / room / "hub-mapping.json").read_text())
     lamps = []
     for d in devices:
         ids = [e["id"] for e in links["devices"].get(d["name"], {}).get("entities", []) if e.get("id")]
@@ -258,6 +260,7 @@ def bake(room: str, house: Path | None = None, out_: Path = OUT) -> None:
 
     verts, faces, normals, colors, own, sure = [], [], [], [], [], []
     solid_v, solid_f, count, solid = [], [], 0, 0
+    stands: list[np.ndarray] = []       # what of it stands in the room, for a room whose walls are seen through from behind
     bulbs: dict[int, list[np.ndarray]] = {}
     for p in parts:
         lamp = next((i for i, la in enumerate(lamps) if la["group"] in p["names"] or la["name"] in p["names"]), -1)
@@ -274,12 +277,14 @@ def bake(room: str, house: Path | None = None, out_: Path = OUT) -> None:
         if not shines:
             solid_v.append(v)
             solid_f.append(f + solid)
+            if "walls" not in p["names"]:
+                stands.append(f + solid)
             solid += len(v)
         else:
             bulbs.setdefault(lamp, []).append(tri.mean(1) + (n * 0.5 if lot else 0))
         if lamp >= 0 and HANGING.search(lamps[lamp]["name"]):
             continue        # there is no ceiling to hold them: they shine, but aren't drawn
-        if any(x.startswith("wall_") for x in p["names"]) and not lot:
+        if any(x.startswith("wall_") for x in p["names"]) and not lot and not inward:
             # The outside of a wall is left out, so turning the house never puts a wall in front of the room.
             away = tri.mean(1) - middle
             out = (n[:, 0] * away[:, 0] + n[:, 2] * away[:, 2]) > 0.05
@@ -319,7 +324,9 @@ def bake(room: str, house: Path | None = None, out_: Path = OUT) -> None:
 
     # shade: how much of the sky over the open house each corner sees, a little brighter from one side
     ways = hemisphere(72 if not lot else 40)
-    seen, total = np.zeros(len(v)), np.zeros(len(v))
+    # Nothing hides the back of a bookcase from someone outside a wall that is only drawn from inside.
+    bare = trimesh.Trimesh(scene.vertices, np.concatenate(stands), process=False) if inward else None
+    seen, total, behind = np.zeros(len(v)), np.zeros(len(v)), np.zeros(len(v))
     for d in ways:
         d = np.where([False, d[1] < 0, False], -d, d)
         cos = np.clip(n @ d, 0, 1)
@@ -327,8 +334,11 @@ def bake(room: str, house: Path | None = None, out_: Path = OUT) -> None:
         got = np.zeros(len(v))
         got[at] = free(scene, start[at], np.tile(d, (at.sum(), 1)))
         seen += got * cos
+        if bare is not None:
+            got[at] = free(bare, start[at], np.tile(d, (at.sum(), 1)))
+            behind += got * cos
         total += cos
-    sky = seen / np.maximum(total, 1e-6)
+    sky = np.maximum(seen, 0.45 * behind) / np.maximum(total, 1e-6)
     f = f[(sky[f] > 0.015).any(1) | np.concatenate(sure)[f[:, 0]] | (o[f[:, 0]] >= 0)]      # never seen, from anywhere above
     used, f = np.unique(f, return_inverse=True)
     f = f.reshape(-1, 3)
@@ -391,11 +401,11 @@ def bake(room: str, house: Path | None = None, out_: Path = OUT) -> None:
     slug = links["room_id"]
     out_.mkdir(exist_ok=True)
     (out_ / f"{slug}.bin").write_bytes(body)
-    view = next(r for r in json.loads((ROOMS / "catalog.json").read_text())["rooms"] if r["id"] in (
-        slug, {"basement_main_room": "movie_room", "dylans": "basement_bedroom"}.get(slug)))["views"]["dollhouse"]
+    view = next(r for r in json.loads((rooms / "catalog.json").read_text())["rooms"] if r["id"] in (
+        room, slug, {"basement_main_room": "movie_room", "dylans": "basement_bedroom"}.get(slug)))["views"]["dollhouse"]
     (out_ / f"{slug}.json").write_text(json.dumps({
         "room": slug, "floor": [round(float(x), 2) for x in (lo[0], lo[2], hi[0], hi[2])],
-        "height": round(float(v[:, 1].max()), 2), "view": view, **extra, "spots": spots_,
+        "height": round(float(v[:, 1].max()), 2), "view": view, **extra, **({"turn": 0} if inward else {}), "spots": spots_,
         "lamps": [{"name": la["name"], "entities": la["entities"], **({"words": la["words"]} if "words" in la else {}),
                    "color": "#%02x%02x%02x" % COLORS.get(la["name"], LAMP_COLOR)} for la in lamps]}, indent=1) + "\n")
     print(f"{slug}: {len(v)} corners, {len(f)} triangles, {len(body) // 1024} KB, {len(lamps)} lamps, "
@@ -404,11 +414,14 @@ def bake(room: str, house: Path | None = None, out_: Path = OUT) -> None:
 
 if __name__ == "__main__":
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ask.add_argument("rooms", nargs="*", default=["Kitchen", "LivingRoom", "MovieRoom", "BasementBedroom", "Property"])
+    ask.add_argument("names", nargs="*", metavar="room")
+    ask.add_argument("--rooms", type=Path, default=ROOMS, help="a folder like ios/Rooms, such as pack.py's (private)")
     ask.add_argument("--house", type=Path, help="the real house, for Property (private)")
     ask.add_argument("--out", type=Path, default=OUT)
     said = ask.parse_args()
     if said.house and said.out.resolve().is_relative_to(ROOT):
         ask.error("the real house's shape is private: give an --out outside this repository")
-    for name in said.rooms:
-        bake(name, said.house if name == "Property" else None, said.out)
+    if said.rooms != ROOMS and said.out == OUT:
+        ask.error("--out too: rooms from elsewhere don't go among the hub's own")
+    for name in said.names or sorted(p.parent.name for p in said.rooms.glob("*/devices.json")):
+        bake(name, said.house if name == "Property" else None, said.out, said.rooms)

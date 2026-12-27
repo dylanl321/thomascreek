@@ -426,6 +426,18 @@ hub setting; 404 `not_set_up` without it. `features.house_guide` on `/v1/home` s
 | `GET /v1/house-guide/notes` | same | `{live, notes: {questions, answers, links, edits}}`; `live: false` is the last copy |
 | `PUT`, `DELETE /v1/house-guide/notes/{answers\|links\|edits}/{id}` | admin, adult | saves or removes one; 503 `not_saved` while the site is away |
 
+## House rooms (`hub/houserooms.py`, `routes/houserooms.py`)
+
+The dollhouse rooms of this house that the iPhone app doesn't carry itself: a real home's shape stays on its hub. Made with
+`models/dollhouse/rooms`. A room is a row of `ios/Rooms/catalog.json` and the files of its folder.
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /v1/house-rooms` | admin, adult, child | `{version, rooms: [{id, title, symbol, order, model, devices, mapping, appearance, life?, views, files: [{path, sha, bytes}]}]}` |
+| `GET /v1/house-rooms/file/{sha}` | same | one listed file, gzipped when asked; 404 `changed` when its room was just updated |
+| `PUT /v1/agent/house-rooms/{id}` | agent login, `scans.layout`, home only | `{room: the row, files: {name: base64}}`; 400 `bad_room` says why it can't be used |
+| `DELETE /v1/agent/house-rooms/{id}` | same | takes the room away |
+
 ## House layout (admin, `home.layout`)
 
 | Method | Path | Body | Notes |

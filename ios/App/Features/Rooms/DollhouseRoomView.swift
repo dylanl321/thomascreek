@@ -11,7 +11,8 @@ struct DollhouseRoomView: View {
             DollhouseRoomPage(room: room).id(room.id)   // a new room from a deep link gets its own scene
         } else {
             ContentUnavailableView("This room doesn't have a model yet", systemImage: "cube.transparent",
-                                    description: Text("Add it to Rooms/catalog.json when the model is ready."))
+                                    description: Text("Rooms the hub has a model of show here once this phone has fetched them."))
+                .task { await DollhouseStore.shared.sync() }
         }
     }
 }
@@ -57,14 +58,14 @@ private struct DollhouseRoomPage: View {
                     if room.isProperty {
                         roomLinks
                     } else {
-                        SectionHeader("Climate", live: climate != nil)
+                        if climate != nil || !room.fromHub { SectionHeader("Climate", live: climate != nil) }
                         if let climate {
                             ClimateCard(device: climate)
-                        } else {
+                        } else if !room.fromHub {
                             NotSetUpCard(symbol: "thermometer.medium", title: "Climate",
                                          note: "Set climate_entity_id in this room's hub-mapping.json.")
                         }
-                        advanced
+                        if inHub { advanced }
                     }
                 }
                 .screen()
@@ -87,7 +88,7 @@ private struct DollhouseRoomPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { LivePill() }
-            if !room.isProperty {
+            if !room.isProperty, inHub {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Advanced") { router.go(.room(room.mapping.roomId)) }
                 }
@@ -251,6 +252,9 @@ private struct DollhouseRoomPage: View {
             }
         }
     }
+
+    /// A hallway or a closet has a model but no room screen: Home Assistant doesn't know it as a room.
+    private var inHub: Bool { !room.mapping.roomId.hasPrefix("scan:") }
 
     private var advanced: some View {
         Button { router.go(.room(room.mapping.roomId)) } label: {

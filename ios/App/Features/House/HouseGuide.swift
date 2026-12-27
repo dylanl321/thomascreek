@@ -103,7 +103,7 @@ final class HouseGuide {
         }
     }
 
-    nonisolated private static func metered() async -> Bool {
+    nonisolated static func metered() async -> Bool {
         await withCheckedContinuation { done in
             let m = NWPathMonitor()
             m.pathUpdateHandler = { p in

@@ -12,6 +12,7 @@ models/dollhouse/
   kitchen/                kitchen, dining booth, and laundry, plus two reference photos
   movie-room/             basement theater
   basement-bedroom/       basement bedroom, plus photo.png and sconce_ref.jpg
+  rooms/                  a kit that draws a room from its plan, for the phone and the wall tablets (rooms/README.md)
   scanned/                rooms and the whole-house floor plan made from Room Scanner scans (scanned/README.md)
 ```
 
