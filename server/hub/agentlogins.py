@@ -87,10 +87,10 @@ def seed_from_env(db: Any, value: str | None = None) -> list[str]:
     grown = False
     for item in (v.strip() for v in value.split(",")):
         name, _, digest = item.rpartition(":")
-        name, _, only = name.partition("=")
+        name, narrow, only = name.partition("=")
         wanted = [s.strip() for s in only.split("+") if s.strip()]
-        if any(s not in SCOPES for s in wanted):
-            continue
+        if any(s not in SCOPES for s in wanted) or (narrow and not wanted):
+            continue  # a misspelt or missing scope never becomes a login that can do everything
         digest = digest.strip().lower()
         if not name.strip() or not re.fullmatch(r"[0-9a-f]{64}", digest):
             continue
