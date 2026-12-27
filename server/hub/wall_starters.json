@@ -3791,6 +3791,284 @@
    "bar": "pictures",
    "page_icon": "☀️"
   },
+  "play_day": {
+   "name": "Kids: a room they share",
+   "room": null,
+   "kids": true,
+   "theme": "kid_day",
+   "background": {
+    "kind": "gradient",
+    "colors": [
+     "#8fd3ff",
+     "#d9f3ff",
+     "#fff3cf"
+    ],
+    "angle": 180,
+    "motion": "bubbles",
+    "dim": 0,
+    "blur": 0,
+    "glass": 0.9
+   },
+   "layout": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
+     "w": 4,
+     "h": 2,
+     "params": {
+      "face": "bold"
+     }
+    },
+    {
+     "tile": "weather",
+     "x": 0,
+     "y": 2,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "my_lights",
+     "x": 0,
+     "y": 4,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "call_grownup",
+     "x": 0,
+     "y": 6,
+     "w": 4,
+     "h": 2
+    },
+    {
+     "tile": "my_day",
+     "x": 4,
+     "y": 0,
+     "w": 4,
+     "h": 5
+    },
+    {
+     "tile": "days_until",
+     "x": 4,
+     "y": 5,
+     "w": 4,
+     "h": 3
+    },
+    {
+     "tile": "kid_timer",
+     "x": 8,
+     "y": 0,
+     "w": 4,
+     "h": 5
+    },
+    {
+     "tile": "kid_stars",
+     "x": 8,
+     "y": 5,
+     "w": 4,
+     "h": 3
+    }
+   ],
+   "page_name": "Today",
+   "pages": [
+    {
+     "name": "Fun",
+     "icon": "🎲",
+     "layout": [
+      {
+       "tile": "kid_quiz",
+       "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 5
+      },
+      {
+       "tile": "kid_move",
+       "x": 0,
+       "y": 5,
+       "w": 7,
+       "h": 3
+      },
+      {
+       "tile": "kid_joke",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 4
+      },
+      {
+       "tile": "kid_fact",
+       "x": 7,
+       "y": 4,
+       "w": 5,
+       "h": 4
+      }
+     ]
+    },
+    {
+     "name": "Our jobs",
+     "icon": "⭐",
+     "layout": [
+      {
+       "tile": "chores",
+       "x": 0,
+       "y": 0,
+       "w": 7,
+       "h": 8,
+       "params": {
+        "style": "big"
+       }
+      },
+      {
+       "tile": "kid_stars",
+       "x": 7,
+       "y": 0,
+       "w": 5,
+       "h": 4
+      },
+      {
+       "tile": "countdown",
+       "x": 7,
+       "y": 4,
+       "w": 5,
+       "h": 4,
+       "params": {
+        "target": "my_bedtime"
+       }
+      }
+     ]
+    },
+    {
+     "name": "Our week",
+     "icon": "📅",
+     "layout": [
+      {
+       "tile": "my_week",
+       "x": 0,
+       "y": 0,
+       "w": 4,
+       "h": 8
+      },
+      {
+       "tile": "forecast",
+       "x": 4,
+       "y": 0,
+       "w": 8,
+       "h": 3
+      },
+      {
+       "tile": "meals",
+       "x": 4,
+       "y": 3,
+       "w": 4,
+       "h": 5
+      },
+      {
+       "tile": "games",
+       "x": 8,
+       "y": 3,
+       "w": 4,
+       "h": 3
+      },
+      {
+       "tile": "trips",
+       "x": 8,
+       "y": 6,
+       "w": 4,
+       "h": 2
+      }
+     ]
+    },
+    {
+     "name": "This room",
+     "icon": "💡",
+     "layout": [
+      {
+       "tile": "room",
+       "x": 0,
+       "y": 0,
+       "w": 6,
+       "h": 8
+      },
+      {
+       "tile": "my_colors",
+       "x": 6,
+       "y": 0,
+       "w": 6,
+       "h": 3
+      },
+      {
+       "tile": "scenes",
+       "x": 6,
+       "y": 3,
+       "w": 6,
+       "h": 2
+      },
+      {
+       "tile": "now_playing",
+       "x": 6,
+       "y": 5,
+       "w": 6,
+       "h": 3
+      }
+     ]
+    }
+   ],
+   "idle": {
+    "after_s": 180,
+    "dim": 0,
+    "background": {
+     "kind": "sky",
+     "motion": "weather",
+     "glass": 0.55,
+     "dim": 0.05,
+     "blur": 0
+    },
+    "style": "clock",
+    "shows": [
+     "weather",
+     "days_until"
+    ],
+    "face": "bold",
+    "layout": [
+     {
+      "tile": "clock",
+      "x": 2,
+      "y": 1,
+      "w": 8,
+      "h": 3,
+      "params": {
+       "bare": true,
+       "style": "hero",
+       "face": "bold"
+      }
+     },
+     {
+      "tile": "weather",
+      "x": 0,
+      "y": 4,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "days_until",
+      "x": 6,
+      "y": 4,
+      "w": 6,
+      "h": 4,
+      "params": {
+       "bare": true
+      }
+     }
+    ]
+   },
+   "bar": "pictures",
+   "page_icon": "☀️"
+  },
   "kid_morning": {
    "name": "Kids: school morning",
    "room": null,

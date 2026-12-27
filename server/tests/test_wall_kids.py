@@ -114,6 +114,86 @@ def test_a_room_called_after_a_child_is_theirs_and_a_choice_wins(hub, home_clien
     assert kids.choice("robins") is None and kids.kids_in(["robins"])
 
 
+# ---------------------------------------------------------------- a room the kids share
+
+@pytest.fixture
+def playroom(hub, home_client, people):
+    """The tablet in the playroom, for both children."""
+    hub.config.hub.dry_run = False
+    robin = hub.db.add_person("Robin", "child")
+    hub.household.set_bedtime(people["theo"]["id"], time_="20:30", wake="07:00", enabled=True)
+    hub.household.set_bedtime(robin["id"], time_="21:00", wake="07:00", enabled=True)
+    ph = _tablet(hub, home_client, "Playroom Wall Tablet", "android-wall", area="kids_living_room")
+    ph.robin = robin
+    return ph
+
+
+def test_a_playroom_is_for_all_the_kids_and_never_opens_the_house(playroom, hub, people):
+    s = hub.subject_for(hub.db.device(playroom.device_id), True)
+    assert s.role == "child" and s.person_id is None and s.areas == ["kids_living_room"]
+    assert [k["name"] for k in hub.wall_kids.together(s)] == ["Robin", "Theo"]
+    for cap in ("doors", "cameras", "lights.all", "climate.all", "media.all", "systems", "appliances"):
+        assert not hub.policy.has(s, cap), cap
+    here, kitchen = _light(hub, "play_lamp", area="kids_living_room"), _light(hub, "kitchen_main", area="kitchen")
+    assert hub.actions.plan(s, "light.set", here, {"on": True}).decision.allowed
+    assert not hub.actions.plan(s, "light.set", kitchen, {"on": True}).decision.allowed
+    assert playroom.client.get("/v1/cameras", headers=playroom.h).status_code == 403
+
+
+def test_which_rooms_are_the_kids_by_name_and_a_choice_wins(hub, people):
+    kids = hub.wall_kids
+    hub.db.add_person("Robin", "child")
+    for room in ("playroom", "Play Room", "basement_playroom", "Kids Living Room", "childrens_room"):
+        assert len(kids.kids_in([room]) or []) == 2, room
+    for room in ("kitchen", "living_room", "display_room", "basement_main_room", "kidston_office"):
+        assert kids.kids_in([room]) is None, room
+    kids.choose("playroom", wallkids.EVERYONE)
+    assert kids.kids_in(["playroom"]) is None
+    kids.choose("sunroom", wallkids.ALL_KIDS)
+    assert len(kids.kids_in(["sunroom"])) == 2
+
+
+@pytest.mark.parametrize("when,want", [
+    ("2026-12-09T07:10:00", "play_day"), ("2026-12-09T16:00:00", "play_day"), ("2026-12-09T20:05:00", "play_day"),
+    ("2026-12-09T20:30:00", "kid_night"), ("2026-12-09T06:59:00", "kid_night")])
+def test_a_shared_screen_is_nobodys_own_list_and_sleeps_with_the_first_to_bed(playroom, hub, monkeypatch, when, want):
+    _at(hub, monkeypatch, when)
+    b = _get(playroom)
+    assert b["screen"]["id"] == want and not _tiles(b) & FULL
+    tiles = _get(playroom, "/v1/wall/data")["tiles"]
+    assert tiles and not any("couldn't read" in str(t.get("line")) for t in tiles.values()), tiles
+
+
+def test_a_shared_tablet_names_both_children(playroom, hub, people):
+    theo, robin = people["theo"]["id"], playroom.robin["id"]
+    hub.smart.chores = {theo: {"items": [{"id": "c-1", "title": "Feed the fish", "done": True, "waiting": False}]},
+                        robin: {"items": [{"id": "c-2", "title": "Tidy up", "done": False, "waiting": False}]}}
+    hub.home.calendar = [{"title": "Swimming", "who": "Theo", "start": "2026-12-09T17:00:00-05:00"},
+                         {"title": "Piano", "who": "Robin", "start": "2026-12-09T16:30:00-05:00"},
+                         {"title": "Movie night", "who": "Everyone", "start": "2026-12-09T18:00:00-05:00"},
+                         {"title": "Wrap the presents", "who": "Avery", "all_day": True}]
+    assert {(i["title"], i["who"]) for i in _tile(playroom, "chores")["items"]} == {
+        ("Feed the fish", "Theo"), ("Tidy up", "Robin")}
+    names = [r["name"] for r in _tile(playroom, "my_day")["card"]["rows"]]
+    assert [n for n in names if n in ("Piano", "Swimming", "Movie night")] == ["Piano", "Swimming", "Movie night"]
+    assert "Robin's bedtime" in names and "Theo's bedtime" in names and "Wrap the presents" not in names
+    assert [(r["name"], r["value"]) for r in _tile(playroom, "kid_stars")["card"]["rows"]] == [
+        ("Robin", "None yet"), ("Theo", "1 today")]
+    r = playroom.client.get("/v1/wall/page?ref=kid_stars:", headers=playroom.h)
+    assert r.status_code == 200 and [x["title"] for x in r.json()["sections"]] == ["Robin", "Theo"], r.text
+
+
+def test_the_page_offers_all_the_kids_together(playroom, hub, people, home_client, monkeypatch):
+    monkeypatch.setattr(hub.ha, "render", _no_fully(monkeypatch))
+    csrf = _sign_in(people, home_client)
+    page = home_client.get("/admin/wall").text
+    assert "Kids' version for" in page and "All the kids together" in page
+    for who, role in (("everyone", "tablet"), ("kids", "child")):
+        home_client.post("/admin/wall/who", follow_redirects=False,
+                         data={"csrf": csrf, "device": playroom.device_id, "who": who})
+        assert hub.subject_for(hub.db.device(playroom.device_id), True).role == role
+
+
 def test_the_tablet_never_says_the_child_is_home(theo, hub, monkeypatch):
     seen = []
     monkeypatch.setattr(hub.household.wifi, "saw_at_home", lambda *a, **k: seen.append(a))
@@ -125,7 +205,7 @@ def test_the_tablet_never_says_the_child_is_home(theo, hub, monkeypatch):
 
 def test_every_kids_screen_holds_only_what_a_child_may_see():
     kids = {k: v for k, v in STARTERS.items() if is_kids(v)}
-    assert set(kids) == {"kid_day", "little_day", "kid_morning", "kid_bedtime", "kid_night"}
+    assert set(kids) == {"kid_day", "little_day", "play_day", "kid_morning", "kid_bedtime", "kid_night"}
     for sid, sc in kids.items():
         assert not _tiles({"screen": sc}) & FULL, sid
 
