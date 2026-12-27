@@ -161,8 +161,9 @@ def test_schedules_turn_tvs_on_and_start_a_scene(hub, home_client, people, monke
     dylan.client.put(f"/v1/ambient/schedules/{sid}", headers=dylan.h, json={"days": [5]})
     assert asyncio.run(schedules.tick(datetime(2026, 12, 13, 17, 31, tzinfo=TZ))) == []       # Sunday
     assert asyncio.run(schedules.tick(datetime(2026, 12, 12, 18, 30, tzinfo=TZ))) == []       # an hour late
-    # Try it now, then delete it. "Now" is the same December evening, whatever day the suite runs.
-    monkeypatch.setattr(hub.ambient, "_now", lambda now: now or DECEMBER)
+    # Try it now, on a December evening whatever the real date (Christmas scenes end after Dec 26), then delete it.
+    clock = hub.ambient._now
+    monkeypatch.setattr(hub.ambient, "_now", lambda now: clock(now or DECEMBER))
     tried = dylan.client.post(f"/v1/ambient/schedules/{sid}/run", headers=dylan.h).json()
     assert tried["tvs"][0]["scene"] == "cabinJazz01"
     assert dylan.client.delete(f"/v1/ambient/schedules/{sid}", headers=dylan.h).json() == {"ok": True}
