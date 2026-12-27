@@ -27,6 +27,12 @@ final class Outbox {
     var pending: Int { items.count }
     var visible: [Item] { items.filter { $0.label != nil } }
     private var flushing = false
+    private var generation = 0
+
+    func shoppingItems(in listID: String) -> [Item] {
+        guard HubClient.viewAs == nil else { return [] }
+        return visible.filter { $0.path == "/v1/shopping/\(listID)/items" && $0.method == nil }
+    }
 
     private var file: URL { OfflineCache.root.appendingPathComponent("outbox.json") }
 
@@ -36,15 +42,25 @@ final class Outbox {
     /// Other errors (not allowed, bad request) are thrown so the screen can say so.
     @discardableResult
     func send(_ path: String, _ body: [String: Any] = [:], label: String?) async throws -> Bool {
+        try await sendOrQueue(path, body, label: label) != nil
+    }
+
+    /// A nil reply means queued. Shopping also needs to distinguish practice mode from a real save.
+    func sendOrQueue(_ path: String, _ body: [String: Any], label: String?) async throws -> Data? {
+        let started = generation
+        let preview = HubClient.viewAs
         let data = try JSONSerialization.data(withJSONObject: body)
         do {
-            _ = try await HubClient.shared.raw("POST", path, body: data)
-            return true
+            let reply = try await HubClient.shared.raw("POST", path, body: data)
+            guard generation == started else { throw HubClient.HubError.cancelled }
+            return reply
         } catch HubClient.HubError.unreachable {
+            guard generation == started else { throw HubClient.HubError.cancelled }
+            guard preview == nil, HubClient.viewAs == nil else { throw HubClient.HubError.unreachable }
             items.append(Item(path: path, body: data, label: label))
             save()
             HomeStore.shared.markUnreachable()
-            return false
+            return nil
         }
     }
 
@@ -69,24 +85,33 @@ final class Outbox {
     func flush() async {
         guard !flushing, !items.isEmpty else { return }
         flushing = true; defer { flushing = false }
+        let started = generation
         var sent: [String] = []
-        while let first = items.first {
+        var failed = 0
+        while let first = items.first, HubClient.viewAs == nil {
+            let delivered: Bool
             do {
-                _ = try await HubClient.shared.raw(first.method ?? "POST", first.path, body: first.body)
-                if let l = first.label { sent.append(l) }
-                items.removeFirst()
+                let reply = try await HubClient.shared.raw(first.method ?? "POST", first.path, body: first.body)
+                delivered = (try? HubClient.decoder.decode(ActionReply.self, from: reply))?.dryRun != true
             } catch HubClient.HubError.unreachable {
                 break
             } catch HubClient.HubError.cancelled {
-                break   // try again next time; it wasn't refused
+                break
             } catch {
-                // The hub said no (it changed while we were away). Drop it rather than retry forever.
-                items.removeFirst()
+                delivered = false
             }
+            // A discard or owner change during the request must never consume the next person's item.
+            guard started == generation else { return }
+            guard items.first?.id == first.id else { continue }
+            if let label = first.label {
+                if delivered { sent.append(label) } else { failed += 1 }
+            }
+            items.removeFirst()
             save()
         }
-        save()
-        if !sent.isEmpty {
+        if failed > 0 {
+            HomeStore.shared.show("Some offline changes weren’t confirmed", "Check your changes before trying again.", isError: true)
+        } else if !sent.isEmpty {
             HomeStore.shared.show("Home is back", sent.count == 1 ? "Sent: \(sent[0])" : "Sent \(sent.count) changes made offline")
         }
     }
@@ -102,5 +127,8 @@ final class Outbox {
     }
 
     /// The owner changed: what was waiting belonged to someone else.
-    func reset() { items = []; load() }
+    func reset() {
+        generation += 1
+        items = []
+    }
 }
