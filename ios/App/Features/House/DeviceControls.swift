@@ -7,6 +7,8 @@ struct DeviceTile: View {
     @Environment(Router.self) private var router
     let device: DeviceItem
     var big = false
+    /// Where the tile is shown, longest name first: left off the front of a light's name.
+    var places: [String] = []
     @State private var detail = false
     @State private var askWater = false
     @State private var steaming: DeviceItem?
@@ -31,9 +33,9 @@ struct DeviceTile: View {
         let d = device
         switch d.kind {
         case .light:
-            StateTile(symbol: d.isOn ? "lightbulb.fill" : "lightbulb", title: d.name,
+            StateTile(symbol: d.isOn ? "lightbulb.fill" : "lightbulb", title: d.name.dropping(places: places),
                       detail: d.isAvailable ? (d.isOn ? d.brightness.map { "\(Int($0))%" } ?? "On" : "Off") : "Not responding",
-                      on: d.isOn, tint: Color(hexString: d["color"]?.string) ?? Theme.warn, big: big) { toggle("light.set") }
+                      on: d.isOn, tint: Color.lampTint(d["color"]?.string) ?? Theme.warn, big: big) { toggle("light.set") }
         case .fan:
             StateTile(symbol: "fan.fill", title: d.name, detail: d.isOn ? (d["speed"]?.string?.capitalized ?? "On") : "Off",
                       on: d.isOn, tint: Theme.accent, big: big) { toggle("fan.set") }

@@ -236,7 +236,7 @@ struct EventCard: View {
                 HubImage(path: event.thumbUrl ?? event.snapshotUrl) {
                     Theme.card2.overlay(Image(systemName: event.symbol).foregroundStyle(Theme.dim))
                 }
-                .frame(maxWidth: .infinity).frame(height: 96)
+                .frame(height: 96).frame(minWidth: 0, maxWidth: .infinity)     // an extra wide picture stays in its tile
                 .clipped()
                 Label(event.title, systemImage: event.symbol)
                     .font(.caption2.weight(.bold)).labelStyle(.titleAndIcon)

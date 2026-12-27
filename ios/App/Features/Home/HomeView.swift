@@ -195,7 +195,8 @@ struct HeroHeader: View {
             HubImage(path: "/v1/assets/header", onImage: { art = $0 }) {
                 Image("HomeHeader").resizable().scaledToFill()
             }
-            .frame(height: height).frame(maxWidth: .infinity).clipped()
+            // minWidth 0: without it the picture's own width, wider than the screen, stretched every card under it.
+            .frame(height: height).frame(minWidth: 0, maxWidth: .infinity).clipped()
             .onLongPressGesture(minimumDuration: 0.7) { CatDirector.shared.perform(.briDash) }
             .overlay { if let live { HeroSky(weather: live, art: art) } }
             // A bright sky needs a little more shade under the date and the greeting.

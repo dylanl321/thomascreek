@@ -77,6 +77,18 @@ struct MoreButton: View {
 // MARK: - Tiles
 
 /// A lit tile is on, a dim tile is off, with the value in words.
+extension String {
+    /// A name without the place it's shown in ("Basement Main Room Overhead" on that room's page is "Overhead").
+    /// Left whole when little or nothing would remain.
+    func dropping(places: [String]) -> String {
+        for p in places where !p.isEmpty && lowercased().hasPrefix(p.lowercased() + " ") {
+            let rest = dropFirst(p.count + 1).trimmingCharacters(in: .whitespaces)
+            if rest.count > 2, rest.contains(where: \.isLetter) { return rest }
+        }
+        return self
+    }
+}
+
 struct StateTile: View {
     let symbol: String
     let title: String
@@ -96,7 +108,8 @@ struct StateTile: View {
                     .symbolEffect(.bounce, value: taps)
                     .accessibilityHidden(true)   // VoiceOver read the symbol's name ("Two Hi-Fi Speakers, Filled", #481)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(big ? Theme.kidFont(20, .semibold) : .subheadline.weight(.semibold)).lineLimit(1)
+                    // Names in a room often start alike ("Bed Segment 1", "Bed Segment 2"): keep the end readable.
+                    Text(title).font(big ? Theme.kidFont(20, .semibold) : .subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                     Text(detail).font(big ? .body : .caption).foregroundStyle(on ? Theme.litFg.opacity(0.7) : Theme.dim).lineLimit(1)
                 }
             }

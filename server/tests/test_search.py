@@ -121,6 +121,27 @@ def test_plex_rated_for_children_and_slow_sources_pending(hub, people, home_clie
     assert "media" in r.json()["pending"]
 
 
+def test_quick_answers_at_once_and_the_second_ask_joins_the_first(hub, people, home_client, monkeypatch):
+    hub.config.plex.url = "http://plex.test"
+    hub.config.plex.enabled = True
+    asks = []
+
+    async def slow(q, limit=30):
+        asks.append(q)
+        await asyncio.sleep(0.6)
+        return [{"id": "1", "title": "Kitchen Wars", "kind": "show", "rating": "TV-Y", "year": 2018}]
+
+    monkeypatch.setattr(hub.plex, "search", slow)
+    monkeypatch.setattr(engine, "QUICK_S", 0.05)
+    engine._cache.clear()
+    h = people["phones"]["Dylan"].h
+    first = home_client.get("/v1/search", params={"q": "kitchen", "quick": "true"}, headers=h).json()
+    assert "room" in _types(first) and "media" not in _types(first) and "media" in first["pending"]
+    rest = home_client.get("/v1/search", params={"q": "kitchen", "types": ",".join(first["pending"])}, headers=h).json()
+    assert [i["title"] for i in _types(rest)["media"]["items"]] == ["Kitchen Wars"] and rest["pending"] == []
+    assert asks == ["kitchen"]
+
+
 def test_matching_and_questions():
     ws = engine.words("Basement calm")
     assert engine.score(ws, "Basement Calm") > engine.score(ws, "Basement Main Room Calm Lights")

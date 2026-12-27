@@ -153,9 +153,12 @@ struct DollhouseTile: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
     let room: DollhouseRoom
+    /// The page's own name ("Basement"), left off a title that starts with it: "Basement Bathroom" and "Basement Bedroom"
+    /// were both cut to "Basement B…".
+    var within: String? = nil
 
     var body: some View {
-        SectionTile(symbol: room.symbol, title: room.title, detail: detail) { router.go(.dollhouse(room.id)) }
+        SectionTile(symbol: room.symbol, title: room.title.dropping(places: [within ?? ""]), detail: detail) { router.go(.dollhouse(room.id)) }
             .frame(width: 124)
     }
 
@@ -230,7 +233,7 @@ struct RoomDetailView: View {
                         .font(.subheadline.weight(.medium))
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                        ForEach(lights) { DeviceTile(device: $0) }
+                        ForEach(lights) { DeviceTile(device: $0, places: [room?.name ?? ""]) }
                     }
                 }
                 ForEach(climate) { d in

@@ -361,26 +361,37 @@ struct SearchView: View {
         filter = "all"
         guard !q.isEmpty else { results = nil; titles = nil; local = []; loading = false; return }
         local = LocalSearch.run(q, store: store)
+        loading = true      // from the first letter, so "Nothing for…" never shows before anyone has looked
+        failed = false
         if !force {
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled else { return }
         }
-        loading = true
-        failed = false
         defer { if !Task.isCancelled { loading = false } }
-        if q.count >= 2 {
-            titles = await hubQuiet("title search", { try await HubClient.shared.get("/v1/titles/search", ["q": q]) })
-        } else { titles = nil }
+        // The films and the house are asked for together: one after the other, a search took three seconds.
+        async let films: Void = searchTitles(q)
+        await searchHouse(q)
+        await films
+    }
+
+    private func searchTitles(_ q: String) async {
+        guard q.count >= 2 else { titles = nil; return }
+        let found: TitlePage? = await hubQuiet("title search", { try await HubClient.shared.get("/v1/titles/search", ["q": q]) })
+        if !Task.isCancelled { titles = found }
+    }
+
+    private func searchHouse(_ q: String) async {
         do {
-            var r: SearchResults = try await HubClient.shared.get("/v1/search", ["q": q])
+            // The house first, at once; then what the hub is still waiting for (it goes on with the same question).
+            var r: SearchResults = try await HubClient.shared.get("/v1/search", ["q": q, "quick": "true"])
             guard !Task.isCancelled else { return }
             results = r
-            // Sources slower than the hub's budget: ask once more for just those.
-            if let p = r.pending, !p.isEmpty {
-                try? await Task.sleep(for: .milliseconds(900))
-                guard !Task.isCancelled else { return }
-                let more: SearchResults = try await HubClient.shared.get("/v1/search", ["q": q, "types": p.joined(separator: ",")])
-                guard !Task.isCancelled else { return }
+            for _ in 0..<3 {
+                guard let p = r.pending, !p.isEmpty else { break }
+                let more: SearchResults? = await hubQuiet("search", {
+                    try await HubClient.shared.get("/v1/search", ["q": q, "types": p.joined(separator: ",")])
+                })
+                guard !Task.isCancelled, let more else { return }     // what was found so far stays
                 let have = Set(r.groups.map(\.type))
                 r.groups += more.groups.filter { !have.contains($0.type) }
                 r.groups.sort { ($0.items.first?.score ?? 0) > ($1.items.first?.score ?? 0) }
