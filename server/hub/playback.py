@@ -5,8 +5,11 @@ import time
 from typing import Any
 
 from .home import iso
+from .tvapp_common import COMMAND_TTL_S
 
 ACTIVE = ("sent", "received")
+START_S = 35    # from taking a title to its picture, the same wait as the wall's (hub/wallmedia.py)
+PRESS_S = 10    # a button, or a stop
 WORDS = {"sent": "Waiting for the player", "received": "Player received the request",
          "failed": "Player couldn't do that. Try again.", "timed_out": "No confirmation. Check the player.",
          "started": "Playing", "paused": "Paused", "resumed": "Resumed", "stopped": "Stopped",
@@ -48,7 +51,8 @@ def begin(app: Any, target: str, command: dict[str, Any]) -> None:
            "repeat": bool(old.get("phase") in ACTIVE or identity(command) in (identity(on), old.get("expected"))),
            "remote": bool(button),
            "position": command.get("position_s"), "paused": on.get("paused"),
-           "deadline": now + (30 if action == "play" else 10)}
+           # A TV that is asleep takes its title as long as the queue offers it. The wait for a picture starts then.
+           "deadline": now + (COMMAND_TTL_S if action == "play" else PRESS_S)}
     if old.get("phase") in ACTIVE:
         row["superseded"] = old["id"]
     app.db.kv_set("playback.v1." + target, row)
@@ -58,7 +62,15 @@ def transition(app: Any, target: str, cid: str, phase: str) -> None:
     row = current(app, target)
     if row.get("id") == cid and row["phase"] in ACTIVE and row["phase"] != phase:
         row["phase"] = phase
+        if phase == "received":
+            row["deadline"] = time.time() + (START_S if row["action"] == "play" else PRESS_S)
         app.db.kv_set("playback.v1." + target, row)
+
+
+def older(report: dict[str, Any]) -> bool:
+    """From a TV app that can't tell delivery from a picture. It repeats its last command's result in every heartbeat
+    and never says `command_observed`; a newer app says false with a delivery and true with the picture."""
+    return bool(report.get("command_id")) and report.get("command_observed") is None
 
 
 def observe(app: Any, target: str, on: Any, report: dict[str, Any]) -> None:
@@ -66,7 +78,19 @@ def observe(app: Any, target: str, on: Any, report: dict[str, Any]) -> None:
     if row.get("phase") not in ACTIVE:
         return
     cid = row["id"]
-    if report.get("command_id"):
+    seen = report.get("command_id") == cid and report.get("command_observed") is True
+    if older(report):
+        if report["command_id"] == cid:
+            if not report.get("command_ok"):
+                transition(app, target, cid, "failed")
+                return
+            # Its first word may still carry the picture from before the command; the ones after it don't.
+            seen = bool(row.get("told"))
+            transition(app, target, cid, "received")
+            row = current(app, target)
+            if not seen:
+                app.db.kv_set("playback.v1." + target, dict(row, told=True))
+    elif report.get("command_id"):
         # Some clients send the previous picture with their delivery result.
         if report["command_id"] != cid:
             return
@@ -77,16 +101,16 @@ def observe(app: Any, target: str, on: Any, report: dict[str, Any]) -> None:
             transition(app, target, cid, "received")
         if not report.get("command_observed"):
             return
-    explicit = report.get("command_id") == cid and report.get("command_observed") is True
     action = row["action"]
     if action == "stop":
-        if (explicit or row["phase"] == "received") and "playing" in report and report["playing"] is None:
+        idle = report.get("playing") is None and ("playing" in report or (seen and older(report)))
+        if (seen or row["phase"] == "received") and idle:
             transition(app, target, cid, "stopped")
         return
     if not on or not report.get("foreground", True) or not row["expected"] or row["expected"] != identity(on):
         return
     if action == "play":
-        if not on.get("paused") and (explicit or (not row["repeat"] and
+        if not on.get("paused") and (seen or (not row["repeat"] and
                                                 (row["phase"] == "received" or row["remote"]))):
             transition(app, target, cid, "started")
     elif action == "seek":

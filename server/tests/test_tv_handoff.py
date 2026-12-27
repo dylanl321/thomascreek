@@ -97,6 +97,38 @@ def test_handoff_resumes_on_the_other_tv_then_stops_the_first(hub, home_client, 
     assert by_player.status_code == 404 and by_player.json()["message"]
 
 
+def test_a_move_with_one_login_frees_it_when_the_other_tv_answers(hub, home_client, people):
+    from hub import iptvplay
+    from tests.test_tv_phone import _login
+
+    office, bed = _two_tvs(hub, home_client)
+    hub.tv_catalog.ingest(vod=[{"stream_id": 101, "name": "Kids Movie", "category_id": "4"}],
+                          vod_categories=[{"category_id": "4", "category_name": "Kids"}])
+    _login(hub)
+    film = "vod:thomas-creek:101"
+    clock = Clock()
+    source = _auth(_token(home_client, office, clock)["access_token"])
+    dest = _auth(_token(home_client, bed, clock, BED)["access_token"])
+    dylan = people["phones"]["Dylan"]
+
+    def move():
+        home_client.post("/v1/tv/state", headers=source, json={"playing": {"movie_id": film, "position_s": 60}})
+        rooms = {"from_device": TV_ID, "to_device": BED}
+        said = dylan.client.post("/v1/tv/handoff", headers=dylan.h, json=rooms).json()
+        assert said["pending"] is True and not hub.tv_app.pending_commands(TV_ID)
+        return said
+
+    assert "stays on until then" in move()["message"], "nobody holds the login: the first TV can wait"
+    assert iptvplay.lease(hub, film, TV_ID) and len(iptvplay.logins(hub)) == 1
+    said = move()
+    assert "takes over" in said["message"]
+    assert not iptvplay.tune(hub, film, BED)["ok"]
+    acked = home_client.post("/v1/tv/commands/ack", headers=dest, json={"ids": [said["command_id"]]})
+    assert acked.json() == {"ok": True, "acked": 1}
+    assert [c["action"] for c in hub.tv_app.pending_commands(TV_ID)] == ["stop"]
+    assert iptvplay.tune(hub, film, BED)["ok"]
+
+
 def test_title_only_heartbeat_cannot_identify_a_queued_show(hub, home_client, people):
     _two_tvs(hub, home_client)
     dylan = people["phones"]["Dylan"]

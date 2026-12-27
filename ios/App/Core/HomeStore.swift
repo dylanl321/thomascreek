@@ -683,7 +683,8 @@ final class HomeStore {
         let owner = me?.person.id
         Task {
             var target: String?
-            for delay in [1, 2, 4, 5, 8, 11] {
+            // The hub offers a title for two minutes (a TV may have to wake) and then waits 35 s for its picture.
+            for delay in [1, 2, 4, 5, 8] + Array(repeating: 10, count: 14) {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 guard owner == me?.person.id, previewing == nil else { return }
                 let result = await hubLoad { try await HubClient.shared.fetch("/v1/tv/devices", as: TVDeviceList.self) }

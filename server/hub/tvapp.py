@@ -160,12 +160,16 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         if tv is None or tv.get("status") != "approved":
             raise TvAppError(401, "revoked", "This TV was removed on the hub")
         command = _command_result(body)
-        if command is not None:
+        if command is not None and not playback.older(body):
             state = playback.current(self, install_id)
             if (not state or state["id"] != command["id"] or not body.get("command_observed")
                     or not command["ok"] or state["phase"] in ("failed", "timed_out", "superseded")):
                 # A delivery receipt may carry a stale picture. Keep the existing picture and timestamp.
                 playback.observe(self, install_id, playing, body)
+                if state and state["id"] == command["id"]:
+                    tv["last_command"] = command
+                    tvs[install_id] = tv
+                    self._save_tvs(tvs)
                 return dict(self.watch_event(install_id), command=command)
         exits = health.pop("exits", None) or []
         tv.update(playing=playing, foreground=foreground, health=health, state_at=now, last_seen_at=now)

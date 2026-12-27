@@ -1,14 +1,16 @@
 """Move what's playing from one TV to another.
 
 The phone asks once. The hub reads where the show is, tells the other TV to
-start there, then tells the first TV to stop. Rooms and TVs are the ones
-already enrolled. Nothing here needs a setting.
+start there, and once it plays tells the first TV to stop. When both need the
+one free provider login, the first TV stops as soon as the other has taken the
+title. Rooms and TVs are the ones already enrolled. Nothing here needs a setting.
 """
 
 from __future__ import annotations
 
 from . import playback
 
+import asyncio
 import time
 from typing import Any
 
@@ -16,9 +18,10 @@ from .actions import ActionError
 from .policy import Subject, Target
 from .state import Hub
 from .tvapp import TvAppError
+from .tvapp_common import COMMAND_TTL_S
 from .tvcontrol import with_artwork
 from .tvonnow import on_now
-from . import tvwho
+from . import iptvplay, tvwho
 
 KV_RANK = "tv.handoff.rank"
 ONLINE_S = 120
@@ -142,16 +145,20 @@ async def handoff(h: Hub, subject: Subject, from_device: str, to_device: str) ->
     title = params.get("title") or playing.get("name") or "It"
     where = dst.get("name") or "the other TV"
     cid = played.get("command_id")
+    played_id = next((str(playing[key]) for key in _IDENTITY if playing.get(key)), "")
+    # One login carries one stream. With no other free, the first TV has to let go before the second can start.
+    early = await asyncio.to_thread(iptvplay.must_free, h, played_id, src_id, dst_id)
     if cid and not played.get("dry_run"):
         # Never replay a stop after a hub restart. Only the live transfer may finish it.
         h.tv_app.handoffs[dst_id] = {
             "id": cid, "source": src_id, "binding": playback.binding(src),
             "item": playback.identity(playing), "source_command": playback.current(h.tv_app, src_id).get("id"),
             "tv": subject.tv_id, "device": subject.device_id, "person": subject.person_id, "home": subject.at_home,
-            "until": time.time() + 30,
+            "until": time.time() + COMMAND_TTL_S + playback.START_S, "early": early,
         }
     return {"ok": True, "moved": False, "pending": bool(cid), "command_id": cid,
             "message": f"Would move {title} to {where}" if played.get("dry_run") else
+                       f"Moving {title} to {where}. The first TV stops when {where} takes over." if early else
                        f"Waiting for {where} to start {title}. The first TV stays on until then.",
             "from": src_id, "to": dst_id, "dry_run": bool(played.get("dry_run"))}
 
@@ -162,10 +169,12 @@ async def finish(h: Hub, dst: str) -> None:
     if not move:
         return
     state = playback.current(h.tv_app, dst)
-    if state.get("id") == move["id"] and state["phase"] in playback.ACTIVE and move["until"] > time.time():
+    due = ("received", "started") if move["early"] else ("started",)
+    if (state.get("id") == move["id"] and state["phase"] in playback.ACTIVE and state["phase"] not in due
+            and move["until"] > time.time()):
         return
     del h.tv_app.handoffs[dst]
-    if state.get("id") != move["id"] or state["phase"] != "started" or move["until"] <= time.time():
+    if state.get("id") != move["id"] or state["phase"] not in due or move["until"] <= time.time():
         return
     if move["tv"]:
         origin = h.tv_app.tvs().get(move["tv"]) or {}

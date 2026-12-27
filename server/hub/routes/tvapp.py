@@ -795,7 +795,11 @@ class AckIn(BaseModel):
 async def tv_commands_ack(body: AckIn, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     """Drop commands the TV has applied. Unacked commands stay until they expire (2 minutes)."""
     install_id = _own_tv(c)
-    return {"ok": True, "acked": h.tv_app.ack_commands(install_id, body.ids)}
+    acked = h.tv_app.ack_commands(install_id, body.ids)
+    from .. import tvhandoff
+
+    await tvhandoff.finish(h, install_id)  # a move that needs the first TV's login frees it before this TV asks for one
+    return {"ok": True, "acked": acked}
 
 
 def _own_tv(c: Caller) -> str:
