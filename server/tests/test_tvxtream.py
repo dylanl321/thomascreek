@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from hub import tvxtream
 from hub.iptvplay import KV_SESSIONS
 from hub.main import XTREAM_PATHS, _RedactAccess, feed_only
-from tests.conftest import AWAY_IP
+from tests.conftest import AWAY_IP, HOME_IP
 from tests.test_tv_api import KID_TV, PASSWORD, TV_ID, Clock, Key, _enroll, _library
 from tests.test_tv_phone import SERVER, _login
 
@@ -465,6 +465,34 @@ def test_xtream_key_lives_in_vault_and_migrates_from_legacy_kv(hub):
     assert hub.vault.get(tvxtream.KEY) == legacy
     assert hub.db.kv_get(tvxtream.KEY) == ""
     assert tvxtream.password_for(hub, TV_ID, "thomas-creek") == migrated_pw
+
+
+def test_the_login_a_tv_is_given_works_whoever_asked_first(hub, home_client):
+    """Dec 27 2026: once one TV had used its login, the next settings any TV read carried a login that was refused."""
+    hub.db.kv_set(tvxtream.KEY, "b" * 64)  # as it was kept before the vault
+    before = tvxtream.hmac.new(b"b" * 64, f"xt:{TV_ID}:thomas-creek".encode(), hashlib.sha256).hexdigest()[:32]
+    keys = {}
+    for tv in (TV_ID, KID_TV):
+        _library(hub)
+        _login(hub)
+        keys[tv] = (Key(), Clock())
+        _enroll(home_client, keys[tv][0], tv, "A room")
+        hub.tv_app.set_tv(tv, status="approved", room="living_room", profile="adult")
+
+    def given(tv):
+        key, clock = keys[tv]
+        (row,) = _config(home_client, key, clock.next(), caps=[tvxtream.CAP], install_id=tv).json()["playlists"]
+        return row["username"], row["password"]
+
+    logins = {}
+    for tv in (TV_ID, KID_TV, TV_ID, KID_TV):
+        user, password = given(tv)
+        assert tvxtream.check(hub, user, password, HOME_IP[0])[0] == tv, "the login it was just given"
+        assert logins.setdefault(tv, password) == password, "and the same one every time"
+    assert logins[TV_ID] == before, "a login saved on a TV before the key moved still works"
+    # A second key left in the database by the hub that had this bug is cleared, and never used.
+    hub.db.kv_set(tvxtream.KEY, "c" * 64)
+    assert given(TV_ID)[1] == before and not hub.db.kv_get(tvxtream.KEY)
 
 
 def test_shelf_put_cleans_up_temp_files_on_failure(tmp_path, monkeypatch):
