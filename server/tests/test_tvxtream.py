@@ -510,3 +510,53 @@ def test_shelf_put_cleans_up_temp_files_on_failure(tmp_path, monkeypatch):
         pass
     assert not list((tmp_path / "shelf").glob("*.part"))
 
+
+
+def test_a_kids_tv_leaves_out_what_the_provider_files_under_kids_but_is_rated_for_teens(hub, home_client, people,
+                                                                                       monkeypatch):
+    from hub import kidcerts, kidratings
+
+    user, password = _ready(hub, home_client, KID_TV, profile="kids")
+    children = kidratings.children(hub)
+    kidratings.set_level(hub, children[0]["id"], "kid")
+    for other in children[1:]:
+        kidratings.set_level(hub, other["id"], "little")
+    certs = kidcerts.store(hub)
+    monkeypatch.setattr(certs, "can_look_up", lambda: True)
+    monkeypatch.setattr(certs, "kick", lambda: None)
+    now = time.time()
+    certs.known = {"tv:1": {"c": "TV-14", "t": now}, "tv:2": {"c": "TV-Y7", "t": now}, "tv:3": {"c": "TV-Y", "t": now},
+                   "movie:9": {"c": "PG-13", "t": now}, "movie:8": {"c": "G", "t": now}}
+    cats = [{"category_id": "40", "category_name": "Kids"}]
+    series = [{"series_id": n, "name": f"Show {n}", "category_id": "40", "tmdb": str(n), "rating": "8.1"}
+              for n in (1, 2, 3, 4)]
+    films = [{"stream_id": n, "name": f"Film {n}", "category_id": "40", "tmdb": str(n)} for n in (8, 9)]
+    live = [{"stream_id": 11, "name": "Cartoon Live", "category_id": "40"},
+            {"stream_id": 12, "name": "24/7 HAPPY TREE FRIENDS", "category_id": "40"}]
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        action = str(request.url.params.get("action"))
+        return httpx.Response(200, json=cats if action.endswith("_categories") else {
+            "get_series": series, "get_vod_streams": films, "get_live_streams": live}.get(action, {"info": {}}))
+
+    def ask(action: str, **more: str):
+        return home_client.get("/player_api.php",
+                               params={"username": user, "password": password, "action": action, **more})
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{SERVER}/player_api.php").side_effect = reply
+        assert [r["series_id"] for r in ask("get_series").json()] == [2, 3]  # not the teen one, nor the unknown one
+        assert "tv:4" in certs.pending  # the unknown one is looked up for the next time
+        assert [r["stream_id"] for r in ask("get_vod_streams").json()] == [8]
+        assert [r["stream_id"] for r in ask("get_live_streams").json()] == [11]
+        assert ask("get_series_info", series_id="1").status_code == 404
+        assert ask("get_series_info", series_id="2").status_code == 200
+        assert home_client.get(f"/movie/{user}/{password}/9.mp4", follow_redirects=False).status_code == 404
+        # A TV that opens as the little one holds only what that child may watch.
+        tvs = hub.tv_app.tvs()
+        little = next((c for c in children[1:]), children[0])
+        kidratings.set_level(hub, little["id"], "little")
+        tvs[KID_TV]["opens_as"] = little["id"]
+        hub.tv_app._save_tvs(tvs)
+        assert [r["series_id"] for r in ask("get_series").json()] == [3]
+        assert ask("get_series_info", series_id="2").status_code == 404
