@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import subprocess
 import time
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from hub.ambient_scenes import CATEGORIES, KV_CLIPS, season_category, video_id
+import pytest
+
+from hub.ambient_scenes import CATEGORIES, KV_CLIPS, _is_dark, season_category, video_id
 from hub.tvfleet import report
 
 from tests.test_tv_fleet import BODY
@@ -211,3 +216,48 @@ def test_a_phone_plays_a_scene_on_a_tv(hub, home_client, people):
     missing = dylan.client.post(f"/v1/tvs/{TV_ID}/actions", headers=dylan.h,
                                 json={"action": "play", "ambience_id": "zzzzzzzzzzz"})
     assert missing.status_code == 404
+
+
+def test_a_black_screen_is_never_offered_as_a_scene(hub, tmp_path, monkeypatch):
+    """"[Black Screen] Tent in Blizzard" is a sound to sleep to: on a TV it is a clock on black."""
+    december = datetime(2026, 12, 18, 20, tzinfo=TZ)
+    scenes = hub.ambient.scenes
+    monkeypatch.setattr(type(scenes), "root", property(lambda self: tmp_path))
+    rows = [_result("blackTent01", "[Black Screen] Tent in Blizzard"),
+            _result("fadeCabin02", "Cabin Jazz, fades to black"),
+            _result("darkClip003", "Cabin at Night"), _result("goodCabin04", "Snowy Cabin, Black Cat by the Fire")]
+    _fake_youtube(hub, {"christmas+cabin": rows})
+    asyncio.run(scenes.refresh(december))
+    ids = [i["id"] for i in scenes.page(None, False, True, december)["categories"][0]["items"]]
+    assert ids == ["darkClip003", "goodCabin04"]
+
+    # A list kept from before, and a clip whose picture turned out black, stay out too.
+    saved = scenes._saved()
+    saved["suggested"]["holiday-cabin"]["items"].insert(
+        0, {"id": "blackTent01", "title": "[Black Screen] Tent in Blizzard"})
+    scenes._store(saved)
+    hub.db.kv_set(KV_CLIPS, {v: {"status": "ready", "dark": v == "darkClip003"} for v in
+                             ("blackTent01", "darkClip003", "goodCabin04")})
+    for v in ("blackTent01", "darkClip003", "goodCabin04"):
+        (tmp_path / f"{v}.mp4").write_bytes(b"x")
+    assert scenes.idle_scene(None, december)["id"] == "goodCabin04"
+    # Someone who searches for one by hand still finds it.
+    _fake_youtube(hub, {"blizzard": rows[:1]})
+    assert [i["id"] for i in asyncio.run(scenes.search("tent blizzard"))] == ["blackTent01"]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_the_hub_looks_at_a_saved_clip(tmp_path):
+    def clip(name: str, source: str) -> Path:
+        path = tmp_path / name
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p",
+                        str(path)], check=True)
+        return path
+
+    assert asyncio.run(_is_dark(clip("black.mp4", "color=black:s=320x180:d=5"), 5)) is True
+    assert asyncio.run(_is_dark(clip("night.mp4", "color=0x181420:s=320x180:d=5"), 5)) is False
+    # A picture for the first fifth, then black
+    fades = clip("fades.mp4", "color=orange:s=320x180:d=5,drawbox=c=black:t=fill:enable='gt(t,1)'")
+    assert asyncio.run(_is_dark(fades, 5)) is True
+    (tmp_path / "broken.mp4").write_bytes(b"x")
+    assert asyncio.run(_is_dark(tmp_path / "broken.mp4", 5)) is None
