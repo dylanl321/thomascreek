@@ -153,7 +153,8 @@ def _html(h: Hub, csrf: str, msg: str | None) -> str:
                        else _button(csrf, r, "block", "Block"))
         if r["installed"]:
             buttons.append(_button(csrf, r, "remove", "Take off the TV"))
-        return (f"<div class=item style='flex-wrap:wrap'><div class=grow style='flex-basis:260px;overflow-wrap:anywhere'>"
+        return (f"<div class=item style='flex-wrap:wrap'>"
+                f"<div class=grow style='flex-basis:260px;overflow-wrap:anywhere'>"
                 f"<div class=t>{e(r['name'])} on {e(r['tv_name'])} {chip(level, words)}"
                 f"</div><div class=s>{e(' · '.join(facts))}</div><div class=s>{e(r['message'] or '')}</div>"
                 f"<details><summary>Details</summary><div class=s>Package <code>{e(r['package'])}</code><br>"
