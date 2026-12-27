@@ -60,12 +60,17 @@ def test_expiry_is_durable_and_new_binding_cannot_collect(app, monkeypatch):
     cid = play(app, A)
     deadline = playback.current(app, TV_ID)["deadline"]
     monkeypatch.setattr(playback, "time", SimpleNamespace(time=lambda: deadline + 1))
+    assert app.ack_commands(TV_ID, [cid]) == 0
     assert not app.pending_commands(TV_ID)
     assert phase(app) == "timed_out"
     app.record_state(TV_ID, {"command_id": cid, "command_ok": True, "command_observed": True, "playing": A})
     assert phase(app) == "timed_out"
-    play(app, B)
-    app.set_tv(TV_ID, status="approved", room="other")
+    stale = play(app, B)
+    app.set_tv(TV_ID, status="approved", room="other", profile="kids")
+    assert app.ack_commands(TV_ID, [stale]) == 0
+    app.record_state(TV_ID, {"playing": A})
+    app.record_state(TV_ID, {"command_id": stale, "command_ok": True, "command_observed": True, "playing": B})
+    assert app.watch_event(TV_ID)["playing"]["movie_id"] == A["movie_id"]
     assert not app.pending_commands(TV_ID)
     assert playback.snapshot(app, TV_ID) is None
 

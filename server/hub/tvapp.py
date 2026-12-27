@@ -162,7 +162,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         command = _command_result(body)
         if command is not None:
             state = playback.current(self, install_id)
-            if state and (state["id"] != command["id"] or not body.get("command_observed") or not command["ok"]):
+            if (not state or state["id"] != command["id"] or not body.get("command_observed")
+                    or not command["ok"] or state["phase"] in ("failed", "timed_out", "superseded")):
                 # A delivery receipt may carry a stale picture. Keep the existing picture and timestamp.
                 playback.observe(self, install_id, playing, body)
                 return dict(self.watch_event(install_id), command=command)
@@ -391,6 +392,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         return [_public_command(row) for row in fresh]
 
     def ack_commands(self, install_id: str, ids: list[str]) -> int:
+        # An event can sit in a client buffer past expiry or reassignment. Acknowledge only a live offer.
+        self.pending_commands(install_id)
         want = {str(i) for i in ids}
         all_commands = self.db.kv_get(KV_COMMANDS) or {}
         queued = list(all_commands.get(install_id, []))

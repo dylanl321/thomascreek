@@ -690,7 +690,12 @@ final class HomeStore {
                 guard owner == me?.person.id, previewing == nil else { return }
                 guard let fresh = result.value, fresh.savedAt == nil else { continue }
                 guard let tv = fresh.value.devices.first(where: { $0.playbackCommand?.id == id }),
-                      let status = tv.playbackCommand, status.version == 1 else { return }
+                      let status = tv.playbackCommand, status.version == 1 else {
+                    if fresh.value.devices.contains(where: { $0.playbackCommand?.superseded == id }) { return }
+                    if target == nil { continue }
+                    show(target ?? "TV", "Confirmation unavailable. Check the player.", isError: true)
+                    return
+                }
                 target = tv.name
                 if status.phase == "received" || status.phase == "sent" { continue }
                 if status.phase != "superseded" {
