@@ -522,3 +522,9 @@ def test_the_rooms_over_the_garage_come_closer_to_the_other_bedrooms(hub, tablet
     assert rooms["Guest"]["walls"][0][0] == left("Guest")
     assert left("Hall") == 0 and left("Garage") == 12, "3 m is not too far"
     assert found[1]["outline"][0] == [0, 2.1], "the house plan keeps the true place"
+
+
+def test_a_room_without_a_shape_moves_nothing():
+    far = shapes.box(20, 0, 9, 9)
+    assert shapes.closer([[], shapes.box(0, 0, 4, 4), far]) == [(0, 0), (13, 0), (0, 0)]
+    assert shapes.closer([[]]) == [(0, 0)] and shapes.closer([]) == []
