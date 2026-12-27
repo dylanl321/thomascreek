@@ -29,15 +29,16 @@ struct HouseView: View {
                         ForEach(thermostats) { DeviceTile(device: $0) }
                     }
                 }
-                ForEach(store.home?.floors ?? []) { floor in
-                    SectionHeader(floor.name, live: true)
+                ForEach(store.home?.roomSections ?? []) { section in
+                    if section.needsTitle { SectionHeader(section.title, live: true) }
                     LazyVGrid(columns: grid, spacing: 10) {
-                        ForEach(store.rooms(on: floor)) { RoomTile(room: $0) }
+                        ForEach(section.tiles) { tile in
+                            switch tile {
+                            case .room(let r): RoomTile(room: r)
+                            case .group(let g): RoomGroupTile(group: g)
+                            }
+                        }
                     }
-                }
-                if store.home?.floors?.isEmpty ?? true, let rooms = store.home?.rooms {
-                    SectionHeader("Rooms", live: true)
-                    LazyVGrid(columns: grid, spacing: 10) { ForEach(rooms) { RoomTile(room: $0) } }
                 }
                 if store.home == nil { LoadingCard() }
             }
@@ -51,14 +52,23 @@ struct HouseView: View {
     }
 
     /// Every room with a model, in one row that scrolls sideways: a whole house of them would push the rest off the screen.
+    /// Rooms the hub groups (the basement) are one tile here too; their models are on the group's page.
     private var dollhouse: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader("In 3D", live: true)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(DollhouseCatalog.rooms) { room in
-                        SectionTile(symbol: room.symbol, title: room.title, detail: dollhouseDetail(room)) { router.go(.dollhouse(room.id)) }
+                    ForEach(DollhouseCatalog.rooms.filter { store.home?.group(ofModel: $0.id, room: $0.mapping.roomId) == nil }) { room in
+                        DollhouseTile(room: room)
+                    }
+                    ForEach(store.home?.groups ?? []) { group in
+                        let count = DollhouseCatalog.rooms(in: group, store.home).count
+                        if count > 0 {
+                            SectionTile(symbol: group.symbol ?? "stairs", title: group.name, detail: "\(count) view\(count == 1 ? "" : "s")") {
+                                router.go(.roomGroup(group.id))
+                            }
                             .frame(width: 124)
+                        }
                     }
                 }
             }
@@ -105,15 +115,6 @@ struct HouseView: View {
         }
     }
 
-    /// Lights the dollhouse knows about, from the live snapshot. The tile is only there for rooms in the catalog.
-    private func dollhouseDetail(_ room: DollhouseRoom) -> String {
-        let ids = room.devices.devices.flatMap { room.entities(for: $0.name).compactMap(\.id) }
-        let devices = ids.compactMap { store.home?.device($0) }
-        guard !devices.isEmpty else { return "Model" }
-        let on = devices.filter(\.isOn).count
-        return on == 0 ? "All off" : "\(on) on"
-    }
-
     /// Each thermostat on House itself; a tap opens its history with the controls on top.
     private var thermostats: [DeviceItem] {
         (store.home?.devices(kind: .climate) ?? []).filter { $0.available != false && $0["available"]?.bool != false }
@@ -144,6 +145,27 @@ struct HouseView: View {
         if list.contains(where: { $0.state == "done" }) { return "Print done" }
         if list.contains(where: { $0.state == "paused" }) { return "Paused" }
         return list.allSatisfy { $0.online == false } ? "Offline" : "Ready"
+    }
+}
+
+/// One 3D room in a row of them.
+struct DollhouseTile: View {
+    @Environment(HomeStore.self) private var store
+    @Environment(Router.self) private var router
+    let room: DollhouseRoom
+
+    var body: some View {
+        SectionTile(symbol: room.symbol, title: room.title, detail: detail) { router.go(.dollhouse(room.id)) }
+            .frame(width: 124)
+    }
+
+    /// Lights the dollhouse knows about, from the live snapshot. The tile is only there for rooms in the catalog.
+    private var detail: String {
+        let ids = room.devices.devices.flatMap { room.entities(for: $0.name).compactMap(\.id) }
+        let devices = ids.compactMap { store.home?.device($0) }
+        guard !devices.isEmpty else { return "Model" }
+        let on = devices.filter(\.isOn).count
+        return on == 0 ? "All off" : "\(on) on"
     }
 }
 
@@ -250,17 +272,24 @@ struct RoomDetailView: View {
 
 struct ClimateView: View {
     @Environment(HomeStore.self) private var store
+    @State private var steaming: DeviceItem?
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
                 OutsideNowRow()
                 ForEach((store.home?.devices(kind: .climate) ?? []).filter { ($0.available != false && $0["available"]?.bool != false) }) { ClimateCard(device: $0) }
-                ForEach((store.home?.devices(kind: .shower) ?? [])) { s in
+                ForEach(store.home?.devices(kind: .shower) ?? []) { s in
                     HStack {
-                        Label(s.name, systemImage: "shower.fill").font(.headline)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(s.name, systemImage: "shower.fill").font(.headline)
+                            Text(DeviceSymbols.value(s)).font(.subheadline).foregroundStyle(Theme.dim)
+                        }
                         Spacer()
-                        Button(s.isOn ? "Heating" : "Preheat") { store.perform("shower.preheat", target: s.id, done: "Steam shower heating") }
-                            .buttonStyle(.borderedProminent).disabled(s.isOn)
+                        if s.isOn {
+                            Button("Stop") { store.steam(s, minutes: nil) }.buttonStyle(.bordered)
+                        } else {
+                            Button("Preheat") { steaming = s }.buttonStyle(.borderedProminent).disabled(!s.isAvailable)
+                        }
                     }
                     .card()
                 }
@@ -269,6 +298,7 @@ struct ClimateView: View {
         }
         .background(Backdrop())
         .navigationTitle("Climate")
+        .steamLengths($steaming)
     }
 }
 

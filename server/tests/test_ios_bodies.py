@@ -248,6 +248,8 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
     _fake_tree(hub)
     _fake_guide(hub)
     _fake_rooms(hub)
+    # Two rooms the wall's map has below ground: the House page draws them as one (`groups`, hub/roomgroups.py).
+    hub.wall_map.arrange({"rooms": {"theo_room": {"floor": "basement"}, "living_room": {"floor": "basement"}}})
     _fake_sport(hub, people, monkeypatch)
     _fake_cameras(hub)
     _, tv = _tv(hub, home_client)

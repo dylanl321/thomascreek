@@ -754,7 +754,6 @@ final class HomeStore {
 
     // MARK: convenience for screens
 
-    func rooms(on floor: Floor) -> [Room] { floor.roomIds.compactMap { home?.room($0) } }
     /// Starred rooms in this person's order (the hub seeds them from the house list until they pick).
     var favoriteRooms: [Room] {
         let stars = SettingsStore.shared.favorites(.room)
