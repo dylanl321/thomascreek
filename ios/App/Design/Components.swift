@@ -77,6 +77,18 @@ struct MoreButton: View {
 // MARK: - Tiles
 
 /// A lit tile is on, a dim tile is off, with the value in words.
+extension String {
+    /// A name without the place it's shown in ("Basement Main Room Overhead" on that room's page is "Overhead").
+    /// Left whole when little or nothing would remain.
+    func dropping(places: [String]) -> String {
+        for p in places where !p.isEmpty && lowercased().hasPrefix(p.lowercased() + " ") {
+            let rest = dropFirst(p.count + 1).trimmingCharacters(in: .whitespaces)
+            if rest.count > 2, rest.contains(where: \.isLetter) { return rest }
+        }
+        return self
+    }
+}
+
 struct StateTile: View {
     let symbol: String
     let title: String

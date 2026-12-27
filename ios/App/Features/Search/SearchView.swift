@@ -361,12 +361,12 @@ struct SearchView: View {
         filter = "all"
         guard !q.isEmpty else { results = nil; titles = nil; local = []; loading = false; return }
         local = LocalSearch.run(q, store: store)
+        loading = true      // from the first letter, so "Nothing for…" never shows before anyone has looked
+        failed = false
         if !force {
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled else { return }
         }
-        loading = true
-        failed = false
         defer { if !Task.isCancelled { loading = false } }
         // The films and the house are asked for together: one after the other, a search took three seconds.
         async let films: Void = searchTitles(q)

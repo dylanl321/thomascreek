@@ -46,7 +46,7 @@ struct RoomGroupView: View {
                                 .font(.subheadline.weight(.medium))
                                 .accessibilityLabel("Open \(room.name)")
                         }
-                        LazyVGrid(columns: grid, spacing: 10) { ForEach(devices) { DeviceTile(device: $0) } }
+                        LazyVGrid(columns: grid, spacing: 10) { ForEach(devices) { DeviceTile(device: $0, places: [room.name, group?.name ?? ""]) } }
                     }
                 }
                 if !bare.isEmpty {

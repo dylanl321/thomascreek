@@ -157,13 +157,8 @@ struct DollhouseTile: View {
     /// were both cut to "Basement B…".
     var within: String? = nil
 
-    private var title: String {
-        guard let within, room.title.hasPrefix(within + " ") else { return room.title }
-        return String(room.title.dropFirst(within.count + 1))
-    }
-
     var body: some View {
-        SectionTile(symbol: room.symbol, title: title, detail: detail) { router.go(.dollhouse(room.id)) }
+        SectionTile(symbol: room.symbol, title: room.title.dropping(places: [within ?? ""]), detail: detail) { router.go(.dollhouse(room.id)) }
             .frame(width: 124)
     }
 
@@ -238,7 +233,7 @@ struct RoomDetailView: View {
                         .font(.subheadline.weight(.medium))
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                        ForEach(lights) { DeviceTile(device: $0) }
+                        ForEach(lights) { DeviceTile(device: $0, places: [room?.name ?? ""]) }
                     }
                 }
                 ForEach(climate) { d in
