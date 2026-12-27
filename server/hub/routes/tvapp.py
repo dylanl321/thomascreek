@@ -627,6 +627,7 @@ class StateIn(BaseModel):
     health: HealthIn | None = None
     command_id: str | None = Field(default=None, max_length=48)
     command_ok: bool | None = None
+    command_observed: bool = False  # only after playback, never on delivery
     command_error: str | None = Field(default=None, max_length=300)
     # Who is watching, when someone picked themselves on the TV. History and Continue watching follow them.
     person_id: str | None = Field(default=None, max_length=40)
@@ -639,7 +640,10 @@ async def tv_state(body: StateIn, c: Caller = Depends(caller), h: Hub = Depends(
     try:
         tvwho.refresh(h, install_id, body.person_id)
         version_before = (h.tv_app.tvs().get(install_id) or {}).get("app_version")
-        data = h.tv_app.record_state(install_id, body.model_dump())
+        data = h.tv_app.record_state(install_id, body.model_dump(exclude_unset=True))
+        from .. import tvhandoff
+
+        await tvhandoff.finish(h, install_id)
         from .. import tvlauncher
 
         if not tvlauncher.after_install(h, install_id, version_before) and body.health is not None:

@@ -7,6 +7,8 @@ to another room stays the handoff path.
 
 from __future__ import annotations
 
+from . import playback
+
 import time
 from typing import Any
 
@@ -62,6 +64,7 @@ def send(h: Hub, subject: Subject, body: dict[str, Any]) -> dict[str, Any]:
         "at": iso(time.time()),
     }
     payload.update(data)
+    playback.begin(h.tv_app, install_id, payload)
     h.bus.publish({"type": "tv_remote", "data": payload}, device_id=f"tv:{install_id}")
     return {"ok": True, "id": event_id}
 

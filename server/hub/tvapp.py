@@ -45,6 +45,8 @@ Code layout
 
 from __future__ import annotations
 
+from . import playback
+
 import asyncio
 import time
 from pathlib import Path
@@ -127,6 +129,7 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
     def __init__(self, cfg: Any, vault: Any, db: Any, data: Path, *, adb: Adb | None = None,
                  transport: httpx.AsyncBaseTransport | None = None,
                  notify: Callable[[str, str], Awaitable[None]] | None = None):
+        self.handoffs: dict[str, dict[str, Any]] = {}
         self.cfg = cfg
         self.vault = vault
         self.db = db
@@ -156,6 +159,13 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         tv = tvs.get(install_id)
         if tv is None or tv.get("status") != "approved":
             raise TvAppError(401, "revoked", "This TV was removed on the hub")
+        command = _command_result(body)
+        if command is not None:
+            state = playback.current(self, install_id)
+            if state and (state["id"] != command["id"] or not body.get("command_observed") or not command["ok"]):
+                # A delivery receipt may carry a stale picture. Keep the existing picture and timestamp.
+                playback.observe(self, install_id, playing, body)
+                return dict(self.watch_event(install_id), command=command)
         exits = health.pop("exits", None) or []
         tv.update(playing=playing, foreground=foreground, health=health, state_at=now, last_seen_at=now)
         # Beside `playing`, which goes out to every phone and into the history: only a remote needs these.
@@ -175,7 +185,7 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         tv["picked"] = watcher if playing else self._watcher(body.get("person_id"), tv)
         if health.get("app_version"):
             tv["app_version"] = health["app_version"]
-        command = _command_result(body)
+        playback.observe(self, install_id, playing, body)
         if command is not None:
             tv["last_command"] = command
         tvs[install_id] = tv
@@ -202,6 +212,7 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
             "media_entity": tv.get("media_entity"),
             "foreground": bool(tv.get("foreground", True)),
             "playing": tv.get("playing"),
+            "playback_command": playback.snapshot(self, install_id),
             "at": iso(tv.get("state_at")),
         }
 
@@ -343,6 +354,9 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
                 stored[key] = command[key]
         all_commands = self.db.kv_get(KV_COMMANDS) or {}
         queued = [row for row in all_commands.get(install_id, []) if self._command_fresh(row, now)]
+        if stored["action"] in ("play", "stop"):
+            playback.begin(self, install_id, stored)
+            queued = [c for c in queued if c["action"] not in ("play", "stop")]
         queued.append(stored)
         all_commands[install_id] = queued[-MAX_COMMANDS:]
         self.db.kv_set(KV_COMMANDS, all_commands)
@@ -367,7 +381,10 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         now = time.time()
         all_commands = self.db.kv_get(KV_COMMANDS) or {}
         queued = list(all_commands.get(install_id, []))
-        fresh = [row for row in queued if self._command_fresh(row, now)]
+        state = playback.current(self, install_id) if queued else {}
+        fresh = [row for row in queued if self._command_fresh(row, now)
+                 and (row["action"] not in ("play", "stop")
+                      or state.get("id") == row["id"] and state["phase"] == "sent")]
         if len(fresh) != len(queued):
             all_commands[install_id] = fresh
             self.db.kv_set(KV_COMMANDS, all_commands)
@@ -377,6 +394,9 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         want = {str(i) for i in ids}
         all_commands = self.db.kv_get(KV_COMMANDS) or {}
         queued = list(all_commands.get(install_id, []))
+        for row in queued:
+            if row["id"] in want:
+                playback.transition(self, install_id, row["id"], "received")
         kept = [row for row in queued if row.get("id") not in want]
         all_commands[install_id] = kept
         self.db.kv_set(KV_COMMANDS, all_commands)

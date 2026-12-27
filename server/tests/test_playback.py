@@ -1,0 +1,93 @@
+"""Synthetic state transitions at the TV command and state boundaries."""
+from types import SimpleNamespace
+
+import pytest
+
+from hub import playback
+from tests.test_tv_handoff import BED, TV_ID, _two_tvs
+
+A = {"movie_id": "vod:example:11", "title": "Sample"}
+B = {"movie_id": "vod:example:12", "title": "Sample"}
+
+
+@pytest.fixture
+def app(hub, home_client):
+    _two_tvs(hub, home_client)
+    return hub.tv_app
+
+
+def phase(app):
+    return playback.snapshot(app, TV_ID)["phase"]
+
+
+def play(app, item):
+    return app.enqueue_command(TV_ID, {"action": "play", **item})["id"]
+
+
+def test_repeat_requires_observation_even_after_delivery(app):
+    app.record_state(TV_ID, {"playing": A})
+    old = play(app, A)
+    latest = play(app, A)
+    assert playback.snapshot(app, TV_ID)["superseded"] == old
+    assert app.ack_commands(TV_ID, [old]) == 0
+    assert app.ack_commands(BED, [latest]) == 0
+    assert phase(app) == "sent"
+    assert app.ack_commands(TV_ID, [latest]) == 1
+    for cid in (old, latest, latest):
+        app.record_state(TV_ID, {"playing": A, "command_id": cid, "command_ok": True})
+    app.record_state(TV_ID, {"playing": A})
+    assert phase(app) == "received"
+    app.record_state(TV_ID, {"playing": A, "command_id": latest, "command_ok": True, "command_observed": True})
+    app.record_state(TV_ID, {"command_id": old, "command_ok": False, "playing": None})
+    assert phase(app) == "started"
+    assert app.watch_event(TV_ID)["playing"]["movie_id"] == A["movie_id"]
+
+
+def test_superseded_and_delivery_only_reports(app):
+    first = play(app, A)
+    play(app, B)
+    latest = play(app, A)
+    assert [c["id"] for c in app.pending_commands(TV_ID)] == [latest]
+    app.ack_commands(TV_ID, [latest])
+    app.record_state(TV_ID, {"command_id": first, "command_ok": True, "command_observed": True, "playing": A})
+    app.record_state(TV_ID, {"playing": A})
+    assert phase(app) == "received"
+    app.record_state(TV_ID, {"command_id": latest, "command_ok": False})
+    assert phase(app) == "failed"
+
+
+def test_expiry_is_durable_and_new_binding_cannot_collect(app, monkeypatch):
+    cid = play(app, A)
+    deadline = playback.current(app, TV_ID)["deadline"]
+    monkeypatch.setattr(playback, "time", SimpleNamespace(time=lambda: deadline + 1))
+    assert not app.pending_commands(TV_ID)
+    assert phase(app) == "timed_out"
+    app.record_state(TV_ID, {"command_id": cid, "command_ok": True, "command_observed": True, "playing": A})
+    assert phase(app) == "timed_out"
+    play(app, B)
+    app.set_tv(TV_ID, status="approved", room="other")
+    assert not app.pending_commands(TV_ID)
+    assert playback.snapshot(app, TV_ID) is None
+
+
+def test_stop_requires_explicit_idle(app):
+    app.record_state(TV_ID, {"playing": A})
+    cid = app.enqueue_command(TV_ID, {"action": "stop"})["id"]
+    app.ack_commands(TV_ID, [cid])
+    app.record_state(TV_ID, {"command_id": cid, "command_ok": True, "playing": None})
+    assert app.watch_event(TV_ID)["playing"]
+    app.record_state(TV_ID, {})
+    assert phase(app) == "received"
+    app.record_state(TV_ID, {"playing": None})
+    assert phase(app) == "stopped"
+
+
+@pytest.mark.parametrize("key,phase_name", [("pause", "paused"), ("play", "resumed"), ("seek", "seeked")])
+def test_remote_requires_matching_item(app, key, phase_name):
+    app.record_state(TV_ID, {"playing": dict(A, paused=key == "play")})
+    playback.begin(app, TV_ID, {"id": "press", "command": key, "position_s": 40})
+    observed = {"paused": key == "pause", "position_s": 41}
+    app.record_state(TV_ID, {"playing": dict(B, **observed)})
+    assert phase(app) == "sent"
+    app.record_state(TV_ID, {"playing": dict(A, **observed)})
+    assert phase(app) == phase_name

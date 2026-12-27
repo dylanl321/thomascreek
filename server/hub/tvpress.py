@@ -358,6 +358,8 @@ async def press(h: Any, subject: Subject, install_id: str, body: Any) -> dict[st
             continue
         if key in ("play", "tune", "send"):
             tvwho.claim_for_play(h, install_id, subject.person_id, subject.role)
+        if way == "app" and key in ("play", "pause", "seek", "tune"):
+            said = f"{key.capitalize()} sent to {name}."
         return {"ok": True, "via": way, "message": said or f"{SAID[key]} on {name}."}
     assert last is not None
     raise last
