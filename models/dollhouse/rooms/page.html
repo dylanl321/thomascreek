@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Rooms</title><style>html,body{margin:0;overflow:hidden}</style>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script></head>
+<body><script type="module">
+// Used by tool.mjs: start(id, target) builds one room, glb() packs it.
+import * as THREE from 'three';
+import { createApp } from '/repo/kitchen/src/common.js';
+import { buildRoom } from '/repo/rooms/src/kit.js';
+const { ROOMS } = await import(`/rooms/${new URLSearchParams(location.search).get('rooms')}`);
+let built;
+window.start = (id, target, width, height) => {
+  const def = ROOMS.find(d => d.id === id);
+  built = buildRoom(def, target);
+  const b = built.box, s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+  // far enough back for the whole room, from the open corner
+  const diag = Math.hypot(s.x, s.z), dist = Math.max(1.75 * diag + 3.2, 7), r = v => +v.toFixed(2);
+  const from = (az, up, near, y) => { const d = dist * near, flat = d * Math.cos(up); return { position: [r(c.x - flat * Math.sin(az)), r(y + d * Math.sin(up)), r(c.z + flat * Math.cos(az))], target: [r(c.x), y, r(c.z)], fov: 30 }; };
+  const views = { dollhouse: from(Math.PI / 4, 0.663, 1, 0.85), close: from(Math.PI / 5, 0.55, 0.72, 1), top: from(0.35, 1.2, 0.95, 0.3) };
+  const all = { ...views, back: from(Math.PI * 1.25, 0.663, 1, 0.85) };
+  window.app = createApp(document.body, {
+    build: () => built, width, height, shadow: { center: [c.x, 0, c.z], half: Math.max(6, diag) },
+    views: Object.fromEntries(Object.entries(all).map(([k, v]) => [k, { pos: v.position, target: v.target, fov: v.fov }])),
+    presets: { all_off: {}, all_on: Object.fromEntries(Object.keys(built.devices).map(k => [k, 1])) },
+  });
+  let tris = 0, meshes = 0;
+  built.root.traverse(o => { if (o.isMesh) { meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
+  const { title, symbol, area, also, guess } = def;
+  return { tris: Math.round(tris), meshes, views, devices: Object.keys(built.devices), room: { id, key: def.key ?? id, title, symbol, area: area ?? null, also: also ?? [], guess: !!guess, wall_only: !!def.wallOnly } };
+};
+window.glb = async () => {
+  app.applyPreset('all_on');
+  const buf = new Uint8Array(await app.exportGLB());
+  let s = '';
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  const devices = Object.values(app.devices).map(d => {
+    const names = [];
+    d.group.traverse(o => { if (o.isMesh && !o.name.startsWith('glow_')) names.push(o.name); });
+    return {
+      name: d.name, label: d.label, type: d.type, control: built.lamps[d.name].control ?? 'light', entities: built.lamps[d.name].entities ?? [],
+      anchor_node: `anchor_${d.name}`, group_node: d.name, position_m: d.anchor.toArray().map(v => +v.toFixed(3)),
+      light_nodes: d.lights.map(l => l.light.name), light_on_intensity: d.lights.map(l => l.on), glow_decals: d.decals.map(m => m.name), mesh_nodes: names,
+    };
+  });
+  return { glb: btoa(s), devices };
+};
+window.ready = true;
+</script></body></html>

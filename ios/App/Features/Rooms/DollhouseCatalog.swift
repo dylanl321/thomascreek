@@ -19,6 +19,8 @@ struct DollhouseRoom: Identifiable {
     /// `room` (a cutaway) or `property` (the whole lot, in metres). The property page has no climate or Advanced
     /// screen, its rig scales to the lot, and a tap on the house opens the rooms.
     var kind: DollhouseKind = .room
+    /// One the hub keeps for this house alone, not one of the app's own.
+    var fromHub = false
 
     var isProperty: Bool { kind == .property }
 
@@ -201,20 +203,15 @@ struct LitLight: Decodable {
     var outerDeg: Double?
 }
 
-struct DollhouseShotSpec: Decodable {
-    var position: [Double]
-    var target: [Double]
-    var fov: Double
-}
-
-struct DollhouseViews: Decodable {
-    var dollhouse: DollhouseShotSpec
-    var close: DollhouseShotSpec
-    var top: DollhouseShotSpec
-}
-
+@MainActor
 enum DollhouseCatalog {
-    static let rooms: [DollhouseRoom] = load()
+    /// The rooms in the app, then the house's own from the hub (see `DollhouseStore`). One the hub has too is the hub's.
+    static var rooms: [DollhouseRoom] {
+        let own = DollhouseStore.shared.rooms, ids = Set(own.map(\.id))
+        return bundled.filter { !ids.contains($0.id) } + own
+    }
+
+    private static let bundled: [DollhouseRoom] = load()
 
     static func room(_ id: String) -> DollhouseRoom? { rooms.first { $0.id == id } }
 
@@ -243,22 +240,36 @@ enum DollhouseCatalog {
               let data = try? Data(contentsOf: url),
               let index = try? decoder.decode(Index.self, from: data) else { return [] }
         return index.rooms.compactMap { row in
-            guard let devicesURL = DollhouseFiles.url(row.devices),
-                  let mappingURL = DollhouseFiles.url(row.mapping),
-                  let appearanceURL = DollhouseFiles.url(row.appearance),
-                  let devices = try? decoder.decode(DollhouseDevices.self, from: Data(contentsOf: devicesURL)),
-                  let mapping = try? decoder.decode(HubMapping.self, from: Data(contentsOf: mappingURL)),
-                  let appearance = try? decoder.decode(DollhouseAppearance.self, from: Data(contentsOf: appearanceURL))
-            else { return nil }
-            let life = row.life.flatMap { name -> DollhouseLifeScript? in
-                guard let url = DollhouseFiles.url(name), let data = try? Data(contentsOf: url) else { return nil }
-                return try? decoder.decode(DollhouseLifeScript.self, from: data)
+            read(row.devices, row.mapping, row.appearance, row.life).map { got in
+                DollhouseRoom(id: row.id, title: row.title, symbol: row.symbol, model: row.model,
+                              devicesName: row.devices, mappingName: row.mapping, appearanceName: row.appearance,
+                              devices: got.devices, mapping: got.mapping, appearance: got.appearance, views: row.views,
+                              life: got.life, sun: row.sun, kind: row.kind.flatMap(DollhouseKind.init(rawValue:)) ?? .room)
             }
-            return DollhouseRoom(id: row.id, title: row.title, symbol: row.symbol, model: row.model,
-                                 devicesName: row.devices, mappingName: row.mapping, appearanceName: row.appearance,
-                                 devices: devices, mapping: mapping, appearance: appearance, views: row.views, life: life,
-                                 sun: row.sun, kind: row.kind.flatMap(DollhouseKind.init(rawValue:)) ?? .room)
         }
+    }
+
+    /// A room the hub keeps, once its files are on this phone.
+    static func room(_ row: HouseRoomList.Room) -> DollhouseRoom? {
+        guard DollhouseFiles.url(row.model) != nil else { return nil }
+        return read(row.devices, row.mapping, row.appearance, row.life).map { got in
+            DollhouseRoom(id: row.id, title: row.title, symbol: row.symbol, model: row.model,
+                          devicesName: row.devices, mappingName: row.mapping, appearanceName: row.appearance,
+                          devices: got.devices, mapping: got.mapping, appearance: got.appearance, views: row.views,
+                          life: got.life, fromHub: true)
+        }
+    }
+
+    private typealias Parts = (devices: DollhouseDevices, mapping: HubMapping, appearance: DollhouseAppearance, life: DollhouseLifeScript?)
+
+    private static func read(_ devices: String, _ mapping: String, _ appearance: String, _ life: String?) -> Parts? {
+        guard let parsedDevices = file(devices, DollhouseDevices.self), let parsedMapping = file(mapping, HubMapping.self),
+              let parsedAppearance = file(appearance, DollhouseAppearance.self) else { return nil }
+        return (parsedDevices, parsedMapping, parsedAppearance, life.flatMap { file($0, DollhouseLifeScript.self) })
+    }
+
+    private static func file<T: Decodable>(_ name: String, _ type: T.Type) -> T? {
+        DollhouseFiles.url(name).flatMap { try? Data(contentsOf: $0) }.flatMap { try? decoder.decode(type, from: $0) }
     }
 
     private static var decoder: JSONDecoder {
@@ -272,6 +283,7 @@ enum DollhouseFiles {
     /// `relative` is a path inside `ios/Rooms`, such as `LivingRoom/room_corner.usdz`.
     /// XcodeGen copies that folder either as a folder reference (`Rooms/…` in the bundle) or flat.
     static func url(_ relative: String) -> URL? {
+        if let url = DollhouseHubFiles.url(relative) { return url }
         if let root = Bundle.main.resourceURL {
             for prefix in ["Rooms/", ""] {
                 let candidate = root.appendingPathComponent(prefix + relative)

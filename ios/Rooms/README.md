@@ -2,6 +2,9 @@
 
 Each room the app can draw is one entry in `catalog.json`. The living room, the kitchen (the kitchen, the dining booth, and the laundry in one cutaway), the movie room (the basement theater), and the basement bedroom are the catalog. A garage apartment is the same shape of folder when its model exists: a USDZ, a `devices.json`, an `appearance.json` from the converter, and a `hub-mapping.json` you can edit. Nothing else in the app has to change. The page title comes from the catalog. The living-room generator still calls that corner "den"; the hub room id, and every label in the app, is Living Room. The three.js sources live in `models/dollhouse/`.
 
+The rooms here are the app's own. A home's other rooms are drawn with `models/dollhouse/rooms`, kept on its hub
+(`GET /v1/house-rooms`) and fetched by `DollhouseStore`: same files, never in this repository.
+
 ```
 Rooms/
   catalog.json

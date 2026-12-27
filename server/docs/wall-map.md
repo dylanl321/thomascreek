@@ -112,7 +112,8 @@ wall is in front of a room.
   stretched to the scan's size as long as that is within 0.7 to 1.4 of its own.
 - A model only this hub has wins over those, and lives in the data folder: `PUT /v1/agent/wall/map/model/<room or
   property>` (`scans.layout`) with `{"about": the .json, "mesh": the .bin in base64}`. The real house's shape goes there
-  and never into the repository. Its lamps have `words`: the windows shine as the brightest room those words name.
+  and never into the repository. A room only a scan knows goes by its id on the map, such as `scan:hallway`. An `about`
+  with `turn` was drawn after its scan and stands that way unless the map says otherwise. The lot's lamps have `words`: the windows shine as the brightest room those words name.
 - The living room and the kitchen share an opening, so their places are known. The movie room and the basement bedroom sit
   beside the scans until someone places them on the hub's web page; the floor's `note` says so.
 
