@@ -127,10 +127,11 @@ struct MainTabs: View {
             NavigationStack { OfflineStorageView().toolbar { Button("Done") { router.showOffline = false } } }.personalStyle()
         }
         .sheet(item: Binding(get: { router.vpnImport.map(IdentifiedURL.init) }, set: { router.vpnImport = $0?.url })) { f in VPNImportSheet(file: f.url).personalStyle() }
-        .sheet(item: Binding(get: { router.tvApprove.map(TvApproveLink.init) }, set: { router.tvApprove = $0?.code })) { link in
+        // A scanned code runs out in minutes, so these two open over whatever sheet is already up.
+        .topSheet(item: Binding(get: { router.tvApprove.map(TvApproveLink.init) }, set: { router.tvApprove = $0?.code })) { link in
             ApproveTvSheet(code: link.code).personalStyle()
         }
-        .sheet(item: Binding(get: { router.hubWebCode.map(HubWebCode.init) }, set: { router.hubWebCode = $0?.code })) { link in
+        .topSheet(item: Binding(get: { router.hubWebCode.map(HubWebCode.init) }, set: { router.hubWebCode = $0?.code })) { link in
             HubWebSignInSheet(code: link.code).personalStyle()
         }
         .sheet(item: Binding(get: { router.youtubeAdd.map(YouTubeLink.init) }, set: { router.youtubeAdd = $0?.text })) { l in
