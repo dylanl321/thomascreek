@@ -300,7 +300,6 @@ final class Downloads {
     func forgetAll() {
         for t in titles { remove(t) }
         titles = []; save()
-        Outbox.shared.reset()
     }
 
     private func removeOldWatched() {

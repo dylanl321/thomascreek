@@ -195,7 +195,9 @@ final class Router {
         case .recipe, .recipes, .meals, .dinners, .recipeSections: return true
         case .tvGuide, .tvSeries, .tvMovie: return me?.can(.mediaAll) == true || me?.can(.mediaOwnTV) == true
         case .houseRemote: return store.role != .guest
-        case .calendar, .shopping, .inventory, .chores: return !kid && store.role != .guest
+        case .calendar, .inventory: return !kid && store.role != .guest
+        case .shopping: return store.role.isGrownUp && (me?.can(.familyView) == true || me?.can(.shoppingAdd) == true)
+        case .chores: return store.role.isGrownUp && me?.can(.choresManage) == true
         case .kidNet: return me?.can(.networkManage) == true
         case .netActivity: return store.role == .admin || store.role == .adult
         default: return !kid && store.role != .guest
@@ -257,7 +259,9 @@ final class Router {
             let lib = parts.count > 1 && parts[1] == "library"
             kid ? show(.home, lib ? .printLibrary : .workshop) : show(.house, lib ? .printLibrary : .workshop)
         case "event": if parts.count > 1, !kid { show(.house, .cameraEvent(parts[1])) }
-        case "chores": kid ? show(.chores) : show(.family, .chores)
+        case "chores":
+            if kid { show(.chores) }
+            else if allows(.chores) { show(.family, .chores) }
         case "trips", "trip":
             let id = parts.count > 1 ? Int(parts[1]) : nil
             let tab: AppTab = kid ? .home : .family
@@ -329,7 +333,7 @@ final class Router {
         case "music": if !kid { show(.media, .music) }
         case "sport", "teams": kid ? show(.watch, .myTeams) : show(.media, .myTeams)   // sport/game/<id> from a game alert
         case "calendar": if !kid { show(.family, .calendar) }
-        case "shopping": if !kid { show(.family, .shopping) }
+        case "shopping": if allows(.shopping) { show(.family, .shopping) }
         case "inventory": if !kid { show(.family, .inventory) }
         case "pipeline": if !kid { show(.media, .pipeline) }
         case "kidsipads", "sends": kid ? show(.watch) : show(.media, .kidsIPads)
