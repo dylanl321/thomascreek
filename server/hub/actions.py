@@ -580,6 +580,8 @@ class ActionRunner:
                 data["brightness_pct"] = max(0, min(100, int(p["brightness"])))
             if p.get("color"):
                 data["rgb_color"] = hex_to_rgb(p["color"])
+            elif p.get("kelvin"):
+                data["color_temp_kelvin"] = max(1500, min(9000, int(p["kelvin"])))
             return [("light", "turn_on", data)]
         if action == "fan.set":
             if p.get("on") is False:

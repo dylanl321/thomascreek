@@ -427,6 +427,11 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
     activities = raw.get("activities")
     if activities is not None:
         screen["activities"] = _activities(activities)
+    if raw.get("lights_with") is not None:
+        rooms = raw["lights_with"]
+        if not isinstance(rooms, list) or len(rooms) > 8 or not all(isinstance(x, str) and x.strip() for x in rooms):
+            raise WallError(400, "bad_screen", "lights_with is up to eight rooms")
+        screen["lights_with"] = [x.strip()[:60] for x in rooms]
     if raw.get("bed_scene") is not None:
         screen["bed_scene"] = wallsleep.check_scene(raw["bed_scene"])
     idle = raw.get("idle")
@@ -816,6 +821,7 @@ class WallScreens:
             theme = self.hub.wall_on.dress(s, screen, theme, STARTERS.get(screen["id"]))
         screen.pop("kids", None)
         screen.pop("bed_scene", None)
+        screen.pop("lights_with", None)
         screen.pop("glow", None)  # it reaches the tablet as the light of /now
         cards = self._draws(device_id, CARDS_FROM)
         for part in (screen, *(screen.get("pages") or [])):
