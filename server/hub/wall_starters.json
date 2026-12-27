@@ -1104,6 +1104,10 @@
     "glass": 0.74,
     "dim": 0.35
    },
+   "lights_with": [
+    "Basement Entry",
+    "Basement Office"
+   ],
    "bed_scene": {
     "ends_with": "Sleep",
     "after_min": 15,

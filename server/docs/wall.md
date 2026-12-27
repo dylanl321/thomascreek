@@ -405,6 +405,11 @@ on a page about one of them) hides itself while nothing is on. Its buttons are `
   Assistant scenes follow, by entity id; `as_it_was` puts the lamps back. A scene that is on has a tick,
   from the press on. Lamps and plugs that get the same setting go to Home Assistant in one call, and all calls at once; only a
   lamp that hasn't changed after about ten seconds is named.
+- A screen's `lights_with` (up to eight room names) adds the lamps of rooms that are open to its own: a scene in the basement
+  sets the entry and the office too. The scenes from Home Assistant stay those of the room itself.
+- `save: true` with `movie`, `cozy`, `game` or `bright` keeps the room's lamps as they stand (on, brightness, colour) as that
+  scene, for that room. The card offers it as `Save as Cozy`, with a second tap, once a lamp was changed by hand while the scene
+  is on. Not for a child; Home Assistant's own scenes are changed there.
 - The last pick for a film, a show and a game is kept per room. A film or show started on the wall sets it once it plays, a
   PlayStation as it is turned on or its picture is brought up. Nothing picked yet, or started with another remote: the lamps are left alone.
 - When it is over (two minutes, at once when the TV goes off or with "All off") the lamps go back, but for those changed by hand since. Not
