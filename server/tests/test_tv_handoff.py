@@ -229,3 +229,30 @@ def test_a_tv_that_went_off_no_longer_lists_what_it_played(hub, home_client, peo
     assert listed() == [True, True], "it only lost its connection: the app goes on playing in front"
     set_(foreground=False)
     assert listed() == [False, False]
+
+
+def test_an_apple_tv_on_a_live_channel_goes_on_playing_between_its_reports(hub, home_client, people):
+    """tvOS reports a live channel at its start only; its calls to the hub say that the app is still in front."""
+    from hub.tvonnow import on_now, seen
+
+    now = time.time()
+    entity = "media_player.den"
+    hub.home.states[entity] = {"state": "playing", "attributes": {}}
+    tv = {"platform": "appletv", "media_entity": entity, "foreground": True, "state_at": now - 600,
+          "last_seen_at": now - 40, "playing": {"channel_key": "xc:thomas-creek:10", "title": "The game"}}
+    seen(tv, now - 10)
+    assert "away_at" not in tv and on_now(hub, tv, now)
+    assert on_now(hub, {**tv, "platform": "android"}, now) is None, "Android says so every minute"
+    film = {**tv, "playing": {"movie_id": "vod:thomas-creek:100", "title": "Drama Movie"}}
+    assert on_now(hub, film, now) is None, "and an Apple TV does for a film"
+    assert on_now(hub, {**tv, "last_seen_at": now - 200}, now) is None, "the app was stopped"
+    off = {"state": "off", "last_changed": datetime.fromtimestamp(now - 20, UTC).isoformat(), "attributes": {}}
+    hub.home.states[entity] = off
+    assert on_now(hub, tv, now) is None
+    # Opened again after a night: what it played then is over until it says otherwise.
+    hub.home.states[entity] = {"state": "idle", "attributes": {}}
+    seen(tv, now + 9 * 3600)
+    seen(tv, now + 9 * 3600 + 30)
+    assert on_now(hub, tv, now + 9 * 3600 + 31) is None
+    tv.update(state_at=now + 9 * 3600 + 40)
+    assert on_now(hub, tv, now + 9 * 3600 + 41)
