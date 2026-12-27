@@ -153,6 +153,12 @@ async def warm(h: Hub) -> None:
                 await _start_read(h, provider, action)
             except Exception as exc:  # noqa: BLE001
                 log.info("xtream lists: warming %s failed (%s)", action, type(exc).__name__)
+        if any(tv.get("profile") == "kids" and tvxtream.CAP in (tv.get("caps") or [])
+               for tv in h.tv_app.tvs().values()):
+            try:
+                await _kid_sets(h, provider)
+            except Exception as exc:  # noqa: BLE001
+                log.info("xtream lists: warming the kids' titles failed (%s)", type(exc).__name__)
 
 
 def _packed(request: Request, body: bytes, packed: bytes | None = None) -> Response:
@@ -198,16 +204,31 @@ def _learned_episodes(h: Hub, provider: str) -> dict[str, list[str]]:
 
 
 async def _kid_sets(h: Hub, provider: str) -> dict[str, set[str]]:
-    """Allowed raw provider IDs for a kids' TV, cached in memory for tvxtream.KEPT_S."""
-    catalog = h.tv_catalog
-    kid_names = tuple(sorted(catalog._kid_names()))
-    cache_key = (provider, kid_names)
-    cache = _kid_sets_cache(h)
-    now = time.time()
-    hit = cache.get(cache_key)
-    if hit is not None and now - hit[0] < tvxtream.KEPT_S:
+    """Allowed raw provider IDs for a kids' TV. Kept sets answer at once, up to the age of the lists they are made
+    from (tvxtream.SHELF_KEEP_S); after tvxtream.KEPT_S they are made again behind the answer. Only the first ask,
+    or one after the kids' categories changed, waits."""
+    names = tuple(sorted(await asyncio.to_thread(h.tv_catalog._kid_names)))
+    key = (provider, names)
+    hit = _kid_sets_cache(h).get(key)
+    age = time.time() - hit[0] if hit is not None else 0.0
+    if hit is not None and age < tvxtream.KEPT_S:
         return hit[1]
+    building = h.__dict__.setdefault("_xtream_kid_building", {})
+    task = building.get(key)
+    if task is None or task.done():
+        task = asyncio.get_running_loop().create_task(_build_kid_sets(h, provider, key))
+        building[key] = task
+        task.add_done_callback(lambda t: building.pop(key, None) if building.get(key) is t else None)
+    if hit is not None and age < tvxtream.SHELF_KEEP_S:
+        task.add_done_callback(_quiet)
+        return hit[1]
+    return await asyncio.shield(task)
 
+
+async def _build_kid_sets(h: Hub, provider: str, key: tuple[str, tuple[str, ...]]) -> dict[str, set[str]]:
+    """Read the provider's lists and keep the kids' ids. Sets made while a list couldn't be read aren't kept."""
+    catalog = h.tv_catalog
+    now = time.time()
     from fastapi.exceptions import HTTPException
 
     ok = True
@@ -250,7 +271,10 @@ async def _kid_sets(h: Hub, provider: str) -> dict[str, set[str]]:
             sets["series_ids"].add(str(sid))
 
     if ok:
-        cache[cache_key] = (now, sets)
+        cache = _kid_sets_cache(h)
+        for old in [k for k in cache if k[0] == provider and k != key]:
+            del cache[old]  # made for the kids' categories as they were
+        cache[key] = (now, sets)
     return sets
 
 
