@@ -185,7 +185,8 @@ def _settle(plan: Dict, pl: Placement, others: List[List[Pt]], grid: float) -> P
     return Placement(pl.q, g.snap(pl.x, 0.01), g.snap(pl.z, 0.01), pl.y)
 
 
-SIDES = ("above", "below", "left", "right")
+FLOORS = {"over": 1, "under": -1}  # sides that put a room on the next floor up or down
+SIDES = ("above", "below", "left", "right", *FLOORS)
 
 
 def _turn_of(config: Dict, name: str) -> Optional[int]:
@@ -194,9 +195,11 @@ def _turn_of(config: Dict, name: str) -> Optional[int]:
     return int(q) % 4 if q is not None else None
 
 
-def _beside(plan: Dict, other: List[Pt], side: str, align: str, q: int = 0) -> Placement:
+def _beside(plan: Dict, other: List[Pt], side: str, align: str, q: int = 0, gap: float = 0.0) -> Placement:
     """Where `plan` (after `q` quarter turns) goes against the outline `other`, as seen on the floor plan: above is
-    -z, below +z, left -x, right +x. align: start (left or top edges line up), end (right or bottom) or center."""
+    -z, below +z, left -x, right +x. align: start (left or top edges line up), end (right or bottom) or center.
+    `gap` leaves that many metres open between the two: a garage that stands apart from the house. Over and under put
+    it on the next floor up or down, with those edges lined up both ways."""
     ox0, oz0, ox1, oz1 = g.bbox(other)
     px0, pz0, px1, pz1 = g.bbox(_placed_outline(plan, Placement(q)))
 
@@ -207,13 +210,33 @@ def _beside(plan: Dict, other: List[Pt], side: str, align: str, q: int = 0) -> P
             return (o0 + o1) / 2 - (p0 + p1) / 2
         return o0 - p0
 
+    away = WALL + gap
+    if side in FLOORS:
+        return Placement(q, line_up(ox0, ox1, px0, px1), line_up(oz0, oz1, pz0, pz1))
     if side == "above":
-        return Placement(q, line_up(ox0, ox1, px0, px1), oz0 - WALL - pz1)
+        return Placement(q, line_up(ox0, ox1, px0, px1), oz0 - away - pz1)
     if side == "left":
-        return Placement(q, ox0 - WALL - px1, line_up(oz0, oz1, pz0, pz1))
+        return Placement(q, ox0 - away - px1, line_up(oz0, oz1, pz0, pz1))
     if side == "right":
-        return Placement(q, ox1 + WALL - px0, line_up(oz0, oz1, pz0, pz1))
-    return Placement(q, line_up(ox0, ox1, px0, px1), oz1 + WALL - pz0)
+        return Placement(q, ox1 + away - px0, line_up(oz0, oz1, pz0, pz1))
+    return Placement(q, line_up(ox0, ox1, px0, px1), oz1 + away - pz0)
+
+
+def _beside_of(config: Dict, name: str) -> Optional[Dict]:
+    """The room a person put this one beside, over or under: {"room", "side", "align", "gap"}."""
+    bs = config.get("rooms", {}).get(name, {}).get("beside")
+    return bs if isinstance(bs, dict) else None
+
+
+def _root(ps: List[Dict], config: Dict) -> Dict:
+    """The room a floor is built out from: the biggest, though not one that waits for another room, nor one walked
+    together with such a room. A room a person turned comes first, so a bigger room scanned later doesn't turn the
+    floor round."""
+    waits = {p["source"]["package"] for p in ps if _beside_of(config, p["name"])}
+    free = [p for p in ps if not _beside_of(config, p["name"]) and p["source"]["package"] not in waits]
+    free = free or [p for p in ps if not _beside_of(config, p["name"])] or ps
+    turned = [p for p in free if _turn_of(config, p["name"]) is not None]
+    return max(turned or free, key=lambda p: g.area(_outline(p)))
 
 
 def _norm(name: str) -> str:
@@ -359,11 +382,23 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
         linked: Dict[str, Optional[str]] = {}
         root_cfg = config.get("root")
         root_name = root_cfg.get(str(story)) if isinstance(root_cfg, dict) else root_cfg
-        # a room put beside another one can't be the room the floor starts from, however big it is
-        free = [p for p in ps if not isinstance(config.get("rooms", {}).get(p["name"], {}).get("beside"), dict)] or ps
-        root = next((p for p in ps if p["name"] == root_name), None) or max(free, key=lambda p: g.area(_outline(p)))
-        placed[root["name"]] = (root, Placement(_turn_of(config, root["name"]) or 0))
-        method[root["name"]] = "root"
+        # rooms put over or under a room of a floor already placed: they also say where this whole floor goes
+        for p in ps:
+            bs = _beside_of(config, p["name"])
+            if not bs or bs.get("side") not in FLOORS:
+                continue
+            under = next((rooms[bs["room"]] for rooms in done.values() if bs["room"] in rooms), None)
+            if under is None:
+                continue
+            placed[p["name"]] = (p, _beside(p, _placed_outline(*under), bs["side"], str(bs.get("align") or "start"),
+                                            _turn_of(config, p["name"]) or 0))
+            method[p["name"]] = "placed by hand"
+            linked[p["name"]] = f"{bs['room']} ({bs['side']})"
+        held = bool(placed)
+        if not held:
+            root = next((p for p in ps if p["name"] == root_name), None) or _root(ps, config)
+            placed[root["name"]] = (root, Placement(_turn_of(config, root["name"]) or 0))
+            method[root["name"]] = "root"
         # fixed placements from the config
         for p in ps:
             rc = config.get("rooms", {}).get(p["name"], {})
@@ -400,12 +435,13 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                 break
             # 1b. "beside" from the config: put a room against a placed one, as the person drew it
             for p in list(pending):
-                bs = config.get("rooms", {}).get(p["name"], {}).get("beside")
-                if not isinstance(bs, dict) or bs.get("room") not in placed:
+                bs = _beside_of(config, p["name"])
+                if not bs or bs.get("room") not in placed:
                     continue
                 o, opl = placed[bs["room"]]
                 cand = _beside(p, _placed_outline(o, opl), str(bs.get("side") or "below"),
-                               str(bs.get("align") or "start"), _turn_of(config, p["name"]) or 0)
+                               str(bs.get("align") or "start"), _turn_of(config, p["name"]) or 0,
+                               float(bs.get("gap") or 0.0))
                 others = [_placed_outline(x, xp) for x, xp in placed.values()]
                 placed[p["name"]] = (p, _settle(p, cand, others, grid))
                 method[p["name"]] = "placed by hand"
@@ -417,8 +453,7 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
             # 2. explicit links from the config, then 3. the best doorway fit
             best = None
             by_hand = {p["name"] for p in pending
-                       if isinstance(config.get("rooms", {}).get(p["name"], {}).get("beside"), dict)
-                       and any(q["name"] == config["rooms"][p["name"]]["beside"].get("room") for q in ps)}
+                       if any(q["name"] == (_beside_of(config, p["name"]) or {}).get("room") for q in ps)}
             for p in pending:
                 if p["name"] in by_hand:
                     continue  # waits for the room it was put beside
@@ -460,7 +495,9 @@ def assemble(plans: List[Dict], config: Optional[Dict] = None, grid: float = 0.0
                     cursor += (px1 - px0) + 1.0
                     notes.append(f"{p['name']}: no shared doorway found; set a link or a placement in the config")
                 pending = []
-        if story != order[0]:
+        if held:
+            aligned[story] = "placed by hand"
+        elif story != order[0]:
             move, story_how = _align_story(story, placed, done, grid)
             aligned[story] = story_how
             if story_how:

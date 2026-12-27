@@ -48,6 +48,7 @@ CONVERTER = 2
 KV_HOUSE = "scans.house"
 KV_LAYOUT = "scans.layout"
 KV_FIXES = "scans.fixes"
+GUESSED = ("section", "contents", "number")  # how a room got its name when no person gave it (roomkit/separate.py)
 MAX_UPLOAD = 600 * 1024 * 1024
 MAX_UNPACKED = 2 * 1024 * 1024 * 1024
 MAX_MEMBERS = 5000
@@ -590,20 +591,37 @@ def unnamed(rec: dict[str, Any], known: Callable[[str], bool]) -> list[str]:
     return [n for n in names if separate.made_up(n) and not known(n)]
 
 
+def _own_names(plans: list[dict[str, Any]], scan: str, taken: set[str]) -> None:
+    """A scan walked through several rooms names the ones nobody named by what stands in them: a garage with a fridge
+    and old cabinets comes in as "Kitchen". Such a guess never stands in for a room somebody named (`taken`): it is
+    called "Kitchen (Garage)" on the house plan until a person says what it is."""
+    new = {str(p["name"]): f"{p['name']} ({scan})" for p in plans
+           if p.get("named_by") in GUESSED and _room_key(str(p["name"])) in taken}
+    for p in plans:
+        p["name"] = new.get(str(p["name"]), p["name"])
+        for o in p.get("openings") or []:
+            if o.get("leads_to_source") == "scan" and o.get("leads_to") in new:  # the room next door, not the real one
+                o["leads_to"] = new[o["leads_to"]]
+
+
 def _gather_plans(h: Any, ready: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    plans: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    by_scan: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for rec in ready:  # newest first: a rescan of a room wins over the older scan of it
-        d = result_dir(h, str(rec["id"]))
-        if not d.is_dir():
-            continue
-        for pj in sorted(d.glob("*/plan.json")):
+        found = []
+        for pj in sorted(result_dir(h, str(rec["id"])).glob("*/plan.json")):
             try:
                 plan = json.loads(pj.read_text())
             except (OSError, ValueError):
                 continue
-            if not isinstance(plan, dict) or not plan.get("name") or not plan.get("slug"):
-                continue
+            if isinstance(plan, dict) and plan.get("name") and plan.get("slug"):
+                found.append(plan)
+        by_scan.append((rec, found))
+    given = [{_room_key(str(p["name"])) for p in found if p.get("named_by") not in GUESSED} for _, found in by_scan]
+    plans: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, (rec, found) in enumerate(by_scan):
+        _own_names(found, str(rec.get("name") or "new scan"), set().union(*given[:i], *given[i + 1:]))
+        for plan in found:
             key = _room_key(str(plan["name"]))
             if not key or key in seen:
                 continue
@@ -652,7 +670,8 @@ def _settle_stories(plans: list[dict[str, Any]], house_mod: Any) -> None:
 
 
 def layout(h: Any) -> dict[str, Any]:
-    """Rooms placed by hand on the whole-house plan: {"rooms": {name: {"beside", "side", "align", "turn", "story"}}}."""
+    """Rooms placed by hand on the whole-house plan: {"rooms": {name: {"beside", "side", "align", "gap", "turn",
+    "story"}}}."""
     raw = h.db.kv_get(KV_LAYOUT)
     return raw if isinstance(raw, dict) and isinstance(raw.get("rooms"), dict) else {"rooms": {}}
 
@@ -685,10 +704,14 @@ def set_layout(h: Any, rooms: dict[str, dict[str, Any] | None]) -> dict[str, Any
         if not beside or _room_key(beside) == _room_key(name):
             raise ScanError(400, "bad_layout", f"Say which room {name} sits beside.")
         if side not in house_mod.SIDES:
-            raise ScanError(400, "bad_layout", "The side is above, below, left or right, as seen on the plan.")
+            raise ScanError(400, "bad_layout", "The side is above, below, left or right, as seen on the plan, or over "
+                                               "or under for the next floor.")
         if align not in ("start", "end", "center"):
             raise ScanError(400, "bad_layout", "Line it up with the start, the end or the center of that room.")
-        now[name] = {"beside": beside, "side": side, "align": align, **extra}
+        gap = spot.get("gap") or 0
+        if not 0 <= gap <= 60:
+            raise ScanError(400, "bad_layout", "The gap to the other room is 0 to 60 metres.")
+        now[name] = {"beside": beside, "side": side, "align": align, **({"gap": gap} if gap else {}), **extra}
     rec = {"rooms": now, "updated_at": time.time()}
     h.db.kv_set(KV_LAYOUT, rec)
     return rec
@@ -702,7 +725,8 @@ def _house_config(plans: list[dict[str, Any]], spots: dict[str, Any]) -> dict[st
         if me and spot.get("turn") is not None:
             rooms[me] = {"turn": int(spot["turn"]) // 90}
         if me and other and me != other:
-            rooms.setdefault(me, {})["beside"] = {"room": other, "side": spot.get("side"), "align": spot.get("align")}
+            rooms.setdefault(me, {})["beside"] = {"room": other, "side": spot.get("side"), "align": spot.get("align"),
+                                                    "gap": spot.get("gap")}
     return {"rooms": rooms}
 
 
@@ -835,11 +859,17 @@ def joined(plans: list[dict[str, Any]], spots: dict[str, Any]) -> dict[str, Any]
     _settle_stories(plans, house_mod)
     _set_floors(plans, spots)
     config = _house_config(plans, spots)
-    # a room placed by hand goes on the floor of the room it sits beside
+    # a room placed by hand goes on the floor of the room it sits beside, or the next one up or down
     story = {p["name"]: p["story"] for p in plans}
     for p in plans:
         bs = config["rooms"].get(p["name"], {}).get("beside")
-        if bs:
+        if bs and bs["side"] in house_mod.FLOORS:
+            floor = story[bs["room"]] + house_mod.FLOORS[bs["side"]]
+            for q in plans:  # walked together, so they go along
+                if q["scan_id"] == p["scan_id"] and q is not p:
+                    q["story"] += floor - story[p["name"]]
+            p["story"] = floor
+        elif bs:
             p["story"] = story[bs["room"]]
     built: dict[str, Any] = house_mod.assemble(plans, config)
     return built

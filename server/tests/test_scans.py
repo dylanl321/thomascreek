@@ -688,7 +688,7 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     assert abs(min(bx) - min(ox)) < 0.05 and abs(min(bz) - (max(oz) + 0.15)) < 0.05, out
 
     bad = avery.client.put("/v1/scans/house/layout", headers=avery.h,
-                           json={"rooms": {"Basement Bath": {"beside": "Office", "side": "under"}}})
+                           json={"rooms": {"Basement Bath": {"beside": "Office", "side": "beneath"}}})
     assert bad.status_code == 400 and "above, below" in bad.text
 
     # The biggest room can be put beside a smaller one, and a room can be turned to face the right way.
@@ -723,6 +723,66 @@ def test_a_room_placed_by_hand_goes_where_it_was_put(hub, people, tmp_path, home
     assert rooms["Basement Bath"]["placed_by"] == "unplaced"
     kid = people["phones"]["Theo"]
     assert kid.client.put("/v1/scans/house/layout", headers=kid.h, json={"rooms": {}}).status_code == 403
+
+
+def test_a_garage_apart_from_the_house_with_rooms_over_it(hub, people, tmp_path):
+    """The garage stands some metres from the house, and the flat is on the next floor, over it. A bigger room put
+    down later doesn't turn the floor round: the room a person turned is still where it starts."""
+    avery = people["phones"]["Avery"]
+    for i, (name, poly) in enumerate((("Hall", A), ("Garage", [(0, 0), (8, 0), (8, 9), (0, 9)]),
+                                      ("Flat", [(0, 0), (6, 0), (6, 7), (0, 7)]),
+                                      ("Den", [(0, 0), (5, 0), (5, 6), (0, 6)]))):
+        _one_room_scan(tmp_path, avery, name, poly, [], World(angle_deg=0, offset=(i, 0)), f"20261227-09000{i}-x")
+    url = "/v1/scans/house/layout"
+    r = avery.client.put(url, headers=avery.h, json={"rooms": {
+        "Hall": {"turn": 0},
+        "Den": {"beside": "Hall", "side": "left"},
+        "Garage": {"beside": "Hall", "side": "right", "align": "end", "gap": 8.5},
+        "Flat": {"beside": "Garage", "side": "over", "align": "end"}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["layout"]["rooms"]["Garage"]["gap"] == 8.5
+    built = json.loads((scans.house_dir(hub) / "house.json").read_text())
+    rooms = {x["name"]: x for x in built["rooms"]}
+    box = {n: (min(p[0] for p in x["outline"]), min(p[1] for p in x["outline"]),
+               max(p[0] for p in x["outline"]), max(p[1] for p in x["outline"])) for n, x in rooms.items()}
+    assert rooms["Hall"]["method"] == "root"
+    assert box["Garage"][0] - box["Hall"][2] == pytest.approx(8.65, abs=0.05)
+    assert box["Garage"][3] == pytest.approx(box["Hall"][3], abs=0.05)
+    assert {n: x["story"] for n, x in rooms.items()} == {"Hall": 0, "Garage": 0, "Den": 0, "Flat": 1}
+    assert box["Flat"][2:] == pytest.approx(box["Garage"][2:], abs=0.05)
+    assert [st["aligned_by"] for st in built["stories"] if st["level"] == 1] == ["placed by hand"]
+    for gap in (-1, 90):
+        bad = avery.client.put(url, headers=avery.h, json={"rooms": {
+            "Garage": {"beside": "Hall", "side": "right", "gap": gap}}})
+        assert bad.status_code == 400 and "gap" in bad.text
+    avery.client.put(url, headers=avery.h, json={"rooms": {"Hall": None, "Den": None, "Garage": {"turn": 0}}})
+    built = json.loads((scans.house_dir(hub) / "house.json").read_text())
+    assert next(x for x in built["rooms"] if x["story"] == 0 and x["method"] == "root")["name"] == "Garage"
+
+
+def test_a_guessed_name_never_replaces_a_room_somebody_named(hub, monkeypatch, tmp_path):
+    """A garage with a fridge in it comes in as "Kitchen", newer than the real one. The real Kitchen stays, and the
+    garage's own door leads to the room next door, not to the house's kitchen."""
+    def plan(name: str, how: str | None, to: str | None = None) -> dict[str, Any]:
+        doors = [{"id": "door_1", "kind": "door", "leads_to": to, "leads_to_source": "scan"}] if to else []
+        return {"name": name, "slug": name.lower(), "named_by": how, "openings": doors}
+
+    def saved(sid: str, *found: dict[str, Any]) -> None:
+        for p in found:
+            d = tmp_path / sid / p["slug"]
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "plan.json").write_text(json.dumps(p))
+
+    monkeypatch.setattr(scans, "result_dir", lambda h, sid: tmp_path / sid)
+    saved("house", plan("Kitchen", "hand"), plan("Hall", "capture"), plan("Bedroom", "contents"))
+    saved("garage", plan("Garage", "start", "Kitchen"), plan("Kitchen", "section", "Garage"))
+    saved("flat", plan("Bedroom", "section"), plan("Hall", "capture"))
+    ready = [{"id": "flat", "name": "Flat"}, {"id": "garage", "name": "Garage"}, {"id": "house", "name": "House"}]
+    found = {(p["scan_id"], p["name"]): p for p in scans._gather_plans(hub, ready)}
+    assert set(found) == {("house", "Kitchen"), ("garage", "Garage"), ("garage", "Kitchen (Garage)"),
+                          ("flat", "Bedroom"), ("flat", "Hall")}  # named again by a person: the newer scan wins
+    assert found["garage", "Garage"]["openings"][0]["leads_to"] == "Kitchen (Garage)"
+    assert found["garage", "Kitchen (Garage)"]["openings"][0]["leads_to"] == "Garage"
 
 
 def test_a_floor_given_by_hand_moves_the_whole_scan():

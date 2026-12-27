@@ -173,6 +173,7 @@ class RoomSpot(BaseModel):
     beside: str = Field(default="", max_length=80)
     side: str = Field(default="below", max_length=10)
     align: str = Field(default="start", max_length=10)
+    gap: float = 0  # metres left open between the two, for a garage that stands apart from the house
     turn: int | None = None  # degrees clockwise as seen on the plan; without beside it only turns the room
     story: int | None = None  # -1 basement, 0 main floor, 1 upstairs: every room of this room's scan goes there
 
