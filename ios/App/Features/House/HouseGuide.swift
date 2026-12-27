@@ -154,7 +154,8 @@ struct HouseGuideView: View {
     var body: some View {
         Group {
             if let shown {
-                GuideWeb(list: shown, page: page).id(shown.version).ignoresSafeArea(edges: .bottom)
+                // A link to another page while the guide is open (thomascreek://guide/fix) opens that page.
+                GuideWeb(list: shown, page: page).id(shown.version + "#" + page).ignoresSafeArea(edges: .bottom)
             } else if let why = guide.failure {
                 ContentUnavailableView {
                     Label("House guide", systemImage: "book.pages")
