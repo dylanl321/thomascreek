@@ -158,3 +158,16 @@ def test_a_hub_on_a_machine_that_just_started_still_reads_the_new_list(people, s
     assert ph.client.get("/v1/house-guide/file/" + gone, headers=ph.h).status_code == 409
     files = ph.client.get("/v1/house-guide", headers=ph.h).json()["files"]
     assert gone not in {f["sha"] for f in files}
+
+
+def test_the_addresses_of_the_devices_go_to_grown_ups_only(people, site):
+    site.files["addresses.json"] = b'{"devices": []}'
+    at = "/v1/house-guide/file/" + sha(site.files["addresses.json"])
+    grown, kid = people["phones"]["Avery"], people["phones"]["Theo"]
+    full = grown.client.get("/v1/house-guide", headers=grown.h).json()
+    assert "addresses.json" in [f["path"] for f in full["files"]]
+    assert grown.client.get(at, headers=grown.h).status_code == 200
+    part = kid.client.get("/v1/house-guide", headers=kid.h).json()
+    assert [f["path"] for f in part["files"]] == ["app.js", "img/rack.jpg", "index.html"]
+    assert part["version"] != full["version"]
+    assert kid.client.get(at, headers=kid.h).status_code == 404
