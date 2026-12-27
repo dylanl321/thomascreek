@@ -786,9 +786,13 @@ class HomeModel:
         for d in devices:
             if d["kind"] in ("media", "speaker") and d["state"].get("playing"):
                 a = self.states[d["id"]].get("attributes", {})
+                # Some apps play without naming what is on (our own on an Apple TV). Phones up to iPhone build 63
+                # drop the whole house when a title is missing, so this is never empty.
+                title = a.get("media_title") or a.get("app_name") or d["name"] or "Playing"
+                subtitle = a.get("media_artist") or a.get("media_series_title") or a.get("app_name")
                 now_playing.append({
-                    "device_id": d["id"], "room_id": d["room_id"], "title": a.get("media_title"),
-                    "subtitle": a.get("media_artist") or a.get("media_series_title") or a.get("app_name"),
+                    "device_id": d["id"], "room_id": d["room_id"], "title": title,
+                    "subtitle": subtitle if subtitle != title else None,
                     "art_url": f"/v1/media/player-art/{d['id']}" if a.get("entity_picture") else None, "state": "playing",
                 })
 

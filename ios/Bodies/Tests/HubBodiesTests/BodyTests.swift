@@ -156,6 +156,16 @@ final class BodyTests: XCTestCase {
         XCTAssertEqual(old.roomSections.map(\.needsTitle), [true, false])
     }
 
+    /// Something playing without a title once cost the phone the whole house: every room showed as offline.
+    func testAPlayerWithoutATitleKeepsTheHouse() throws {
+        let data = try Data(contentsOf: try XCTUnwrap(try fixtures().first { $0.lastPathComponent == "home.json" }))
+        var body = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        body["now_playing"] = [["device_id": "media_player.tv", "room_id": NSNull(), "title": NSNull(), "state": "playing"]]
+        let home = try decoder.decode(HomeSnapshot.self, from: JSONSerialization.data(withJSONObject: body))
+        XCTAssertFalse(home.rooms?.isEmpty ?? true)
+        XCTAssertEqual(home.nowPlaying?.first?.title, "Playing")
+    }
+
     func testTheFeedKeepsWhatAScreenNeeds() throws {
         let data = try Data(contentsOf: try XCTUnwrap(try fixtures().first { $0.lastPathComponent == "tv_upnext.json" }))
         let page = try decoder.decode(UpNextPage.self, from: data)
