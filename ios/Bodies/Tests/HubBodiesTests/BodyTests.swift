@@ -132,6 +132,30 @@ final class BodyTests: XCTestCase {
         XCTAssertNil(try decoder.decode(CameraOvernight.self, from: Data(#"{"day":"2026-11-17","summary":null,"visits":[]}"#.utf8)).summary)
     }
 
+    /// The basement's rooms are one tile on House, once, and its 3D rooms belong to it.
+    func testAGroupOfRoomsIsOneTile() throws {
+        let data = try Data(contentsOf: try XCTUnwrap(try fixtures().first { $0.lastPathComponent == "home.json" }))
+        let home = try decoder.decode(HomeSnapshot.self, from: data)
+        let group = try XCTUnwrap(home.group("basement"))
+        XCTAssertEqual(Set(group.roomIds), ["living_room", "theo_room"])
+        XCTAssertEqual(home.rooms(in: group).count, 2)
+        let tiles = home.roomSections.flatMap(\.tiles)
+        XCTAssertEqual(tiles.filter { $0 == .group(group) }.count, 1)
+        XCTAssertFalse(tiles.contains { t in group.roomIds.contains { t.id == "room:" + $0 } })
+        XCTAssertTrue(tiles.contains { $0.id == "room:kitchen" })
+        XCTAssertFalse(home.roomSections.contains { $0.tiles.isEmpty })     // the floor whose only room is in the group
+        XCTAssertEqual(home.group(ofModel: "any", room: "living_room")?.id, "basement")
+        XCTAssertNil(home.group(ofModel: "any", room: "kitchen"))
+        // An older hub knows no groups: every room keeps its tile.
+        var old = home
+        old.groups = nil
+        XCTAssertEqual(old.roomSections.flatMap(\.tiles).count, home.rooms?.count)
+        // On no floor at all, the group still shows.
+        old.groups = [group]; old.floors = [Floor(id: "main", name: "Main Floor", roomIds: ["kitchen"])]
+        XCTAssertEqual(old.roomSections.last?.tiles, [.group(group)])
+        XCTAssertEqual(old.roomSections.map(\.needsTitle), [true, false])
+    }
+
     func testTheFeedKeepsWhatAScreenNeeds() throws {
         let data = try Data(contentsOf: try XCTUnwrap(try fixtures().first { $0.lastPathComponent == "tv_upnext.json" }))
         let page = try decoder.decode(UpNextPage.self, from: data)

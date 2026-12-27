@@ -209,7 +209,20 @@
    ]
   }
  ],
- "generated_at": "2026-12-23T16:20:24.518717+00:00",
+ "generated_at": "2026-12-27T13:53:02.899327+00:00",
+ "groups": [
+  {
+   "id": "basement",
+   "model_ids": [],
+   "name": "Basement",
+   "room_ids": [
+    "theo_room",
+    "living_room"
+   ],
+   "summary": "70\u00b0",
+   "symbol": "stairs"
+  }
+ ],
  "house_mode": {
   "by": null,
   "can_set": true,
@@ -258,7 +271,7 @@
   "id": "home_day",
   "name": "Home day",
   "next": {
-   "at": "2026-12-23T18:00-05:00",
+   "at": "2026-12-27T18:00-05:00",
    "clock": "6:00 PM",
    "id": "dinner",
    "name": "Dinner"
@@ -266,26 +279,26 @@
   "source": "auto",
   "symbol": "house",
   "until": null,
-  "why": "Winter break"
+  "why": "Sunday"
  },
  "modes": [],
  "now_playing": [],
  "people": [
   {
    "avatar": null,
-   "id": "per_84339a1ee7464117bc59",
+   "id": "per_93ef05ad319449f592fc",
    "name": "Parent",
    "role": "admin"
   },
   {
    "avatar": null,
-   "id": "per_2281a57baa8542e2b43b",
+   "id": "per_482ee0c9a4f74ff0844b",
    "name": "Grown-up",
    "role": "adult"
   },
   {
    "avatar": null,
-   "id": "per_0d232a7035534c8c89ce",
+   "id": "per_ff6802c1e22f4d8e884d",
    "name": "Child",
    "role": "child"
   }
@@ -679,6 +692,14 @@
     "last_ok": null,
     "ok": false,
     "title": "Christmas tree"
+   },
+   {
+    "enabled": true,
+    "error": null,
+    "id": "house_guide",
+    "last_ok": null,
+    "ok": false,
+    "title": "House guide"
    },
    {
     "box": null,

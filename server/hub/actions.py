@@ -89,6 +89,7 @@ def hex_to_rgb(v: str) -> list[int]:
 
 
 VALVE_DEFAULT_MIN = 10
+STEAM_DEFAULT_MIN = 20
 SELF_APP = "thomascreek-hub"  # restarting it would cut off the request asking for it
 NAS_JOB_POLL_S = 5.0
 NAS_APP_OPS = {"start": "Start", "stop": "Stop", "restart": "Restart", "update": "Update"}
@@ -197,6 +198,8 @@ class ActionRunner:
             d = self.hub.policy.decide(s, action, Target(entity_id=app, kind="system"), params)
             return Plan(action, Target(entity_id=app, kind="system"), params, d, custom={"app_restart": app},
                         label=f"Restart {app}")
+        if action in ("shower.preheat", "shower.set") and target_id and target_id == home.steam_shower():
+            return self._plan_steam(s, target_id, params)
         if action.startswith("nas."):
             return self._plan_nas(s, action, target_id, params)
 
@@ -224,6 +227,36 @@ class ActionRunner:
             if action in ("media.command", "media.play", "media.volume"):
                 plan.calls = self._with_tv(action, target_id, p, plan.calls)  # type: ignore[arg-type]
         return plan
+
+    def _plan_steam(self, s: Subject, eid: str, params: dict[str, Any]) -> Plan:
+        """The steam shower from the house app: always with an end, as on the wall (hub/walltiles.py). `shower.set` is
+        what the switch on its page sends in house app builds up to 62."""
+        action = "shower.preheat"
+        if self.hub.wall_tiles.on_tablet(s) and params.get("on") is not False:
+            raise ActionError(403, "forbidden", "Use the steam shower's own screen: a grown-up says yes on their phone")
+        target = Target(entity_id=eid, area=self.hub.home.steam_room(), kind="shower")
+        p: dict[str, Any] = {"on": False}
+        if params.get("on") is not False:
+            try:
+                p = {"on": True, "minutes": int(params.get("minutes") or STEAM_DEFAULT_MIN),
+                     **({"temp": int(params["temp"])} if params.get("temp") else {})}
+            except (TypeError, ValueError):
+                raise ActionError(400, "bad_params", "minutes and temp are numbers") from None
+        return Plan(action, target, p, self.hub.policy.decide(s, action, target, p), custom={"steam": True},
+                    label="The steam shower")
+
+    async def _run_steam(self, s: Subject, p: dict[str, Any]) -> str:
+        from .walltiles import TileError    # it needs this module
+
+        tiles = self.hub.wall_tiles
+        try:
+            if p["on"]:
+                got = await tiles.steam_start(s, p["minutes"], p.get("temp") or tiles.steam(s).get("start_temp") or 110)
+            else:
+                got = await tiles.steam_stop(s)
+        except TileError as exc:
+            raise ActionError(exc.status, exc.code, exc.message) from None
+        return str(got["message"])
 
     def _plan_wall(self, s: Subject, action: str, target_id: str | None, params: dict[str, Any]) -> Plan:
         """What the family's pages on the wall do (hub/wallfamily.py): kitchen timers, a recipe onto the list,
@@ -1227,6 +1260,8 @@ class ActionRunner:
             if plan.action == "console.power" and plan.params.get("all") is True:
                 self.hub.wall_lights.ended(s)
             return said
+        if plan.action == "shower.preheat":
+            return await self._run_steam(s, plan.params)
         if plan.action == "lights.scene":
             return await self.hub.wall_lights.run(s, plan.params)
         if plan.action in wallon.ACTIONS:

@@ -259,7 +259,8 @@ def device_state(kind: str, st: dict[str, Any], link: dict[str, Any] | None = No
         out.update(value=current, options=options, on=bool(current) and current.lower() != "off",
                    available=s not in ("unavailable", "unknown"))
     elif kind == "shower":
-        out.update(current_temp=a.get("current_temperature"), target_temp=a.get("temperature"), on=s not in ("off",))
+        out.update(current_temp=a.get("current_temperature"), target_temp=a.get("temperature"),
+                   on=s not in ("off", "unavailable", "unknown"))
     return out
 
 
@@ -643,7 +644,8 @@ class HomeModel:
         st = self.states.get(eid)
         if st is None:
             return None
-        kind = kind_for(st)
+        steam = eid.startswith("climate.") and eid == self.steam_shower()
+        kind = "shower" if steam else kind_for(st)
         if kind is None or kind == "garage_lock":  # shown on its garage door as `remote_lock`
             return None
         if kind == "light" and self.camera_light(eid):
@@ -651,7 +653,7 @@ class HomeModel:
         sweep = self.hub.devsweep
         if not self.listed(eid, s) and not (include_hidden and (eid in self.layout.hidden or sweep.hidden(eid))):
             return None
-        area = self.entity_area.get(eid)
+        area = self.steam_room() if steam else self.entity_area.get(eid)
         vis = self.visible_areas(s)
         if vis is not None and area not in vis and not (s.tv_device and eid == s.tv_device):
             return None
@@ -669,6 +671,8 @@ class HomeModel:
             state["plugged_into"] = tv  # this box sits on that TV's input; the hub wakes and switches it
         if kind == "garage" and (rl := self.remote_lock(eid, s)):
             state["remote_lock"] = rl
+        if steam and state["on"] and (ends := self.hub.wall_tiles.steam(s).get("ends_at")):
+            state["ends_at"] = ends     # the hub switches it off by itself then
         if kind == "valve" and state.get("on"):
             left = self.hub.actions.valve_remaining(eid)
             if left is not None:
@@ -688,6 +692,18 @@ class HomeModel:
             if sweep.hidden(eid):
                 out["dead_since"] = iso(sweep.since.get(eid))  # hidden by itself until it answers again
         return out
+
+    def steam_shower(self) -> str | None:
+        """The steam shower. Home Assistant has it as a thermostat; people have a shower that heats for a set time."""
+        return self.hub.wall_tiles._steam_climate()
+
+    def steam_room(self) -> str | None:
+        """Its room, else its blower's: Home Assistant gave it none, so the app never showed it (Dylan, Dec 27 2026)."""
+        from .walltiles import STEAM    # it needs this module
+
+        eid = self.steam_shower()
+        fan = self.hub.wall_tiles._entity(STEAM["fan_after"], "switch")
+        return self.entity_area.get(eid or "") or self.entity_area.get(fan or "")
 
     def remote_lock(self, cover: str, s: Subject) -> dict[str, Any] | None:
         """The garage opener's remote lock for this door: {id, name, locked, available, can_set}.
@@ -721,7 +737,8 @@ class HomeModel:
         kept = set(self.hub.settings.favorite_ids(s, "device"))
         # Only devices in a room reach Home: an entity with no area is skipped before its actions are decided. A
         # device's own settings stay out too, unless this person starred one.
-        devices = [d for eid in list(self.states) if self.entity_area.get(eid)
+        steam = self.steam_shower()
+        devices = [d for eid in list(self.states) if (self.entity_area.get(eid) or eid == steam)
                    and (eid in kept or not self.setting_switch(eid))
                    and (d := self.device(eid, s)) is not None and d["room_id"]]
         lap("devices")
@@ -746,6 +763,9 @@ class HomeModel:
         floors = [{"id": f["id"], "name": f["name"], "room_ids": [r["id"] for r in rooms if r["floor_id"] == f["id"]]}
                   for f in self.floors]
         floors = [f for f in floors if f["room_ids"]]
+        from . import roomgroups    # it needs this module
+
+        groups = roomgroups.groups(self.hub, rooms, devices)
         lap("rooms")
 
         cameras = []
@@ -788,6 +808,7 @@ class HomeModel:
             "house_mode": house_mode,
             "floors": floors,
             "rooms": rooms,
+            **({"groups": groups} if groups else {}),
             "devices": [d for d in devices if d["room_id"] in room_ids],
             "cameras": cameras,
             "now_playing": now_playing,

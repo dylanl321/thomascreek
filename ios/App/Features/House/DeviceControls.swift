@@ -9,6 +9,7 @@ struct DeviceTile: View {
     var big = false
     @State private var detail = false
     @State private var askWater = false
+    @State private var steaming: DeviceItem?
 
     var body: some View {
         tile
@@ -23,6 +24,7 @@ struct DeviceTile: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
+            .steamLengths($steaming)
     }
 
     @ViewBuilder private var tile: some View {
@@ -70,6 +72,11 @@ struct DeviceTile: View {
         case .oven:
             StateTile(symbol: "oven.fill", title: d.name, detail: DeviceSymbols.value(d), on: d.isOn,
                       tint: Theme.warn, big: big) { router.go(.kitchen(d.id)) }
+        case .shower:
+            StateTile(symbol: "shower.fill", title: d.name, detail: DeviceSymbols.value(d), on: d.isOn,
+                      tint: Theme.accent, big: big) {
+                if d.isOn { store.steam(d, minutes: nil) } else if d.isAvailable { steaming = d }
+            }
         default:
             StateTile(symbol: DeviceSymbols.symbol(d), title: d.name, detail: DeviceSymbols.value(d), on: d.isOn,
                       tint: Theme.accent, big: big) { router.follow(.device(d.id)) }
@@ -115,6 +122,57 @@ struct DeviceTile: View {
     }
 }
 
+// MARK: - Steam shower
+
+/// How long the steam shower may run (the hub's own list, hub/walltiles.py). It always switches itself off.
+enum Steam { static let minutes = [10, 15, 20, 30] }
+
+extension HomeStore {
+    /// Start the steam shower for a set time (asks for Face ID), or stop it with nil. The tile follows the hub: nothing
+    /// is shown as on before the shower really is.
+    func steam(_ d: DeviceItem, minutes: Int?) {
+        if let minutes {
+            perform("shower.preheat", target: d.id, params: ["on": true, "minutes": minutes],
+                    confirm: "Start \(d.name) for \(minutes) minutes", done: "\(d.name) on for \(minutes) minutes")
+        } else {
+            perform("shower.preheat", target: d.id, params: ["on": false], done: "\(d.name) off")
+        }
+    }
+}
+
+extension View {
+    /// Asks how long before the steam shower starts.
+    func steamLengths(_ device: Binding<DeviceItem?>) -> some View { modifier(SteamLengths(device: device)) }
+}
+
+private struct SteamLengths: ViewModifier {
+    @Environment(HomeStore.self) private var store
+    @Binding var device: DeviceItem?
+    func body(content: Content) -> some View {
+        content.alert(device.map { "Start \($0.name)?" } ?? "",
+                      isPresented: Binding(get: { device != nil }, set: { if !$0 { device = nil } }), presenting: device) { d in
+            ForEach(Steam.minutes, id: \.self) { m in Button("\(m) minutes") { store.steam(d, minutes: m) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It switches itself off.")
+        }
+    }
+}
+
+/// The steam shower's controls on its own page.
+private struct SteamRows: View {
+    @Environment(HomeStore.self) private var store
+    let device: DeviceItem
+    var body: some View {
+        LabeledContent { Text(DeviceSymbols.value(device)) } label: { Label(device.name, systemImage: "shower.fill") }
+        if device.isOn {
+            Button("Stop") { store.steam(device, minutes: nil) }
+        } else if device.isAvailable {
+            ForEach(Steam.minutes, id: \.self) { m in Button("Start for \(m) minutes") { store.steam(device, minutes: m) } }
+        }
+    }
+}
+
 enum DeviceSymbols {
     static func symbol(_ d: DeviceItem) -> String {
         switch d.kind {
@@ -150,7 +208,10 @@ enum DeviceSymbols {
             return d["state"]?.string?.capitalized ?? "Idle"
         case .valve: return d.isOn ? (d["remainingS"]?.double.map { "Watering, \(Int($0 / 60)) min left" } ?? "Watering") : "Off"
         case .vacuum: return d["state"]?.string?.capitalized ?? "Docked"
-        case .shower: return d.isOn ? "Heating to \(Int(d["targetTemp"]?.double ?? 105))°" : "Off"
+        case .shower:
+            guard d.isOn else { return "Off" }
+            if let end = d["endsAt"]?.string.flatMap(ISO.parse) { return "On until \(end.formatted(date: .omitted, time: .shortened))" }
+            return "Heating to \(Int(d["targetTemp"]?.double ?? 105))°"
         default: return d["state"]?.string?.capitalized ?? (d.isOn ? "On" : "Off")
         }
     }
@@ -207,9 +268,13 @@ struct DeviceDetailForm<Extra: View>: View {
             if let d = store.home?.device(deviceID) {
                 Form {
                     Section {
-                        Toggle(isOn: Binding(get: { d.isOn }, set: { on in
-                            store.perform("\(d.kind.rawValue).set", target: d.id, params: ["on": on]) { $0.state["on"] = .bool(on) }
-                        })) { Label(d.name, systemImage: DeviceSymbols.symbol(d)) }
+                        if d.kind == .shower {
+                            SteamRows(device: d)
+                        } else {
+                            Toggle(isOn: Binding(get: { d.isOn }, set: { on in
+                                store.perform("\(d.kind.rawValue).set", target: d.id, params: ["on": on]) { $0.state["on"] = .bool(on) }
+                            })) { Label(d.name, systemImage: DeviceSymbols.symbol(d)) }
+                        }
                         if d.kind == .light {
                             VStack(alignment: .leading) {
                                 HStack { Text("Brightness"); Spacer(); Text("\(Int(level))%").monospacedDigit().foregroundStyle(Theme.dim) }
