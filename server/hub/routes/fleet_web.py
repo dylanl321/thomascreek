@@ -664,7 +664,8 @@ def _devices_html(h: Hub, claims: dict[str, Any], msg: str | None) -> str:
     chosen = policy(h)
     top = head("TVs", "Every TV in the house, what's on it, and whether it needs anything. A TV counts as off only "
                       "when its app and its background report are both quiet. The page refreshes by itself.",
-               actions="<a class='btn light' href=/admin/devices/provision>Set up a new box</a>", flash=msg)
+               actions="<a class='btn light' href=/admin/devices/apps>Other apps</a> "
+                       "<a class='btn light' href=/admin/devices/provision>Set up a new box</a>", flash=msg)
     return _tv_page("TVs · Thomas Creek Hub", f"""
 {_nav("/admin/devices", h)}
 {top}

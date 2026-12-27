@@ -49,6 +49,7 @@ from .routes import ai_web
 from .routes import upkeep as upkeep_routes
 from .routes import mediamap_web
 from .routes import agentwall as agentwall_routes
+from .routes import tvapps as tvapps_routes
 from .routes import wall as wall_routes
 from .routes import wall_edit as walledit_routes
 from .routes import wallfamily as wallfamily_routes
@@ -418,6 +419,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(wallmusic_routes.router)  # music on the house speakers, from the wall (hub/wallmusic.py)
     app.include_router(walledit_routes.router)  # a screen changed on the tablet itself (hub/walledit.py)
     app.include_router(wallfamily_routes.router)  # notes on the wall (hub/wallnotes.py)
+    app.include_router(tvapps_routes.router)  # an agent login puts another app on a TV
+    app.include_router(tvapps_routes.pages)  # before fleet_web, whose /admin/devices/{id} would take "apps"
     app.include_router(agentwall_routes.router)  # an agent login moves and removes wall tablets
     app.include_router(wall_routes.router)  # wall tablet screens (hub/wallscreens.py)
     for r in (auth.router, alerts.router, home.router, people.router, media_requests.router, media.router, family.router, feasts.router, trips.router, network.router,

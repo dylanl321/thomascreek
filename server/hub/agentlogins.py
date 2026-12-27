@@ -17,7 +17,11 @@ Face ID sign-in. An agent login lets a Claude session on the home network do jus
     their zips and room plans for the Mac tools; routes/scans.py, Dylan, Dec 23 2026) and `scans.layout` (place rooms
     by hand on the whole-house plan and draw a scan's rooms and name its doors on its plan, as Dylan describes
     them; nothing else) and `wall.tablets` (list the joined wall tablets, move one to a room, remove one; never let a
-    waiting one in; routes/agentwall.py, Dylan, Dec 26 2026). No secrets, no people, no keys.
+    waiting one in; routes/agentwall.py, Dylan, Dec 26 2026) and `tv.apps` (put an app on an Android TV without
+    asking first; routes/tvapps.py, Dylan's choice, Dec 27 2026). No secrets, no people, no
+    keys.
+  - A login for another project can be made narrow: `hub agent-login create NAME --scopes tv.apps`, or
+    `NAME=tv.apps:sha256` (scopes joined with +) in HUB_AGENT_LOGINS. A narrow login never grows.
   - A login the NAS env names is given any scope added since it was made (never one turned off).
   - Every use is written to the activity log with source "agent" and the login's name.
   - Dylan turns one off on the hub web page (Security, Agent logins) or with `hub agent-login revoke ID`.
@@ -36,7 +40,7 @@ from .db import new_id
 PREFIX = "tcagent_"
 KV = "agent.logins"
 SCOPES = ("admin.read", "cloud.approve", "test.pair", "home.rooms", "scans.read", "scans.layout",
-          "wall.tablets")
+          "wall.tablets", "tv.apps")
 DEFAULT_DAYS = 180
 
 
@@ -83,11 +87,17 @@ def seed_from_env(db: Any, value: str | None = None) -> list[str]:
     grown = False
     for item in (v.strip() for v in value.split(",")):
         name, _, digest = item.rpartition(":")
+        name, _, only = name.partition("=")
+        wanted = [s.strip() for s in only.split("+") if s.strip()]
+        if any(s not in SCOPES for s in wanted):
+            continue
         digest = digest.strip().lower()
         if not name.strip() or not re.fullmatch(r"[0-9a-f]{64}", digest):
             continue
         if digest in known:
             for r in rows:
+                if wanted or r.get("narrow"):
+                    continue
                 if r.get("hash") == digest and not r.get("revoked_at") and not set(SCOPES) <= set(r.get("scopes", [])):
                     r["scopes"] = [*r.get("scopes", []), *(s for s in SCOPES if s not in r.get("scopes", []))]
                     grown = True
@@ -95,8 +105,10 @@ def seed_from_env(db: Any, value: str | None = None) -> list[str]:
                                                                                 "scopes": r["scopes"]}, source="nas")
             continue
         now = time.time()
-        row = {"id": new_id("ag"), "name": name.strip()[:60], "hash": digest, "scopes": list(SCOPES),
+        row = {"id": new_id("ag"), "name": name.strip()[:60], "hash": digest, "scopes": wanted or list(SCOPES),
                "created_at": now, "expires_at": None, "last_used_at": None, "revoked_at": None}
+        if wanted:
+            row["narrow"] = True
         rows.append(row)
         known.add(digest)
         made.append(str(row["id"]))

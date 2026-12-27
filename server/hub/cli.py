@@ -8,7 +8,7 @@
   hub people list | add NAME ROLE
   hub devices list | assign DEVICE PERSON | revoke DEVICE
   hub bootstrap-admin NAME DEVICE    make the first admin (Dylan) from an enrolled phone
-  hub agent-login list | create NAME [--days N] | revoke ID   Claude agent logins (hub/agentlogins.py)
+  hub agent-login list | create NAME [--days N] [--scopes a,b] | revoke ID   Claude agent logins (hub/agentlogins.py)
 
 Secret values are read from stdin without echo and are never printed.
 """
@@ -165,7 +165,12 @@ def cmd_agent_login(args: argparse.Namespace) -> int:
         if not args.arg:
             print("give the login a name, e.g. hub agent-login create claude-mac", file=sys.stderr)
             return 2
-        row, key = agentlogins.create(db, args.arg, days=args.days or None)
+        only = tuple(s.strip() for s in (args.scopes or "").split(",") if s.strip())
+        try:
+            row, key = agentlogins.create(db, args.arg, days=args.days or None, scopes=only or agentlogins.SCOPES)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
         print(f"{row['id']}  {row['name']}  scopes: {', '.join(row['scopes'])}", file=sys.stderr)
         print("The key is shown only now. Keep it in a file only you can read.", file=sys.stderr)
         print(key)
@@ -255,6 +260,7 @@ def main(argv: list[str] | None = None) -> None:
     ag.add_argument("action", choices=["list", "create", "revoke"])
     ag.add_argument("arg", nargs="?")
     ag.add_argument("--days", type=int, default=agentlogins_days())
+    ag.add_argument("--scopes", help="only these, comma separated (default: all)")
     args = ap.parse_args(argv)
 
     if args.cmd == "catalog":
