@@ -1047,11 +1047,14 @@ def _screen_form(h: Hub, csrf: str, install_id: str) -> str:
     """Which TV set a box is plugged into: one from Home Assistant, or its name typed in."""
     e = html.escape
     now = tvplace.view(h, install_id) or {}
+    listed = tvplace.screens(h, install_id)
+    picked = now.get("entity_id") or next(
+        (s["entity_id"] for s in listed if s.get("by_name") and s["name"] == now.get("name")), None)
     opts = "<option value=''>Not set, or not in this list</option>" + "".join(
         f"<option value='{e(s['entity_id'], quote=True)}'"
-        f"{' selected' if s['entity_id'] == now.get('entity_id') else ''}>{e(s['name'])}</option>"
-        for s in tvplace.screens(h, install_id))
-    typed = "" if now.get("entity_id") else str(now.get("name") or "")
+        f"{' selected' if s['entity_id'] == picked else ''}>{e(s['name'])}</option>"
+        for s in listed)
+    typed = "" if picked else str(now.get("name") or "")
     return (f"<form method=post action='/admin/devices/{e(install_id)}/screen' class=inline style='margin-top:10px'>"
             f"<input type=hidden name=csrf value={csrf}><span class=dim>Plugged into</span> "
             f"<select name=entity_id aria-label='Plugged into'>{opts}</select> "

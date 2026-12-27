@@ -2,17 +2,17 @@
  "people": [
   {
    "child": false,
-   "id": "per_cb28ba4c8cbc4f75a8a8",
+   "id": "per_558bad20fc824ba3b322",
    "name": "Parent"
   },
   {
    "child": false,
-   "id": "per_f8155a6d102a4c1da940",
+   "id": "per_22bbda26b66944819800",
    "name": "Grown-up"
   },
   {
    "child": true,
-   "id": "per_6886e0ff90d44e708a03",
+   "id": "per_7da9338dc24446f9b3ce",
    "name": "Child"
   }
  ],
@@ -38,5 +38,11 @@
    "name": "Child's room"
   }
  ],
- "screens": []
+ "screens": [
+  {
+   "entity_id": "media_player.theo_tv",
+   "inputs": [],
+   "name": "Child's TV"
+  }
+ ]
 }

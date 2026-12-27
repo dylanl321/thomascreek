@@ -25,6 +25,16 @@ SCREENS = frozenset({"samsungtv", "webostv", "vizio", "braviatv", "bravia", "phi
 MAYBE_SCREENS = frozenset({"androidtv_remote", "androidtv"})
 _BOX = re.compile(r"shield|\bonn\b|chromecast|googletv\d+|^sdk_|streaming box|formuler|fire ?tv stick", re.I)
 
+# A TV Home Assistant only knows as a speaker or a cast target ("[LG] webOS TV", 55" OLED). It can't be switched from
+# there, so it is offered by its name and kept as a name.
+_SET = re.compile(r"\btv\b|television|\b[oq]led\b|webos|bravia|\bthe frame\b", re.I)
+_TWIN = re.compile(r"\+?\s*\(airplay\)$|\+$|\s+smarttv 4k television$", re.I)
+
+
+def _key(name: str) -> str:
+    """One name for the several players a single TV has in Home Assistant."""
+    return " ".join(_TWIN.sub("", name.strip()).split()).casefold()
+
 
 def _name(h: Any, eid: str) -> str:
     st = h.home.states.get(eid) or {}
@@ -48,7 +58,21 @@ def screens(h: Any, install_id: str) -> list[dict[str, Any]]:
             continue
         sources = [str(x) for x in (st.get("attributes") or {}).get("source_list") or []]
         out.append({"entity_id": eid, "name": name or eid, "inputs": [x for x in sources if is_input(x)]})
-    return sorted(out, key=lambda s: s["name"].casefold())
+    return sorted(out + _named(h, out), key=lambda s: s["name"].casefold())
+
+
+def _named(h: Any, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The TVs Home Assistant has but can't switch, once each. The TVs running the app are left out."""
+    seen = {_key(s["name"]) for s in listed} | {_key(str(tv.get("name") or "")) for tv in h.tv_app.tvs().values()}
+    seen |= {_key(_name(h, box)) for box in h.hookups.all()}
+    out = []
+    for eid in sorted(e for e in h.home.states if e.startswith("media_player.")):
+        name = _name(h, eid)
+        if not _SET.search(name) or _BOX.search(name) or name.startswith("Plex (") or _key(name) in seen:
+            continue
+        seen.add(_key(name))
+        out.append({"entity_id": eid, "name": _TWIN.sub("", name).strip(), "inputs": [], "by_name": True})
+    return out
 
 
 def view(h: Any, install_id: str) -> dict[str, Any] | None:
@@ -79,6 +103,8 @@ def clean_screen(h: Any, install_id: str, value: Any) -> dict[str, Any] | None:
         row = next((s for s in screens(h, install_id) if s["entity_id"] == eid), None)
         if row is None:
             raise TvAppError(400, "bad_screen", "Pick a TV from the list.")
+        if row.get("by_name"):
+            return {"entity_id": None, "name": row["name"], "input": None}
         wanted = value.get("input") or None
         if wanted and row["inputs"] and wanted not in row["inputs"]:
             raise TvAppError(400, "bad_screen", "That TV has no input with that name.")
@@ -121,4 +147,5 @@ def choices(h: Any, install_id: str) -> dict[str, Any]:
     areas = getattr(h.home, "areas", {}) or {}
     rooms = sorted(({"id": aid, "name": str((a or {}).get("name") or aid)} for aid, a in areas.items()),
                    key=lambda r: r["name"].casefold())
-    return {"rooms": rooms, "people": people(h), "screens": screens(h, install_id)}
+    return {"rooms": rooms, "people": people(h),
+            "screens": [{k: s[k] for k in ("entity_id", "name", "inputs")} for s in screens(h, install_id)]}

@@ -5,10 +5,12 @@ room acts with that child's limits instead: their own room's lights, their chore
 nothing of the locks, the garage, the cameras or the rest of the house. The room decides, so there is nothing to
 remember when a tablet is approved or moved; the Wall tablets page can say otherwise for a room (`choose`).
 
-- `kids_in`: whose room it is. Only a room called after a child is theirs by itself. A shared room can be on a child's
-  record too (they may use its lights), so that alone never makes its tablet a child's: someone picks it.
+- `kids_in`: whose room it is. Only a room called after a child is theirs by itself, and one called after the kids (a
+  playroom, "Kids Living Room") belongs to all of them. A shared room can be on a child's record too (they may use its
+  lights), so that alone never makes its tablet a child's: someone picks it.
 - `subject`: the rights of a tablet there (hub/state.py `subject_for`). Two children sharing a room get the stricter
   one's bedtime and ratings.
+- `together`: the children of a tablet that is for more than one. Its day screen (`play_day`) and its tiles name each.
 - `moment` and `screen_id`: which of the kids' screens it shows. It follows the child's own bedtime
   (hub/kidbedtime.py) and the school morning, never the house's moments.
 - `call`: "Call a grown-up", a push to the grown-ups' phones.
@@ -28,8 +30,10 @@ from .smart import clock, hm
 
 log = logging.getLogger("hub.wallkids")
 
-KV_ROOMS = "wall.kid_rooms"         # {room: EVERYONE | person id}, only where someone chose
+KV_ROOMS = "wall.kid_rooms"         # {room: EVERYONE | ALL_KIDS | person id}, only where someone chose
 EVERYONE = "everyone"
+ALL_KIDS = "kids"                   # every child: a playroom (Dylan, Dec 27 2026)
+KIDS_ROOM_RE = re.compile(r"((kids?|childrens?)_.+|(.+_)?play_?room(_.*)?)")
 KV_CALLS = "wall.kid_calls"         # {device id: when a grown-up was last called}
 CALL_AGAIN_S = 5 * 60
 CALL = "grownup.call"
@@ -65,8 +69,8 @@ class WallKids:
         return got if isinstance(got, str) else None
 
     def choose(self, area: str, who: str | None) -> None:
-        """`who` is EVERYONE, a child's id, or None to let the room decide again."""
-        if who not in (None, EVERYONE) and who not in {k["id"] for k in self.children()}:
+        """`who` is EVERYONE, ALL_KIDS, a child's id, or None to let the room decide again."""
+        if who not in (None, EVERYONE, ALL_KIDS) and who not in {k["id"] for k in self.children()}:
             raise ValueError("That isn't one of the children")
         rows = dict(self.hub.db.kv_get(KV_ROOMS) or {})
         rows.pop(slug(area), None)
@@ -75,13 +79,13 @@ class WallKids:
         self.hub.db.kv_set(KV_ROOMS, rows)
 
     def owners(self, area: str) -> list[dict[str, Any]]:
-        """The children this room is called after, before anyone chose otherwise."""
+        """The children this room is called after, before anyone chose otherwise: one of them, or all in a playroom."""
         room, out = slug(area), []
         for k in self.children():
             name = slug(first(k["name"]))
             if name and re.fullmatch(rf"{re.escape(name)}(s|_s)?(_.*)?", room):
                 out.append(k)
-        return out
+        return out or (self.children() if KIDS_ROOM_RE.fullmatch(room) else [])
 
     def listed(self, area: str) -> list[dict[str, Any]]:
         """The children who have this room on their record: a hint for the Wall tablets page, never a decision."""
@@ -93,6 +97,8 @@ class WallKids:
             who = self.choice(area)
             if who == EVERYONE:
                 continue
+            if who == ALL_KIDS:
+                return self.children()
             if who:
                 # A child who was since removed leaves the room a kids' room: nobody asked for full control there.
                 return [k for k in self.children() if k["id"] == who]
@@ -131,6 +137,17 @@ class WallKids:
         row = self._strictest(here, self.hub.policy.now())
         return next((k for k in here if row and k["id"] == row["person_id"]), here[0] if here else None)
 
+    def together(self, s: Subject) -> list[dict[str, Any]]:
+        """The children of a tablet that is for more than one of them, by name. Empty anywhere else."""
+        kids = (self.kids_in(s.areas) if self.on(s) else None) or []
+        return sorted(kids, key=lambda k: first(k["name"])) if len(kids) > 1 else []
+
+    def bedtimes(self, s: Subject) -> list[dict[str, Any]]:
+        """The bedtime of each child here who has one."""
+        now = self.hub.policy.now()
+        here = self.together(s) or [k for k in [self.child(s)] if k]
+        return [row for k in here if (row := kidbedtime.phase(self.hub, k, now))]
+
     def _strictest(self, kids: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
         ids = {k["id"] for k in kids}
         rows = [r for r in kidbedtime.kids(self.hub, now) if r["person_id"] in ids]
@@ -161,6 +178,9 @@ class WallKids:
         return "morning" if school and 4 * 60 <= now.hour * 60 + now.minute < out else "day"
 
     def screen_id(self, s: Subject, moment: str) -> str:
+        # Getting ready is each child's own list, so a room they share keeps its day screen until the night.
+        if self.together(s) and moment != "night":
+            return "play_day"
         if moment == "day":
             return "little_day" if self.little(s) else "kid_day"
         return {"night": "kid_night", "wind_down": "kid_bedtime", "morning": "kid_morning"}[moment]
@@ -168,7 +188,8 @@ class WallKids:
     def screen(self, s: Subject, screens: dict[str, dict[str, Any]], home: dict[str, Any]) -> dict[str, Any]:
         """The kids' screen for now. `home` is the room's day screen, the hub's or one saved for it."""
         moment = self.moment(s)
-        got = home if moment == "day" else screens.get(self.screen_id(s, moment)) or home
+        day = moment == "day" or self.together(s) and moment != "night"
+        got = home if day else screens.get(self.screen_id(s, moment)) or home
         square = {"cols": 12, "rows": 8}
         if (got.get("grid") or square) != (home.get("grid") or square):
             got = home  # a landscape screen never lands on a portrait panel

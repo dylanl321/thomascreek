@@ -501,3 +501,24 @@ def test_a_contact_is_named_for_its_door_and_counted_once(tablet, hub):
     assert pins == {"binary_sensor.closet": "Theos Closet"} and now["pins"]["binary_sensor.closet"]["on"]
     s = hub.subject_for(hub.db.device(tablet.device_id), True)
     assert asyncio.run(hub.wall_tiles.cards.house_3d(s, {}))["line"] == "1 open"
+
+
+def test_the_rooms_over_the_garage_come_closer_to_the_other_bedrooms(hub, tablet, monkeypatch):
+    def room(name, x, z, w=4, d=4, story=1):
+        return {"name": name, "story": story, "outline": shapes.box(x, z, w, d), "walls": [[x, z, x + w, z]],
+                "doors": [], "windows": [], "furniture": [shapes.box(x + 1, z + 1, 1, 1)], "stairs": [],
+                "spaces": [{"name": "Attic", "outline": shapes.box(x, z + d, w, 1)}]}
+    found = [room("Guest Bath", 0, 0, 3, 2), room("Guest", 0, 2.1), room("Loft", 25, 1, 6, 6),
+             room("Loft Bath", 25, 7.1), room("Hall", 0, 0, 9, 9, 0), room("Garage", 12, 0, 8, 12, 0)]
+    monkeypatch.setattr(hub.wall_map, "_scanned", lambda: found)
+    rooms = {r["name"]: r for r in _rooms(_get(tablet, MAP)).values()}
+
+    def left(name):
+        return shapes.bounds([rooms[name]["outline"]])[0]
+
+    assert left("Loft") == left("Loft Bath") == 25, "the largest part stays"
+    assert left("Guest") == left("Guest Bath") == 25 - 3 - 4, "the others move as one, to 3 m from it"
+    assert rooms["Guest"]["furniture"][0][0] == [left("Guest") + 1, 3.1], "with all that is in them"
+    assert rooms["Guest"]["walls"][0][0] == left("Guest")
+    assert left("Hall") == 0 and left("Garage") == 12, "3 m is not too far"
+    assert found[1]["outline"][0] == [0, 2.1], "the house plan keeps the true place"

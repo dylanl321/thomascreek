@@ -189,6 +189,13 @@ class PlayCards:
 
     def kid_stars(self, s: Subject, tile: dict[str, Any]) -> dict[str, Any]:
         """A star for each thing ticked: today's for a little one, else the week's, a day at a time."""
+        kids = self.hub.wall_kids.together(s)
+        if kids:
+            day = self.hub.policy.now().date().isoformat()
+            return {"title": "Our stars", "open": "kid_stars:", "card": {"rows": [
+                {"icon": "🏆" if n >= 5 else "⭐", "name": str(k["name"]).split()[0],
+                 "value": f"{n} today" if n else "None yet"}
+                for k in kids for n in [self.count_stars(k).get(day, 0)]]}}
         child = self.hub.wall_kids.child(s)
         if child is None:
             return {"line": "For the tablet in a child's room", "card": {}}
@@ -325,7 +332,8 @@ class PlayCards:
         """What is on for this child, by day. Somebody else's plans stay theirs, a surprise most of all."""
         now = self.hub.policy.now()
         child = self.hub.wall_kids.child(s)
-        name = str((child or {}).get("name") or "").split(" ")[0].lower()
+        names = [n for k in self.hub.wall_kids.together(s) or [child or {}]
+                 if (n := str(k.get("name") or "").split(" ")[0].lower())]
         if not self.hub.family_board.enabled:
             return {}
         try:
@@ -336,7 +344,7 @@ class PlayCards:
         out: dict[date, list[dict[str, Any]]] = {}
         for e in got.get("events") or []:
             who = str(e.get("who") or "").lower()
-            if who and "everyone" not in who and "family" not in who and (not name or name not in who):
+            if who and "everyone" not in who and "family" not in who and not any(n in who for n in names):
                 continue
             try:
                 at = datetime.fromisoformat(str(e.get("start")).replace("Z", "+00:00"))
@@ -365,7 +373,7 @@ class PlayCards:
             day = self.hub.policy.now().date() + timedelta(days=i)
             rows.append({"group": self.day_name(day), **self.school_row(day), "open": f"kid_day:{day.isoformat()}"})
             rows += [self.event_row(e) for e in events.get(day, [])[:3]]
-        return {"title": "My week", "card": {"rows": rows}}
+        return {"title": "Our week" if self.hub.wall_kids.together(s) else "My week", "card": {"rows": rows}}
 
     # ------------------------------------------------------------ a press
 
