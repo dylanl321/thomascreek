@@ -65,8 +65,9 @@ unless the tablet has hours of its own. And `activities` takes `{"when": "steam"
 
 The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is called after a child, or was
 picked for one on the Wall tablets page, acts as that child in that room only: `role` child, no locks, garage, cameras,
-steam, whole-house lights or other rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. The
-Wall tablets page says who each tablet is for and can choose otherwise ("Who it is for", kv `wall.kid_rooms`).
+steam, whole-house lights or other rooms, and nothing a parent granted the child elsewhere. Two children in one room get the stricter one's bedtime. A
+room called after the kids (a playroom, "Kids Living Room"), or given to "All the kids together", is for every child: its day
+screen is `play_day`, which names each child, and it goes to `kid_night` with the first of them. The Wall tablets page says who each tablet is for and can choose otherwise ("Who it is for", kv `wall.kid_rooms`).
 
 Its screens carry `kids: true` in the store, are never offered to a shared room, and ignore the house's moments. The
 child's own bedtime and the school morning pick one: `kid_morning`, `kid_day` (or `little_day` for a little one, whose

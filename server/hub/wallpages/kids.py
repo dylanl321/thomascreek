@@ -31,22 +31,26 @@ def pages(hub: Any) -> dict[str, Page | None]:
         if child is None:
             raise PageError(404, "not_found", "Stars are on the tablet in a child's room")
         cards, today = hub.wall_tiles.cards, hub.policy.now().date()
-        mine = cards.count_stars(child)
         monday = today - timedelta(days=today.weekday())
-        total = sum(mine.values())
 
-        def week(first: date) -> dict[str, Any]:
+        def week(first: date, mine: dict[str, int]) -> dict[str, Any]:
             days = [first + timedelta(days=i) for i in range(7)]
             return {"columns": [{"top": f"{d:%a}", "icon": "⭐" if mine.get(d.isoformat()) else "·",
                                  "big": str(mine.get(d.isoformat()) or " "),
                                  "tone": "accent" if d == today else None} for d in days]}
 
+        kids = hub.wall_kids.together(s)
+        if kids:
+            return {"title": "Our stars", "icon": "⭐", "sub": "This week", "sections": [
+                {"title": str(k["name"]).split()[0], "card": week(monday, cards.count_stars(k))} for k in kids]}
+        mine = cards.count_stars(child)
+        total = sum(mine.values())
         names = ("This week", "Last week", "Two weeks ago")
         # An older week without a star is left out: nothing here says what a child did not do.
         mondays = [monday - timedelta(days=7 * i) for i in range(STAR_DAYS // 7)]
         shown = [i for i, m in enumerate(mondays)
                  if i == 0 or any(mine.get((m + timedelta(days=d)).isoformat()) for d in range(7))]
         return {"title": "My stars", "icon": "⭐", "sub": f"{total} star{'s' if total != 1 else ''} in all",
-                "sections": [{"title": names[i], "card": week(mondays[i])} for i in shown]}
+                "sections": [{"title": names[i], "card": week(mondays[i], mine)} for i in shown]}
 
     return {"kid_day": kid_day, "kid_stars": kid_stars}

@@ -32,7 +32,7 @@ from .. import wallscreens as ws
 from ..policy import WALL_PLATFORM
 from ..state import Hub
 from ..walledit import OPEN_S
-from ..wallkids import EVERYONE, first
+from ..wallkids import ALL_KIDS, EVERYONE, first
 from . import admin_web, wall_editor
 from .admin_web import _csrf, _form_session, _headers, _home_only, _login_page, _nav, _page, _session
 from .deps import error, hub
@@ -393,6 +393,9 @@ def _who_form(h: Hub, csrf: str, device_id: str, area: str) -> str:
     auto = f"The room decides ({_kids_names(own) + ', kids&#39; version' if own else 'everyone'})"
     opts = [f"<option value=''{'' if chosen else ' selected'}>{auto}</option>",
             f"<option value={EVERYONE}{' selected' if chosen == EVERYONE else ''}>Everyone, with full control</option>"]
+    if len(h.wall_kids.children()) > 1:
+        opts.append(f"<option value={ALL_KIDS}{' selected' if chosen == ALL_KIDS else ''}>All the kids together, kids' "
+                    f"version</option>")
     opts += [f"<option value='{e(k['id'])}'{' selected' if chosen == k['id'] else ''}>{e(first(k['name']))}, kids' "
              f"version</option>" for k in h.wall_kids.children()]
     says = (f"<b>Kids' version for {e(_kids_names(kids))}.</b> It controls only this room and follows their bedtime. "

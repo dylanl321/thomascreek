@@ -16,6 +16,10 @@ child does on it. Code: `hub/wallplay.py`, `hub/wallpages/kids.py`, `hub/wallkid
 `bar: "pictures"` and a page's `icon` (`page_icon` for the first) make the bar of large picture buttons. Bedtime, the
 school morning and the night have one page: there is one thing to do then.
 
+A room the children share has `play_day`: today, fun, our jobs, our week, this room. It has no school morning or
+getting-ready screen, since those are one child's list. `my_day`, `my_week`, `kid_stars`, `kid_stars:` and `chores` without a
+`person` show every child there, by name (`WallKids.together`).
+
 ## Cards
 
 | card | what it does |

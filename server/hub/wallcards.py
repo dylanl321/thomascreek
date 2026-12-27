@@ -886,6 +886,14 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
 
     def _today(self, s: Subject) -> dict[str, Any]:
         """Today as this child's phone gets it: their own events, never somebody else's surprise."""
+        kids = self.hub.wall_kids.together(s)
+        if kids:
+            days = [self.hub.household.today(self.hub.subject_for_person(k), None) for k in kids]
+            events: list[dict[str, Any]] = []
+            for day in days:
+                events += [e for e in day["events"] if e not in events]
+            events.sort(key=lambda e: (not e.get("all_day"), str(e.get("start") or "")))
+            return {**days[0], "events": events}
         child = self.hub.wall_kids.child(s)
         me = self.hub.subject_for_person(child) if child else s
         return self.hub.household.today(me, self.hub.smart.chores.get(child["id"]) if child else None)
@@ -903,13 +911,16 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             if e.get("done") or not e.get("all_day") and over is not None and over < now:
                 continue
             rows.append({"icon": "📅", "name": str(e.get("title") or ""),
-                         "value": None if e.get("all_day") else self._clock(e.get("start"))})
+                         "value": None if e.get("all_day") else self._clock(e.get("start")),
+                         **({"sub": str(e["who"])} if e.get("who") and self.hub.wall_kids.together(s) else {})})
         dinner = day.get("dinner")
         if dinner and dinner.get("title") and now.hour < 20:
             rows.append({"icon": "🍽️", "name": str(dinner["title"]), "sub": "For dinner", "value": dinner.get("time")})
-        bed = self.hub.wall_kids.bedtime(s)
-        if bed and bed["phase"] != "bedtime":
-            rows.append({"icon": "🛏️", "name": "Bedtime",
+        beds = self.hub.wall_kids.bedtimes(s)
+        for bed in beds:
+            if bed["phase"] == "bedtime":
+                continue
+            rows.append({"icon": "🛏️", "name": f"{bed['name']}'s bedtime" if len(beds) > 1 else "Bedtime",
                          "value": self._clock(bed["extended_until"]) if bed.get("extended_until") else bed["label"]})
         tomorrow, _ = self.hub.housemode.school_day(now.date() + timedelta(days=1))
         if now.hour >= 15:
