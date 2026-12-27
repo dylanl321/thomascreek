@@ -22,6 +22,7 @@ All JSON is snake_case. Times are ISO 8601 strings unless noted.
   people: [{id,name,role,home?,avatar?}],
   modes: [{id,name,symbol,active}],
   floors: [{id,name,room_ids:[..]}],
+  groups?: [{id,name,symbol,summary,room_ids:[..],model_ids:[..]}],   // rooms shown as one tile (the basement); model_ids are /v1/house-rooms
   rooms: [{id,name,floor_id,symbol,summary,favorite,device_ids:[..]}],
   devices: [{id,kind,name,room_id,state:{..},updated_at,available,actions:[..]}],
   cameras: [{id,name,room_id,snapshot_url,updated_at,event?}],
@@ -36,7 +37,7 @@ SSE `/v1/events`: `{type:"device|status|inbox|snapshot", data:{..}}` (device = f
 
 ## Actions `POST /v1/actions {action, target, params}`
 -> `{ok, message}`. `428 {error:"confirm_required", nonce}` when the secure header is missing. `403 {error:"forbidden", ask_parent:bool}`.
-Action names the app sends: `light.set {on,brightness,color}`, `fan.set {on,speed}`, `switch.set {on}`, `climate.set {target_temp,hvac}`, `lock.set {locked}`, `garage.set {open}`, `media.command {command: power|play|pause|next|prev|up|down|left|right|select|back|home|vol_up|vol_down|mute}`, `media.volume {volume}`, `speaker.group {members}`, `mode.run`, `scene.run`, `valve.run {minutes}`, `vacuum.start {rooms}`, `shower.preheat`, `announce {text, rooms}`.
+Action names the app sends: `light.set {on,brightness,color}`, `fan.set {on,speed}`, `switch.set {on}`, `climate.set {target_temp,hvac}`, `lock.set {locked}`, `garage.set {open}`, `media.command {command: power|play|pause|next|prev|up|down|left|right|select|back|home|vol_up|vol_down|mute}`, `media.volume {volume}`, `speaker.group {members}`, `mode.run`, `scene.run`, `valve.run {minutes}`, `vacuum.start {rooms}`, `shower.preheat {on, minutes}`, `announce {text, rooms}`.
 
 ## Holiday lights
 Role-checked passthrough `GET|POST /v1/lights/{path}` to the show player, hub adds APP_TOKEN: `status`, `start`, `stop`, `next`, `play?scene=`, `queue?scene=`, `unqueue?i=`, `look?name=`, `brightness?bri=`, `schedule?enabled=&skip=`, `api/live`, `api/notifications`.

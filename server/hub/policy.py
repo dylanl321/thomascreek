@@ -142,6 +142,10 @@ def _oven_tier(params: dict[str, Any], _s: Subject) -> str:
     return "everyday" if params.get("on") is False else "secure"
 
 
+def _steam_tier(params: dict[str, Any], _s: Subject) -> str:
+    return "everyday" if params.get("on") is False else "secure"
+
+
 def _printer_tier(params: dict[str, Any], _s: Subject) -> str:
     # Stopping throws the print away, so it needs Face ID like starting one.
     return "secure" if params.get("command") == "stop" else "everyday"
@@ -201,7 +205,7 @@ ACTIONS: dict[str, ActionSpec] = {
         ActionSpec("vacuum.start", "everyday", ("appliances",)),
         ActionSpec("oven.set", "secure", ("appliances",), tier_fn=_oven_tier),
         ActionSpec("oven.timer", "everyday", ("appliances",)),
-        ActionSpec("shower.preheat", "secure", ("appliances",)),
+        ActionSpec("shower.preheat", "secure", ("appliances",), tier_fn=_steam_tier),
         ActionSpec("printer.control", "everyday", ("appliances",), tier_fn=_printer_tier),
         ActionSpec("printer.light", "everyday", ("appliances",)),
         ActionSpec("printer.speed", "everyday", ("appliances",)),
