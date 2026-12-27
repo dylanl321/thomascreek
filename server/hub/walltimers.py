@@ -14,6 +14,7 @@ from typing import Any
 
 from .db import new_id
 from .home import iso
+from .playback import binding
 from .policy import Subject
 
 KV = "wall.timers"
@@ -117,9 +118,11 @@ class WallTimers:
             if any((t["device"], t["total"], t["title"], t["paused"]) == (s.device_id, total, name, None)
                    and abs(t["ends"] - total - now) < TWICE_S for t in rows):
                 return said
+            player = self._player(s)
+            paired = binding(self.hub.tv_app.tvs()[player]) if player else None
             rows.append({"id": new_id("wtm"), "title": name, "total": total,
                          "ends": now + total, "paused": None, "device": s.device_id,
-                         "person": s.person_id, "player": self._player(s)})
+                         "person": s.person_id, "player": player, "player_binding": paired})
             self._save(rows)
             return said
         t = next((x for x in rows if x["id"] == target), None)
@@ -175,7 +178,8 @@ class WallTimers:
                 await asyncio.sleep(2)
 
     def _player(self, s: Subject) -> str | None:
-        """Use the wall's existing Watch binding and its permission check. Never guess by display name."""
+        """Normalize Watch to an installation at timer start. Recheck the same pairing on every delivery."""
+        from . import tvs
         from .walltiles import TileError
 
         if not s.wall or not self.may(s):
@@ -187,10 +191,22 @@ class WallTimers:
             return None
         if sc.why_not or sc.kids or not sc.tv_id:
             return None
-        wanted = params.get("player")
+        wanted = str(params.get("player") or "").strip()
+        if wanted and wanted in (sc.tv_id, sc.tv.get("media_entity")):
+            return sc.tv_id
+        if (not wanted or sc.tv.get("room")) and sc.tv.get("room") not in [*s.areas, *s.shared_areas]:
+            return None
         if wanted:
-            return sc.tv_id if wanted in (sc.tv_id, sc.tv.get("media_entity")) else None
-        return sc.tv_id if sc.tv.get("room") in [*s.areas, *s.shared_areas] else None
+            # Watch can also match a friendly entity alias. Only normalize a unique TV name,
+            # never a stale installation ID, a reused name or an alias for another player.
+            records = self.hub.tv_app.tvs()
+            matches = [i for i, tv in records.items() if str(tv.get("name") or "").casefold() == wanted.casefold()]
+            if (matches != [sc.tv_id] or wanted in records or wanted.startswith("media_player.")
+                    or sc.entity != sc.tv.get("media_entity")):
+                return None
+            if not 0 <= time.time() - tvs._seen(self.hub, sc.tv_id, sc.tv) < tvs.SEND_SEEN_S:
+                return None
+        return sc.tv_id
 
     def _ringing(self) -> dict[str, dict[str, Any]]:
         now = time.time()
@@ -208,6 +224,8 @@ class WallTimers:
         for key, t in self._ringing().items():
             expires = int(t["ends"] + PLAYER_NOTICE_S)
             if t.get("player") != tv_id or expires <= now or h.home_alerts.quiet(t["ends"]):
+                continue
+            if "player_binding" in t and t["player_binding"] != binding(tv):
                 continue
             device = h.db.device(t["device"])
             if not device or device.get("status") != "active" or device.get("person_id") != t.get("person"):
