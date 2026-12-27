@@ -128,15 +128,17 @@ class HouseGuide(Adapter):
         name = next((n for n, (h, _) in self._files.items() if h == sha), None)
         if name is None:
             raise GuideError(404, "not_found", "That page is not in the house guide any more")
-        async with self._fetching.setdefault(sha, asyncio.Lock()):
-            data = await asyncio.to_thread(self._read, sha)
-            if data is None or hashlib.sha256(data).hexdigest() != sha:
-                data = await self._site("/" + name)
-                if hashlib.sha256(data).hexdigest() != sha:
-                    self._listed = float("-inf")  # the site changed since the list was read
-                    raise GuideError(409, "changed", "The house guide was just updated. Try again.")
-                await asyncio.to_thread(self._write, sha, data)
-        self._fetching.pop(sha, None)
+        try:
+            async with self._fetching.setdefault(sha, asyncio.Lock()):
+                data = await asyncio.to_thread(self._read, sha)
+                if data is None or hashlib.sha256(data).hexdigest() != sha:
+                    data = await self._site("/" + name)
+                    if hashlib.sha256(data).hexdigest() != sha:
+                        self._listed = float("-inf")  # the site changed since the list was read
+                        raise GuideError(409, "changed", "The house guide was just updated. Try again.")
+                    await asyncio.to_thread(self._write, sha, data)
+        finally:
+            self._fetching.pop(sha, None)
         return data, name
 
     async def mirror(self) -> None:
