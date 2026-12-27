@@ -165,3 +165,26 @@ def test_youtube_videos_are_found(hub, people, home_client):
     body = home_client.get("/v1/search", params={"q": "robot"}, headers=theo.h).json()
     hit = _find(body, "How to draw a robot")
     assert hit and hit["type"] == "youtube" and hit["media"]["id"] == "yt-abcdefghijk"
+
+
+def test_things_to_watch_come_after_everything_else(hub, people, home_client, monkeypatch):
+    hub.config.plex.url = "http://plex.test"
+    hub.config.plex.enabled = True
+
+    async def fake(q, limit=30):
+        return [{"id": "1", "title": "Garage", "kind": "movie", "rating": "PG", "year": 2007},
+                {"id": "2", "title": "Bluey", "kind": "show", "rating": "TV-Y", "year": 2018}]
+
+    monkeypatch.setattr(hub.plex, "search", fake)
+    ph = people["phones"]["Dylan"]
+    engine._cache.clear()
+    body = home_client.get("/v1/search", params={"q": "garage"}, headers=ph.h).json()
+    types = [g["type"] for g in body["groups"]]
+    # The film's name is the exact match, and it still sits under the doors and the screens.
+    assert "door" in types and "media" in types
+    first_watch = min(types.index(t) for t in engine.WATCH if t in types)
+    assert first_watch > 0 and set(types[first_watch:]) <= engine.WATCH
+    assert not body["top"] or body["top"]["type"] not in engine.WATCH
+    # With nothing else found, the film is still the top hit.
+    body = home_client.get("/v1/search", params={"q": "bluey"}, headers=ph.h).json()
+    assert body["top"]["title"] == "Bluey"
