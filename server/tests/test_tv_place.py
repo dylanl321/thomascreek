@@ -81,7 +81,7 @@ def test_the_box_is_plugged_into_a_tv_and_its_power_and_volume_go_there(hub, hom
     report(hub, TV_ID, BODY, time.time())
     dylan = people["phones"]["Dylan"]
     picks = dylan.client.get(f"/v1/tvs/{TV_ID}/choices", headers=dylan.h).json()["screens"]
-    assert [s["name"] for s in picks] == ["Hisense TV", "LG TV"]  # no speakers and no boxes
+    assert [s["name"] for s in picks] == ["Hisense TV", "LG TV", "Theo's TV"]  # no speakers and no boxes
     assert picks[1]["inputs"] == ["HDMI 1", "HDMI 2"]
 
     assert _patch(dylan, screen={"entity_id": "media_player.den_cast"}).status_code == 400
@@ -121,3 +121,32 @@ def test_the_web_page_offers_all_three(hub, home_client, people):
     tv = hub.tv_app.tvs()[TV_ID]
     assert tv["profile"] == "kids" and tv["opens_as"] == child and tv["screen"]["entity_id"] == LG
     assert "Plugged into</dt><dd>LG TV" in home_client.get(path).text
+
+
+def test_a_tv_home_assistant_only_has_as_a_speaker_is_offered_by_name(hub, home_client, people):
+    _screens(hub)
+    _tv(hub, home_client)
+
+    def add(eid, name, platform):
+        hub.home.states[f"media_player.{eid}"] = {"state": "idle", "attributes": {"friendly_name": name}}
+        hub.home.media_links[f"media_player.{eid}"] = {"platform": platform}
+    add("oled", '55" OLED', "cast")
+    add("oled_air", '55" OLED+ (AirPlay)', "music_assistant")
+    add("oled_ma", '55" OLED', "music_assistant")
+    add("frame", "Samsung The Frame 55", "dlna_dmr")
+    add("webos", "[LG] webOS TV UN8570PUC", "dlna_dmr")
+    add("lg_cast", "LG TV", "cast")  # already in the list as the real thing
+    add("box", "GoogleTV2349", "cast")
+    add("plex", "Plex (Plex for Samsung - TV 2022)", "plex")
+    add("itself", hub.tv_app.tvs()[TV_ID]["name"] + "+", "cast")
+    dylan = people["phones"]["Dylan"]
+    picks = dylan.client.get(f"/v1/tvs/{TV_ID}/choices", headers=dylan.h).json()["screens"]
+    assert [s["name"] for s in picks] == ['55" OLED', "[LG] webOS TV UN8570PUC", "Hisense TV", "LG TV",
+                                          "Samsung The Frame 55", "Theo's TV"]
+    # Home Assistant can't switch it, so only the name is kept and nothing is sent to that player.
+    assert _patch(dylan, screen={"entity_id": picks[0]["entity_id"]}).status_code == 200
+    one = dylan.client.get(f"/v1/tvs/{TV_ID}", headers=dylan.h).json()
+    assert one["screen"] == {"entity_id": None, "name": '55" OLED', "input": None}
+    _sign_in(home_client, people)
+    page = home_client.get(f"/admin/devices/{TV_ID}").text
+    assert " selected>55&quot; OLED</option>" in page
