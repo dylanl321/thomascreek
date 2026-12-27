@@ -64,6 +64,19 @@ class XtreamError(Exception):
 
 
 def _key(h: Any) -> bytes:
+    vault = getattr(h, "vault", None)
+    if vault is not None:
+        stored = vault.get(KEY)
+        if stored is not None and len(str(stored)) >= 32:
+            return str(stored).encode()
+        legacy = h.db.kv_get(KEY)
+        if isinstance(legacy, str) and len(legacy) >= 32:
+            vault.set(KEY, legacy)
+            h.db.kv_set(KEY, "")
+            return legacy.encode()
+        raw = secrets.token_hex(32)
+        vault.set(KEY, raw)
+        return raw.encode()
     raw = h.db.kv_get(KEY)
     if not isinstance(raw, str) or len(raw) < 32:
         raw = secrets.token_hex(32)
@@ -216,6 +229,48 @@ def kids_only(body: bytes, kid_categories: set[str], *, categories: bool) -> byt
     return json.dumps(kept).encode()
 
 
+def kids_xmltv(body: bytes, epg_ids: set[str]) -> bytes:
+    """Filter an XMLTV guide to only channels and programmes whose id is in epg_ids."""
+    import xml.etree.ElementTree as ET
+
+    empty = b'<?xml version="1.0" encoding="utf-8"?>\n<tv></tv>'
+    if not epg_ids or not body:
+        return empty
+    try:
+        parsed = ET.fromstring(body)
+    except ET.ParseError:
+        return empty
+    if parsed.tag != "tv":
+        return empty
+    root = ET.Element("tv", dict(parsed.attrib))
+    for elem in parsed:
+        if elem.tag == "channel" and (elem.attrib.get("id") or "").strip() in epg_ids:
+            root.append(elem)
+        elif elem.tag == "programme" and (elem.attrib.get("channel") or "").strip() in epg_ids:
+            root.append(elem)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def episode_ids_from_info(body: bytes) -> set[str]:
+    """Extract raw episode ID strings from a get_series_info JSON response."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    episodes = data.get("episodes")
+    out: set[str] = set()
+    buckets = episodes.values() if isinstance(episodes, dict) else [episodes] if isinstance(episodes, list) else []
+    for bucket in buckets:
+        if not isinstance(bucket, list):
+            continue
+        for ep in bucket:
+            if isinstance(ep, dict) and ep.get("id") is not None and str(ep.get("id")):
+                out.add(str(ep["id"]))
+    return out
+
+
 class Kept:
     """The last few provider answers, for a minute or two."""
 
@@ -277,10 +332,14 @@ class Shelf:
         packed = gzip.compress(body, compresslevel=5)
         self.root.mkdir(parents=True, exist_ok=True)
         path = self._path(provider, action)
-        tmp = path.with_suffix(".part")
-        tmp.write_bytes(packed)
-        os.utime(tmp, (now, now))
-        tmp.replace(path)
+        tmp = path.with_name(f"{path.name}.{secrets.token_hex(6)}.part")
+        try:
+            tmp.write_bytes(packed)
+            os.utime(tmp, (now, now))
+            tmp.replace(path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         return Shelved(packed, now)
 
     def drop(self, provider: str, action: str) -> None:

@@ -7,9 +7,10 @@ On disk the vault is one JSON file whose values are each sealed with AES-256-GCM
 The 32-byte master key comes from a file (a Docker/TrueNAS secret mount) and is
 never stored next to the vault. Secret names are not secret; values are.
 
-Values are never logged and never returned over the API. The only ways to put a
-value in are the `hub secrets set` CLI (reads stdin, no echo) and the hub itself
-(for keys it generates, such as the WireGuard server key).
+Values are never logged and never returned over the API. Credentials are written
+through the `hub secrets set` CLI (reads stdin, no echo), the admin web page,
+1Password sync, or the hub itself (for keys it generates, such as the WireGuard
+server key).
 """
 
 from __future__ import annotations
@@ -119,8 +120,14 @@ class Vault:
 
     def _save(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            json.dump({"version": _VERSION, "secrets": self._data}, fh, indent=1)
-        os.replace(tmp, self._path)
+        tmp = self._path.with_name(f"{self._path.name}.{secrets.token_hex(6)}.tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                json.dump({"version": _VERSION, "secrets": self._data}, fh, indent=1)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self._path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise

@@ -2,7 +2,7 @@
  "mypy": {
   "hub/actions.py": {
    "arg-type": 1,
-   "assignment": 2,
+   "assignment": 1,
    "call-overload": 1,
    "dict-item": 1,
    "return-value": 1,
@@ -84,8 +84,7 @@
   "hub/forecast.py": {
    "arg-type": 2,
    "operator": 1,
-   "union-attr": 2,
-   "var-annotated": 1
+   "union-attr": 2
   },
   "hub/home.py": {
    "union-attr": 1
@@ -94,10 +93,7 @@
    "assignment": 1
   },
   "hub/iptvcanon.py": {
-   "arg-type": 5,
-   "assignment": 2,
-   "attr-defined": 2,
-   "index": 7,
+   "arg-type": 1,
    "union-attr": 5
   },
   "hub/iptvnorm.py": {
@@ -122,7 +118,6 @@
   },
   "hub/notify.py": {
    "call-overload": 1,
-   "index": 1,
    "misc": 1
   },
   "hub/nowplaying_live.py": {
@@ -204,9 +199,6 @@
   "hub/search.py": {
    "misc": 1
   },
-  "hub/smart.py": {
-   "assignment": 1
-  },
   "hub/state.py": {
    "attr-defined": 3,
    "union-attr": 1
@@ -259,11 +251,6 @@
   },
   "hub/tvnames.py": {
    "union-attr": 2
-  },
-  "hub/tvpicks.py": {
-   "arg-type": 1,
-   "return-value": 1,
-   "union-attr": 1
   },
   "hub/tvremote.py": {
    "index": 1
@@ -321,7 +308,7 @@
    "E501": 5
   },
   "hub/alerts.py": {
-   "E501": 11
+   "E501": 9
   },
   "hub/ambient.py": {
    "B007": 1,
@@ -334,7 +321,7 @@
    "E501": 2
   },
   "hub/artwork.py": {
-   "E501": 4
+   "E501": 3
   },
   "hub/assistant.py": {
    "BLE001": 1,
@@ -413,10 +400,9 @@
    "E501": 3
   },
   "hub/household.py": {
-   "E501": 8
+   "E501": 7
   },
   "hub/iptvcanon.py": {
-   "B023": 5,
    "E501": 12,
    "F401": 1
   },
@@ -453,21 +439,17 @@
    "B905": 1,
    "E501": 2
   },
-  "hub/rewatch.py": {
-   "E501": 1
-  },
   "hub/routes/admin_health.py": {
-   "E501": 20
+   "E501": 19
   },
   "hub/routes/admin_web.py": {
-   "ASYNC221": 1,
-   "E501": 113
+   "E501": 112
   },
   "hub/routes/alerts.py": {
    "E501": 1
   },
   "hub/routes/ambient.py": {
-   "E501": 4
+   "E501": 3
   },
   "hub/routes/appupdate.py": {
    "E501": 1
@@ -492,7 +474,7 @@
    "F401": 1
   },
   "hub/routes/fleet_web.py": {
-   "E501": 21
+   "E501": 17
   },
   "hub/routes/home.py": {
    "E501": 2
@@ -544,7 +526,7 @@
   },
   "hub/routes/tvapp.py": {
    "ASYNC109": 1,
-   "E501": 9
+   "E501": 8
   },
   "hub/routes/tvfleet.py": {
    "ASYNC109": 1,
@@ -591,7 +573,7 @@
   },
   "hub/tvapp.py": {
    "ASYNC109": 1,
-   "E501": 3
+   "E501": 2
   },
   "hub/tvapp_builds.py": {
    "E501": 5
@@ -631,7 +613,7 @@
    "E501": 5
   },
   "hub/tvlauncher.py": {
-   "E501": 3
+   "E501": 1
   },
   "hub/tvlineup.py": {
    "E501": 1
@@ -643,10 +625,10 @@
    "E501": 1
   },
   "hub/tvpicks.py": {
-   "E501": 9
+   "E501": 7
   },
   "hub/tvs.py": {
-   "E501": 6
+   "E501": 5
   },
   "hub/tvsetup.py": {
    "E501": 5
@@ -654,11 +636,7 @@
   "hub/tvsport.py": {
    "E501": 5
   },
-  "hub/tvwho.py": {
-   "E501": 2
-  },
   "hub/upnext.py": {
-   "B023": 1,
    "E501": 3
   },
   "hub/vpn.py": {
@@ -795,7 +773,7 @@
   },
   "tests/test_titles.py": {
    "E501": 1,
-   "F401": 2
+   "F401": 1
   },
   "tests/test_tv_api.py": {
    "B018": 1,
@@ -805,7 +783,7 @@
    "E501": 2
   },
   "tests/test_tv_explore.py": {
-   "E501": 6
+   "E501": 5
   },
   "tests/test_tv_fleet.py": {
    "E501": 8
