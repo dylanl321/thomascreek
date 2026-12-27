@@ -54,7 +54,7 @@ from .adapters.media import Arr, Jellyseerr, Plex
 from .adapters.trips import Trek
 from .adapters.truenas import TrueNAS
 from .appupdate import AppUpdates
-from .config import Config
+from .config import Config, data_dir
 from .crypto import TokenIssuer
 from .db import DB
 from .downloads import Downloads
@@ -70,6 +70,7 @@ from .onepassword import OnePasswordSync
 from .kitchen import Kitchen
 from .bambu import Workshop
 from .speech import Speech
+from .houseguide import HouseGuide
 from .treelights import TreeLights
 from .bambu_cloud import BambuCloud
 from .timers import Timers
@@ -137,6 +138,7 @@ class Hub:
         self.trek = Trek(config.trek, vault)
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
+        self.house_guide = HouseGuide(config.house_guide, vault, data_dir() / "house_guide")
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)
         self.wall_kids = WallKids(self)  # a wall tablet in a child's own room (hub/wallkids.py)
         self.wall_footage = WallFootage(self)  # looking back on a wall (hub/wallfootage.py)
@@ -329,7 +331,8 @@ class Hub:
     @property
     def adapters(self) -> list[Any]:
         return [self.ha, self.frigate, self.plex, self.jellyseerr, self.sonarr, self.radarr, self.truenas, self.mealie,
-                self.homebox, self.family_board, self.trek, self.show_player, self.tree_lights, self.firewalla,
+                self.homebox, self.family_board, self.trek, self.show_player, self.tree_lights, self.house_guide,
+                self.firewalla,
                 self.prowlarr, self.seedbox, self.seedsync]
 
     def health(self) -> list[dict[str, Any]]:

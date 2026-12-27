@@ -1421,6 +1421,17 @@ struct AISummary: Codable, Hashable {
 
 // MARK: - House upkeep (GET /v1/upkeep, hub/selffix.py)
 
+/// GET /v1/house-guide: every page and photo of the house guide by its hash (hub/houseguide.py). The phone keeps a
+/// copy of each, so the guide opens with no internet.
+struct HouseGuideList: Codable, Hashable {
+    var title: String
+    var version: String
+    var bytes: Int
+    var canEdit: Bool?
+    var files: [File]
+    struct File: Codable, Hashable { var path: String; var sha: String; var bytes: Int }
+}
+
 /// Chores off the Home screen, what the hub is fixing now, and what it fixed by itself this week. Admins only.
 /// GET /v1/places: one line per room, best first (hub/places.py). `tone`: warn (open or unlocked), on, off.
 struct PlacesBody: Codable, Hashable {

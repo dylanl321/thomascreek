@@ -14,6 +14,7 @@ enum Destination: Hashable {
     case dollhouse(String)
     case climate, climateHistory(String), doors, cameras, camera(String), cameraEvent(String), appliances, outdoor, workshop, printLibrary
     case holiday, holidayControllers, house3D
+    case houseGuide(String)             // the house guide, kept on the phone; the page to open ("fix", "breakers" or "")
     case tree                           // the Christmas tree's lights (WLED, through the hub)
     case remote(String), houseRemote(String), music, watch, requests, pipeline, askMedia, mediaTitle(String), mediaRequest(String)
     case kidsIPads                      // what's on the kids' iPads; send them shows
@@ -231,6 +232,7 @@ final class Router {
             if parts.first == "talk" { Task { await AssistantModel.shared.startListening(screen: screenName) } }
         case "show", "lights", "holiday": kid ? show(.home, .holiday) : show(.house, .holiday)
         case "tree", "christmas-tree": kid ? show(.home, .tree) : show(.house, .tree)
+        case "guide", "house-guide": if !kid { show(.house, .houseGuide(parts.count > 1 ? parts[1] : "")) }
         case "house3d": show(.house, .house3D)
         case "controllers": show(.house, .holidayControllers)
         case "alerts", "inbox": showInbox = true

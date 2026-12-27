@@ -30,6 +30,7 @@ from .timings import HOST_EVERY_S, HostLoad, MeasuredPool, TimingMiddleware, Tim
 from .routes import sends as sends_routes
 from .routes import metrics as metrics_routes
 from .routes import uselog as uselog_routes
+from .routes import houseguide as houseguide_routes
 from .routes import taste as taste_routes
 from .routes import housemode as housemode_routes
 from .routes import places as places_routes
@@ -76,6 +77,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         feed_task = None
         follow_task = None
         radar_task = None
+        guide_task = None
         if start_background:
             # Worker threads that say how long a job waited for one (#474), on /v1/ping/timings as `pool`.
             pool = MeasuredPool()
@@ -126,6 +128,9 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             from . import sportfollow
 
             follow_task = asyncio.create_task(sportfollow.loop(h))  # a push as a followed team's game starts
+            from . import houseguide
+
+            guide_task = asyncio.create_task(houseguide.loop(h.house_guide))  # the hub's copy, for an internet outage
             radar_task = asyncio.create_task(h.wall_radar.run())  # the wall tablets' radar, before they ask
             if h.config.hub.bonjour:
                 from .bonjour import advertise
@@ -161,6 +166,8 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
             follow_task.cancel()
         if radar_task is not None:
             radar_task.cancel()
+        if guide_task is not None:
+            guide_task.cancel()
         if zc is not None:
             await zc.async_close()
         await h.stop()
@@ -389,6 +396,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(netsense_routes.router)  # the home network in plain words (hub/netsense.py)
     app.include_router(netsense_routes.pages)
     app.include_router(netview_web.pages)  # the Network overview and Security pages (hub/netview.py)
+    app.include_router(houseguide_routes.router)  # the house guide, also with no internet (hub/houseguide.py)
     app.include_router(taste_routes.router)  # each person's taste profile (hub/taste.py)
     app.include_router(places_routes.router)  # one line per room, ranked (hub/places.py, house app Places)
     app.include_router(housemode_routes.router)  # which mode the house is in, and a grown-up's pick (hub/housemode.py)
