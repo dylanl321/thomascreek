@@ -15,6 +15,7 @@ from typing import Any
 from . import tvupdate
 from .db import new_id
 from .home import iso
+from .tvonnow import seen
 
 KV_DEVICES = "tv.fleet.devices"
 KV_HISTORY = "tv.fleet.history"
@@ -769,8 +770,7 @@ def _touch(h: Any, install_id: str, now: float) -> None:
     tv = tvs.get(install_id)
     if not tv:
         return
-    tv["last_seen_at"] = now
-    tv["state_at"] = now
+    seen(tv, now)     # not `state_at`: a device report says nothing about what plays
     tvs[install_id] = tv
     h.tv_app._save_tvs(tvs)
 

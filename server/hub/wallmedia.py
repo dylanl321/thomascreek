@@ -46,6 +46,7 @@ from .adapters.base import AdapterError
 from .policy import Subject, Target
 from .projector import ProjectorError
 from .tvapp_common import TvAppError
+from .tvonnow import on_now
 from .wallon import service
 from .walltiles import TileError
 
@@ -644,7 +645,7 @@ class WallMedia:
         assert sc.tv_id
         tv = self.hub.tv_app.tvs().get(sc.tv_id) or {}
         off = sc.entity and self._player(sc).get("state") in OFF
-        return not off and self._online(sc) and bool(tv.get("foreground")) and isinstance(tv.get("playing"), dict)
+        return not off and self._online(sc) and bool(tv.get("foreground")) and on_now(self.hub, tv) is not None
 
     async def _wake(self, s: Subject, sc: Screen, job: Job) -> None:
         """On through Home Assistant, the way the remote's power button goes, repairs included."""

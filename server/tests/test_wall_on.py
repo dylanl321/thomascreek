@@ -195,6 +195,36 @@ async def test_all_off_is_everything(hub, tablet, linked, lamp, helper, monkeypa
     assert _does(tablet, "projector.off", {}).status_code == 400
 
 
+async def test_after_all_off_the_tablet_is_back_on_its_own_page(hub, tablet, linked, lamp, monkeypatch):  # noqa: F811
+    """It stayed on the film page: the Apple TV had just played, or still said so (Dec 27 2026)."""
+    async def press(_s, _p, _key):
+        return {"message": None}
+
+    monkeypatch.setattr(hub.wall_media, "press", press)
+    _plays(hub, "paused", "Dune")
+    assert _screen(tablet)["screen"]["id"] == "basement_movie"
+    told = []
+    monkeypatch.setattr(hub.bus, "publish", lambda ev: told.append(ev["type"]))
+    assert _does(tablet, "projector.off", {"player": "Basement Apple TV"}).status_code == 200
+    await _job(hub)
+    assert "wall_screen" in told
+    _plays(hub, "off")
+    assert _screen(tablet)["screen"]["id"] == "basement", "no waiting for a next episode"
+    _plays(hub, "paused", "Dune")
+    lamp["state"] = "cooling"
+    assert _screen(tablet)["screen"]["id"] == "basement", "a box that still says it has a film, on a dark wall"
+    lamp["state"] = "on"
+    assert _screen(tablet)["screen"]["id"] == "basement_movie"
+
+
+async def test_all_off_from_the_console_page_ends_the_film_view_too(hub, tablet, linked, lamp, helper):  # noqa: F811
+    _plays(hub, "playing", "Dune")
+    assert _screen(tablet)["screen"]["id"] == "basement_movie"
+    await hub.playstation.dark()
+    _plays(hub, "off")
+    assert lamp["turned"] == [False] and _screen(tablet)["screen"]["id"] == "basement"
+
+
 def test_a_projector_that_goes_quiet_for_a_moment_stays_on(hub, lamp, monkeypatch):
     assert hub.wall_on.lit()
     lamp["state"] = None

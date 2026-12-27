@@ -16,6 +16,8 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .tvonnow import on_now
+
 log = logging.getLogger("hub.tvbedtime")
 
 KV = "tv.bedtime"
@@ -212,8 +214,7 @@ class TvBedtime:
                 continue
             if ("kids" if tv.get("profile") == "kids" else "adult") != profile:
                 continue
-            seen = float(tv.get("state_at") or 0)
-            if tv.get("playing") and tv.get("foreground", True) and moment - seen < 90:
+            if tv.get("foreground", True) and on_now(self.hub, tv, moment):
                 return True
         return False
 

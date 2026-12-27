@@ -16,6 +16,8 @@ import logging
 import time
 from typing import Any
 
+from .tvonnow import on_now
+
 log = logging.getLogger("hub.nowplaying")
 
 KV_START = "la_np_start."   # + device id: {"token", "env"}
@@ -194,7 +196,7 @@ async def sync(h: Any, now: float | None = None) -> dict[str, int]:
 def tally(h: Any) -> dict[str, Any]:
     """The pushes so far, and how many TVs are playing right now with nobody named (those alert nobody)."""
     raw = h.tv_app.tvs() if getattr(h, "tv_app", None) is not None else {}
-    playing = [t for t in raw.values() if isinstance(t, dict) and t.get("playing")]
+    playing = [t for t in raw.values() if isinstance(t, dict) and on_now(h, t)]
     return {"started": TALLY["started"], "updated": TALLY["updated"], "ended": TALLY["ended"],
             "people_alerted": len(TALLY["people"]), "tvs_playing": len(playing),
             "tvs_playing_for_nobody": sum(1 for t in playing if not t.get("watcher"))}

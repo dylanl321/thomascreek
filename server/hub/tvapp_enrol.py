@@ -11,6 +11,7 @@ from typing import Any
 
 from .crypto import verify_signature
 from .policy import ALL_CAPABILITIES, Subject
+from .tvonnow import seen
 from .tvapp_common import (
     TvAppParts,
     CONFIG_SKEW_S,
@@ -189,7 +190,8 @@ class EnrolMixin(TvAppParts):
         from .tvboxnames import keeps
 
         tv.update(name=keeps(tv, name), model=(model or "")[:80] or None, app_version=(app_version or "")[:40] or None,
-                  ip=ip, last_seen_at=time.time())
+                  ip=ip)
+        seen(tv, time.time())
         link = self.install_link(code) if code else None
         box = self.boxes().get(ip)
         newly_pending = False
@@ -330,7 +332,8 @@ class EnrolMixin(TvAppParts):
         device = self._device(tv, install_id)
         fingerprint = self.key_fingerprint(tv)
         tvs = self.tvs()
-        tvs[install_id].update(last_token_ts=int(ts), last_seen_at=now, ip=ip or tv.get("ip"))
+        tvs[install_id].update(last_token_ts=int(ts), ip=ip or tv.get("ip"))
+        seen(tvs[install_id], now)
         self._save_tvs(tvs)
         self.db.log("tvapp.token", "ok", person_id=subject.person_id, device_id=device["id"], target=install_id,
                     params={"role": subject.role, "room": subject.areas[:1] or None}, source="tv")
@@ -355,7 +358,7 @@ class EnrolMixin(TvAppParts):
             # keeps between writes; "online" allows 120 s, so once in a while is enough (Nov 21 2026).
             tvs = self.tvs()
             if install_id in tvs:
-                tvs[install_id]["last_seen_at"] = now
+                seen(tvs[install_id], now)
                 self._save_tvs(tvs)
         return subject, device
 

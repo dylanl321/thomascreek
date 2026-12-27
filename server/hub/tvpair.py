@@ -20,6 +20,7 @@ from .db import new_id
 from .home import iso
 from .tvapp import TvAppError
 from .tvboxnames import generic, keeps
+from .tvonnow import seen
 
 KV = "tv.pair"
 TTL_S = 15 * 60
@@ -58,7 +59,8 @@ class TvPair:
                 if caps is not None:
                     existing["caps"] = caps
                 existing.update(public_key=public_key, name=keeps(existing, name), model=model or existing.get("model"),
-                                app_version=version or existing.get("app_version"), last_seen_at=now, ip=ip)
+                                app_version=version or existing.get("app_version"), ip=ip)
+                seen(existing, now)
                 tvs[install_id] = existing
                 self.hub.tv_app._save_tvs(tvs)
                 return self._approved(install_id)
@@ -190,8 +192,9 @@ class TvPair:
             tv = tvs.get(str(row["install_id"]))
             if tv is None:
                 return {"ok": False, "status": "expired"}
-            tv.update(public_key=rekey.get("public_key") or tv.get("public_key"), last_seen_at=now,
+            tv.update(public_key=rekey.get("public_key") or tv.get("public_key"),
                       app_version=rekey.get("app_version") or tv.get("app_version"), ip=rekey.get("ip") or tv.get("ip"))
+            seen(tv, now)
             tvs[str(row["install_id"])] = tv
             self.hub.tv_app._save_tvs(tvs)
         try:

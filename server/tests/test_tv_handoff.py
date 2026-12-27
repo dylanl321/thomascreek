@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime
+
 from tests.test_tv_api import KID_TV, TV_ID, Clock, Key, _auth, _enroll, _token
 
 BED = "tv_bed_0123456789abcd"
@@ -185,7 +188,71 @@ def test_devices_leave_out_a_tv_long_gone_a_second_record_and_a_test_tv(hub, hom
     # A second record that is playing is listed (it is what "Move to" moves); one gone for weeks is not.
     tvs = hub.tv_app.tvs()
     for install_id in (gone, again):
-        tvs[install_id]["playing"] = {"channel_key": "xc:thomas-creek:10", "title": "Newsroom"}
+        tvs[install_id].update(playing={"channel_key": "xc:thomas-creek:10", "title": "Newsroom"},
+                               state_at=now if install_id == again else 0)
     hub.tv_app._save_tvs(tvs)
     listed = [row["id"] for row in dylan.client.get("/v1/tv/devices", headers=dylan.h).json()["devices"]]
     assert sorted(listed) == sorted([TV_ID, BED, again])
+
+
+def test_a_tv_that_went_off_no_longer_lists_what_it_played(hub, home_client, people):
+    """The house app showed an episode on a TV that had been off for days (Dec 27 2026)."""
+    from hub import nowplaying_live, tvfleet
+
+    _two_tvs(hub, home_client)
+    dylan = people["phones"]["Dylan"]
+
+    def listed():
+        rows = [*dylan.client.get("/v1/tv/devices", headers=dylan.h).json()["devices"],
+                *dylan.client.get("/v1/tv/players", headers=dylan.h).json()["tvs"]]
+        return [bool(row["playing"]) for row in rows if row["id"] == TV_ID]
+
+    def set_(**values):
+        tvs = hub.tv_app.tvs()
+        tvs[TV_ID].update(values)
+        hub.tv_app._save_tvs(tvs)
+
+    hub.tv_app.record_state(TV_ID, {"playing": {"title": "Late film"}})
+    assert listed() == [True, True] and nowplaying_live.tally(hub)["tvs_playing"] == 1
+    set_(state_at=time.time() - 3 * 86400)
+    tvfleet._touch(hub, TV_ID, time.time())     # its device report goes on with the app closed
+    assert listed() == [False, False] and nowplaying_live.tally(hub)["tvs_playing"] == 0
+    said = dylan.client.post("/v1/tv/handoff", headers=dylan.h, json={"from_device": TV_ID, "to_device": BED}).json()
+    assert said["ok"] is False and "Nothing is playing" in said["message"]
+    # Home Assistant sees it go off long before two reports are missed.
+    now = time.time()
+    set_(state_at=now)
+    player = {"state": "off", "last_changed": datetime.fromtimestamp(now - 5, UTC).isoformat(), "attributes": {}}
+    hub.home.states["media_player.living"] = player
+    assert listed() == [False, False]
+    player["last_changed"] = datetime.fromtimestamp(now - 600, UTC).isoformat()
+    assert listed() == [True, True], "it only lost its connection: the app goes on playing in front"
+    set_(foreground=False)
+    assert listed() == [False, False]
+
+
+def test_an_apple_tv_on_a_live_channel_goes_on_playing_between_its_reports(hub, home_client, people):
+    """tvOS reports a live channel at its start only; its calls to the hub say that the app is still in front."""
+    from hub.tvonnow import on_now, seen
+
+    now = time.time()
+    entity = "media_player.den"
+    hub.home.states[entity] = {"state": "playing", "attributes": {}}
+    tv = {"platform": "appletv", "media_entity": entity, "foreground": True, "state_at": now - 600,
+          "last_seen_at": now - 40, "playing": {"channel_key": "xc:thomas-creek:10", "title": "The game"}}
+    seen(tv, now - 10)
+    assert "away_at" not in tv and on_now(hub, tv, now)
+    assert on_now(hub, {**tv, "platform": "android"}, now) is None, "Android says so every minute"
+    film = {**tv, "playing": {"movie_id": "vod:thomas-creek:100", "title": "Drama Movie"}}
+    assert on_now(hub, film, now) is None, "and an Apple TV does for a film"
+    assert on_now(hub, {**tv, "last_seen_at": now - 200}, now) is None, "the app was stopped"
+    off = {"state": "off", "last_changed": datetime.fromtimestamp(now - 20, UTC).isoformat(), "attributes": {}}
+    hub.home.states[entity] = off
+    assert on_now(hub, tv, now) is None
+    # Opened again after a night: what it played then is over until it says otherwise.
+    hub.home.states[entity] = {"state": "idle", "attributes": {}}
+    seen(tv, now + 9 * 3600)
+    seen(tv, now + 9 * 3600 + 30)
+    assert on_now(hub, tv, now + 9 * 3600 + 31) is None
+    tv.update(state_at=now + 9 * 3600 + 40)
+    assert on_now(hub, tv, now + 9 * 3600 + 41)

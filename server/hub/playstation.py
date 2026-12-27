@@ -315,6 +315,8 @@ class PlayStation:
         await self.hub.wall_activity.refresh()
 
     async def dark(self) -> None:
+        """The receiver and the lamp off. The evening is over: the tablets go back to the room's own page."""
+        self.hub.wall_activity.over()
         lamp = self.hub.projector
         try:
             await self.hub.wall_picture.off()
@@ -326,6 +328,7 @@ class PlayStation:
         try:
             if await lamp.look() == "on":
                 await lamp.turn(False)
+                self.hub.bus.publish({"type": "wall_screen", "data": {"reason": "projector"}})
         except ProjectorError as exc:
             log.info("the projector stayed as it was: %s", exc)
 

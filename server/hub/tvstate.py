@@ -21,6 +21,7 @@ from typing import Any
 
 from . import tvlauncher, tvupdate
 from .tvfleet import ONLINE_S, REPORT_ONLINE_S, _devices as fleet_rows, _health as fleet_health
+from .tvonnow import on_now
 
 # How each state reads on the page, worst first.
 RANK = {"bad": 0, "warn": 1, "off": 2, "ok": 3}
@@ -296,7 +297,7 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
     names = _people_names(h) if names is None else names
     # A TV only plays while its app checks in. Once the app is quiet, what it said last is history, not "on screen"
     # (Dec 23 2026: an off TV still listed ESPN as on screen).
-    live = sig["app"]["state"] == "ok"
+    live = sig["app"]["state"] == "ok" and on_now(h, tv, now) is not None
     shown = now_playing(tv, names)
     playing = shown["title"] if shown and live else None
     last = max(float(tv.get("state_at") or 0), float(tv.get("last_seen_at") or 0), float(report.get("seen") or 0))

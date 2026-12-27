@@ -15,6 +15,7 @@ from .policy import Subject, Target
 from .state import Hub
 from .tvapp import TvAppError
 from .tvcontrol import with_artwork
+from .tvonnow import on_now
 from . import tvwho
 
 KV_RANK = "tv.handoff.rank"
@@ -35,13 +36,13 @@ def devices(h: Hub, subject: Subject, now: float | None = None) -> list[dict[str
         target = Target(entity_id=tv.get("media_entity") or install_id, area=tv.get("room"), kind="tv")
         if not h.policy.decide(subject, "tv.stop", target, {}).allowed:
             continue
-        seen = float(tv.get("state_at") or tv.get("last_seen_at") or 0)
+        seen = max(float(tv.get("state_at") or 0), float(tv.get("last_seen_at") or 0))
         row: dict[str, Any] = {
             "id": install_id,
             "name": tv.get("name"),
             "room": tv.get("room"),
             "online": bool(seen and now - seen < ONLINE_S),
-            "playing": with_artwork(h, tv.get("playing")),
+            "playing": with_artwork(h, on_now(h, tv, now)),
         }
         if tv.get("media_entity"):
             row["media_entity"] = tv["media_entity"]
@@ -83,8 +84,8 @@ def _current(rows: list[dict[str, Any]], marks: dict[str, tuple[float, str, str]
 def source_playing(h: Hub, install_id: str) -> dict[str, Any] | None:
     """What's on, with the channel or title filled in from the last play when the TV only sent a name."""
     tv = h.tv_app.tvs().get(install_id) or {}
-    playing = tv.get("playing")
-    if not isinstance(playing, dict):
+    playing = on_now(h, tv)
+    if playing is None:
         return None
     merged = dict(playing)
     if not any(merged.get(key) for key in _IDENTITY):
@@ -150,7 +151,7 @@ async def handoff(h: Hub, subject: Subject, from_device: str, to_device: str) ->
     _remember(h, subject.person_id, dst_id)
     title = params.get("title") or playing.get("name") or "It"
     where = dst.get("name") or "the other TV"
-    seen = float(dst.get("state_at") or dst.get("last_seen_at") or 0)
+    seen = max(float(dst.get("state_at") or 0), float(dst.get("last_seen_at") or 0))
     awake = bool(seen and time.time() - seen < ONLINE_S)
     if played.get("dry_run"):
         message = f"Would move {title} to {where}"

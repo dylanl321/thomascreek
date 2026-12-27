@@ -24,6 +24,7 @@ import time
 from typing import Any
 
 from .tvlauncher import view as launcher_view
+from .tvonnow import on_now
 
 CLAIM_S = 4 * 3600
 GROUP_MAX = 4   # people on one TV at once, the picker's person included
@@ -211,7 +212,7 @@ def claim(h: Any, install_id: str, person_id: str | None, *, by: str, caller: di
     if person is not None and companions:
         person, companions = lead(h, [person, *companions])
     if caller is not None:
-        _check_caller(tv, everyone, caller, person, now)
+        _check_caller(h, tv, everyone, caller, person, now)
         if asked and caller.get("role") not in ("admin", "adult"):
             raise WhoError(403, "forbidden", "Ask a grown-up to say who's watching together")
     same = old.get("person_id") == (person["id"] if person else None)
@@ -306,7 +307,7 @@ def claim_for_play(h: Any, install_id: str, person_id: str | None, role: str | N
         return
 
 
-def _check_caller(tv: dict[str, Any], everyone: dict[str, dict[str, Any]], caller: dict[str, Any],
+def _check_caller(h: Any, tv: dict[str, Any], everyone: dict[str, dict[str, Any]], caller: dict[str, Any],
                   person: dict[str, Any] | None, now: float) -> None:
     role = caller.get("role")
     if role in ("admin", "adult"):
@@ -320,7 +321,7 @@ def _check_caller(tv: dict[str, Any], everyone: dict[str, dict[str, Any]], calle
     claim = tv.get("watching")
     other = everyone.get(str((claim or {}).get("person_id") or ""))
     busy = other is not None and other["role"] != "child" and now - float((claim or {}).get("at") or 0) < CLAIM_S \
-        and isinstance(tv.get("playing"), dict)
+        and on_now(h, tv, now) is not None
     if busy:
         raise WhoError(409, "busy", f"{other['name']} is watching. Ask them first.")
 

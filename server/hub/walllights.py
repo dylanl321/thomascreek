@@ -25,6 +25,7 @@ from typing import Any
 
 from .actions import ActionError, can_dim
 from .policy import Subject, Target
+from .tvonnow import on_now
 from .wallplay import COLOR_MODES
 
 log = logging.getLogger("hub.walllights")
@@ -177,7 +178,8 @@ class WallLights:
             return None, False
         tv = self.hub.tv_app.tvs().get(tv_id or "") or {}
         on = tv.get("playing")
-        old = tv.get("foreground") is False or time.time() - float(tv.get("state_at") or 0) > TOLD_S
+        old = tv.get("foreground") is False or (
+            time.time() - float(tv.get("state_at") or 0) > TOLD_S and on_now(self.hub, tv) is None)
         busy = state in ("playing", "paused", "buffering")
         if isinstance(on, dict) and (busy or not old) and any(on.get(k) for k in ("movie_id", "episode_id", "title")):
             return "show" if on.get("episode_id") else "movie", on.get("paused") is True or state == "paused"

@@ -26,6 +26,7 @@ from ..adapters.base import AdapterError
 from ..policy import Target
 from ..state import Hub
 from ..tvapp import TvAppError
+from ..tvonnow import on_now
 from .. import kidbedtime
 from .. import adultcontent, askrows, sportfollow, tvask, tvcontrol, tvfind, tvexplore, tvhandoff, tvnames, tvpicks
 from .. import tvhome, tvsport
@@ -166,7 +167,7 @@ async def players(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[st
         target = Target(entity_id=tv.get("media_entity") or install_id, area=tv.get("room"), kind="tv")
         if not h.policy.decide(c.subject, "tv.stop", target, {}).allowed:
             continue
-        seen = float(tv.get("state_at") or tv.get("last_seen_at") or 0)
+        seen = max(float(tv.get("state_at") or 0), float(tv.get("last_seen_at") or 0))
         rows.append({
             "id": install_id,
             "name": tv.get("name"),
@@ -175,7 +176,7 @@ async def players(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[st
             "profile": tv.get("profile"),
             "media_entity": tv.get("media_entity"),
             "online": bool(seen and now - seen < 120),
-            "playing": tv.get("playing"),
+            "playing": on_now(h, tv, now),
             "last_command": tv.get("last_command"),
         })
     return {"tvs": rows}
