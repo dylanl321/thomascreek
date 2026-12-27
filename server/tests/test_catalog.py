@@ -229,5 +229,6 @@ def test_a_rooms_light_count_in_search_is_lights_only(hub, people):
     devices = phone.client.get("/v1/home", headers=phone.h).json()["devices"]
     lamps = [d for d in devices if d["room_id"] == "living_room" and d["kind"] == "light"]
     found = phone.client.get("/v1/search?q=living room", headers=phone.h).json()
-    room = next(i for g in found["groups"] for i in g["items"] if i["type"] == "room" and i["id"].endswith("living_room"))
+    items = [i for g in found["groups"] for i in g["items"]]
+    room = next(i for i in items if i["id"] == "room:living_room")
     assert room["subtitle"] == f"{len([d for d in lamps if d['state']['on']])} of {len(lamps)} lights on"
