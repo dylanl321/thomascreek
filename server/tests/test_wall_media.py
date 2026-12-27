@@ -110,7 +110,10 @@ def _box(hub, takes=True, plays=True):
         for c in hub.tv_app.pending_commands(ATV):
             hub.tv_app.ack_commands(ATV, [c["id"]])
             if plays:
-                _plays(hub, title=c["title"], **{k: c[k] for k in ("movie_id", "series_id", "episode_id") if c.get(k)})
+                # The synthetic player has rendered this selection, even when replaying the same film.
+                item = {k: c[k] for k in ("title", "movie_id", "series_id", "episode_id") if c.get(k)}
+                hub.tv_app.record_state(ATV, {"command_id": c["id"], "command_ok": True,
+                                              "command_observed": True, "playing": item})
 
     hub.ha.call_service = call
 
