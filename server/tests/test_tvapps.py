@@ -250,7 +250,7 @@ def test_an_admin_blocks_an_app_and_takes_it_off(hub, home_client, people, tv, l
 
 def test_a_login_from_the_nas_can_be_narrow_and_stays_so(hub):
     key = agentlogins.PREFIX + "workshop-for-tests"
-    env = f"workshop=tv.apps:{agentlogins._hash(key)},odd=nope:{'a' * 64}"
+    env = f"workshop=tv.apps:{agentlogins._hash(key)},odd=nope:{'a' * 64},blank=:{'b' * 64}"
     assert len(agentlogins.seed_from_env(hub.db, env)) == 1
     assert agentlogins.check(hub.db, key, "tv.apps") and agentlogins.check(hub.db, key, "admin.read") is None
     agentlogins.seed_from_env(hub.db, env)
