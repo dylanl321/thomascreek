@@ -156,7 +156,9 @@ def test_the_map_under_the_house_is_centred():
 
 # ---------------------------------------------------------------- cards
 
-def _forecast(hub, monkeypatch, **more):
+def _forecast(hub, monkeypatch, *, radar=False, **more):
+    """`radar`: the test brings its own scan (`sky`). Otherwise none is read: the real one said "Light rain" in here
+    while it rained outside (Dec 27 2026)."""
     async def home():
         return HOME
 
@@ -167,6 +169,12 @@ def _forecast(hub, monkeypatch, **more):
 
     monkeypatch.setattr(hub.forecasts, "home", home)
     monkeypatch.setattr(hub.forecasts, "forecast", forecast)
+
+    async def dry():
+        return None
+
+    if not radar:
+        monkeypatch.setattr(hub.wall_radar, "over_home", dry)
 
 
 def test_rain_soon_shows_each_quarter_hour_or_when_it_is_next_likely(tablet, hub, monkeypatch):
@@ -214,8 +222,8 @@ HEAVY, NOTHING = (248, 0, 0, 255), (0, 0, 0, 0)
 def test_rain_on_the_radar_is_never_called_dry(tablet, hub, sky, monkeypatch, color, old, said):
     _scan(sky, color, old)
     hour = f"{datetime.now():%Y-%m-%dT%H:00}"
-    _forecast(hub, monkeypatch, next_hour="No rain in the next two hours.", minutely=[{"t": hour, "precip": 0}] * 8,
-              hourly=[{"t": hour, "temp": 50, "rain_chance": 5}] * 6)
+    _forecast(hub, monkeypatch, radar=True, next_hour="No rain in the next two hours.",
+              minutely=[{"t": hour, "precip": 0}] * 8, hourly=[{"t": hour, "temp": 50, "rain_chance": 5}] * 6)
     got = _show(hub, tablet, {"tile": "rain"}, {"tile": "hourly"}, {"tile": "outside"})
     rain, hourly = got["rain"]["card"], got["hourly"]
     if said:

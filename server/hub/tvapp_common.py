@@ -471,6 +471,7 @@ class TvAppParts:
     notify: Callable[[str, str], Awaitable[None]] | None
     hub_config: Any
     on_config: Callable[[str | None, int], None] | None
+    kid_names: Callable[[], set[str]] | None
     last_error: str | None
     last_check: float | None
     _transport: Any

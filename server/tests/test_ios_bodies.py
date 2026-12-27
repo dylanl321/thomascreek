@@ -38,6 +38,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "tv_upnext": ("/v1/tv/upnext", {}),
     "tv_guide": ("/v1/tv/guide", {}),
     "tv_players": ("/v1/tv/players", {}),
+    # A TV's page: the rooms, people and TV sets to pick from (hub/tvplace.py).
+    "tv_choices": ("/v1/tvs/tv_office_0123456789/choices", {}),
     "tv_series": ("/v1/tv/series", {}),
     "tv_movies": ("/v1/tv/movies", {}),
     "kids_ratings": ("/v1/kids/ratings", {}),
