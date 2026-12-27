@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import shutil
+import signal
 import time
 from datetime import datetime
 from pathlib import Path
@@ -50,6 +52,8 @@ _NOT_FOR_US = re.compile(r"\b(sexy|bikini|lingerie|nsfw|18\+|horror|gore|jumpsca
 # A sound to sleep to, with nothing to see. On a TV it is only a black screen, so the hub never offers one itself.
 _NO_PICTURE = re.compile(r"\b(?:black|dark|blank)[\s-]*screen\b|\bscreen[\s-]*off\b|\bfad(?:es?|ing) to black\b|"
                          r"\baudio only\b|\bno picture\b", re.I)
+STALLED_S = 5 * 60             # a download that brings nothing new for this long is given up
+SAVE_MAX_S = 3600              # and one that only trickles, after this: scenes are saved one at a time
 DARK_LOOKS = 5                 # moments of a saved clip that are looked at
 DARK_MEAN = 6                  # out of 255: below this a frame is black, not a scene at night
 
@@ -129,7 +133,7 @@ def _reason(moment: datetime) -> str:
 class Scenes:
     def __init__(self, hub: Any):
         self.hub = hub
-        self.current: dict[str, Any] | None = None     # the clip being saved, with progress
+        self.current: dict[str, Any] | None = None     # the clip being saved
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._refreshing = False
@@ -336,7 +340,6 @@ class Scenes:
                 item["picture_url"] = f"/v1/ambient/pictures/{vid}.jpg"
         elif self.current and self.current.get("id") == vid:
             item["state"] = "saving"
-            item["progress"] = self.current.get("progress", 0.0)
         elif status == "queued":
             item["state"] = "queued"
         elif status == "failed":
@@ -791,7 +794,7 @@ class Scenes:
         self.root.mkdir(parents=True, exist_ok=True)
         self._set_clip(vid, status="saving", error=None)
         v = self.find(vid) or {}
-        self.current = {"id": vid, "title": v.get("title") or vid, "progress": 0.0}
+        self.current = {"id": vid, "title": v.get("title") or vid}
         h = int(self.cfg.clip_height)
         secs = int(self.cfg.clip_min) * 60
         fmt = (f"bv*[vcodec^=avc1][height<={h}]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc1][height<={h}]"
@@ -803,13 +806,10 @@ class Scenes:
                 "-o", str(self.root / f"{vid}.%(ext)s"), "-o", f"thumbnail:{self.root / vid}.%(ext)s",
                 f"https://www.youtube.com/watch?v={vid}"]
         try:
-            proc = await asyncio.create_subprocess_exec(*yt._cmd(), *args, stdout=asyncio.subprocess.DEVNULL,
-                                                        stderr=asyncio.subprocess.PIPE)
-            _, err = await asyncio.wait_for(proc.communicate(), timeout=3 * 3600)
+            code, err = await self._fetch([*yt._cmd(), *args], vid)
             out = self.root / f"{vid}.mp4"
-            if proc.returncode != 0 or not out.exists():
-                raise YouTubeError(_plain_error((err or b"").decode(errors="ignore")))
-            self.current["progress"] = 0.95
+            if code != 0 or not out.exists():
+                raise YouTubeError(_plain_error(err.decode(errors="ignore")))
             probe = await _probe(out)
             if probe.get("video") not in PLAYABLE:
                 await _to_h264(out)
@@ -829,6 +829,41 @@ class Scenes:
                     f.unlink(missing_ok=True)
         finally:
             self.current = None
+
+    async def _fetch(self, cmd: list[str], vid: str) -> tuple[int | None, bytes]:
+        """Run the download while its files grow. One that stalls or only trickles is stopped, so the next scene
+        gets its turn. yt-dlp leaves the reading to ffmpeg, which can wait on a silent connection for ever."""
+        from .youtube import YouTubeError
+
+        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.PIPE, start_new_session=True)
+        talk = asyncio.ensure_future(proc.communicate())
+        began = moved = time.monotonic()
+        seen: dict[str, int] = {}
+        try:
+            while not (await asyncio.wait({talk}, timeout=min(10.0, STALLED_S / 4)))[0]:
+                now, sizes = time.monotonic(), self._sizes(vid)
+                if sizes != seen:
+                    seen, moved = sizes, now
+                if now - moved > STALLED_S or now - began > SAVE_MAX_S:
+                    raise YouTubeError("YouTube stopped sending it.")
+            return proc.returncode, talk.result()[1] or b""
+        finally:
+            if not talk.done():
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)     # its ffmpeg too
+                except ProcessLookupError:
+                    pass
+                talk.cancel()
+
+    def _sizes(self, vid: str) -> dict[str, int]:
+        sizes = {}
+        for f in self.root.glob(f"{vid}.*"):
+            try:
+                sizes[f.name] = f.stat().st_size
+            except FileNotFoundError:       # yt-dlp moved it just now
+                pass
+        return sizes
 
     async def look_at_clips(self) -> None:
         """Clips saved before the hub looked at their picture: look once."""

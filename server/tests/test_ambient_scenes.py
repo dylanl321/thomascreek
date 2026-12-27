@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -279,3 +280,48 @@ def test_an_idle_tv_has_a_scene_on_the_day_the_category_changes(hub, tmp_path, m
     hub.db.kv_set(KV_CLIPS, {v: {"status": "ready", "dark": False} for v in ("cabinJazz02", "fireplace01")})
     (tmp_path / "fireplace01.mp4").write_bytes(b"x")
     assert scenes.idle_scene(None, after)["id"] == "fireplace01"
+
+
+def test_a_stuck_download_is_given_up_and_the_next_scene_saves(hub, tmp_path, monkeypatch):
+    import hub.ambient_scenes as module
+    import hub.youtube as youtube
+
+    scenes = hub.ambient.scenes
+    stuck, slow = "stuckscene1", "slowscene01"
+    # Like yt-dlp: a child of its own does the reading. The stuck one writes once and then waits for ever.
+    script = tmp_path / "ytdlp.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        "out = sys.argv[sys.argv.index('-o') + 1].replace('%(ext)s', 'mp4')\n"
+        "if 'stuckscene1' in out:\n"
+        "    subprocess.run([sys.executable, '-c',\n"
+        "        'import sys, time; time.sleep(4); open(sys.argv[1], \"w\").write(\"late\")', out + '.late'])\n"
+        "with open(out, 'ab', buffering=0) as f:\n"
+        "    for _ in range(12):\n"
+        "        f.write(b'x'); time.sleep(0.25)\n")
+    monkeypatch.setattr(hub.youtube, "_cmd", lambda: [sys.executable, str(script)])
+    monkeypatch.setattr(module, "STALLED_S", 1.5)
+
+    async def probe(path):
+        return {"video": "h264"}
+
+    async def dark(path, duration):
+        return False
+
+    monkeypatch.setattr(youtube, "_probe", probe)
+    monkeypatch.setattr(module, "_is_dark", dark)
+    scenes._store_clips({stuck: {"status": "queued", "at": 1}, slow: {"status": "queued", "at": 2}})
+
+    async def run() -> None:
+        saving = asyncio.create_task(scenes.save_next())
+        await asyncio.sleep(0.5)
+        assert scenes.current["id"] == stuck and "progress" not in scenes.current
+        await saving
+        assert await scenes.save_next()
+        await asyncio.sleep(2)
+
+    asyncio.run(run())
+    clips = scenes._clips()
+    assert clips[stuck]["status"] == "failed" and clips[stuck]["error"] == "YouTube stopped sending it."
+    assert clips[slow]["status"] == "ready"         # it took longer than the limit, but kept growing
+    assert not list(scenes.root.glob(f"{stuck}.*"))  # what it had started is stopped too
