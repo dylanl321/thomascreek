@@ -299,11 +299,11 @@ def test_the_phone_that_cast_something_can_pause_skip_and_stop_it(hub, home_clie
     def act(**body):
         return dylan.client.post(f"/v1/tvs/{TV_ID}/actions", headers=dylan.h, json=body)
 
-    assert act(action="pause").json()["message"] == "Paused on Living room."
+    assert act(action="pause").json()["message"] == "Pause sent to Living room."
     assert act(action="resume").status_code == 200
     assert act(action="seek", position_s=630).status_code == 200
     assert act(action="seek", position_s="soon").status_code == 400
-    assert act(action="stop").json()["message"] == "Stopped on Living room."
+    assert act(action="stop").json()["message"] == "Stop sent to Living room."
     events = _drain(screen.queue)
     presses = [e["data"] for e in events if e["type"] == "tv_remote"]
     assert [(p["command"], p.get("position_s")) for p in presses] == [("pause", None), ("play", None), ("seek", 630)]

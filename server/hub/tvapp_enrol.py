@@ -235,10 +235,13 @@ class EnrolMixin(TvAppParts):
     def set_tv(self, install_id: str, *, status: str | None = None, profile: str | None = None,
                name: str | None = None, room: Any = _UNSET, media_entity: Any = _UNSET,
                opens_as: Any = _UNSET, named: bool = True) -> dict[str, Any]:
+        from .playback import binding
+
         tvs = self.tvs()
         tv = tvs.get(install_id)
         if tv is None:
             raise TvAppError(404, "not_found", "No such TV")
+        before = binding(tv)
         if status is not None:
             if status not in ("approved", "revoked", "pending"):
                 raise TvAppError(400, "bad_status", "Status is approved, revoked or pending")
@@ -268,6 +271,8 @@ class EnrolMixin(TvAppParts):
             tv["room"] = self._room(room)
         if media_entity is not _UNSET:
             tv["media_entity"] = self._media_entity(media_entity)
+        if binding(tv) != before:
+            self.db.kv_set("playback.v1." + install_id, {})
         tvs[install_id] = tv
         self._save_tvs(tvs)
         self.bump_config(install_id)
@@ -306,6 +311,7 @@ class EnrolMixin(TvAppParts):
         if tvs.pop(install_id, None) is None:
             raise TvAppError(404, "not_found", "No such TV")
         self._save_tvs(tvs)
+        self.db.kv_set("playback.v1." + install_id, {})
 
     def _verified(self, install_id: str, ts: int, signature: str, message: bytes, now: float, *,
                   log_action: str) -> dict[str, Any]:

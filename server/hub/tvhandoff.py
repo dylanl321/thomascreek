@@ -1,12 +1,16 @@
 """Move what's playing from one TV to another.
 
 The phone asks once. The hub reads where the show is, tells the other TV to
-start there, then tells the first TV to stop. Rooms and TVs are the ones
-already enrolled. Nothing here needs a setting.
+start there, and once it plays tells the first TV to stop. When both need the
+one free provider login, the first TV stops as soon as the other has taken the
+title. Rooms and TVs are the ones already enrolled. Nothing here needs a setting.
 """
 
 from __future__ import annotations
 
+from . import playback
+
+import asyncio
 import time
 from typing import Any
 
@@ -14,9 +18,10 @@ from .actions import ActionError
 from .policy import Subject, Target
 from .state import Hub
 from .tvapp import TvAppError
+from .tvapp_common import COMMAND_TTL_S
 from .tvcontrol import with_artwork
 from .tvonnow import on_now
-from . import tvwho
+from . import iptvplay, tvwho
 
 KV_RANK = "tv.handoff.rank"
 ONLINE_S = 120
@@ -42,6 +47,7 @@ def devices(h: Hub, subject: Subject, now: float | None = None) -> list[dict[str
             "name": tv.get("name"),
             "room": tv.get("room"),
             "online": bool(seen and now - seen < ONLINE_S),
+            "playback_command": playback.snapshot(h.tv_app, install_id),
             "playing": with_artwork(h, on_now(h, tv, now)),
         }
         if tv.get("media_entity"):
@@ -82,20 +88,13 @@ def _current(rows: list[dict[str, Any]], marks: dict[str, tuple[float, str, str]
 
 
 def source_playing(h: Hub, install_id: str) -> dict[str, Any] | None:
-    """What's on, with the channel or title filled in from the last play when the TV only sent a name."""
+    """Only offer moves with a playback identity reported by the source."""
     tv = h.tv_app.tvs().get(install_id) or {}
     playing = on_now(h, tv)
     if playing is None:
         return None
-    merged = dict(playing)
-    if not any(merged.get(key) for key in _IDENTITY):
-        last = tv.get("last_play") or {}
-        for key, value in last.items():
-            if value is not None and merged.get(key) in (None, ""):
-                merged[key] = value
-    if not any(merged.get(key) for key in _IDENTITY):
-        return None
-    return merged
+    # A title can refer to several releases. Never borrow a queued item's ID for an unrelated picture.
+    return dict(playing) if any(playing.get(key) for key in _IDENTITY) else None
 
 
 def play_params(playing: dict[str, Any]) -> dict[str, Any]:
@@ -143,33 +142,70 @@ async def handoff(h: Hub, subject: Subject, from_device: str, to_device: str) ->
         raise ActionError(403, "forbidden", "That room isn't one you can use", ask_parent=subject.is_child_like)
 
     played = await h.actions.run(subject, play, source="app")
-    stopped: dict[str, Any] | None = None
-    try:
-        stopped = await h.actions.run(subject, stop, source="app")
-    except ActionError:
-        stopped = None
-    _remember(h, subject.person_id, dst_id)
     title = params.get("title") or playing.get("name") or "It"
     where = dst.get("name") or "the other TV"
-    seen = max(float(dst.get("state_at") or 0), float(dst.get("last_seen_at") or 0))
-    awake = bool(seen and time.time() - seen < ONLINE_S)
-    if played.get("dry_run"):
-        message = f"Would move {title} to {where}"
-    elif stopped is None:
-        message = f"Playing {title} on {where}. {src.get('name') or 'The first TV'} may take a moment to stop."
-    elif not awake:
-        message = f"Moved {title} to {where}. It'll come on when that TV wakes up."
+    cid = played.get("command_id")
+    played_id = next((str(playing[key]) for key in _IDENTITY if playing.get(key)), "")
+    # One login carries one stream. With no other free, the first TV has to let go before the second can start.
+    early = await asyncio.to_thread(iptvplay.must_free, h, played_id, src_id, dst_id)
+    if cid and not played.get("dry_run"):
+        # Never replay a stop after a hub restart. Only the live transfer may finish it.
+        h.tv_app.handoffs[dst_id] = {
+            "id": cid, "source": src_id, "binding": playback.binding(src),
+            "item": playback.identity(playing), "source_command": playback.current(h.tv_app, src_id).get("id"),
+            "tv": subject.tv_id, "device": subject.device_id, "person": subject.person_id, "home": subject.at_home,
+            "until": time.time() + COMMAND_TTL_S + playback.START_S, "early": early,
+        }
+    return {"ok": True, "moved": False, "pending": bool(cid), "command_id": cid,
+            "message": f"Would move {title} to {where}" if played.get("dry_run") else
+                       f"Moving {title} to {where}. The first TV stops when {where} takes over." if early else
+                       f"Waiting for {where} to start {title}. The first TV stays on until then.",
+            "from": src_id, "to": dst_id, "dry_run": bool(played.get("dry_run"))}
+
+
+async def finish(h: Hub, dst: str) -> None:
+    """Recheck both rooms and the initiating phone before stopping a still-matching source."""
+    move = h.tv_app.handoffs.get(dst)
+    if not move:
+        return
+    state = playback.current(h.tv_app, dst)
+    due = ("received", "started") if move["early"] else ("started",)
+    if (state.get("id") == move["id"] and state["phase"] in playback.ACTIVE and state["phase"] not in due
+            and move["until"] > time.time()):
+        return
+    del h.tv_app.handoffs[dst]
+    if state.get("id") != move["id"] or state["phase"] not in due or move["until"] <= time.time():
+        return
+    if move["tv"]:
+        origin = h.tv_app.tvs().get(move["tv"]) or {}
+        if move["tv"] != move["source"] or origin.get("status") != "approved":
+            return
+        try:
+            subject = h.tv_app.subject_for(origin, move["tv"], move["person"])
+        except TvAppError:
+            return
     else:
-        message = f"Moved {title} to {where}"
-    out: dict[str, Any] = {
-        "ok": True, "moved": True, "message": message, "from": src_id, "to": dst_id,
-        "dry_run": bool(played.get("dry_run")),
-    }
-    if played.get("command_id"):
-        out["command_id"] = played["command_id"]
-    if stopped and stopped.get("command_id"):
-        out["stop_command_id"] = stopped["command_id"]
-    return out
+        device = h.db.device(move["device"]) if move["device"] else None
+        if not device or device["status"] != "active" or device["person_id"] != move["person"]:
+            return
+        subject = h.subject_for(device, move["home"])
+    destination = h.tv_app.tvs().get(dst) or {}
+    target = Target(entity_id=destination.get("media_entity") or dst, area=destination.get("room"), kind="tv")
+    if not h.policy.decide(subject, "tv.play", target, {}).allowed:
+        return
+    src = move["source"]
+    source = h.tv_app.tvs().get(src) or {}
+    if (playback.binding(source) != move["binding"] or playback.identity(source.get("playing")) != move["item"]
+            or playback.current(h.tv_app, src).get("id") != move["source_command"]
+            or playback.identity(on_now(h, source)) != move["item"]):
+        return
+    try:
+        stop = h.actions.plan(subject, "tv.stop", src, {})
+        if stop.decision.allowed:
+            await h.actions.run(subject, stop, source="app")
+            _remember(h, subject.person_id, dst)
+    except ActionError:
+        return
 
 
 def _remember(h: Hub, person_id: str | None, to_id: str) -> None:

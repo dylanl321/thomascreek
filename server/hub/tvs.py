@@ -10,6 +10,8 @@ or from the TV. Every change sends `config_changed` to the TV, which pulls its c
 
 from __future__ import annotations
 
+from . import playback
+
 import hashlib
 import json
 import re
@@ -142,6 +144,7 @@ def summary(h: Any, install_id: str, tv: dict[str, Any], now: float,
         "app_version": version,
         "update_available": bool(latest and version and latest != version),
         "foreground": bool(tv.get("foreground", True)) if online else False,
+        "playback_command": playback.snapshot(h.tv_app, install_id),
         "now_playing": _now_playing(h, on_now(h, tv, now)) if online else None,
         "last_error": health.get("last_error"),
         "model": fleet.get("model") or tv.get("model"),
@@ -490,7 +493,8 @@ def _play(h: Any, install_id: str, tv: dict[str, Any], body: dict[str, Any], onl
     _kids_check(h, tv, command)
     sent = h.tv_app.enqueue_command(install_id, command)
     h.bus.publish({"type": "tv_command", "data": sent}, device_id=f"tv:{install_id}")
-    return {"ok": True, "via": "app", "id": sent["id"], "message": "Playing on the TV."}
+    return {"ok": True, "via": "app", "id": sent["id"], "message": f"Sent to {tv.get('name') or 'the TV'}.",
+            "playback_command": playback.snapshot(h.tv_app, install_id)}
 
 
 def _control(h: Any, install_id: str, tv: dict[str, Any], action: str, body: dict[str, Any],
@@ -503,7 +507,8 @@ def _control(h: Any, install_id: str, tv: dict[str, Any], action: str, body: dic
     if action == "stop":
         sent = h.tv_app.enqueue_command(install_id, {"action": "stop"})
         h.bus.publish({"type": "tv_command", "data": sent}, device_id=f"tv:{install_id}")
-        return {"ok": True, "via": "app", "id": sent["id"], "message": f"Stopped on {name}."}
+        return {"ok": True, "via": "app", "id": sent["id"], "message": f"Stop sent to {name}.",
+                "playback_command": playback.snapshot(h.tv_app, install_id)}
     press: dict[str, Any] = {"command": {"pause": "pause", "resume": "play", "seek": "seek"}[action]}
     if action == "seek":
         try:
@@ -513,9 +518,11 @@ def _control(h: Any, install_id: str, tv: dict[str, Any], action: str, body: dic
     from .db import new_id
 
     press.update(id=new_id("tvr"), install_id=install_id, at=iso(time.time()))
+    playback.begin(h.tv_app, install_id, press)
     h.bus.publish({"type": "tv_remote", "data": press}, device_id=f"tv:{install_id}")
-    words = {"pause": f"Paused on {name}.", "resume": f"Playing on {name}.", "seek": f"Skipped on {name}."}
-    return {"ok": True, "via": "app", "id": press["id"], "message": words[action]}
+    words = {action: f"{action.capitalize()} sent to {name}."}
+    return {"ok": True, "via": "app", "id": press["id"], "message": words[action],
+            "playback_command": playback.snapshot(h.tv_app, install_id)}
 
 
 def _kids_check(h: Any, tv: dict[str, Any], command: dict[str, Any]) -> None:
