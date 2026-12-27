@@ -64,23 +64,19 @@ class XtreamError(Exception):
 
 
 def _key(h: Any) -> bytes:
-    vault = getattr(h, "vault", None)
-    if vault is not None:
-        stored = vault.get(KEY)
-        if stored is not None and len(str(stored)) >= 32:
-            return str(stored).encode()
-        legacy = h.db.kv_get(KEY)
-        if isinstance(legacy, str) and len(legacy) >= 32:
-            vault.set(KEY, legacy)
-            h.db.kv_set(KEY, "")
-            return legacy.encode()
-        raw = secrets.token_hex(32)
-        vault.set(KEY, raw)
-        return raw.encode()
-    raw = h.db.kv_get(KEY)
-    if not isinstance(raw, str) or len(raw) < 32:
-        raw = secrets.token_hex(32)
-        h.db.kv_set(KEY, raw)
+    """The key every TV login is made from: one, in the vault. Whoever asks must bring the vault: the TV config once
+    asked without it, found the database's copy moved away and made a second key, so a TV that read its settings again
+    was refused with 401 (Dec 27 2026)."""
+    stored = h.vault.get(KEY)
+    if stored is not None and len(str(stored)) >= 32:
+        if h.db.kv_get(KEY):
+            h.db.kv_set(KEY, "")  # the second key, never to be used
+        return str(stored).encode()
+    legacy = h.db.kv_get(KEY)
+    raw = legacy if isinstance(legacy, str) and len(legacy) >= 32 else secrets.token_hex(32)
+    h.vault.set(KEY, raw)
+    if legacy:
+        h.db.kv_set(KEY, "")
     return raw.encode()
 
 
