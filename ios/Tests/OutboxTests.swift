@@ -3,6 +3,7 @@ import Foundation
 // From ios/: swiftc -parse-as-library App/Core/Outbox.swift Tests/OutboxTests.swift -o /tmp/outbox-tests && /tmp/outbox-tests
 // Only the queue is real. Storage and transport stay in this process.
 enum OfflineCache {
+    static var owner = "first"
     static var root: URL { URL(fileURLWithPath: "/dev/null") }
     static func write(_ data: Data, to url: URL) {}
 }
@@ -63,6 +64,19 @@ struct OutboxTests {
             fatalError("Queued after reassignment")
         } catch HubClient.HubError.cancelled {}
         precondition(queue.pending == 0)
+        queue.enqueue(path, [:], label: "Tea")
+        queue.enqueue(path, [:], label: "Rice")
+        hub.respond = {
+            OfflineCache.owner = "device"
+            throw HubClient.HubError.refused
+        }
+        await queue.flush()
+        precondition(queue.visible.isEmpty && queue.pending == 0)
+        hub.respond = { fatalError("Replayed a revoked owner's changes") }
+        OfflineCache.owner = "next"
+        await queue.flush()
+        queue.reset()
+        precondition(queue.items.isEmpty)
         print("Outbox checks passed")
     }
 }

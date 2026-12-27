@@ -133,6 +133,14 @@ final class HomeStore {
         }
     }
 
+    private func clearRevokedPhone() {
+        me = nil; AppSettings.cachedMe = nil; AppSettings.cachedHome = nil; home = nil
+        Downloads.shared.forgetAll()
+        Outbox.shared.reset()
+        SpotlightIndex.clear()
+        phase = .findingHome
+    }
+
     func loadMe() async {
         do {
             let (m, savedAt) = try await HubClient.shared.fetch("/v1/me", as: Me.self)
@@ -141,11 +149,12 @@ final class HomeStore {
                 // Previewing someone else: show their answer, but keep this phone's own copies and downloads.
                 me = m; markReachable(); return
             }
-            if !m.person.id.isEmpty, m.person.id != OfflineCache.owner, OfflineCache.owner != "device" {
+            if !m.person.id.isEmpty, m.person.id != OfflineCache.owner {
                 // This phone now belongs to someone else: their downloads and saved copies go.
-                Downloads.shared.forgetAll()
+                if OfflineCache.owner != "device" { Downloads.shared.forgetAll() }
+                OfflineCache.setOwner(m.person.id)
+                Outbox.shared.reset()
             }
-            OfflineCache.setOwner(m.person.id)
             me = m; AppSettings.cachedMe = m
             if let r = m.remoteUrl { AppSettings.hubRemote = r }
             AppSettings.deviceName = m.device?.name ?? AppSettings.deviceName
@@ -154,15 +163,11 @@ final class HomeStore {
             // Reading the VPN preferences can take a second or two; Home doesn't wait for it.
             if m.role != .pending { Task { await VPN.shared.ensureInstalled() } }
         } catch HubClient.HubError.notEnrolled {
+            if AppSettings.deviceID == nil { clearRevokedPhone() }
             phase = .findingHome
         } catch HubClient.HubError.forbidden {
             // A revoked phone has had its id cleared by HubClient; start over on home Wi-Fi.
-            if AppSettings.deviceID == nil {
-                me = nil; AppSettings.cachedMe = nil; AppSettings.cachedHome = nil; home = nil
-                Downloads.shared.forgetAll()
-                SpotlightIndex.clear()
-                phase = .findingHome
-            }
+            if AppSettings.deviceID == nil { clearRevokedPhone() }
         } catch HubClient.HubError.cancelled {
         } catch {
             markUnreachable()

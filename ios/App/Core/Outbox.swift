@@ -24,8 +24,9 @@ final class Outbox {
     }
 
     private(set) var items: [Item] = []
-    var pending: Int { items.count }
-    var visible: [Item] { items.filter { $0.label != nil } }
+    private var owner = OfflineCache.owner
+    var pending: Int { owner == OfflineCache.owner ? items.count : 0 }
+    var visible: [Item] { owner == OfflineCache.owner ? items.filter { $0.label != nil } : [] }
     private var flushing = false
     private var generation = 0
 
@@ -47,15 +48,16 @@ final class Outbox {
 
     /// A nil reply means queued. Shopping also needs to distinguish practice mode from a real save.
     func sendOrQueue(_ path: String, _ body: [String: Any], label: String?) async throws -> Data? {
+        guard owner == OfflineCache.owner else { throw HubClient.HubError.cancelled }
         let started = generation
         let preview = HubClient.viewAs
         let data = try JSONSerialization.data(withJSONObject: body)
         do {
             let reply = try await HubClient.shared.raw("POST", path, body: data)
-            guard generation == started else { throw HubClient.HubError.cancelled }
+            guard generation == started, owner == OfflineCache.owner else { throw HubClient.HubError.cancelled }
             return reply
         } catch HubClient.HubError.unreachable {
-            guard generation == started else { throw HubClient.HubError.cancelled }
+            guard generation == started, owner == OfflineCache.owner else { throw HubClient.HubError.cancelled }
             guard preview == nil, HubClient.viewAs == nil else { throw HubClient.HubError.unreachable }
             items.append(Item(path: path, body: data, label: label))
             save()
@@ -66,6 +68,7 @@ final class Outbox {
 
     /// Queue without trying first (used when we already know we're offline).
     func enqueue(_ path: String, _ body: [String: Any], label: String?) {
+        guard owner == OfflineCache.owner, HubClient.viewAs == nil else { return }
         let data = try? JSONSerialization.data(withJSONObject: body)
         // Progress reports replace the earlier one for the same title.
         if label == nil { items.removeAll { $0.path == path && $0.label == nil } }
@@ -76,6 +79,7 @@ final class Outbox {
     /// A change to this person's favorites or settings made while home can't be reached. A later change to
     /// the same thing replaces the earlier one (star then un-star sends only the un-star).
     func enqueueSetting(_ method: String, _ path: String, _ body: [String: Any]?, label: String?) {
+        guard owner == OfflineCache.owner, HubClient.viewAs == nil else { return }
         let data = body.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         items.removeAll { $0.path == path && $0.method != nil && $0.method != "PATCH" }
         items.append(Item(path: path, method: method, body: data, label: label))
@@ -83,7 +87,7 @@ final class Outbox {
     }
 
     func flush() async {
-        guard !flushing, !items.isEmpty else { return }
+        guard owner == OfflineCache.owner, !flushing, !items.isEmpty else { return }
         flushing = true; defer { flushing = false }
         let started = generation
         var sent: [String] = []
@@ -101,7 +105,7 @@ final class Outbox {
                 delivered = false
             }
             // A discard or owner change during the request must never consume the next person's item.
-            guard started == generation else { return }
+            guard started == generation, owner == OfflineCache.owner else { return }
             guard items.first?.id == first.id else { continue }
             if let label = first.label {
                 if delivered { sent.append(label) } else { failed += 1 }
@@ -123,11 +127,13 @@ final class Outbox {
     }
 
     private func save() {
+        guard owner == OfflineCache.owner else { return }
         if let d = try? JSONEncoder().encode(items) { OfflineCache.write(d, to: file) }
     }
 
     /// The owner changed: what was waiting belonged to someone else.
     func reset() {
+        owner = OfflineCache.owner
         generation += 1
         items = []
     }

@@ -232,7 +232,7 @@ struct ShoppingView: View {
         .task { await load() }
         .refreshable { await load() }
         .onChange(of: pending.map(\.id)) { old, new in
-            if !old.isEmpty && new.isEmpty { Task { await load() } }
+            if old.contains(where: { !new.contains($0) }) { Task { await load() } }
         }
     }
 
@@ -297,7 +297,7 @@ struct ChoresManageView: View {
                 if boards.isEmpty { Text("No chore boards linked. Ask a grown-up to check the family board setup.") }
                 ForEach(boards, id: \.personId) { b in
                     Section {
-                        if b.items.isEmpty { Text("No chores today.") }
+                        if b.items.isEmpty { Text("No chores on this board.") }
                         ForEach(b.items) { c in
                             HStack {
                                 Image(systemName: c.waiting ? "hourglass.circle.fill" : c.done ? "checkmark.circle.fill" : "circle")
