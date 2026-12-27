@@ -82,6 +82,11 @@ def house(hub, monkeypatch):
     for name, fn in (("home", home), ("forecast", forecast), ("nws_point", point), ("nws_text", text),
                      ("outlook", outlook), ("cached_home_alerts", lambda: state["alerts"])):
         monkeypatch.setattr(hub.forecasts, name, fn)
+
+    async def dry():  # the real radar said "Light rain" in here while it rained outside (Dec 27 2026)
+        return None
+
+    monkeypatch.setattr(hub.wall_radar, "over_home", dry)
     return state
 
 
