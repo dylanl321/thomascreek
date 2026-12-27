@@ -1,5 +1,7 @@
 """An agent login lists, moves and removes wall tablets, and nothing else (hub/routes/agentwall.py)."""
 
+from datetime import datetime
+
 from hub import agentlogins
 from tests.conftest import Phone
 
@@ -19,8 +21,6 @@ def _join(hub, client, name, person=None, **row):
 
 
 def test_an_agent_moves_a_tablet_to_a_room_and_it_shows_that_room(hub, people, home_client, monkeypatch):
-    # whatever the hour: at dinner time the Kitchen shows its dinner screen instead of its own
-    monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: {"screen": own, "light": None})
     _, key = agentlogins.create(hub.db, "claude-mac")
     dylan = hub.db.people_with_role("admin")[0]
     ph = _join(hub, home_client, "Test wall", dylan["id"], kind="test", app_version="0.9.3")
@@ -33,6 +33,9 @@ def test_an_agent_moves_a_tablet_to_a_room_and_it_shows_that_room(hub, people, h
     r = home_client.post(f"{URL}/{ph.device_id}/move", headers=_h(key), json={"room": "kitchen"})
     assert r.status_code == 200
     assert hub.subject_for(hub.db.device(ph.device_id), True).role == "tablet"  # and no longer an admin's device
+    # Mid-morning: around dinner time the kitchen's tablet shows the dinner page instead.
+    monkeypatch.setattr(hub.policy, "now", lambda: datetime(2026, 12, 1, 10, 0, tzinfo=hub.policy.tz))
+    hub.housemode._cache = None
     assert ph.client.get("/v1/wall/screen", headers=ph.h).json()["screen"]["id"] == "kitchen"
     done = hub.db.all("SELECT * FROM activity WHERE action='agent.wall_move' AND outcome='ok'")
     assert len(done) == 1 and done[0]["source"] == "agent" and done[0]["params"]["agent"] == "claude-mac"

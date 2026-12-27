@@ -561,27 +561,32 @@ class WallMap:
             label = ((x0 + x1) / 2, z0 + 1.6)
         r["label"] = [shapes.r2(v) for v in label]
         r["open"] = f"room:{area}" if area else None
-        rows = [*(things.get(area) or [] if area else []), *({**c, "kind": "camera"} for c in cams)][:MAX_PINS]
+        # Lights first: they are pressed on the drawing, so a room with many sensors never pushes one off it.
+        own = sorted(things.get(area) or [] if area else [], key=lambda d: d["kind"] != "light")
+        rows = [*own, *({**c, "kind": "camera"} for c in cams)][:MAX_PINS]
         loose = [d for d in rows if d["id"] not in pins]
         spots = dict(zip([d["id"] for d in loose], shapes.spread(r["outline"], len(loose), label, hole), strict=True))
         r["pins"] = []
         for d in rows:
             said = pins.get(d["id"])
             at = (x0 + said["fx"] * (x1 - x0), z0 + said["fz"] * (z1 - z0)) if said else spots[d["id"]]
-            r["pins"].append({"id": d["id"], "kind": d["kind"], "name": WallMap._short(d["name"], r["name"]),
+            r["pins"].append({"id": d["id"], "kind": d["kind"], "name": WallMap._short(d["name"], r["name"], area),
                               "at": [shapes.r2(at[0]), shapes.r2(at[1])], "placed": bool(said),
                               "open": f"{'camera' if d['kind'] == 'camera' else 'device'}:{d['id']}"
                               if d["kind"] not in ("door", "motion") else None})
 
     @staticmethod
-    def _short(name: str, room: str) -> str:
-        """"Kitchen Under Counter" in the kitchen is the Under Counter."""
+    def _short(name: str, room: str, once_called: str | None = None) -> str:
+        """"Kitchen Under Counter" in the kitchen is the Under Counter. `once_called` is the room's id: its lights often
+        keep the name it had before somebody gave it a better one ("Basement Main Room Candy Shelves")."""
         from .devnames import once
         from .wallcameras import short
 
         name = once(short(name))
-        rest = name[len(room):].strip(" -:") if name.lower().startswith(room.lower() + " ") else ""
-        return rest or name
+        for said in filter(None, (room, (once_called or "").replace("_", " "))):
+            while name.lower().startswith(said.lower() + " ") and (rest := name[len(said):].strip(" -:")):
+                name = rest
+        return name
 
     @staticmethod
     def _hang(rows: list[dict[str, Any]], cams: list[dict[str, Any]], saved: dict[str, Any]) -> None:
@@ -675,6 +680,8 @@ class WallMap:
                     row.update(level=d["state"].get("brightness", 100), color=d["state"].get("color"))
                 if tap := self._tap(s, d):
                     row["tap"] = tap
+                    if d["kind"] == "light":
+                        row.update(self._each(d["id"]))
                 pins[d["id"]] = row
             lights = [d for d in things if d["kind"] == "light" and d["available"]]
             lit_ = [d for d in lights if d["state"].get("on")]
@@ -725,6 +732,11 @@ class WallMap:
         if self.hub.wall_tiles.cards._button(s, "Lights", "room.lights", area, {param: sure}) is None:
             return {}
         return {name: {"action": "room.lights", "target": area, "param": param}}
+
+    def _each(self, eid: str) -> dict[str, Any]:
+        """How to set one light from the drawing, for who may press it: `switch` on or off, and `dim` where it can."""
+        ways = {"switch": "on", **({"dim": "brightness"} if can_dim(self.hub.home.states[eid]) else {})}
+        return {k: {"action": "light.set", "target": eid, "param": v} for k, v in ways.items()}
 
     def _lamps(self, s: Subject, rooms: dict[str, Any]) -> dict[str, list[list[Any]]]:
         """How bright each lamp of each 3D room is, 0 to 1, and its colour where it isn't the model's own. A raised room

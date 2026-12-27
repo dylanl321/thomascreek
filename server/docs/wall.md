@@ -57,6 +57,10 @@ set on the Wall tablets page and, where `set` is true, on the tablet: the moon o
 controls send the action `wall.sleep` with one of `on, from, to, wake_s`. It changes only the tablet it is sent from. A child's
 tablet can't. A change sends `wall_screen` and `wall_page`.
 
+A screen may have `bed_scene: {ends_with, after_min, to}` (the basement: a scene ending in "Sleep", 15 minutes, 06:30). Once
+such a scene of the screen's floor ran between 8 PM and 5 AM, `sleep` has the rest of that night, lit 60 s after a touch,
+unless the tablet has hours of its own. And `activities` takes `{"when": "steam", "screen": …}`: the steam shower is on.
+
 ## A child's own room: the kids' version
 
 The same app and the same calls (`hub/wallkids.py`). A wall tablet whose room is called after a child, or was

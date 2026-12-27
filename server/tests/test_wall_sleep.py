@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from hub.wallpages import check
@@ -111,3 +113,41 @@ def test_the_wall_tablets_page_sets_the_same_thing(hub, people, home_client, kit
     form.pop("on")
     home_client.post("/admin/wall/sleep", data=form, follow_redirects=False)
     assert _screen(kitchen)["sleep"]["on"] is False
+
+
+def test_a_bed_scene_of_its_floor_makes_the_basement_dark_until_morning(hub, home_client, people, monkeypatch):
+    def at(text):
+        when = datetime.fromisoformat(text).replace(tzinfo=hub.policy.tz)
+        monkeypatch.setattr(hub.policy, "now", lambda: when)
+        return when
+
+    def scene(eid, name, area, ran):
+        hub.home.states[eid] = {"entity_id": eid, "state": ran, "attributes": {"friendly_name": name}}
+        hub.home.entity_area[eid] = area
+
+    room = {"name": "Basement Main Room", "floor_id": "low", "symbol": "sofa"}
+    hub.home.areas.update({"basement_main_room": {"id": "basement_main_room", **room},
+                           "low_bed": {**room, "id": "low_bed", "name": "Low bedroom"},
+                           "top_bed": {**room, "id": "top_bed", "name": "Top bedroom", "floor_id": "top"}})
+    tablet = _tablet(hub, home_client, "Basement Wall Tablet", "android-wall", area="basement_main_room")
+    scene("scene.top", "Top Sleep", "top_bed", at("2026-12-01T21:00:00").isoformat())
+    scene("scene.low", "Low Sleep", "low_bed", "unknown")
+    at("2026-12-01T22:50:00")
+    assert _screen(tablet)["screen"]["id"] == "basement" and "bed_scene" not in _screen(tablet)["screen"]
+    assert _screen(tablet)["sleep"]["on"] is False, "another floor's bedtime is not this one's"
+    scene("scene.low", "Low Sleep", "low_bed", at("2026-12-01T22:45:00").isoformat())
+    at("2026-12-01T22:46:00")
+    night = {"on": True, "from": "23:00", "to": "06:30", "wake_s": 60, "set": True}
+    assert _screen(tablet)["sleep"] == night
+    at("2026-12-02T03:00:00")
+    assert _screen(tablet)["sleep"] == night
+    at("2026-12-02T06:31:00")
+    assert _screen(tablet)["sleep"]["on"] is False
+    scene("scene.low", "Low Sleep", "low_bed", at("2026-12-02T14:00:00").isoformat())
+    at("2026-12-02T14:20:00")
+    assert _screen(tablet)["sleep"]["on"] is False, "a nap leaves the wall alone"
+    scene("scene.low", "Low Sleep", "low_bed", at("2026-12-03T00:30:00").isoformat())
+    at("2026-12-03T01:00:00")
+    assert _screen(tablet)["sleep"]["from"] == "00:45"
+    _set(tablet, on=True)
+    assert _screen(tablet)["sleep"]["from"] == "22:00", "chosen hours win"
