@@ -436,6 +436,33 @@ def test_a_slow_tile_shows_what_it_last_showed(tablet, hub, monkeypatch):
     assert not any("'shopping'" in k for k in hub.wall_tiles._last)
 
 
+def test_other_requests_get_a_turn_between_two_tiles(tablet, hub, monkeypatch):
+    """A page of cards made in one go held the event loop, and every other caller, for over a second on the NAS."""
+    made, turns = [], []
+
+    def card(_s, _t):
+        made.append(len(turns))
+        return {"line": "here"}
+
+    async def page():
+        async def others():
+            while True:
+                turns.append(1)
+                await asyncio.sleep(0)
+
+        busy = asyncio.create_task(others())
+        layout = [{"tile": k, "x": 0, "y": n, "w": 4, "h": 1} for n, k in enumerate(kinds)]
+        got = await hub.wall_tiles.data(None, SimpleNamespace(role="adult"), [layout])
+        busy.cancel()
+        return got
+
+    kinds = ("meals", "shopping", "open_things", "lights_on")
+    for k in kinds:
+        monkeypatch.setattr(hub.wall_tiles.cards, k, card)
+    assert len(asyncio.run(page())) == 4
+    assert len(set(made)) == 4, "each card is made in a turn of its own"
+
+
 def test_a_first_read_that_takes_long_is_left_out_and_follows(tablet, hub, monkeypatch):
     said, fail = [], []
 
