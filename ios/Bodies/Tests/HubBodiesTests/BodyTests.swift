@@ -13,6 +13,7 @@ final class BodyTests: XCTestCase {
         "me": { try self.decoder.decode(Me.self, from: $0) },
         "upkeep": { try self.decoder.decode(UpkeepBody.self, from: $0) },
         "web_signin": { try self.decoder.decode(WebSignIn.self, from: $0) },
+        "house_guide": { try self.decoder.decode(HouseGuideList.self, from: $0) },
         "places": { try self.decoder.decode(PlacesBody.self, from: $0) },
         "smart": { try self.decoder.decode(SmartList.self, from: $0) },
         "inbox": { try self.decoder.decode(InboxList.self, from: $0) },

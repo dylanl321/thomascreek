@@ -61,6 +61,7 @@ class Features:
             "youtube": self._youtube(s),
             "recipes": self._recipes_state(admin),
             "tree": self._tree(s),
+            "house_guide": self._house_guide(s),
         }
         for f in out.values():
             f["hidden"] = f["state"] == "off" or (f["state"] == "setup" and not admin)
@@ -140,6 +141,12 @@ class Features:
         if t.last_error:
             return {"state": "ready", "title": title, "detail": "Not answering right now"}
         return {"state": "ready", "title": title, "detail": t.summary or "Lights, vibes and colors"}
+
+    def _house_guide(self, s: Any) -> dict[str, Any]:
+        g = self.hub.house_guide
+        if not g.enabled or s.role not in ("admin", "adult", "child"):
+            return {"state": "off", "title": g.title}
+        return {"state": "ready", "title": g.title, "detail": "Fix it, breakers, water"}
 
 
 class _Admin:

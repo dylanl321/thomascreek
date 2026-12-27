@@ -180,6 +180,7 @@ struct DestinationView: View {
         case .workshop: WorkshopView()
         case .printLibrary: PrintLibraryView()
         case .holiday: HolidayView()
+        case .houseGuide(let page): HouseGuideView(page: page)
         case .tree: TreeView()
         case .holidayControllers: ControllersView()
         case .house3D: House3DScreen()

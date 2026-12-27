@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +47,11 @@ AUTO_SAVE = 2                  # the season's category saves its first two on it
 IDLE_CHOICES = ("season", "shuffle")
 # Words that keep a search result out, for everyone. The searches are fixed, so this is a second net.
 _NOT_FOR_US = re.compile(r"\b(sexy|bikini|lingerie|nsfw|18\+|horror|gore|jumpscare|scary|creepy|asmr girl|hot girl)\b", re.I)
+# A sound to sleep to, with nothing to see. On a TV it is only a black screen, so the hub never offers one itself.
+_NO_PICTURE = re.compile(r"\b(?:black|dark|blank)[\s-]*screen\b|\bscreen[\s-]*off\b|\bfad(?:es?|ing) to black\b|"
+                         r"\baudio only\b|\bno picture\b", re.I)
+DARK_LOOKS = 5                 # moments of a saved clip that are looked at
+DARK_MEAN = 6                  # out of 255: below this a frame is black, not a scene at night
 
 CATEGORIES: tuple[dict[str, Any], ...] = (
     {"id": "holiday-cabin", "title": "Holiday cabin & jazz", "query": "christmas cabin ambience jazz fireplace snow",
@@ -261,6 +267,7 @@ class Scenes:
         hidden = set(saved.get("hidden") or [])
         added = [v for v in (saved.get("added") or {}).values() if isinstance(v, dict) and v.get("category") == cid]
         added.sort(key=lambda v: v.get("added_at") or 0)
+        clips = self._clips()
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
         for v in added:
@@ -272,11 +279,18 @@ class Scenes:
                 continue
             if child and _NOT_FOR_US.search(str(v.get("title") or "")):
                 continue
+            if self._black(v, clips):
+                continue
             rows.append({**v, "category": cid})
             seen.add(v["id"])
             if len(rows) >= PER_CATEGORY + len(added):
                 break
         return rows
+
+    @staticmethod
+    def _black(v: dict[str, Any], clips: dict[str, Any]) -> bool:
+        """Nothing to see: its title says so, or its saved clip was looked at and is black."""
+        return bool(_NO_PICTURE.search(str(v.get("title") or "")) or (clips.get(str(v.get("id"))) or {}).get("dark"))
 
     def find(self, vid: str) -> dict[str, Any] | None:
         saved = self._saved()
@@ -452,12 +466,25 @@ class Scenes:
         pool = [self._out(v, clips) for v in self._scenes(cid, saved, child=True)]
         if choice == "shuffle":
             pool = [self._out(v, clips) for c in CATEGORIES for v in self._scenes(c["id"], saved, child=True)]
-        ready = [i for i in pool if i["state"] == "ready"]
+        ready = [i for i in pool if i["state"] == "ready" and not self._black(i, clips)]
         if not ready:
-            return None
+            # The day the season's category changes, its clips are still being saved: until then another saved scene.
+            return self._stand_in(now, saved, clips)
         if choice == "shuffle":
             return ready[(now.timetuple().tm_yday * 24 + now.hour) % len(ready)]
         return ready[0]
+
+    def _stand_in(self, now: datetime, saved: dict[str, Any], clips: dict[str, Any]) -> dict[str, Any] | None:
+        """A saved scene that still fits: this season's other categories, the hub's shelves, then this season's holiday.
+        Never another season's: a summer night doesn't get the Christmas cabin."""
+        from .ambient import season_of
+
+        fits = [c for c in CATEGORIES if season_of(now) in c["seasons"]]
+        pool = [v for c in fits if not c["holidays"] for v in self._scenes(c["id"], saved, child=True)]
+        pool += [v for s in self.ai_shelves(child=True) for v in s["items"]]
+        pool += [v for c in fits if c["holidays"] for v in self._scenes(c["id"], saved, child=True)]
+        items = (self._out(v, clips) for v in pool)
+        return next((i for i in items if i["state"] == "ready" and not self._black(i, clips)), None)
 
     # -- search ---------------------------------------------------------------
     async def search(self, q: str, child: bool = False, long_only: bool = False) -> list[dict[str, Any]]:
@@ -504,7 +531,8 @@ class Scenes:
         saved["seen"] = dict(list(seen.items())[-MAX_SEEN:])
         self._store(saved)
 
-    async def _search(self, q: str, limit: int, min_s: int = MIN_SCENE_S) -> list[dict[str, Any]]:
+    async def _search(self, q: str, limit: int, min_s: int = MIN_SCENE_S,
+                      picture: bool = False) -> list[dict[str, Any]]:
         yt = self.hub.youtube
         url = f"https://www.youtube.com/results?search_query={quote_plus(q)}&sp={FILTERS['video']}"
         info = await yt.find._flat(url, limit + 6)
@@ -512,6 +540,8 @@ class Scenes:
         for e in info.get("entries") or []:
             v = _entry(e)
             if v is None or _NOT_FOR_US.search(v["title"]):
+                continue
+            if picture and _NO_PICTURE.search(v["title"]):
                 continue
             if min_s and (v.get("duration_s") or 0) < min_s:
                 continue
@@ -565,7 +595,7 @@ class Scenes:
         filled = 0
         for cid in self._stale():
             try:
-                rows = await self._search(_CATS[cid]["query"], PER_CATEGORY + 4)
+                rows = await self._search(_CATS[cid]["query"], PER_CATEGORY + 4, picture=True)
             except Exception as exc:  # noqa: BLE001
                 log.info("ambient search %s: %s", cid, exc)
                 continue
@@ -586,10 +616,11 @@ class Scenes:
     # -- the hub's shelves for the moment (hub/ambient_ai.py) -----------------
     def ai_shelves(self, child: bool) -> list[dict[str, Any]]:
         out = []
+        clips = self._clips()
         for shelf in (self._saved().get("ai") or {}).get("shelves") or []:
             if not isinstance(shelf, dict) or (child and not shelf.get("kid_ok", True)):
                 continue
-            items = [v for v in shelf.get("items") or [] if isinstance(v, dict)]
+            items = [v for v in shelf.get("items") or [] if isinstance(v, dict) and not self._black(v, clips)]
             if child:
                 items = [v for v in items if not _NOT_FOR_US.search(str(v.get("title") or ""))]
             if items:
@@ -638,7 +669,7 @@ class Scenes:
             if time.time() - float(shelf.get("at") or 0) < int(self.cfg.suggest_every_h) * 3600 and shelf.get("items"):
                 continue
             try:
-                rows = await self._search(shelf["query"], PER_CATEGORY)
+                rows = await self._search(shelf["query"], PER_CATEGORY, picture=True)
             except Exception as exc:  # noqa: BLE001
                 log.info("ambient shelf %s: %s", shelf.get("id"), exc)
                 continue
@@ -732,6 +763,7 @@ class Scenes:
                     self.auto_save()
                 while await self.save_next():
                     pass
+                await self.look_at_clips()
                 self.trim()
             except asyncio.CancelledError:
                 raise
@@ -781,7 +813,9 @@ class Scenes:
             probe = await _probe(out)
             if probe.get("video") not in PLAYABLE:
                 await _to_h264(out)
-            self._set_clip(vid, status="ready", bytes=out.stat().st_size, ready_at=time.time(), error=None)
+            dark = await _is_dark(out, probe.get("duration"))
+            self._set_clip(vid, status="ready", bytes=out.stat().st_size, ready_at=time.time(), error=None,
+                           dark=dark)
             self.hub.bus.publish({"type": "ambient", "data": {"id": vid, "status": "ready"}})
         except asyncio.CancelledError:
             self._set_clip(vid, status="queued")
@@ -795,6 +829,18 @@ class Scenes:
                     f.unlink(missing_ok=True)
         finally:
             self.current = None
+
+    async def look_at_clips(self) -> None:
+        """Clips saved before the hub looked at their picture: look once."""
+        from .youtube import _probe
+
+        for vid, clip in self._clips().items():
+            path = self._file(vid)
+            if clip.get("status") != "ready" or clip.get("dark") is not None or path is None:
+                continue
+            dark = await _is_dark(path, (await _probe(path)).get("duration"))
+            if vid in self._clips():
+                self._set_clip(vid, dark=dark)
 
     def _set_clip(self, vid: str, **fields: Any) -> None:
         clips = self._clips()
@@ -824,6 +870,25 @@ class Scenes:
             gone += 1
         self._store_clips(clips)
         return gone
+
+
+async def _is_dark(path: Path, duration: Any) -> bool | None:
+    """Whether a clip is black for half of it or more, from a few tiny frames. None when it couldn't be looked at."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    length = float(duration) if isinstance(duration, (int, float)) and duration > 0 else 60.0
+    seen = black = 0
+    for n in range(DARK_LOOKS):
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{length * (n + 0.5) / DARK_LOOKS:.1f}",
+            "-i", str(path), "-frames:v", "1", "-vf", "scale=32:18,format=rgb24", "-f", "rawvideo", "pipe:1",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        frame, _ = await proc.communicate()
+        if frame:
+            seen += 1
+            black += sum(frame) / len(frame) < DARK_MEAN
+    return black * 2 >= seen if seen else None
 
 
 def _entry(e: dict[str, Any]) -> dict[str, Any] | None:

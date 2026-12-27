@@ -1,0 +1,23 @@
+{
+ "bytes": 27,
+ "can_edit": true,
+ "files": [
+  {
+   "bytes": 5,
+   "path": "app.js",
+   "sha": "21f1173fff072ee5e8022cb485956b08072370bb19a981692ce1c31a3f1e9ea1"
+  },
+  {
+   "bytes": 7,
+   "path": "img/rack.jpg",
+   "sha": "3f1a990644836f1d49326bbe9759c818fc8b92cfa8e71423bbb3ec2381a8c00d"
+  },
+  {
+   "bytes": 15,
+   "path": "index.html",
+   "sha": "c77e5168dffda66b8dc13f1425b4d3630a6656a3e5acf707f4393277ba3c8b5e"
+  }
+ ],
+ "title": "House guide",
+ "version": "de4f6e04b2608498"
+}

@@ -9,7 +9,10 @@ lamp), and its own Home Assistant scenes. They are the card tile `media_lights` 
 What was picked last for a film, a show or a game is kept per room, and a start from the wall sets it again: a film once
 it really plays, a game as the console is turned on. Until somebody picks one, nothing changes by itself, and a start
 with another remote never does. When it is over the lamps go back to how they were, but for those changed by hand
-since. In a room where the film only stands paused they stay as they are: whoever fell asleep there isn't woken.
+since. A scene is first our guess; "Save as Cozy" keeps the room's lamps as they stand as that scene, for that room
+(Dylan, Dec 26 2026: "Lets set one and we can refine"). A screen's `lights_with` names rooms that are open to this one:
+their lamps belong to its scenes ("the entry, office. They are all visable from the main room").
+In a room where the film only stands paused the lamps stay as they are: whoever fell asleep there isn't woken.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ AS_WAS = "as_it_was"
 KV_PICKED = "wall.lights_picked"    # {area: {kind: scene}}
 KV_NOW = "wall.lights_now"          # {area: {kind, scene, before, put, at, tv}}: scenes that are on
 
+KV_LOOKS = "wall.lights_looks"      # {area: {scene: {entity: look}}}: scenes a hand has set and saved
+
 KINDS = {"movie": "a film", "show": "a show", "game": "a game"}
 # id: (name, picture, how bright each sort of lamp is, colour of those that have one)
 SCENES: dict[str, tuple[str, str, dict[str, int], str]] = {
@@ -41,10 +46,10 @@ SCENES: dict[str, tuple[str, str, dict[str, int], str]] = {
 }
 FIRST = {"movie": "movie", "show": "cozy", "game": "game"}      # the one that comes first for each
 
-OVERHEAD = re.compile(r"overhead|ceiling|chandelier|recessed|\bcans?\b", re.I)
+OVERHEAD = re.compile(r"overhead|ceiling|chandelier|recessed|hallway|\bcans?\b", re.I)
 STEPS = re.compile(r"seating|\bsteps?\b|stair", re.I)
 GLOW = re.compile(r"screen|shel(f|ves)|\bstrip\b|\bleds?\b", re.I)
-PLUG = re.compile(r"\b(lamps?|lights?)\b", re.I)        # a switch that is a lamp
+PLUG = re.compile(r"\b(lamps?|lights?|shelves)\b", re.I)       # a switch that is a lamp
 NOT_PLUG = re.compile(r"fan|disturb|sensor", re.I)
 PART = re.compile(r"^(.*?) (main|segment \d+)$", re.I)  # a strip's pieces, next to the strip itself
 WHOLE = re.compile(r"\ball (on|off)\b", re.I)           # a room's switch, not a mood
@@ -56,6 +61,8 @@ OVER_S = 120.0          # between two episodes nothing changes
 TOLD_S = 300.0          # what the TV app said longer ago counts only while Home Assistant agrees
 KEEP_S = 12 * 3600.0
 NEAR = 8                # lamps report their brightness a few percent off
+SAVE_NEAR = 3           # a lamp this far from the scene was changed by hand: the scene can be saved anew
+SAVE_AFTER_S = 20.0     # until then the lamps are still on their way
 LATE_PCT = 40           # at bedtime the lamps don't come back brighter than this
 
 
@@ -79,7 +86,24 @@ class WallLights:
         return str(((self.hub.home.states.get(eid) or {}).get("attributes") or {}).get("friendly_name") or eid)
 
     def lamps(self, s: Subject, area: str) -> dict[str, str]:
-        """{entity: overhead, steps, color, lamp or plug} for what answers and this caller may switch."""
+        """{entity: overhead, steps, color, lamp or plug} for what answers and this caller may switch, in the room and
+        in those open to it."""
+        out: dict[str, str] = {}
+        for room in [area, *self._open_to(area)]:
+            out.update(self._lamps_in(s, room))
+        return out
+
+    def _open_to(self, area: str) -> list[str]:
+        from .wallscreens import STARTERS, _slug
+
+        rooms = self.hub.home.areas
+        ids = {_slug(str(x)): k for k, a in rooms.items() for x in (k, a.get("name") or k)}
+        for screen in [*self.hub.wall.screens().values(), *STARTERS.values()]:
+            if screen.get("lights_with") and ids.get(_slug(str(screen.get("room") or ""))) == area:
+                return [r for x in screen["lights_with"] if (r := ids.get(_slug(x))) and r != area]
+        return []
+
+    def _lamps_in(self, s: Subject, area: str) -> dict[str, str]:
         home, out = self.hub.home, {}
         here = [e for e, a in home.entity_area.items() if a == area and e.startswith(("light.", "switch."))
                 and (home.states.get(e) or {}).get("state") in ("on", "off") and home.listed(e, s)]
@@ -188,8 +212,12 @@ class WallLights:
 
     def _steps(self, s: Subject, area: str, scene: str) -> list[dict[str, Any]]:
         _, _, levels, color = SCENES[scene]
+        saved = self.looks(area).get(scene) or {}
         out = []
         for eid, sort in self.lamps(s, area).items():
+            if (look := saved.get(eid)) is not None:
+                out.append(_as_step(eid, look))
+                continue
             if sort == "plug":
                 out.append({"action": "switch.set", "target": eid, "params": {"on": levels["lamp"] >= 25}})
                 continue
@@ -203,6 +231,32 @@ class WallLights:
                     p["color"] = color
             out.append({"action": "light.set", "target": eid, "params": p})
         return out
+
+    def looks(self, area: str) -> dict[str, Any]:
+        return (self.hub.db.kv_get(KV_LOOKS) or {}).get(area) or {}
+
+    def save(self, s: Subject, area: str, scene: str, kind: str | None) -> str:
+        """The room's lamps as they are now become that scene. A lamp that doesn't answer keeps what it had."""
+        now = {e: x for e in self.lamps(s, area) if (x := self._look(e))}
+        if not any(x["on"] for x in now.values()):
+            raise ActionError(409, "all_off", "The lights are all off. Set them first, then save.")
+        looks = self.looks(area)
+        rows = {**(self.hub.db.kv_get(KV_LOOKS) or {}), area: {**looks, scene: {**(looks.get(scene) or {}), **now}}}
+        self.hub.db.kv_set(KV_LOOKS, rows)
+        if was := self.on(area):
+            put = {e: {"on": x["on"], "pct": x.get("pct")} for e, x in now.items()}
+            self._keep(area, {**was, "scene": scene, "put": {**(was.get("put") or {}), **put}})
+        if kind and scene != "bright":
+            self.pick(area, kind, scene)
+        self._changed()
+        return f"Saved as {SCENES[scene][0]}"
+
+    def _touched_up(self, row: dict[str, Any]) -> bool:
+        """Whether a hand has changed a lamp since the scene was set."""
+        if row["scene"] not in SCENES or time.time() - float(row.get("at") or 0) < SAVE_AFTER_S:
+            return False
+        return any((now := self._look(e)) is not None and _moved(now, put, SAVE_NEAR)
+                   for e, put in (row.get("put") or {}).items())
 
     def _look(self, eid: str) -> dict[str, Any] | None:
         """How a lamp is now, enough to put it back."""
@@ -228,11 +282,20 @@ class WallLights:
         names = {x["id"]: x["name"] for x in self.options(s, area, None)} | {AS_WAS: "As it was"}
         if scene not in names:
             raise ActionError(404, "not_found", "That scene isn't in this room")
-        return area, {"scene": scene, "area": area, **({"kind": kind} if kind else {})}, names[scene]
+        out = {"scene": scene, "area": area, **({"kind": kind} if kind else {})}
+        if params.get("save") is True:
+            if scene not in SCENES:
+                raise ActionError(400, "bad_params", "That scene is changed in Home Assistant")
+            if s.is_child_like:
+                raise ActionError(403, "forbidden", "A grown-up saves the scenes")
+            out["save"] = True
+        return area, out, names[scene]
 
     async def run(self, s: Subject, p: dict[str, Any], *, by_hand: bool = True) -> str:
         """Set a scene, and keep it for the next film, show or game when a hand picked it."""
         area, scene, kind = p["area"], p["scene"], p.get("kind")
+        if p.get("save"):
+            return self.save(s, area, scene, kind)
         now_kind, there = self.going(s, {})
         # Bright in the middle of a film is for finding the popcorn, not for the next one.
         if by_hand and kind and not (scene == "bright" and now_kind == kind):
@@ -397,6 +460,10 @@ class WallLights:
                 buttons.append({**b, "icon": "✅" if row and row["scene"] == x["id"] else x["icon"]})
         if row and buttons and (b := make(s, "As it was", ACTION, None, {"scene": AS_WAS, "kind": kind})):
             buttons.append({**b, "icon": "↩️"})
+        if row and buttons and self._touched_up(row):
+            name = SCENES[row["scene"]][0]
+            if b := make(s, f"Save as {name}", ACTION, None, {"scene": row["scene"], "kind": kind, "save": True}):
+                buttons.append({**b, "icon": "💾", "confirm": "Tap again to save"})
         if not buttons:
             return {"hide": True, "card": {}}
         return {"title": "Lights", "card": {"choices": True, "buttons": buttons}}
@@ -424,7 +491,21 @@ def _kind(ref: str) -> str:
     return "movie" if ref.startswith("vod:") else "show"
 
 
-def _moved(now: dict[str, Any], put: dict[str, Any]) -> bool:
+def _as_step(eid: str, look: dict[str, Any]) -> dict[str, Any]:
+    """A saved lamp as the action that sets it."""
+    if not eid.startswith("light."):
+        return {"action": "switch.set", "target": eid, "params": {"on": look["on"]}}
+    p: dict[str, Any] = {"on": look["on"], "fade_s": FADE_S}
+    if look["on"] and look.get("pct"):
+        p["brightness"] = look["pct"]
+        if look.get("rgb"):
+            p["color"] = "#" + "".join(f"{int(x):02x}" for x in look["rgb"][:3])
+        elif look.get("kelvin"):
+            p["kelvin"] = look["kelvin"]
+    return {"action": "light.set", "target": eid, "params": p}
+
+
+def _moved(now: dict[str, Any], put: dict[str, Any], near: float = NEAR) -> bool:
     if now["on"] != put["on"]:
         return True
-    return bool(now["on"] and put.get("pct") and now.get("pct") and abs(now["pct"] - put["pct"]) > NEAR)
+    return bool(now["on"] and put.get("pct") and now.get("pct") and abs(now["pct"] - put["pct"]) > near)

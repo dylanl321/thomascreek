@@ -75,6 +75,9 @@ struct HouseView: View {
             if let tree = h?.feature("tree"), tree.hidden != true {
                 SectionTile(symbol: "tree.fill", title: tree.title ?? "Christmas tree", detail: tree.detail ?? "Lights") { router.go(.tree) }
             }
+            if let guide = h?.feature("house_guide"), guide.hidden != true {
+                SectionTile(symbol: "book.pages.fill", title: guide.title ?? "House guide", detail: guide.detail ?? "How the house works") { router.go(.houseGuide("")) }
+            }
             if !(h?.devices(kind: .valve).isEmpty ?? true) {
                 SectionTile(symbol: "drop.fill", title: "Outdoor", detail: "Irrigation") { router.go(.outdoor) }
             }

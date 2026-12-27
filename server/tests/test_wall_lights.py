@@ -312,3 +312,65 @@ def test_a_plug_that_never_comes_on_is_named_alone(hub, room, monkeypatch):
     hub.ha.call_service = dead
     said = _pick(room, "bright").json()["message"]
     assert "Candle Lamp is slow to answer" in said and "Couch" not in said
+
+
+def test_lamps_set_by_hand_are_saved_as_the_scene(hub, room, monkeypatch):
+    _house(hub)
+    _plays(hub, title="Dune", movie_id=FILM)
+    hub.home.states[EID]["state"] = "playing"
+    _pick(room, "cozy")
+    titles = lambda: {b["title"]: b for b in _tile(hub, room)["card"]["buttons"]}  # noqa: E731
+    at = time.time()
+    monkeypatch.setattr(walllights.time, "time", lambda: at + walllights.SAVE_AFTER_S + 1)
+    assert "Save as Cozy" not in titles(), "nothing was changed"
+    hub.home.states["light.couch"]["attributes"]["brightness"] = 18     # 7%
+    hub.home.states["light.front"]["state"] = "off"
+    hub.home.states["light.led"]["attributes"].update(brightness=28, rgb_color=[255, 120, 0], color_mode="rgb")
+    b = titles()["Save as Cozy"]
+    assert b["confirm"] and b["params"]["save"] is True
+    r = _does(room, "lights.scene", b["params"])
+    assert r.json()["message"] == "Saved as Cozy", r.text
+    assert "Save as Cozy" not in titles() and titles()["Cozy"]["icon"] == "✅"
+    _pick(room, "bright")
+    assert _now(hub)["couch"] == 100
+    hub.calls.clear()
+    _pick(room, "cozy")
+    now = _now(hub)
+    assert now["couch"] == 7 and now["front"] == 0 and now["led"] == 11
+    assert any(list(c[2].get("rgb_color") or []) == [255, 120, 0] for c in hub.calls)
+    _pick(room, "movie")
+    assert _now(hub)["steps"] == 10, "the others stay as they were"
+    assert _pick(room, "as_it_was").json()["message"] == "The lights are as they were"
+    assert _now(hub)["front"] == 100
+
+
+def test_what_can_not_be_saved(hub, room):
+    _house(hub)
+    save = {"save": True, "kind": "movie"}
+    assert _does(room, "lights.scene", {"scene": "scene.calm", **save}).status_code == 400
+    assert _does(room, "lights.scene", {"scene": "as_it_was", **save}).status_code == 400
+    for eid in LAMPS:
+        hub.home.states[eid]["state"] = "off"
+    assert _does(room, "lights.scene", {"scene": "cozy", **save}).status_code == 409
+    assert hub.wall_lights.looks(ROOM) == {}
+
+
+def test_rooms_open_to_this_one_belong_to_its_scenes(hub, room):
+    _house(hub)
+    hub.home.areas = {**hub.home.areas, "basement_entry": {"id": "basement_entry", "name": "Basement Entry"},
+                      "basement_bath": {"id": "basement_bath", "name": "Basement Bathroom"}}
+    more = {"light.hall": ("Basement Entry Hallway", "basement_entry"),
+            "light.wall": ("Basement Entry Wall Lights", "basement_entry"),
+            "light.bath": ("Basement Bath Overhead", "basement_bath")}
+    for eid, (name, area) in more.items():
+        hub.home.states[eid] = {"entity_id": eid, "state": "on", "attributes": {"friendly_name": name, **FULL}}
+        hub.home.entity_area[eid] = area
+    _plays(hub, title="Dune", movie_id=FILM)
+    hub.home.states[EID]["state"] = "playing"
+    _pick(room, "cozy")
+    st = hub.home.states
+    assert st["light.hall"]["state"] == "off"
+    assert round(st["light.wall"]["attributes"]["brightness"] / 2.55) == 25
+    assert st["light.bath"]["attributes"]["brightness"] == 255, "not one of them"
+    _pick(room, "as_it_was")
+    assert st["light.hall"]["state"] == "on"
