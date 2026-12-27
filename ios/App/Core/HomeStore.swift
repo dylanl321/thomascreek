@@ -98,7 +98,7 @@ final class HomeStore {
     }
 
     func becameActive() {
-        Task { await start(); await SendsSync.shared.sync(); await HouseGuide.shared.sync(quietly: true) }
+        Task { await start(); await SendsSync.shared.sync(); await HouseGuide.shared.sync(quietly: true); await DollhouseStore.shared.sync(quietly: true) }
         PushRegistration.shared.refresh()
         LiveActivities.shared.sync()
     }

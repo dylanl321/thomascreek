@@ -80,7 +80,7 @@ class Model:
 
     @property
     def url(self) -> str:
-        return f"/v1/wall/map/model/{self.key}-{self.rev}.bin"
+        return f"/v1/wall/map/model/{self.key.replace(':', '-')}-{self.rev}.bin"
 
     def spot(self, entity: str) -> list[float] | None:
         got: list[float] | None = (self.about.get("spots") or {}).get(entity)
@@ -116,6 +116,8 @@ def checked(key: str, body: bytes, about: dict[str, Any]) -> Model:
         if not (isinstance(la["name"], str) and isinstance(la["entities"], list) and str(la["color"])[:1] == "#"):
             raise ValueError("a lamp is wrong")
     float(about["height"])
+    if about.get("turn") not in (None, 0, 90, 180, 270):
+        raise ValueError("turn is 0, 90, 180 or 270")
     return Model(key, body, about)
 
 

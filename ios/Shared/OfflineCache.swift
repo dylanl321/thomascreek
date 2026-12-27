@@ -88,6 +88,7 @@ enum OfflineCache {
         let skip = ["/v1/auth", "/v1/enroll", "/v1/media/downloads", "/v1/media/file", "/v1/lights/api/live",
                     "/pass", "/stream", "/download", "/v1/vpn", "/v1/web", "/v1/admin/web",
                     "/v1/house-guide/file", "/v1/house-guide/notes",  // kept by HouseGuide itself
+                    "/v1/house-rooms/file",  // kept by DollhouseStore
                     "/v1/remotes"]  // what's on the network right now: an old copy would offer TVs already added
         return path.hasPrefix("/v1/") && !skip.contains { path.contains($0) }
     }

@@ -31,6 +31,7 @@ from .routes import sends as sends_routes
 from .routes import metrics as metrics_routes
 from .routes import uselog as uselog_routes
 from .routes import houseguide as houseguide_routes
+from .routes import houserooms as houserooms_routes
 from .routes import taste as taste_routes
 from .routes import housemode as housemode_routes
 from .routes import places as places_routes
@@ -396,6 +397,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(netsense_routes.router)  # the home network in plain words (hub/netsense.py)
     app.include_router(netsense_routes.pages)
     app.include_router(netview_web.pages)  # the Network overview and Security pages (hub/netview.py)
+    app.include_router(houserooms_routes.router)  # the dollhouse's own rooms, private to this hub (hub/houserooms.py)
     app.include_router(houseguide_routes.router)  # the house guide, also with no internet (hub/houseguide.py)
     app.include_router(taste_routes.router)  # each person's taste profile (hub/taste.py)
     app.include_router(places_routes.router)  # one line per room, ranked (hub/places.py, house app Places)

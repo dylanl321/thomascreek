@@ -341,10 +341,12 @@ class WallMap:
         floors: dict[str, list[dict[str, Any]]] = {}
         for sc, of in measured:
             shape = {k: v for k, v in sc.items() if k not in ("name", "story", "spaces")}
+            rid = of or "scan:" + scans._room_key(sc["name"])
             floors.setdefault(floor_for(sc["story"]), []).append(
-                {**shape, "id": of or "scan:" + scans._room_key(sc["name"]),
-                 # A scan says where a room is; the model made of it by hand is how it looks.
-                 "drawn": "model" if of in self.models else "scan", "scan": sc["name"],
+                {**shape, "id": rid,
+                 # A scan says where a room is; the model made of it by hand is how it looks. A closet or a hall that is
+                 # no room in Home Assistant has one under its scan's name.
+                 "drawn": "model" if rid in self.models else "scan", "scan": sc["name"],
                  "name": areas[of]["name"] if of else sc["name"], "area": of})
         # the rooms a person drew on the plan because no scan has them: the garage beside the hall
         drawn: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -487,9 +489,11 @@ class WallMap:
             return
         x0, z0, _, _ = shapes.bounds([r["outline"]]) or (0, 0, 1, 1)
         if r["drawn"] == "model":
-            model, turn = self.models[r["area"]], int(row.get("turn", 0)) // 90
+            model = self.models[r["id"]]
+            said = row.get("turn", model.about.get("turn"))     # one drawn after its scan knows how it stands
+            turn = int(said or 0) // 90
             if r.get("scan"):
-                model, turn = self._settle(model, r, turn if "turn" in row else None)
+                model, turn = self._settle(model, r, turn if said is not None else None)
                 x0, z0 = x0 - wallmodel.THICK / 2, z0 - wallmodel.THICK / 2
             fx, fz, _, _ = wallmodel.footprint(model.about["floor"], turn)
             r["model"] = model.placed(x0 - fx, z0 - fz, turn)
@@ -747,6 +751,9 @@ class WallMap:
                 out[a] = [self._lamp(s, la["entities"]) for la in model.about["lamps"]]
             else:
                 out[a] = [[r["glow"], r["color"]]]
+        for key, model in self.models.items():
+            if key.startswith("scan:"):
+                out[key] = [self._lamp(s, la["entities"]) for la in model.about["lamps"]]
         if LOT in self.models:
             on, all_ = (sum(r[k] for r in rooms.values()) for k in ("lights_on", "lights"))
             whole = round(min(1.0, 0.4 + 1.2 * on / all_), 2) if on else 0
@@ -765,8 +772,9 @@ class WallMap:
 
     def keep_model(self, key: str, doc: Any) -> None:
         """A better model of a room or the lot, sent to this hub alone: the real house's shape is not in the
-        repository."""
-        if key != LOT and key not in self.hub.home.areas:
+        repository. A room that only a scan knows goes by what the drawing calls it, `scan:hallway`."""
+        if key != LOT and key not in self.hub.home.areas and \
+                key not in {"scan:" + scans._room_key(r["name"]) for r in self._scanned()}:
             raise MapError(400, "bad_model", f"The hub has no room called {key}")
         try:
             self.models[key] = wallmodel.keep(wallmodel.own_folder(self.hub), key, doc)

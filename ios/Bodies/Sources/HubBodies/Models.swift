@@ -1432,6 +1432,33 @@ struct HouseGuideList: Codable, Hashable {
     struct File: Codable, Hashable { var path: String; var sha: String; var bytes: Int }
 }
 
+/// GET /v1/house-rooms: the dollhouse rooms this house keeps on its hub (hub/houserooms.py), each with its files by
+/// hash. A room is a row of the app's own Rooms/catalog.json; its files are named the same way.
+struct HouseRoomList: Codable, Hashable {
+    var version: String
+    var rooms: [Room]
+    struct Room: Codable, Hashable {
+        var id: String; var title: String; var symbol: String
+        var model: String; var devices: String; var mapping: String; var appearance: String; var life: String?
+        var views: DollhouseViews?
+        var files: [File]
+    }
+    struct File: Codable, Hashable { var path: String; var sha: String; var bytes: Int }
+}
+
+/// A camera of the dollhouse, in the model's metres.
+struct DollhouseShotSpec: Codable, Hashable {
+    var position: [Double]
+    var target: [Double]
+    var fov: Double
+}
+
+struct DollhouseViews: Codable, Hashable {
+    var dollhouse: DollhouseShotSpec
+    var close: DollhouseShotSpec
+    var top: DollhouseShotSpec
+}
+
 /// Chores off the Home screen, what the hub is fixing now, and what it fixed by itself this week. Admins only.
 /// GET /v1/places: one line per room, best first (hub/places.py). `tone`: warn (open or unlocked), on, off.
 struct PlacesBody: Codable, Hashable {
