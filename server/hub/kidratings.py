@@ -105,6 +105,16 @@ def for_person(h: Any, person_id: str | None) -> set[str]:
     return min((allowed_at(level_of(h, p)) for p in kids), key=len)
 
 
+def for_kids_tv(h: Any, tv: dict[str, Any]) -> set[str]:
+    """What the whole lists on a kids' TV hold. The TV keeps one copy for every child who uses it: the level of the
+    child it opens as, else the loosest any child has. What is shown per person is still narrowed to that child."""
+    kids = children(h)
+    named = next((p for p in kids if p["id"] == tv.get("opens_as")), None)
+    if named is not None:
+        return allowed_at(level_of(h, named))
+    return max((allowed_at(level_of(h, p)) for p in kids), key=len, default=allowed_at(FALLBACK))
+
+
 def for_subject(h: Any, subject: Any) -> set[str]:
     """For a child's own phone, iPad or a kids' screen: that child's level (the strictest without a person)."""
     pid = getattr(subject, "person_id", None) if getattr(subject, "role", None) == "child" else None

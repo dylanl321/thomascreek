@@ -737,6 +737,8 @@ The TV reports the outcome on its next `POST /v1/tv/state` (bearer):
  "at":"…","command":{"id":"tvc_…","ok":false,"error":"no signal"}}}
 ```
 
+`command_observed` says what `command_ok` stands for: `false` with a delivery, whose picture may be old and is not stored, and `true` once the title's first frame or the idle screen is up. An app that leaves it out (Android TV up to tc.44) repeats its last result in every heartbeat; the hub stores those heartbeats as always and takes the second one as the picture. A title waits 2 minutes to be taken, then 35 s for its picture.
+
 `command` is present only on the heartbeat that carried the result. A child sees a `tv` event only for their own room or their own TV. A TV subscription does not receive other TVs' `tv` events, `camera_event`, or camera snapshots. It does receive doorbell and act-now house, kitchen, weather and door notices as `inbox` (display only: no `actions`, no image). An adult TV also receives `decision` / `requests`. Doorbell text is `cat: "doorbell"`. The same stream also carries `home_alert`, `bedtime`, and `dvr_update`, with the shapes in the sections below.
 
 ### Admin

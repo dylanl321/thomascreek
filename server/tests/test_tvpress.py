@@ -102,7 +102,7 @@ def test_a_player_press_goes_down_the_tvs_own_stream(hub, home_client, people):
 
     paused = _press(dylan, TV_ID, key="pause")
     assert paused.status_code == 200, paused.text
-    assert paused.json() == {"ok": True, "via": "app", "message": "Paused on Living room."}
+    assert paused.json() == {"ok": True, "via": "app", "message": "Pause sent to Living room."}
     assert screen.queue.get_nowait()["data"]["command"] == "pause"
 
     skipped = _press(dylan, TV_ID, key="seek", position_s=125.4)
@@ -112,7 +112,7 @@ def test_a_player_press_goes_down_the_tvs_own_stream(hub, home_client, people):
     up = _press(dylan, TV_ID, key="channel_up")
     assert up.status_code == 200 and screen.queue.get_nowait()["data"]["command"] == "channel_up"
     tuned = _press(dylan, TV_ID, key="tune", channel_key="xc:thomas-creek:10")
-    assert tuned.status_code == 200 and tuned.json()["message"] == "Tuned on Living room."
+    assert tuned.status_code == 200 and tuned.json()["message"] == "Tune sent to Living room."
     stopped = _press(dylan, TV_ID, key="stop")
     assert stopped.status_code == 200 and stopped.json()["via"] == "app"
     assert hub.tv_app.pending_commands(TV_ID)[-1]["action"] == "stop"

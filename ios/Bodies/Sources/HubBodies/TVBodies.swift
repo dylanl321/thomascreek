@@ -86,7 +86,17 @@ struct UpNextItem: Decodable, Identifiable {
 // MARK: Guide, players, library
 
 struct TVPlayerList: Decodable { var tvs: [TVPlayer] }
+struct PlaybackCommand: Decodable {
+    let version: Int
+    let id: String
+    let action: String
+    let phase: String
+    let message: String
+    let superseded: String?
+}
+
 struct TVPlayer: Decodable, Identifiable {
+    var playbackCommand: PlaybackCommand? = nil
     var id: String
     var name: String
     var room: String? = nil

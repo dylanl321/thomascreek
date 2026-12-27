@@ -877,6 +877,20 @@ def _pick_from(h: Any, sources: list[dict[str, Any]], avoid: set[str], now: floa
     return best
 
 
+def must_free(h: Any, canonical_id: str, source_tv: str, to_tv: str) -> bool:
+    """Whether `to_tv` can play this title only once `source_tv` lets its login go: every login that carries it is in
+    use, one of them by `source_tv`. False for a title that takes no login (Plex, a recording)."""
+    now = time.time()
+    item = (_canonical(h, canonical_id) or _episode(h, canonical_id) or _film(h, canonical_id)
+            or _channel(h, canonical_id))
+    if item is None:
+        return False
+    carries = {source.get("provider") for source in item.get("sources") or []}
+    held = {row.get("tv") for row in _sessions(h) if row.get("provider") in carries
+            and now - float(row.get("seen") or row.get("since") or 0) < IDLE_S}
+    return source_tv in held and to_tv not in held and _pick(h, item, set(), now) is None
+
+
 def why_not(h: Any, item: dict[str, Any], avoid: set[str], now: float) -> tuple[str, str]:
     """Why `_pick` found no login for `item`, as (reason, words a TV or phone can show).
 
