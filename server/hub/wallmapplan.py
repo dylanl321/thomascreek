@@ -194,8 +194,8 @@ def closer(outlines: list[Any]) -> list[Pt]:
     """How far to move each room so that the parts of a floor stand no more than APART from each other. The rooms over a
     garage are far from the other bedrooms, with only roof between; drawn in their true place both would be tiny. The
     largest part stays where it is, and rooms that belong together move as one."""
-    boxes = [b for o in outlines if (b := bounds([o]))]
-    moves: list[Pt] = [(0.0, 0.0)] * len(boxes)
+    boxes = {i: b for i, o in enumerate(outlines) if (b := bounds([o]))}       # one without a shape stays put
+    moves: list[Pt] = [(0.0, 0.0)] * len(outlines)
 
     def gaps(a: Any, b: Any) -> Pt:
         """From a to b, along each side; 0 where they lie beside each other."""
@@ -207,7 +207,7 @@ def closer(outlines: list[Any]) -> list[Pt]:
                 max(boxes[i][2] for i in part), max(boxes[i][3] for i in part))
 
     parts: list[list[int]] = []
-    for i, b in enumerate(boxes):
+    for i, b in boxes.items():
         beside = [p for p in parts if any(max(map(abs, gaps(boxes[j], b))) <= APART for j in p)]
         parts = [p for p in parts if p not in beside] + [[i, *(j for p in beside for j in p)]]
     parts.sort(key=lambda p: -sum((boxes[i][2] - boxes[i][0]) * (boxes[i][3] - boxes[i][1]) for i in p))
