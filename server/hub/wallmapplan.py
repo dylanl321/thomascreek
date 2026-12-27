@@ -16,6 +16,7 @@ from .roomkit import geometry as g
 from .roomkit.geometry import Pt
 
 GAP = 0.6           # between sketched rooms
+APART = 3.0         # the most between two parts of a floor that have no rooms between them
 BELOW = 1.0         # between the scanned rooms and the sketched ones
 DEEP = 1.3          # this much deeper than wide, the sketched ones go to the side
 ROW_RATIO = 1.7     # a floor of sketches is about this much wider than it is deep, like a tablet
@@ -187,6 +188,53 @@ def pack(sizes: dict[str, tuple[float, float]], taken: tuple[float, float, float
         out[key] = (x, z)
         x, deep = x + w + GAP, max(deep, d)
     return out
+
+
+def closer(outlines: list[Any]) -> list[Pt]:
+    """How far to move each room so that the parts of a floor stand no more than APART from each other. The rooms over a
+    garage are far from the other bedrooms, with only roof between; drawn in their true place both would be tiny. The
+    largest part stays where it is, and rooms that belong together move as one."""
+    boxes = [b for o in outlines if (b := bounds([o]))]
+    moves: list[Pt] = [(0.0, 0.0)] * len(boxes)
+
+    def gaps(a: Any, b: Any) -> Pt:
+        """From a to b, along each side; 0 where they lie beside each other."""
+        dx, dz = (b[k] - a[k + 2] if b[k] > a[k + 2] else min(0.0, b[k + 2] - a[k]) for k in (0, 1))
+        return dx, dz
+
+    def around(part: list[int]) -> tuple[float, ...]:
+        return (min(boxes[i][0] for i in part), min(boxes[i][1] for i in part),
+                max(boxes[i][2] for i in part), max(boxes[i][3] for i in part))
+
+    parts: list[list[int]] = []
+    for i, b in enumerate(boxes):
+        beside = [p for p in parts if any(max(map(abs, gaps(boxes[j], b))) <= APART for j in p)]
+        parts = [p for p in parts if p not in beside] + [[i, *(j for p in beside for j in p)]]
+    parts.sort(key=lambda p: -sum((boxes[i][2] - boxes[i][0]) * (boxes[i][3] - boxes[i][1]) for i in p))
+    still = around(parts[0]) if parts else (0.0, 0.0, 0.0, 0.0)
+    left = parts[1:]
+    while left:
+        part = min(left, key=lambda p: math.hypot(*gaps(still, around(p))))
+        left.remove(part)
+        x, z = (math.copysign(max(0.0, abs(v) - APART), -v) for v in gaps(still, around(part)))
+        a = around(part)
+        still = (min(still[0], a[0] + x), min(still[1], a[1] + z), max(still[2], a[2] + x), max(still[3], a[3] + z))
+        for i in part:
+            moves[i] = x, z
+    return moves
+
+
+def moved(room: dict[str, Any], dx: float, dz: float) -> dict[str, Any]:
+    """A room as `scanned` gives it, somewhere else."""
+    def shift(v: Any) -> Any:
+        if isinstance(v, dict):
+            return {k: shift(x) for k, x in v.items()}
+        if not isinstance(v, (list, tuple)):
+            return v
+        if v and all(isinstance(x, (int, float)) for x in v):
+            return [r2(x + (dz if i % 2 else dx)) for i, x in enumerate(v)]
+        return [shift(x) for x in v]
+    return {k: shift(v) for k, v in room.items()}
 
 
 # ------------------------------------------------------------------------------------------------------ inside a room
