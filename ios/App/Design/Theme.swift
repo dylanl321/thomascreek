@@ -49,4 +49,12 @@ extension Color {
         guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
         self = Color(UIColor(hex: v))
     }
+
+    /// A lamp's own colour for its icon on a lit tile. White and pale shades can't be seen there: nil, so the tile keeps its own.
+    static func lampTint(_ hex: String?) -> Color? {
+        guard let hex, let v = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "# ")), radix: 16) else { return nil }
+        let r = Double(v >> 16 & 0xFF), g = Double(v >> 8 & 0xFF), b = Double(v & 0xFF)
+        guard (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.75 else { return nil }
+        return Color(hexString: hex)
+    }
 }

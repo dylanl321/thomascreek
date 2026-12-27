@@ -34,7 +34,7 @@ struct RoomGroupView: View {
                 if !models.isEmpty {
                     SectionHeader("In 3D", live: true)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) { ForEach(models) { DollhouseTile(room: $0) } }
+                        HStack(spacing: 10) { ForEach(models) { DollhouseTile(room: $0, within: group?.name) } }
                     }
                 }
                 if !lights.isEmpty { allLights(lights) }

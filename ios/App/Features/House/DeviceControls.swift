@@ -33,7 +33,7 @@ struct DeviceTile: View {
         case .light:
             StateTile(symbol: d.isOn ? "lightbulb.fill" : "lightbulb", title: d.name,
                       detail: d.isAvailable ? (d.isOn ? d.brightness.map { "\(Int($0))%" } ?? "On" : "Off") : "Not responding",
-                      on: d.isOn, tint: Color(hexString: d["color"]?.string) ?? Theme.warn, big: big) { toggle("light.set") }
+                      on: d.isOn, tint: Color.lampTint(d["color"]?.string) ?? Theme.warn, big: big) { toggle("light.set") }
         case .fan:
             StateTile(symbol: "fan.fill", title: d.name, detail: d.isOn ? (d["speed"]?.string?.capitalized ?? "On") : "Off",
                       on: d.isOn, tint: Theme.accent, big: big) { toggle("fan.set") }

@@ -377,7 +377,9 @@ def _room_hits(h: "Hub", s: Subject, ws: list[str]) -> list[dict[str, Any]]:
             continue
         lights = [d for d in devs if d["kind"] in ("light", "fan", "switch") and d["available"]]
         on = [d for d in lights if d["state"].get("on")]
-        sub = f"{len(on)} of {len(lights)} lights on" if lights else "Room"
+        lamps = [d for d in lights if d["kind"] == "light"]     # the count says lights: fans and plugs aren't
+        lit = [d for d in lamps if d["state"].get("on")]
+        sub = f"{len(lit)} of {len(lamps)} lights on" if lamps else "Room"
         acts = []
         target = on if on else lights
         for d in target:

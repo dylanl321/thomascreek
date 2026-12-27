@@ -153,9 +153,17 @@ struct DollhouseTile: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
     let room: DollhouseRoom
+    /// The page's own name ("Basement"), left off a title that starts with it: "Basement Bathroom" and "Basement Bedroom"
+    /// were both cut to "Basement B…".
+    var within: String? = nil
+
+    private var title: String {
+        guard let within, room.title.hasPrefix(within + " ") else { return room.title }
+        return String(room.title.dropFirst(within.count + 1))
+    }
 
     var body: some View {
-        SectionTile(symbol: room.symbol, title: room.title, detail: detail) { router.go(.dollhouse(room.id)) }
+        SectionTile(symbol: room.symbol, title: title, detail: detail) { router.go(.dollhouse(room.id)) }
             .frame(width: 124)
     }
 

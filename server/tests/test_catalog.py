@@ -212,3 +212,22 @@ def test_screens_filter_in_snapshot(hub, people):
     assert "media_player.basement_wall_tablet" not in media
     assert "media_player.adelines_tv_2" in media  # borrowed the living room from its DLNA copy
     assert "media_player.theo_tv" in media  # Theo's own TV always stays
+
+
+def test_a_disconnected_appliance_is_not_running(hub, people):
+    _with_appliances(hub)
+    hub.home.states["sensor.tz_cycle"]["state"] = "Disconnected"
+    phone = people["phones"]["Dylan"]
+    snap = phone.client.get("/v1/home", headers=phone.h).json()
+    card = next(c for c in snap["appliances"] if c["type"] == "dishwasher")
+    assert (card["status"], card["running"]) == ("Disconnected", False)
+
+
+def test_a_rooms_light_count_in_search_is_lights_only(hub, people):
+    """Fans and plugs were counted too, so search said "9 of 18 lights on" where the room's own page said 5."""
+    phone = people["phones"]["Dylan"]
+    devices = phone.client.get("/v1/home", headers=phone.h).json()["devices"]
+    lamps = [d for d in devices if d["room_id"] == "living_room" and d["kind"] == "light"]
+    found = phone.client.get("/v1/search?q=living room", headers=phone.h).json()
+    room = next(i for g in found["groups"] for i in g["items"] if i["type"] == "room" and i["id"].endswith("living_room"))
+    assert room["subtitle"] == f"{len([d for d in lamps if d['state']['on']])} of {len(lamps)} lights on"

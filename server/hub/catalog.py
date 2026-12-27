@@ -159,7 +159,7 @@ NOT_APPLIANCE = re.compile(r"leak|water sensor|plug|outlet|socket|switch|relay|l
                            r"detector|overhead|dimmer", re.I)
 STATUS_WORDS = re.compile(r"cycle|operation|status|state|phase|program|activity|mode", re.I)
 IDLE = {"off", "idle", "standby", "docked", "ready", "none", "unavailable", "unknown", "", "complete", "finished",
-        "done", "clean", "end", "paused", "sleeping", "charging"}
+        "done", "clean", "end", "paused", "sleeping", "charging", "disconnected", "not connected", "offline"}
 SERIAL = re.compile(r"^[A-Z]{1,4}\d{4,}[A-Z0-9]*\s*", re.I)
 
 

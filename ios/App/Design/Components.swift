@@ -96,7 +96,8 @@ struct StateTile: View {
                     .symbolEffect(.bounce, value: taps)
                     .accessibilityHidden(true)   // VoiceOver read the symbol's name ("Two Hi-Fi Speakers, Filled", #481)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(big ? Theme.kidFont(20, .semibold) : .subheadline.weight(.semibold)).lineLimit(1)
+                    // Names in a room often start alike ("Bed Segment 1", "Bed Segment 2"): keep the end readable.
+                    Text(title).font(big ? Theme.kidFont(20, .semibold) : .subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                     Text(detail).font(big ? .body : .caption).foregroundStyle(on ? Theme.litFg.opacity(0.7) : Theme.dim).lineLimit(1)
                 }
             }
