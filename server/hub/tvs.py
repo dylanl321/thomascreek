@@ -16,7 +16,7 @@ import re
 import time
 from typing import Any
 
-from . import tvwho, tvcec, tvfleet
+from . import tvcec, tvfleet, tvplace, tvwho
 from .home import iso
 from .tvapp import TvAppError, _position
 from .tvlineup import valid_key
@@ -98,6 +98,8 @@ def detail(h: Any, install_id: str, now: float | None = None) -> dict[str, Any]:
         out["device"] = None
         out["last_command"] = None
     out["settings"] = settings_of(tv)
+    out["opens_as"] = tv.get("opens_as")
+    out["screen"] = tvplace.view(h, install_id)
     out["cec"] = tvcec.view(tv)
     out["launcher"] = _launcher(tv)
     out["actions"] = list(ACTIONS)
@@ -174,13 +176,19 @@ def change(h: Any, install_id: str, body: dict[str, Any], *, by: str, now: float
     if not isinstance(body, dict):
         raise TvsError(400, "bad_request", "Send the settings to change.")
     _tv(h, install_id)
-    record = {key: body[key] for key in ("name", "room", "profile") if by == "phone" and key in body}
+    record = {key: body[key] for key in ("name", "room", "profile", "opens_as", "screen")
+              if by == "phone" and key in body}
     changes = body.get("settings") if "settings" in body else {}
     if not isinstance(changes, dict):
         raise TvsError(400, "bad_request", "settings is an object of the values to change.")
     clean = {key: _setting(key, value) for key, value in changes.items()}
     if record.get("profile") is not None and record["profile"] not in ("adult", "kids"):
         raise TvsError(400, "bad_profile", "Profile is adult or kids.")
+    if record.get("screen") is not None:
+        try:
+            tvplace.clean_screen(h, install_id, record["screen"])  # refused before anything is saved
+        except TvAppError as exc:
+            raise TvsError(exc.status, exc.code, exc.message) from None
     if clean:
         tvs = h.tv_app.tvs()
         tv = tvs[install_id]
@@ -197,7 +205,9 @@ def change(h: Any, install_id: str, body: dict[str, Any], *, by: str, now: float
         try:
             h.tv_app.set_tv(install_id, profile=record.get("profile"),
                             name=str(record.get("name") or "")[:80] or None,
-                            **({"room": record["room"]} if "room" in record else {}))
+                            **{key: record[key] for key in ("room", "opens_as") if key in record})
+            if "screen" in record:
+                tvplace.set_screen(h, install_id, record["screen"])
         except TvAppError as exc:
             raise TvsError(exc.status, exc.code, exc.message) from None
     elif clean:

@@ -1,0 +1,42 @@
+{
+ "people": [
+  {
+   "child": false,
+   "id": "per_cb28ba4c8cbc4f75a8a8",
+   "name": "Parent"
+  },
+  {
+   "child": false,
+   "id": "per_f8155a6d102a4c1da940",
+   "name": "Grown-up"
+  },
+  {
+   "child": true,
+   "id": "per_6886e0ff90d44e708a03",
+   "name": "Child"
+  }
+ ],
+ "rooms": [
+  {
+   "id": "front",
+   "name": "Front"
+  },
+  {
+   "id": "garage",
+   "name": "Garage"
+  },
+  {
+   "id": "kitchen",
+   "name": "Kitchen"
+  },
+  {
+   "id": "living_room",
+   "name": "Living Room"
+  },
+  {
+   "id": "theo_room",
+   "name": "Child's room"
+  }
+ ],
+ "screens": []
+}

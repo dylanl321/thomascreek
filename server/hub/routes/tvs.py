@@ -3,7 +3,8 @@
 GET    /v1/tvs                        every TV: name, room, profile, online, now playing, version, last error
 GET    /v1/tvs/{id}                   one TV: the same plus device health, settings and the last command
 GET    /v1/tvs/settings/schema        labels, choices and scope of every TV setting (one editor on iPhone and admin page)
-PATCH  /v1/tvs/{id}/settings          {name?, room?, profile?, settings?: {key: value|null}} -> config_changed
+PATCH  /v1/tvs/{id}/settings          {name?, room?, profile?, opens_as?, screen?, settings?: {key: value|null}}
+GET    /v1/tvs/{id}/choices           rooms, people and TV screens to pick from for this TV (see hub/tvplace.py)
 POST   /v1/tvs/{id}/settings/copy     {from: <install id>} this TV takes another TV's settings, device set included
 POST   /v1/tvs/{id}/actions           {action: restart_app|update|open_app|screenshot|play|stop|pause|resume|seek|tv_power|tv_input|tv_volume|cec_check, ...}
 GET    /v1/tvs/{id}/screenshot        the last screen picture (PNG)
@@ -24,7 +25,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends
 from fastapi.responses import FileResponse
 
-from .. import tvfleet, tvs, tvwho
+from .. import tvfleet, tvplace, tvs, tvwho
 from ..state import Hub
 from .deps import Caller, caller, error, hub, need
 from .tvapp import _own_tv
@@ -60,6 +61,17 @@ async def one_tv(install_id: str, c: Caller = Depends(caller), h: Hub = Depends(
         return tvs.detail(h, install_id)
     except tvs.TvsError as exc:
         raise _err(exc) from None
+
+
+@router.get("/{install_id}/choices")
+async def choices(install_id: str, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
+    """What this TV can be set to: the house's rooms, who it can open as, and the TVs it can be plugged into."""
+    need(h, c, CAP)
+    try:
+        tvs._tv(h, install_id)
+    except tvs.TvsError as exc:
+        raise _err(exc) from None
+    return tvplace.choices(h, install_id)
 
 
 @router.patch("/{install_id}/settings")

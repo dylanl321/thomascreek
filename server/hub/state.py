@@ -213,6 +213,7 @@ class Hub:
         from .tvcatalog import TvCatalog
 
         self.tv_catalog = TvCatalog(vault, db, data)
+        self.tv_app.kid_names = self.tv_catalog._kid_names
         self.tv_catalog.kids_categories = self.tv_app.kids_categories
         from .iptvcanon import settle as _settle_catalog
 

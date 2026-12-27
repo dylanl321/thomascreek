@@ -25,6 +25,7 @@ final class BodyTests: XCTestCase {
         "tv_rows": { try self.decoder.decode(TVFeed.self, from: $0) },
         "tv_upnext": { try (self.decoder.decode(TVFeed.self, from: $0), self.decoder.decode(UpNextPage.self, from: $0)) },
         "tv_guide": { try self.decoder.decode(TVGuidePage.self, from: $0) },
+        "tv_choices": { try self.decoder.decode(TVPlaceChoices.self, from: $0) },
         "tv_players": { try self.decoder.decode(TVPlayerList.self, from: $0) },
         "tv_series": { try self.decoder.decode(TVSeriesPage.self, from: $0) },
         "tv_movies": { try self.decoder.decode(TVMoviePage.self, from: $0) },
@@ -109,6 +110,18 @@ final class BodyTests: XCTestCase {
             + #" {"id": "c", "name": "Up", "year": null}, {"id": "d", "name": "Cars"}]}"#
         let page = try decoder.decode(TVMoviePage.self, from: Data(body.utf8))
         XCTAssertEqual(page.movies.map(\.year), ["2021", "1995", nil, nil])
+    }
+
+    func testAKidsTVOnlyOffersChildren() throws {
+        let body = #"{"rooms": [{"id": "den", "name": "Den"}], "people": [{"id": "a", "name": "Parent", "child": false},"#
+            + #" {"id": "b", "name": "Child", "child": true}], "screens": [{"entity_id": "media_player.lg", "name": "LG","#
+            + #" "inputs": ["HDMI 1"]}]}"#
+        let choices = try decoder.decode(TVPlaceChoices.self, from: Data(body.utf8))
+        XCTAssertEqual(choices.canOpen(kids: true).map(\.id), ["b"])
+        XCTAssertEqual(choices.canOpen(kids: false).map(\.id), ["a", "b"])
+        XCTAssertEqual(choices.screens.first?.inputs, ["HDMI 1"])
+        let typed = try decoder.decode(TVPlaceScreen.self, from: Data(#"{"entity_id": null, "name": "The LG", "input": null}"#.utf8))
+        XCTAssertNil(typed.entityId)
     }
 
     func testTheCameraWordsKeepWhatTheScreenNeeds() throws {

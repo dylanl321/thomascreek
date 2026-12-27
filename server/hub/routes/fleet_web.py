@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from ..state import Hub
-from .. import tvlauncher, tvstate, tvs as tvsettings
+from .. import tvlauncher, tvplace, tvstate, tvs as tvsettings
 from ..tvapp import TvAppError
 from ..tvbuilds import builds
 from ..tvfleet import (SHELL_TEMPLATES, FleetError, _last_command, _shot_path, command, kill_list, policy, rollout,
@@ -172,6 +172,43 @@ async def devices_room(install_id: str, request: Request, h: Hub = Depends(hub))
              source="web")
     name = ((getattr(h.home, "areas", {}) or {}).get(room) or {}).get("name") or room
     return _go(f"/admin/devices/{install_id}", f"Room set to {name}." if room else "Room cleared.")
+
+
+@pages.post("/admin/devices/{install_id}/who")
+async def devices_who(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    """Who the TV is for: the kids or everyone, and who it opens as (hub/tvplace.py)."""
+    claims, form = await _form_session(request, h)
+    profile = str(form.get("profile") or "")
+    person = str(form.get("opens_as") or "") or None
+    try:
+        h.tv_app.set_tv(install_id, profile=profile or None, opens_as=person)
+    except TvAppError as exc:
+        return _go(f"/admin/devices/{install_id}", exc.message)
+    h.db.log("tvapp.set_tv", "ok", target=install_id,
+             params={"profile": profile or None, "opens_as": person, "by": claims.get("name")}, source="web")
+    return _go(f"/admin/devices/{install_id}", "Saved. This is a kids' TV." if profile == "kids" else "Saved.")
+
+
+@pages.post("/admin/devices/{install_id}/screen")
+async def devices_screen(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    """The TV set the box is plugged into: one Home Assistant has, or a typed name."""
+    claims, form = await _form_session(request, h)
+    if install_id not in h.tv_app.tvs():
+        return _go("/admin/devices", "That TV isn't in the house.")
+    eid, typed = str(form.get("entity_id") or ""), str(form.get("name") or "").strip()
+    old = tvplace.view(h, install_id) or {}
+    value: dict[str, Any] | None = None
+    if eid:
+        value = {"entity_id": eid, "input": old.get("input") if old.get("entity_id") == eid else None}
+    elif typed:
+        value = {"name": typed}
+    try:
+        tvplace.set_screen(h, install_id, value)
+    except TvAppError as exc:
+        return _go(f"/admin/devices/{install_id}", exc.message)
+    shown = tvplace.view(h, install_id)
+    h.db.log("tvapp.set_tv", "ok", target=install_id, params={"screen": shown, "by": claims.get("name")}, source="web")
+    return _go(f"/admin/devices/{install_id}", f"Plugged into {shown['name']}." if shown else "Not plugged into a TV.")
 
 
 @pages.post("/admin/devices/{install_id}/launcher")
@@ -825,8 +862,15 @@ def _facts_html(h: Hub, r: dict[str, Any]) -> str:
         person = next((p for p in tvlauncher._people(h) if str(p.get("id")) == home["person_id"]), None)
         if person:
             who = str(person.get("name"))
-    rows.append(("Signs in as", e(who)))
+    opens = (h.tv_app.tvs().get(r["id"]) or {}).get("opens_as")
+    if opens and who == "Whoever picks":
+        who = next((str(p.get("name")) for p in tvlauncher._people(h) if str(p.get("id")) == opens), who)
+    rows.append(("Opens as", e(who)))
     rows.append(("Profile", "Kids" if r["profile"] == "kids" else "Grown-ups"))
+    screen = tvplace.view(h, r["id"])
+    if screen:
+        port = f" · {screen['input']}" if screen.get("input") else ""
+        rows.append(("Plugged into", e(f"{screen['name']}{port}")))
     late = f" · <span style='color:var(--warn)'>{r['behind']} behind</span>" if r["behind"] else ""
     rows.append(("App", f"<code>{e(str(r['version'] or '?'))}</code>{late}"))
     if d.get("android"):
@@ -875,9 +919,11 @@ def _status_html(h: Hub, install_id: str, r: dict[str, Any], csrf: str = "") -> 
 <div class=tv-hero>{hero}{_facts_html(h, r)}</div>
 <h2>Why it's in this state</h2><div class='card list'>{rows}</div>
 {_charts_html(h, install_id)}
-<h2>Name and room</h2><div class='card pad tv-names'><form method=post action='/admin/devices/{e(install_id)}/name'
+<h2>Name, room and who it's for</h2>
+<div class='card pad tv-names'><form method=post action='/admin/devices/{e(install_id)}/name'
  class=tv-form><input type=hidden name=csrf value={csrf}>
-<input name=name value='{e(r['name'], quote=True)}' maxlength=80 aria-label='Name'> <button class=light>Rename</button></form>{_room_form(h, csrf, install_id, r)}</div>"""
+<input name=name value='{e(r['name'], quote=True)}' maxlength=80 aria-label='Name'> <button class=light>Rename</button></form>{_room_form(h, csrf, install_id, r)}
+{_who_form(h, csrf, install_id, r)}{_screen_form(h, csrf, install_id)}</div>"""
 
 
 EXIT_WORDS = {"anr": "Froze (not responding)", "crash": "Crashed", "crash_native": "Crashed (native)",
@@ -979,6 +1025,37 @@ def _room_form(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:
             "style='margin-top:10px'>"
             f"<input type=hidden name=csrf value={csrf}><select name=room aria-label='Room'>{opts}</select> "
             f"<button class=light>Set room</button></form>")
+
+
+def _who_form(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:
+    """Kids or everyone, and who the app opens as. Both save together; a kids' TV only takes a child."""
+    e = html.escape
+    kids = r["profile"] == "kids"
+    current = str((h.tv_app.tvs().get(install_id) or {}).get("opens_as") or "")
+    opts = "<option value=''>Ask who's watching</option>" + "".join(
+        f"<option value='{e(p['id'], quote=True)}'{' selected' if p['id'] == current else ''}>Open as {e(p['name'])}"
+        "</option>" for p in tvplace.people(h))
+    return (f"<form method=post action='/admin/devices/{e(install_id)}/who' class=inline style='margin-top:10px'>"
+            f"<input type=hidden name=csrf value={csrf}><select name=profile aria-label='Who it is for'>"
+            f"<option value=adult{'' if kids else ' selected'}>For everyone</option>"
+            f"<option value=kids{' selected' if kids else ''}>Kids' TV</option></select> "
+            f"<select name=opens_as aria-label='Opens as'>{opts}</select> <button class=light>Save</button></form>")
+
+
+def _screen_form(h: Hub, csrf: str, install_id: str) -> str:
+    """Which TV set a box is plugged into: one from Home Assistant, or its name typed in."""
+    e = html.escape
+    now = tvplace.view(h, install_id) or {}
+    opts = "<option value=''>Not set, or not in this list</option>" + "".join(
+        f"<option value='{e(s['entity_id'], quote=True)}'"
+        f"{' selected' if s['entity_id'] == now.get('entity_id') else ''}>{e(s['name'])}</option>"
+        for s in tvplace.screens(h, install_id))
+    typed = "" if now.get("entity_id") else str(now.get("name") or "")
+    return (f"<form method=post action='/admin/devices/{e(install_id)}/screen' class=inline style='margin-top:10px'>"
+            f"<input type=hidden name=csrf value={csrf}><span class=dim>Plugged into</span> "
+            f"<select name=entity_id aria-label='Plugged into'>{opts}</select> "
+            f"<input name=name value='{e(typed, quote=True)}' maxlength=80 placeholder='or type its name' "
+            f"aria-label='TV name'> <button class=light>Save</button></form>")
 
 
 def _remote_html(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:
@@ -1135,6 +1212,8 @@ or take them off the list.</div></div>
 <input type=hidden name=csrf value={csrf}>
 <h2>1 · What the TV opens to</h2><div class=modes>{modes}</div>
 <h2>2 · Who's watching</h2><select name=person_id>{choices}</select>
+<div class=dim>Counts only while Thomas Creek is the home screen. To open the app as someone on any TV, use
+"Open as" on the Status tab.</div>
 <h2>3 · Apps on the home row</h2><div class=dim>Ticked apps become the tiles, in this order. None ticked shows every app
 (not allowed with "only the picked apps").</div>
 <div class=apps>{tiles}</div>

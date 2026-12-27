@@ -32,6 +32,7 @@ REASONS = {
     "pinned": "This TV is set up for {name}",
     "claimed": "{name} is watching",
     "phone": "{name} sent something to this TV",
+    "opens": "This TV opens as {name}",
     "home": "{name} is the only one home",
     "together": "{name} are watching together",
 }
@@ -175,6 +176,9 @@ def _guess(tv: dict[str, Any], everyone: dict[str, dict[str, Any]], now: float):
             and now - float(claim.get("at") or 0) < CLAIM_S:
         # Someone said "nobody" on purpose: keep the TV's own history rather than guess.
         return None
+    opens = everyone.get(str(tv.get("opens_as") or ""))
+    if opens is not None and allowed_on(tv, opens):
+        return opens, "opens", None
     kids = tv.get("profile") == "kids"
     home = [p for p in everyone.values() if p["home"] is True and (p["role"] == "child") == kids]
     if len(home) == 1:
@@ -340,4 +344,6 @@ def announce(h: Any, install_id: str, shown: dict[str, Any], *, by: str) -> None
 def public(h: Any, install_id: str, now: float | None = None) -> dict[str, Any]:
     """The TV's answer for GET /v1/tv/watching: the guess and who the picker offers."""
     tv = h.tv_app.tvs().get(install_id) or {}
-    return {"watching": current(h, install_id, now), "choices": choices(h, tv), "claim_s": CLAIM_S}
+    opens = next((p["id"] for p in people(h) if p["id"] == tv.get("opens_as") and allowed_on(tv, p)), None)
+    # `opens_as`: a TV that starts signs in as them and skips "Who's watching?", whoever was picked last time.
+    return {"watching": current(h, install_id, now), "choices": choices(h, tv), "claim_s": CLAIM_S, "opens_as": opens}

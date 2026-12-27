@@ -143,6 +143,8 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         self.last_check: float | None = None
         # Called with (install_id or None, version) after each config bump. state.py sends `config_changed`.
         self.on_config: Callable[[str | None, int], None] | None = None
+        # The kids' categories in use (TvCatalog._kid_names). state.py sets it; without it the saved names go out.
+        self.kid_names: Callable[[], set[str]] | None = None
 
     def record_state(self, install_id: str, body: dict[str, Any]) -> dict[str, Any]:
         playing = self._playing(body.get("playing"))

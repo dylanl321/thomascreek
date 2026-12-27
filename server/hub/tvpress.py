@@ -259,6 +259,9 @@ def _ways(h: Any, subject: Subject, install_id: str, tv: dict[str, Any], online:
             add(key, "app")
     if online:
         add("send", "app")  # a film, an episode or a channel from the phone: the TV app takes it when it is running
+    # The TV set the box is plugged into: its own power and volume, before the box's.
+    for key in _screen_keys(h, subject, tv):
+        add(key, "screen")
     for key in ha:
         add(key, "ha")
     if adb:
@@ -302,6 +305,22 @@ def _ha_keys(h: Any, subject: Subject, tv: dict[str, Any]) -> list[str]:
     if "source" in have:
         keys.append("source")
     return keys
+
+
+SCREEN_KEYS = ("power_on", "power_off", "volume_up", "volume_down", "mute")
+
+
+def _screen(tv: dict[str, Any]) -> dict[str, Any] | None:
+    """The TV record with the set it is plugged into in place of the box. None when nobody set one Home Assistant
+    has, or when the box is in Home Assistant itself: then the remote's own hookup (hookups.py) does this."""
+    raw = tv.get("screen")
+    eid = raw.get("entity_id") if isinstance(raw, dict) else None
+    return {**tv, "media_entity": eid} if eid and not tv.get("media_entity") else None
+
+
+def _screen_keys(h: Any, subject: Subject, tv: dict[str, Any]) -> list[str]:
+    screen = _screen(tv)
+    return [key for key in _ha_keys(h, subject, screen) if key in SCREEN_KEYS] if screen else []
 
 
 # -- one press -------------------------------------------------------------------------------------------------
@@ -360,6 +379,8 @@ async def _send(h: Any, subject: Subject, install_id: str, tv: dict[str, Any], k
         return await _by_app(h, subject, install_id, tv, key, body)
     if way == "ha":
         return await _by_ha(h, subject, tv, key, body)
+    if way == "screen":
+        return await _by_ha(h, subject, _screen(tv) or tv, key, body)
     return await _by_adb(h, install_id, tv, key, body, subject.name)
 
 
