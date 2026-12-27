@@ -3,6 +3,9 @@ provider's login never reaches a TV, a kids' TV gets kids' categories only, stre
 
 from __future__ import annotations
 
+import asyncio
+import time
+import json
 import hashlib
 import logging
 
@@ -406,6 +409,45 @@ def test_a_kids_tvs_episodes_are_still_known_after_a_hub_restart(hub, home_clien
             del hub.__dict__[name]  # what a restart forgets
         got = home_client.get(f"/series/{user}/{password}/701.mkv", follow_redirects=False)
         assert got.status_code == 302
+
+
+def test_a_kids_tv_does_not_wait_for_old_lists_to_be_read_again(hub, monkeypatch):
+    from hub.routes import tvxtream as routes
+
+    calls = 0
+    gate = asyncio.Event()
+
+    async def slow(_h, _provider, action):
+        nonlocal calls
+        calls += 1
+        if calls > 6:
+            await gate.wait()
+        if action.endswith("_categories"):
+            return json.dumps([{"category_id": "40", "category_name": "Kids"}]).encode()
+        new = calls > 6
+        return json.dumps([{"stream_id": 2 if new else 1, "series_id": 2 if new else 1, "category_id": "40"}]).encode()
+
+    async def run():
+        first = await routes._kid_sets(hub, "thomas-creek")
+        assert first["vod_ids"] == {"1"} and calls == 6
+        cache = routes._kid_sets_cache(hub)
+        key = next(iter(cache))
+        cache[key] = (time.time() - tvxtream.KEPT_S - 1, first)
+        # Two presses while the lists are read again: both get the kept answer, one read runs.
+        for _ in range(2):
+            assert await asyncio.wait_for(routes._kid_sets(hub, "thomas-creek"), 1) is first
+        await asyncio.sleep(0.05)
+        assert calls == 7
+        gate.set()
+        await hub.__dict__["_xtream_kid_building"][key]
+        assert (await routes._kid_sets(hub, "thomas-creek"))["vod_ids"] == {"2"} and calls == 12
+        # Sets older than the lists may be are never used.
+        cache[key] = (time.time() - tvxtream.SHELF_KEEP_S - 1, {**first, "vod_ids": {"9"}})
+        assert (await routes._kid_sets(hub, "thomas-creek"))["vod_ids"] == {"2"}
+
+    monkeypatch.setattr(routes, "_whole_or_ask", slow)
+    monkeypatch.setattr(hub.tv_catalog, "_kid_names", lambda: {"kids"})
+    asyncio.run(run())
 
 
 def test_xtream_key_lives_in_vault_and_migrates_from_legacy_kv(hub):
