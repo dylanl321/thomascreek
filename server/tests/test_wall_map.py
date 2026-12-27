@@ -311,6 +311,28 @@ def test_a_room_is_dimmed_as_one_by_who_may_and_says_what_stands_open(hub, table
     assert not {"dim", "switch"} & set(_get(tablet, NOW)["rooms"]["kitchen"]), "no lamp there answers"
 
 
+def test_each_light_can_be_dimmed_or_switched_and_none_is_left_out(hub, tablet):
+    for i in range(16):
+        _state(hub, f"binary_sensor.a{i:02}", "off", "kitchen", friendly_name=f"Window {i}", device_class="window")
+    _state(hub, "light.sink", "off", "kitchen", friendly_name="Kitchen Sink", supported_color_modes=["onoff"])
+    _state(hub, "light.gone", "unavailable", "kitchen", friendly_name="Kitchen Shelf")
+    drawn = _rooms(_get(tablet, MAP))["kitchen"]["pins"]
+    assert {"light.kitchen", "light.sink", "light.gone"} <= {p["id"] for p in drawn[:4]}
+    pins = _get(tablet, NOW)["pins"]
+    assert pins["light.sink"]["switch"] == {"action": "light.set", "target": "light.sink", "param": "on"}
+    assert "dim" not in pins["light.sink"]
+    assert pins["light.kitchen"]["dim"] == {"action": "light.set", "target": "light.kitchen", "param": "brightness"}
+    assert not {"tap", "switch", "dim"} & set(pins["light.gone"])
+
+
+def test_a_lights_name_leaves_out_its_room_also_by_the_rooms_old_name(hub):
+    short = hub.wall_map._short
+    assert short("Den Old Sofa Lamp", "Movie Room", "den_old") == "Sofa Lamp"
+    assert short("Living Room Living Room Shelves", "Living Room", "living_room") == "Shelves"
+    assert short("Kitchen", "Kitchen", "kitchen") == "Kitchen"
+    assert short("Candy Wall", "Movie Room", None) == "Candy Wall"
+
+
 def test_a_press_switches_a_light_asks_twice_for_a_lock_and_never_moves_the_garage(hub, tablet):
     pins = _get(tablet, NOW)["pins"]
     assert pins["light.kitchen"]["tap"] == {"title": "Turn off", "action": "light.set", "target": "light.kitchen",
