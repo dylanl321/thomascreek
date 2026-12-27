@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import logging
+import threading
 import time
 from typing import Any
 
@@ -24,6 +25,10 @@ from .deps import caller_ip, error, hub
 log = logging.getLogger("hub.tvxtream")
 
 router = APIRouter(tags=["tv"])
+
+KID_EPISODES = "tv.xtream.kid_episodes"  # + ":<provider>", see _learned_episodes
+KID_SHOWS_MAX = 400
+_LEARNING = threading.Lock()
 
 
 def _who(request: Request, h: Hub, username: str | None, password: str | None) -> tuple[str, str, dict[str, Any]]:
@@ -165,10 +170,6 @@ def _kid_sets_cache(h: Hub) -> dict[tuple[str, tuple[str, ...]], tuple[float, di
     return h.__dict__.setdefault("_xtream_kid_sets", {})
 
 
-def _kid_learned_episodes(h: Hub) -> dict[tuple[str, str], set[str]]:
-    return h.__dict__.setdefault("_xtream_kid_episodes", {})
-
-
 async def _whole_or_ask(h: Hub, provider: str, action: str) -> bytes:
     if action in tvxtream.SHELF_ACTIONS:
         shelved = await _whole(h, provider, action)
@@ -177,46 +178,23 @@ async def _whole_or_ask(h: Hub, provider: str, action: str) -> bytes:
     return await _ask(h, provider, action, {})
 
 
-def _seed_episodes_from_catalog(h: Hub, provider: str, series_ids: set[str]) -> set[str]:
-    out: set[str] = set()
-    catalog = getattr(h, "tv_catalog", None)
-    if catalog is None or not series_ids:
-        return out
-    prefix = f"sr:{provider}:"
-    ep_prefix = f"ep:{provider}:"
+def _kid_episode(h: Hub, provider: str, episode: str, series_ids: set[str]) -> bool:
+    """Whether this episode belongs to one of the kids' shows. Looked up on each press, so an episode the hub has just
+    read plays at once: first in the hub's saved pages, then in the pages a kids' TV asked for."""
     try:
-        episodes = (catalog._details() or {}).get("episodes") or {}
-    except Exception:  # noqa: BLE001 - fail closed if catalog details cannot be read
-        return out
-    for key, ep in episodes.items():
-        if not isinstance(ep, dict):
-            continue
-        raw_sid = str(ep.get("series_id") or "")
-        if raw_sid.startswith(prefix):
-            sid = raw_sid.removeprefix(prefix)
-        elif ":" not in raw_sid:
-            sid = raw_sid
-        else:
-            continue
-        if sid not in series_ids:
-            continue
-        ep_id = str(ep.get("id") or key)
-        if ep_id.startswith(ep_prefix):
-            out.add(ep_id.removeprefix(ep_prefix))
-        elif ":" not in ep_id:
-            out.add(ep_id)
-    return out
+        row = h.tv_catalog.episode(f"ep:{provider}:{episode}")
+    except Exception:  # noqa: BLE001 - fail closed if the saved pages cannot be read
+        row = None
+    if row and str(row.get("series_id") or "").removeprefix(f"series:{provider}:") in series_ids:
+        return True
+    learned = _learned_episodes(h, provider)
+    return any(episode in learned[sid] for sid in learned.keys() & series_ids)
 
 
-def _with_learned_episodes(h: Hub, provider: str, sets: dict[str, set[str]]) -> dict[str, set[str]]:
-    learned = _kid_learned_episodes(h)
-    extra: set[str] = set()
-    for (prov, sid), eids in list(learned.items()):
-        if prov == provider and sid in sets["series_ids"]:
-            extra.update(eids)
-    if extra:
-        sets["episode_ids"].update(extra)
-    return sets
+def _learned_episodes(h: Hub, provider: str) -> dict[str, list[str]]:
+    """{show: its episodes}, from the show pages kids' TVs asked for. Saved, so a hub restart doesn't refuse them."""
+    kept = h.db.kv_get(f"{KID_EPISODES}:{provider}")
+    return kept if isinstance(kept, dict) else {}
 
 
 async def _kid_sets(h: Hub, provider: str) -> dict[str, set[str]]:
@@ -228,7 +206,7 @@ async def _kid_sets(h: Hub, provider: str) -> dict[str, set[str]]:
     now = time.time()
     hit = cache.get(cache_key)
     if hit is not None and now - hit[0] < tvxtream.KEPT_S:
-        return _with_learned_episodes(h, provider, hit[1])
+        return hit[1]
 
     from fastapi.exceptions import HTTPException
 
@@ -238,7 +216,6 @@ async def _kid_sets(h: Hub, provider: str) -> dict[str, set[str]]:
         "epg_ids": set(),
         "vod_ids": set(),
         "series_ids": set(),
-        "episode_ids": set(),
     }
 
     async def allowed_rows(cat_action: str, list_action: str) -> list[dict[str, Any]]:
@@ -272,8 +249,6 @@ async def _kid_sets(h: Hub, provider: str) -> dict[str, set[str]]:
         if sid is not None and str(sid):
             sets["series_ids"].add(str(sid))
 
-    sets["episode_ids"] = await asyncio.to_thread(_seed_episodes_from_catalog, h, provider, sets["series_ids"])
-    _with_learned_episodes(h, provider, sets)
     if ok:
         cache[cache_key] = (now, sets)
     return sets
@@ -300,13 +275,19 @@ def _filter_kid_rows(catalog: Any, cat_body: bytes, list_body: bytes) -> list[di
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
-def _record_kid_episodes(h: Hub, provider: str, series_id: str, body: bytes, sets: dict[str, set[str]]) -> None:
-    eids = tvxtream.episode_ids_from_info(body)
+def _record_kid_episodes(h: Hub, provider: str, series_id: str, body: bytes) -> None:
+    eids = sorted(tvxtream.episode_ids_from_info(body))
     if not eids:
         return
-    sets["episode_ids"].update(eids)
-    learned = _kid_learned_episodes(h)
-    learned.setdefault((provider, series_id), set()).update(eids)
+    with _LEARNING:
+        learned = dict(_learned_episodes(h, provider))
+        if learned.get(series_id) == eids:
+            return
+        learned.pop(series_id, None)
+        learned[series_id] = eids  # the newest last, so the oldest shows go first when there are too many
+        for old in list(learned)[:-KID_SHOWS_MAX]:
+            del learned[old]
+        h.db.kv_set(f"{KID_EPISODES}:{provider}", learned)
 
 
 @router.get("/player_api.php")
@@ -350,9 +331,9 @@ async def player_api(request: Request, username: str | None = None, password: st
         out = await asyncio.to_thread(tvxtream.scrub, body, user, real, own_user, own_password)
         if kids:
             out = await _kids(h, provider, action, out)
-        elif is_kids_tv and action == "get_series_info" and kid_sets is not None:
+        elif is_kids_tv and action == "get_series_info":
             sid = str(params.get("series_id") or "")
-            await asyncio.to_thread(_record_kid_episodes, h, provider, sid, out, kid_sets)
+            await asyncio.to_thread(_record_kid_episodes, h, provider, sid, out)
     return await _reply(request, out)
 
 
@@ -437,12 +418,11 @@ async def _redirect(request: Request, h: Hub, folder: str, username: str, passwo
         raise error(404, "not_found", "That stream isn't here")
     if tv.get("profile") == "kids":
         sets = await _kid_sets(h, provider)
-        allowed = (
-            sets["live_ids"] if folder in ("live", "timeshift")
-            else sets["vod_ids"] if folder == "movie"
-            else sets["episode_ids"]
-        )
-        if stream not in allowed:
+        if folder == "series":
+            allowed = await asyncio.to_thread(_kid_episode, h, provider, stream, sets["series_ids"])
+        else:
+            allowed = stream in (sets["vod_ids"] if folder == "movie" else sets["live_ids"])
+        if not allowed:
             raise error(404, "not_found", "That stream isn't on a kids' TV")
     ref = tvxtream.stream_ref(folder, provider, stream)
     held = await asyncio.to_thread(lease, h, ref, install_id)

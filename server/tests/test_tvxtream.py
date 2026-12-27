@@ -290,8 +290,8 @@ def test_a_kids_tv_is_filtered_on_info_epg_xmltv_and_streams(hub, home_client):
 
     # Seed one episode from the hub catalog for the allowed kids series (702) and one for adult series (799).
     details = hub.tv_catalog._details()
-    details["episodes"]["ep:thomas-creek:702"] = {"id": "ep:thomas-creek:702", "series_id": "sr:thomas-creek:201"}
-    details["episodes"]["ep:thomas-creek:799"] = {"id": "ep:thomas-creek:799", "series_id": "sr:thomas-creek:200"}
+    details["episodes"]["ep:thomas-creek:702"] = {"id": "ep:thomas-creek:702", "series_id": "series:thomas-creek:201"}
+    details["episodes"]["ep:thomas-creek:799"] = {"id": "ep:thomas-creek:799", "series_id": "series:thomas-creek:200"}
 
     def xml_reply(_r: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=xml, headers={"content-type": "application/xml"})
@@ -369,6 +369,43 @@ def test_a_kids_tv_is_filtered_on_info_epg_xmltv_and_streams(hub, home_client):
     # Unparseable XMLTV or empty epg_ids yields empty <tv></tv>
     assert b"<tv></tv>" in tvxtream.kids_xmltv(b"<broken", {"kids.tv"})
     assert b"<tv></tv>" in tvxtream.kids_xmltv(xml.encode(), set())
+
+
+def _kids_shows(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={
+        "get_series_categories": [{"category_id": "30", "category_name": "Drama"},
+                                  {"category_id": "40", "category_name": "Kids"}],
+        "get_series": [{"series_id": 200, "name": "Adult Show", "category_id": "30"},
+                       {"series_id": 201, "name": "Kids Show", "category_id": "40"}],
+        "get_series_info": {"episodes": {"1": [{"id": "701", "title": "Ep 1"}]}},
+    }.get(str(request.url.params.get("action")), []))
+
+
+def test_an_episode_the_hub_reads_later_plays_at_once_on_a_kids_tv(hub, home_client):
+    user, password = _ready(hub, home_client, KID_TV, profile="kids")
+
+    def press(episode: int) -> int:
+        return home_client.get(f"/series/{user}/{password}/{episode}.mkv", follow_redirects=False).status_code
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{SERVER}/player_api.php").side_effect = _kids_shows
+        assert press(900) == 404  # nobody has read the show yet; the kids' lists are kept from here on
+        hub.tv_catalog.store_series({"episodes": {"1": [{"id": 900}]}}, "series:thomas-creek:201")
+        hub.tv_catalog.store_series({"episodes": {"1": [{"id": 901}]}}, "series:thomas-creek:200")
+        assert press(900) == 302
+        assert press(901) == 404
+
+
+def test_a_kids_tvs_episodes_are_still_known_after_a_hub_restart(hub, home_client):
+    user, password = _ready(hub, home_client, KID_TV, profile="kids")
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{SERVER}/player_api.php").side_effect = _kids_shows
+        assert home_client.get("/player_api.php", params={
+            "username": user, "password": password, "action": "get_series_info", "series_id": "201"}).status_code == 200
+        for name in [n for n in hub.__dict__ if n.startswith("_xtream_")]:
+            del hub.__dict__[name]  # what a restart forgets
+        got = home_client.get(f"/series/{user}/{password}/701.mkv", follow_redirects=False)
+        assert got.status_code == 302
 
 
 def test_xtream_key_lives_in_vault_and_migrates_from_legacy_kv(hub):
