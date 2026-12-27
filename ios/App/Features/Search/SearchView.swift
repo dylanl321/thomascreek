@@ -81,17 +81,13 @@ struct SearchView: View {
         if CatDirector.shared.isOn && catWords.contains(query.trimmingCharacters(in: .whitespaces).lowercased()) { catsRow }
         if results?.ask == true && looksLikeQuestion { askRow }
         if let cmd = results?.command { commandRow(cmd) }
-        if let titles, !titles.titles.isEmpty {
-            SectionHeader("Films and shows")
-            VStack(spacing: 10) {
-                ForEach(titles.titles) { card in TitleResultCard(card: card) }
-            }
-        }
         if !little && groups.count > 1 { filterBar(groups) }
         if little {
             littleGrid(groups.flatMap(\.items))
+            titleCards
         } else {
-            if filter == "all", let top = topHit(groups) {
+            let top = filter == "all" ? topHit(groups) : nil
+            if let top {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Top hit").font(.caption.weight(.bold)).textCase(.uppercase).foregroundStyle(tint)
                     SearchRow(item: top, run: { run(top) }, open: { open(top) })
@@ -100,21 +96,10 @@ struct SearchView: View {
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(tint.opacity(0.5), lineWidth: 1.5))
             }
-            ForEach(groups.filter { filter == "all" || $0.type == filter }) { g in
-                let items = g.items.filter { $0.id != (filter == "all" ? topHit(groups)?.id : nil) }
-                if !items.isEmpty {
-                    SectionHeader(g.title)
-                    RowsCard {
-                        ForEach(filter == "all" ? Array(items.prefix(4)) : items) { item in
-                            SearchRow(item: item, run: { run(item) }, open: { open(item) })
-                        }
-                    }
-                    if filter == "all" && items.count > 4 {
-                        Button("See all \(g.total ?? items.count)") { withAnimation { filter = g.type } }
-                            .font(.subheadline.weight(.medium)).foregroundStyle(tint).padding(.horizontal, 4)
-                    }
-                }
-            }
+            let shown = groups.filter { filter == "all" || $0.type == filter }
+            groupRows(shown.filter { !$0.isWatch }, top: top)
+            titleCards
+            groupRows(shown.filter(\.isWatch), top: top)
         }
         if loading {
             HStack(spacing: 8) {
@@ -126,10 +111,38 @@ struct SearchView: View {
             Label("Can't reach home, so only rooms, devices and cameras are searched.", systemImage: "wifi.slash")
                 .font(.footnote).foregroundStyle(Theme.dim).padding(.horizontal, 4)
         }
-        if !loading && groups.isEmpty && results?.command == nil {
+        if !loading && groups.isEmpty && results?.command == nil && titles?.titles.isEmpty != false {
             EmptyCard(symbol: "magnifyingglass", title: little ? "Hmm, not here" : "Nothing for \u{201C}\(query)\u{201D}",
                       detail: kid ? "Try a show, a chore or your room." : "Try a room, a camera, a film, a recipe or a setting.")
             if results?.ask == true { askRow }
+        }
+    }
+
+    private func groupRows(_ groups: [SearchGroup], top: SearchItem?) -> some View {
+        ForEach(groups) { g in
+            let items = g.items.filter { $0.id != top?.id }
+            if !items.isEmpty {
+                SectionHeader(g.title)
+                RowsCard {
+                    ForEach(filter == "all" ? Array(items.prefix(4)) : items) { item in
+                        SearchRow(item: item, run: { run(item) }, open: { open(item) })
+                    }
+                }
+                if filter == "all" && items.count > 4 {
+                    Button("See all \(g.total ?? items.count)") { withAnimation { filter = g.type } }
+                        .font(.subheadline.weight(.medium)).foregroundStyle(tint).padding(.horizontal, 4)
+                }
+            }
+        }
+    }
+
+    /// Films and shows, under everything found in the house.
+    @ViewBuilder private var titleCards: some View {
+        if let titles, !titles.titles.isEmpty, filter == "all" || filter == "media" {
+            SectionHeader("Films and shows")
+            VStack(spacing: 10) {
+                ForEach(titles.titles) { card in TitleResultCard(card: card) }
+            }
         }
     }
 
@@ -138,12 +151,14 @@ struct SearchView: View {
         guard let r = results else { return local }
         // Keep instant results for types the hub hasn't answered yet.
         let have = Set(r.groups.map(\.type))
-        return r.groups + local.filter { !have.contains($0.type) && (r.pending ?? []).contains($0.type) }
+        let all = r.groups + local.filter { !have.contains($0.type) && (r.pending ?? []).contains($0.type) }
+        return all.filter { !$0.isWatch } + all.filter(\.isWatch)
     }
 
     private func topHit(_ groups: [SearchGroup]) -> SearchItem? {
         if let t = results?.top { return t }
-        let all = groups.flatMap(\.items).sorted { ($0.score ?? 0) > ($1.score ?? 0) }
+        let house = groups.filter { !$0.isWatch }
+        let all = (house.isEmpty ? groups : house).flatMap(\.items).sorted { ($0.score ?? 0) > ($1.score ?? 0) }
         guard let first = all.first, (first.score ?? 0) >= 6, all.count == 1 || (first.score ?? 0) > (all[1].score ?? 0) else { return nil }
         return first
     }
@@ -346,26 +361,37 @@ struct SearchView: View {
         filter = "all"
         guard !q.isEmpty else { results = nil; titles = nil; local = []; loading = false; return }
         local = LocalSearch.run(q, store: store)
+        loading = true      // from the first letter, so "Nothing for…" never shows before anyone has looked
+        failed = false
         if !force {
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled else { return }
         }
-        loading = true
-        failed = false
         defer { if !Task.isCancelled { loading = false } }
-        if q.count >= 2 {
-            titles = await hubQuiet("title search", { try await HubClient.shared.get("/v1/titles/search", ["q": q]) })
-        } else { titles = nil }
+        // The films and the house are asked for together: one after the other, a search took three seconds.
+        async let films: Void = searchTitles(q)
+        await searchHouse(q)
+        await films
+    }
+
+    private func searchTitles(_ q: String) async {
+        guard q.count >= 2 else { titles = nil; return }
+        let found: TitlePage? = await hubQuiet("title search", { try await HubClient.shared.get("/v1/titles/search", ["q": q]) })
+        if !Task.isCancelled { titles = found }
+    }
+
+    private func searchHouse(_ q: String) async {
         do {
-            var r: SearchResults = try await HubClient.shared.get("/v1/search", ["q": q])
+            // The house first, at once; then what the hub is still waiting for (it goes on with the same question).
+            var r: SearchResults = try await HubClient.shared.get("/v1/search", ["q": q, "quick": "true"])
             guard !Task.isCancelled else { return }
             results = r
-            // Sources slower than the hub's budget: ask once more for just those.
-            if let p = r.pending, !p.isEmpty {
-                try? await Task.sleep(for: .milliseconds(900))
-                guard !Task.isCancelled else { return }
-                let more: SearchResults = try await HubClient.shared.get("/v1/search", ["q": q, "types": p.joined(separator: ",")])
-                guard !Task.isCancelled else { return }
+            for _ in 0..<3 {
+                guard let p = r.pending, !p.isEmpty else { break }
+                let more: SearchResults? = await hubQuiet("search", {
+                    try await HubClient.shared.get("/v1/search", ["q": q, "types": p.joined(separator: ",")])
+                })
+                guard !Task.isCancelled, let more else { return }     // what was found so far stays
                 let have = Set(r.groups.map(\.type))
                 r.groups += more.groups.filter { !have.contains($0.type) }
                 r.groups.sort { ($0.items.first?.score ?? 0) > ($1.items.first?.score ?? 0) }
@@ -414,6 +440,11 @@ struct SearchView: View {
         default: Theme.accent
         }
     }
+}
+
+private extension SearchGroup {
+    /// Things to watch: always listed under the rest, as the hub orders them (WATCH in hub/search.py).
+    var isWatch: Bool { type == "media" || type == "youtube" }
 }
 
 /// One result: picture or icon, title, state, and the button that does the obvious thing.

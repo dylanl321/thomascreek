@@ -278,7 +278,11 @@ def _plex_movie(h: Any, movie_id: str) -> dict[str, Any] | None:
         if row.get("kind") != "movie" or str(row.get("plex_id") or "") != plex_id:
             continue
         tmdb = row.get("tmdb_id")
-        art = (lambda kind: f"/v1/tv/explore/art/{kind}/movie/{tmdb}") if isinstance(tmdb, int) else (lambda kind: None)
+        art = (
+            (lambda kind, t=tmdb: f"/v1/tv/explore/art/{kind}/movie/{t}")
+            if isinstance(tmdb, int)
+            else (lambda kind: None)
+        )
         return {
             "id": movie_id, "name": row.get("title"),
             "poster_url": row.get("poster_url") or art("poster"),

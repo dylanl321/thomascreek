@@ -73,7 +73,8 @@ class ConfigMixin(TvAppParts):
 
                 from .tvxtream import entry as hub_entry
 
-                playlists.append(hub_entry(SimpleNamespace(db=self.db), str(install_id), {**login, "primary": server}, password, port))
+                shim = SimpleNamespace(db=self.db, vault=self.vault)
+                playlists.append(hub_entry(shim, str(install_id), {**login, "primary": server}, password, port))
             else:
                 entry: dict[str, Any] = {"type": "xtream", "name": str(login.get("name") or provider), "server": server,
                                          "username": login["username"], "password": password}

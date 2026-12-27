@@ -211,6 +211,8 @@ struct HomeSnapshot: Codable, Hashable {
     var modes: [Mode]?
     var floors: [Floor]?
     var rooms: [Room]?
+    /// Rooms House draws as one place (the basement). Nil from an older hub, or when this person sees too few of them.
+    var groups: [RoomGroup]?
     var devices: [DeviceItem]?
     var cameras: [Camera]?
     var nowPlaying: [NowPlaying]?
@@ -286,6 +288,68 @@ struct HomeSnapshot: Codable, Hashable {
     func room(_ id: String?) -> Room? { id.flatMap { i in rooms?.first { $0.id == i } } }
     func devices(in room: Room) -> [DeviceItem] { room.deviceIds.compactMap { device($0) } }
     func devices(kind: DeviceKind) -> [DeviceItem] { (devices ?? []).filter { $0.kind == kind } }
+
+    func group(_ id: String) -> RoomGroup? { groups?.first { $0.id == id } }
+    func rooms(in group: RoomGroup) -> [Room] { group.roomIds.compactMap { room($0) } }
+    /// The group a 3D room belongs to: by the model's own id, or by the room it shows.
+    func group(ofModel id: String, room: String?) -> RoomGroup? {
+        groups?.first { g in (g.modelIds ?? []).contains(id) || g.roomIds.contains(room ?? "") }
+    }
+
+    /// The House page's rooms, floor by floor. A group is one tile, where its first room would stand, and only once
+    /// even when its rooms are spread over floors.
+    var roomSections: [RoomSection] {
+        let all = rooms ?? []
+        var sections = (floors ?? []).map { f in (id: f.id, title: f.name, rooms: f.roomIds.compactMap { room($0) }) }
+        if sections.isEmpty { sections = [(id: "rooms", title: "Rooms", rooms: all)] }
+        var shown = Set<String>()
+        var out: [RoomSection] = []
+        for s in sections {
+            var tiles: [RoomSection.Tile] = []
+            for r in s.rooms {
+                guard let g = groups?.first(where: { $0.roomIds.contains(r.id) }) else { tiles.append(.room(r)); continue }
+                if shown.insert(g.id).inserted { tiles.append(.group(g)) }
+            }
+            if !tiles.isEmpty { out.append(RoomSection(id: s.id, title: s.title, tiles: tiles)) }
+        }
+        // A group whose rooms stand on no floor still gets its tile.
+        for g in groups ?? [] where !shown.contains(g.id) {
+            out.append(RoomSection(id: "group:" + g.id, title: g.name, tiles: [.group(g)]))
+        }
+        return out
+    }
+}
+
+/// Rooms shown as one place (`/v1/home` `groups`, hub/roomgroups.py). The rooms themselves stay as they are.
+struct RoomGroup: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var symbol: String?
+    var summary: String?
+    var roomIds: [String]
+    /// The hub's own 3D rooms that go with them.
+    var modelIds: [String]?
+}
+
+/// One heading on the House page with its tiles.
+struct RoomSection: Hashable, Identifiable {
+    enum Tile: Hashable, Identifiable {
+        case room(Room), group(RoomGroup)
+        var id: String {
+            switch self {
+            case .room(let r): "room:" + r.id
+            case .group(let g): "group:" + g.id
+            }
+        }
+    }
+    var id: String
+    var title: String
+    var tiles: [Tile]
+    /// The tile says it already: a floor that is all one group needs no heading of its own.
+    var needsTitle: Bool {
+        if tiles.count == 1, case .group = tiles[0] { return false }
+        return true
+    }
 }
 
 struct Mode: Codable, Hashable, Identifiable { var id: String; var name: String; var symbol: String?; var active: Bool? }
@@ -439,6 +503,21 @@ struct NowPlaying: Codable, Hashable, Identifiable {
     var progress: Double?
     var volume: Double?
     var id: String { deviceId }
+}
+
+extension NowPlaying {
+    /// A player may not say what is on. That must never cost the phone the rest of the house, so a missing title gets a word.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceId = try c.decode(String.self, forKey: .deviceId)
+        roomId = try c.decodeIfPresent(String.self, forKey: .roomId)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Playing"
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        artUrl = try c.decodeIfPresent(String.self, forKey: .artUrl)
+        state = try c.decodeIfPresent(String.self, forKey: .state)
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress)
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume)
+    }
 }
 
 struct Today: Codable, Hashable {

@@ -10,6 +10,8 @@ enum AppTab: String, Hashable {
 /// Every screen a deep link, notification or card can open.
 enum Destination: Hashable {
     case room(String)
+    /// Rooms shown as one place (the basement): their 3D views, then each room's controls.
+    case roomGroup(String)
     /// The dollhouse page for a room that has a model. The existing room screen stays on `.room`.
     case dollhouse(String)
     case climate, climateHistory(String), doors, cameras, camera(String), cameraEvent(String), appliances, outdoor, workshop, printLibrary
@@ -180,7 +182,7 @@ final class Router {
         case .device(let id):
             guard let dev = store.home?.device(id) else { return false }
             return !kid && store.role != .guest && Self.deviceAllowed(dev, me)
-        case .room, .dollhouse: return !kid && store.role != .guest
+        case .room, .roomGroup, .dollhouse: return !kid && store.role != .guest
         case .person: return store.role.isGrownUp
         case .camera, .cameraEvent, .cameras: return me?.can(.cameras) == true
         case .doors: return me?.can(.doors) == true
@@ -237,6 +239,7 @@ final class Router {
         case "controllers": show(.house, .holidayControllers)
         case "alerts", "inbox": showInbox = true
         case "room": if parts.count > 1 { kid ? show(.myRoom) : show(.house, .room(parts[1])) }
+        case "rooms": if parts.count > 1 { kid ? show(.myRoom) : show(.house, .roomGroup(parts[1])) }
         case "dollhouse", "living-room", "livingroom":
             let id = parts.count > 1 ? parts[1] : "living_room"
             kid ? show(.myRoom) : show(.house, .dollhouse(id))

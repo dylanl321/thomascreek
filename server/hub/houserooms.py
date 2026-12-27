@@ -82,6 +82,7 @@ class HouseRooms:
         self._lock = threading.Lock()
         self._rows: dict[str, dict[str, Any]] | None = None
         self._files: dict[str, Path] = {}
+        self._of: dict[str, str] = {}
 
     @property
     def folder(self) -> Path:
@@ -89,16 +90,18 @@ class HouseRooms:
 
     def _load(self) -> dict[str, dict[str, Any]]:
         if self._rows is None:
-            rows, files = {}, {}
+            rows, files, of = {}, {}, {}
             for path in sorted(self.folder.glob(f"*/{ROW}")):
                 try:
                     row = json.loads(path.read_text())
                     for f in row["files"]:
                         files[f["sha"]] = path.parent / f["path"].split("/", 1)[1]
                     rows[row["id"]] = row
+                    ties = json.loads((path.parent / row["mapping"].split("/", 1)[1]).read_text())
+                    of[row["id"]] = str(ties["room_id"])
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     log.warning("house room %s can't be read: %s", path.parent.name, type(exc).__name__)
-            self._rows, self._files = rows, files
+            self._rows, self._files, self._of = rows, files, of
         return self._rows
 
     def listing(self) -> dict[str, Any]:
@@ -106,6 +109,12 @@ class HouseRooms:
             rows = sorted(self._load().values(), key=lambda r: (r["order"], r["title"]))
         version = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:16]
         return {"version": version, "rooms": rows}
+
+    def of(self) -> dict[str, str]:
+        """Which room of the house each one is: a Home Assistant room, or `scan:<name>` for a closet or a hall."""
+        with self._lock:
+            self._load()
+            return dict(self._of)
 
     def file(self, sha: str) -> tuple[Path, str] | None:
         with self._lock:

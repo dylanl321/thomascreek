@@ -100,7 +100,7 @@ A TV subscription also receives `tv_command`. Keepalive comment every 20 s.
 `climate.set {target_temp,hvac}` (children are clamped to the parent's range),
 `lock.set {locked}`, `garage.set {open}`, `media.command {command}`, `media.volume {volume}`,
 `speaker.group {members}`, `scene.run`, `mode.run`, `valve.run {minutes}`, `vacuum.start`,
-`shower.preheat`, `announce {text, rooms}`, `network.pause {minutes?}`, `network.grant {minutes?}`.
+`shower.preheat {on?, minutes?: 10|15|20|30, temp?}` (the steam shower always gets an end; 20 minutes unless said), `announce {text, rooms}`, `network.pause {minutes?}`, `network.grant {minutes?}`.
 
 `tv.play` and `tv.stop` tune the Thomas Creek TV app (see Thomas Creek TV). Power and volume stay on
 `media.command` / `media.volume`.

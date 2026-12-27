@@ -35,9 +35,10 @@ if TYPE_CHECKING:
 log = logging.getLogger("hub.search")
 
 BUDGET_S = 1.2
+QUICK_S = 0.35     # for a screen that asks again for `pending` at once: the house, without waiting for slow sources
 MAX_Q = 100
 
-# type id -> heading. The order is only the tie-break; groups sort by their best match.
+# type id -> heading. The order is only the tie-break; groups sort by their best match, WATCH last.
 TYPES: dict[str, str] = {
     "room": "Rooms",
     "light": "Lights and switches",
@@ -59,6 +60,10 @@ TYPES: dict[str, str] = {
     "alert": "Alerts",
     "screen": "Settings and screens",
 }
+
+# Things to watch go under everything else, however well they match (Dylan, Dec 27 2026): the search is for the
+# house first, and a film called "Garage" must not sit above the garage door.
+WATCH = frozenset({"media", "youtube"})
 
 # Frigate labels people search for, with the words they use.
 LABEL_WORDS = {
@@ -373,7 +378,9 @@ def _room_hits(h: "Hub", s: Subject, ws: list[str]) -> list[dict[str, Any]]:
             continue
         lights = [d for d in devs if d["kind"] in ("light", "fan", "switch") and d["available"]]
         on = [d for d in lights if d["state"].get("on")]
-        sub = f"{len(on)} of {len(lights)} lights on" if lights else "Room"
+        lamps = [d for d in lights if d["kind"] == "light"]     # the count says lights: fans and plugs aren't
+        lit = [d for d in lamps if d["state"].get("on")]
+        sub = f"{len(lit)} of {len(lamps)} lights on" if lamps else "Room"
         acts = []
         target = on if on else lights
         for d in target:
@@ -488,15 +495,29 @@ def _screen_hits(h: "Hub", s: Subject, ws: list[str]) -> list[dict[str, Any]]:
 
 # -- slower sources (network) -----------------------------------------------------
 _cache: dict[str, tuple[float, Any]] = {}
+_asking: dict[str, asyncio.Future[Any]] = {}     # sources being asked right now
 
 
 async def _cached(key: str, ttl: float, fn: Callable[[], Awaitable[Any]]) -> Any:
+    """`fn`'s answer, kept for `ttl` seconds. A second ask while the first is still out waits for that one: a phone
+    asks again for its `pending` types, and starting those over made it wait twice."""
     hit = _cache.get(key)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
-    val = await fn()
-    _cache[key] = (time.time(), val)
-    return val
+    out = _asking.get(key)
+    if out is None or out.done() or out.get_loop() is not asyncio.get_running_loop():
+        async def ask() -> Any:
+            began = time.monotonic()
+            val = await fn()
+            _cache[key] = (time.time(), val)
+            if (took := time.monotonic() - began) > 1:
+                log.info("search source %s took %.1f s", ":".join(key.split(":")[:2]) if key[:2] == "q:"
+                         else key.split(":")[0], took)      # never what was searched for, nor for whom
+            return val
+        out = _asking[key] = asyncio.ensure_future(ask())
+        out.add_done_callback(lambda f: (_asking.pop(key, None) if _asking.get(key) is f else None,
+                                         f.cancelled() or f.exception()))
+    return await asyncio.shield(out)
 
 
 def _childlike(s: Subject) -> bool:
@@ -509,7 +530,15 @@ async def _media(h: "Hub", s: Subject, q: str, ws: list[str]) -> list[dict[str, 
     from .kidratings import for_subject
 
     ratings = for_subject(h, s) if _childlike(s) else set(h.config.child_policy.ratings)
-    rows = await h.plex.search(q, limit=20)
+    requests = (h.policy.has(s, "media.request") and h.jellyseerr.enabled and s.role in ("admin", "adult"))
+    # Both at once: each can take a second.
+    asked = asyncio.ensure_future(h.jellyseerr.search(q)) if requests else None
+    try:
+        rows = await h.plex.search(q, limit=20)
+    except BaseException:
+        if asked:
+            asked.cancel()
+        raise
     out: list[dict[str, Any]] = []
     have: set[str] = set()
     for m in rows:
@@ -532,10 +561,11 @@ async def _media(h: "Hub", s: Subject, q: str, ws: list[str]) -> list[dict[str, 
         out.append(item("media", m["id"], m["title"], " · ".join(bits), sc + 0.5, source="plex", ref=m["id"],
                         link="thomascreek://media", verb="Play", image=m.get("poster_url"), symbol="film",
                         media=m))
-    if (h.policy.has(s, "media.request") and h.jellyseerr.enabled and s.role in ("admin", "adult")
-            and len(out) < 6):
+    if asked and len(out) >= 6:
+        asked.cancel()
+    elif asked:
         try:
-            for r in (await h.jellyseerr.search(q))[:6]:
+            for r in (await asked)[:6]:
                 if norm(r.get("title")) in have:
                     continue
                 sc = score(ws, r.get("title") or "", r.get("kind") or "")
@@ -860,8 +890,9 @@ async def run(h: "Hub", s: Subject, q: str, types: set[str] | None = None, limit
         groups.setdefault(x["type"], []).append(x)
     order = list(TYPES)
     out_groups = [{"type": t, "title": TYPES[t], "total": len(rows), "items": rows[:limit]}
-                  for t, rows in sorted(groups.items(), key=lambda kv: (-kv[1][0]["score"], order.index(kv[0])))]
-    best = sorted(hits, key=lambda x: -x["score"])
+                  for t, rows in sorted(groups.items(), key=lambda kv: (kv[0] in WATCH, -kv[1][0]["score"],
+                                                                order.index(kv[0])))]
+    best = sorted([x for x in hits if x["type"] not in WATCH] or hits, key=lambda x: -x["score"])
     top = None
     if best and best[0]["score"] >= 6 and (len(best) == 1 or best[0]["score"] > best[1]["score"]):
         top = best[0]

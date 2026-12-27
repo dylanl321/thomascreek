@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -52,7 +53,18 @@ def _fixes() -> dict[str, Fix]:
     return {a.id: Fix(a.id, a.label, a.detail) for a in selffix.ACTIONS.values() if a.area == "house"}
 
 
-FIXES: dict[str, Fix] = _fixes()
+class _FixesMap(Mapping[str, Fix]):
+    def __getitem__(self, key: str) -> Fix:
+        return _fixes()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(_fixes())
+
+    def __len__(self) -> int:
+        return len(_fixes())
+
+
+FIXES: Mapping[str, Fix] = _FixesMap()
 
 SYSTEM = """You help the admin of a family's home server understand why something is broken.
 You get facts the server gathered (its own checks, error messages, recent warnings) and a list of fixes it can do.

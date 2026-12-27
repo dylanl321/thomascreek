@@ -215,6 +215,11 @@ enum DollhouseCatalog {
 
     static func room(_ id: String) -> DollhouseRoom? { rooms.first { $0.id == id } }
 
+    /// The 3D rooms of a group of rooms (the basement).
+    static func rooms(in group: RoomGroup, _ home: HomeSnapshot?) -> [DollhouseRoom] {
+        rooms.filter { home?.group(ofModel: $0.id, room: $0.mapping.roomId)?.id == group.id }
+    }
+
     /// The cutaways, without the property overview. A tap on the house in the property view lists these.
     static var indoorRooms: [DollhouseRoom] { rooms.filter { !$0.isProperty } }
 
