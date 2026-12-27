@@ -486,7 +486,7 @@ struct PlayOnTVSheet: View {
     }
 
     private func send(_ tv: TVPlayer) {
-        store.perform("tv.play", target: tv.id, params: request.tvParams, done: "Playing on \(tv.name)")
+        store.perform("tv.play", target: tv.id, params: request.tvParams, done: "Sent to \(tv.name)")
         dismiss()
     }
 }

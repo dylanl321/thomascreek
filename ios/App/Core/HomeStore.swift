@@ -250,11 +250,7 @@ final class HomeStore {
         case "tv":
             guard case .object(let o)? = e.data else { return }
             if let watch = Self.decode(TVWatch.self, .object(o)) { noteTV(watch) }
-            if let cmd = o["command"]?.object {
-                let name = o["name"]?.string ?? "The TV"
-                let ok = cmd["ok"]?.bool ?? false
-                show(ok ? "Playing on \(name)" : (cmd["error"]?.string ?? "\(name) didn't start it"), isError: !ok)
-            }
+            // A delivery report can precede the first frame. Only the sender follows its own command ID.
             return
         case "watch":
             // "Watch this on that TV" finished in the background (Plex opened, title started, tracks picked).
@@ -610,6 +606,7 @@ final class HomeStore {
             Task { await loadHome() }
             return
         }
+        if let id = r.commandId, r.dryRun != true, action == "tv.play" || action == "tv.stop" { followPlayback(id) }
         // A tracked tap speaks through the switch and a haptic; only a real message gets a toast.
         if let msg = done ?? r.message, !(tracked && (msg == "Done" || r.accepted == true)) { show(msg) }
         if action == "mode.run" || action == "scene.run" { Task { await loadHome() } }
@@ -681,35 +678,41 @@ final class HomeStore {
         NowPlayingActivity.sync(houseTVs)
     }
 
-    /// Start the show on another TV from the same second. The card updates before the hub answers.
-    func moveTV(from: String, to: TVPlayer, title: String) {
-        let before = houseTVs
-        let source = houseTVs.first { $0.id == from || $0.mediaEntity == from }
-        if source?.playing != nil {
-            if let i = houseTVs.firstIndex(where: { $0.id == from || $0.mediaEntity == from }) {
-                let carried = houseTVs[i].playing
-                houseTVs[i].playing = nil
-                if let j = houseTVs.firstIndex(where: { $0.id == to.id }) { houseTVs[j].playing = carried }
+    /// A fresh snapshot also covers dropped events. Never toast another person's remote presses.
+    private func followPlayback(_ id: String) {
+        let owner = me?.person.id
+        Task {
+            var target: String?
+            for delay in [1, 2, 4, 5, 8, 11] {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard owner == me?.person.id, previewing == nil else { return }
+                let result = await hubLoad { try await HubClient.shared.fetch("/v1/tv/devices", as: TVDeviceList.self) }
+                guard owner == me?.person.id, previewing == nil else { return }
+                guard let fresh = result.value, fresh.savedAt == nil else { continue }
+                guard let tv = fresh.value.devices.first(where: { $0.playbackCommand?.id == id }),
+                      let status = tv.playbackCommand, status.version == 1 else { return }
+                target = tv.name
+                if status.phase == "received" || status.phase == "sent" { continue }
+                if status.phase != "superseded" {
+                    show(tv.name, status.message, isError: ["failed", "timed_out"].contains(status.phase))
+                }
+                await loadHouseTVs()
+                return
             }
-            show("Moving \(title) to \(to.name)")
+            show(target ?? "TV", "No confirmation. Check the player.", isError: true)
         }
+    }
+
+    /// The first room's picture stays until the hub sees the destination start.
+    func moveTV(from: String, to: TVPlayer, title: String) {
+        show("Moving \(title) to \(to.name)")
         Task {
             do {
                 let payload = try TVHandoffBody(fromDevice: from, toDevice: to.id).json()
                 let reply: HouseHandoffReply = try await HubClient.shared.post(TVRemotePath.handoff, payload)
-                if reply.stayed {
-                    houseTVs = before
-                    show(reply.message ?? "It's still where it was")
-                }
-            } catch HubClient.HubError.unreachable {
-                houseTVs = before
-                show("Can't reach the house right now.")
-            } catch HubClient.HubError.cancelled {
-                houseTVs = before
-            } catch {
-                houseTVs = before
-                show(calm(error))
-            }
+                if let message = reply.message { show(message) }
+                if let id = reply.commandId, reply.dryRun != true { followPlayback(id) }
+            } catch { failed("Couldn’t move to \(to.name)", error) }
         }
     }
 
@@ -717,6 +720,9 @@ final class HomeStore {
     func press(_ body: TVRemoteBody) async -> String? {
         do {
             let reply: TVRemoteReply = try await HubClient.shared.post(TVRemotePath.remote, try body.json())
+            if reply.ok, let id = reply.id, ["play", "pause", "seek", "tune"].contains(body.command) {
+                followPlayback(id)
+            }
             return reply.calmLine
         } catch HubClient.HubError.unreachable {
             return "Can't reach the house right now."
@@ -741,7 +747,7 @@ final class HomeStore {
             do {
                 let r: ActionReply = try await HubClient.shared.post("/v1/media/play", ["item_id": item.id, "target_device_id": tv.id])
                 // A TV with a Plex app answers right away ("Opening Plex on …"); the hub reports when it's playing.
-                show(r.dryRun == true ? "Practice mode" : (r.message ?? "Playing on \(tv.name)"), r.dryRun == true ? r.message : item.title)
+                show(r.dryRun == true ? "Practice mode" : (r.message ?? "Sent to \(tv.name)"), r.dryRun == true ? r.message : item.title)
             } catch { show(error.localizedDescription, isError: true) }
         }
     }

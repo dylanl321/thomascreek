@@ -389,7 +389,7 @@ struct TVHomeView: View {
             return
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        store.perform("tv.play", target: deviceID, params: request.tvParams, done: "Playing on \(tv?.name ?? "the TV")")
+        store.perform("tv.play", target: deviceID, params: request.tvParams, done: "Sent to \(tv?.name ?? "the TV")")
     }
 
     // MARK: Remote
