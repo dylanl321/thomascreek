@@ -70,6 +70,7 @@ class HouseGuide(Adapter):
         self._down_until = 0.0
         self._lock = asyncio.Lock()
         self._fetching: dict[str, asyncio.Lock] = {}
+        self._fetching_refs: dict[str, int] = {}
 
     # -- the saved copy -------------------------------------------------------------------------------------
     def _write(self, name: str, data: bytes) -> None:
@@ -132,8 +133,10 @@ class HouseGuide(Adapter):
                      if h == sha and (grown_up or n not in GROWN_UPS_ONLY)), None)
         if name is None:
             raise GuideError(404, "not_found", "That page is not in the house guide any more")
+        lock = self._fetching.setdefault(sha, asyncio.Lock())
+        self._fetching_refs[sha] = self._fetching_refs.get(sha, 0) + 1
         try:
-            async with self._fetching.setdefault(sha, asyncio.Lock()):
+            async with lock:
                 data = await asyncio.to_thread(self._read, sha)
                 if data is None or hashlib.sha256(data).hexdigest() != sha:
                     data = await self._site("/" + name)
@@ -142,7 +145,12 @@ class HouseGuide(Adapter):
                         raise GuideError(409, "changed", "The house guide was just updated. Try again.")
                     await asyncio.to_thread(self._write, sha, data)
         finally:
-            self._fetching.pop(sha, None)
+            left = self._fetching_refs.get(sha, 1) - 1
+            if left <= 0:
+                self._fetching_refs.pop(sha, None)
+                self._fetching.pop(sha, None)
+            else:
+                self._fetching_refs[sha] = left
         return data, name
 
     async def mirror(self) -> None:

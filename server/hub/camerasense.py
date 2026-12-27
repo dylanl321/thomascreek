@@ -1,12 +1,13 @@
 """Camera events in plain words: the line on an alert, the overnight summary, and search.
 
 Everything here is built from Frigate's own event data: the camera, the label, the zones the object
-entered, a face or plate Frigate knew (sub_label), and the times. No camera picture is sent to any model
-from here. When Frigate's own local model already wrote a description (`data.description`, Frigate's
-generative AI feature), that text is used as it is.
+entered, a face or plate Frigate knew (sub_label), and the times. Summaries, search and the first alert
+line are text-only; `SEE_JOB` sends one small snapshot to Claude only when Frigate's own local model has
+no description (`data.description`, Frigate's generative AI feature) — otherwise Frigate's text is used
+as it is.
 
-Models are called only through the brain router (hub/brain/models.py), text only, so every call is costed
-in `ai_runs`. Every AI step has a plain fallback: the alert line never waits for a model at all, the summary
+Models are called only through the brain router (hub/brain/models.py), so every call is costed in
+`ai_runs`. Every AI step has a plain fallback: the alert line never waits for a model at all, the summary
 falls back to a sentence built here, and search falls back to the word rules.
 
 A person only ever hears about the cameras they may see (`allowed_cameras`): the `cameras` capability and

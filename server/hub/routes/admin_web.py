@@ -1554,8 +1554,15 @@ async def status_json(request: Request, h: Hub = Depends(hub)) -> JSONResponse:
 
         ff = shutil.which("ffmpeg")
         try:
-            ver = subprocess.run([ff, "-version"], capture_output=True, text=True, timeout=5).stdout.splitlines()[0] \
-                if ff else "not installed"
+            ver = (
+                (
+                    await asyncio.to_thread(
+                        subprocess.run, [ff, "-version"], capture_output=True, text=True, timeout=5
+                    )
+                ).stdout.splitlines()[0]
+                if ff
+                else "not installed"
+            )
         except Exception as exc:  # noqa: BLE001
             ver = f"failed: {type(exc).__name__}"
         dl = getattr(h, "downloads", None)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import logging
+import threading
 import time
 from typing import Any
 
@@ -24,6 +25,10 @@ from .deps import caller_ip, error, hub
 log = logging.getLogger("hub.tvxtream")
 
 router = APIRouter(tags=["tv"])
+
+KID_EPISODES = "tv.xtream.kid_episodes"  # + ":<provider>", see _learned_episodes
+KID_SHOWS_MAX = 400
+_LEARNING = threading.Lock()
 
 
 def _who(request: Request, h: Hub, username: str | None, password: str | None) -> tuple[str, str, dict[str, Any]]:
@@ -161,6 +166,130 @@ def _packed(request: Request, body: bytes, packed: bytes | None = None) -> Respo
     return Response(body, media_type="application/json", headers=headers)
 
 
+def _kid_sets_cache(h: Hub) -> dict[tuple[str, tuple[str, ...]], tuple[float, dict[str, set[str]]]]:
+    return h.__dict__.setdefault("_xtream_kid_sets", {})
+
+
+async def _whole_or_ask(h: Hub, provider: str, action: str) -> bytes:
+    if action in tvxtream.SHELF_ACTIONS:
+        shelved = await _whole(h, provider, action)
+        if shelved is not None:
+            return await asyncio.to_thread(shelved.body)
+    return await _ask(h, provider, action, {})
+
+
+def _kid_episode(h: Hub, provider: str, episode: str, series_ids: set[str]) -> bool:
+    """Whether this episode belongs to one of the kids' shows. Looked up on each press, so an episode the hub has just
+    read plays at once: first in the hub's saved pages, then in the pages a kids' TV asked for."""
+    try:
+        row = h.tv_catalog.episode(f"ep:{provider}:{episode}")
+    except Exception:  # noqa: BLE001 - fail closed if the saved pages cannot be read
+        row = None
+    if row and str(row.get("series_id") or "").removeprefix(f"series:{provider}:") in series_ids:
+        return True
+    learned = _learned_episodes(h, provider)
+    return any(episode in learned[sid] for sid in learned.keys() & series_ids)
+
+
+def _learned_episodes(h: Hub, provider: str) -> dict[str, list[str]]:
+    """{show: its episodes}, from the show pages kids' TVs asked for. Saved, so a hub restart doesn't refuse them."""
+    kept = h.db.kv_get(f"{KID_EPISODES}:{provider}")
+    return kept if isinstance(kept, dict) else {}
+
+
+async def _kid_sets(h: Hub, provider: str) -> dict[str, set[str]]:
+    """Allowed raw provider IDs for a kids' TV, cached in memory for tvxtream.KEPT_S."""
+    catalog = h.tv_catalog
+    kid_names = tuple(sorted(catalog._kid_names()))
+    cache_key = (provider, kid_names)
+    cache = _kid_sets_cache(h)
+    now = time.time()
+    hit = cache.get(cache_key)
+    if hit is not None and now - hit[0] < tvxtream.KEPT_S:
+        return hit[1]
+
+    from fastapi.exceptions import HTTPException
+
+    ok = True
+    sets: dict[str, set[str]] = {
+        "live_ids": set(),
+        "epg_ids": set(),
+        "vod_ids": set(),
+        "series_ids": set(),
+    }
+
+    async def allowed_rows(cat_action: str, list_action: str) -> list[dict[str, Any]]:
+        nonlocal ok
+        try:
+            cat_body = await _whole_or_ask(h, provider, cat_action)
+            list_body = await _whole_or_ask(h, provider, list_action)
+        except HTTPException:
+            ok = False
+            return []
+        return await asyncio.to_thread(_filter_kid_rows, catalog, cat_body, list_body)
+
+    live_rows = await allowed_rows("get_live_categories", "get_live_streams")
+    for row in live_rows:
+        sid = row.get("stream_id")
+        if sid is not None and str(sid):
+            sets["live_ids"].add(str(sid))
+        epg = str(row.get("epg_channel_id") or "").strip()
+        if epg:
+            sets["epg_ids"].add(epg)
+
+    vod_rows = await allowed_rows("get_vod_categories", "get_vod_streams")
+    for row in vod_rows:
+        sid = row.get("stream_id")
+        if sid is not None and str(sid):
+            sets["vod_ids"].add(str(sid))
+
+    series_rows = await allowed_rows("get_series_categories", "get_series")
+    for row in series_rows:
+        sid = row.get("series_id")
+        if sid is not None and str(sid):
+            sets["series_ids"].add(str(sid))
+
+    if ok:
+        cache[cache_key] = (now, sets)
+    return sets
+
+
+def _filter_kid_rows(catalog: Any, cat_body: bytes, list_body: bytes) -> list[dict[str, Any]]:
+    import json
+
+    try:
+        cats = json.loads(cat_body)
+    except ValueError:
+        return []
+    if not isinstance(cats, list):
+        return []
+    kid_ids = {str(row.get("category_id")) for row in cats if isinstance(row, dict)
+               and catalog._is_kids(str(row.get("category_name") or ""))}
+    if not kid_ids:
+        return []
+    filtered = tvxtream.kids_only(list_body, kid_ids, categories=False)
+    try:
+        rows = json.loads(filtered)
+    except ValueError:
+        return []
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _record_kid_episodes(h: Hub, provider: str, series_id: str, body: bytes) -> None:
+    eids = sorted(tvxtream.episode_ids_from_info(body))
+    if not eids:
+        return
+    with _LEARNING:
+        learned = dict(_learned_episodes(h, provider))
+        if learned.get(series_id) == eids:
+            return
+        learned.pop(series_id, None)
+        learned[series_id] = eids  # the newest last, so the oldest shows go first when there are too many
+        for old in list(learned)[:-KID_SHOWS_MAX]:
+            del learned[old]
+        h.db.kv_set(f"{KID_EPISODES}:{provider}", learned)
+
+
 @router.get("/player_api.php")
 async def player_api(request: Request, username: str | None = None, password: str | None = None,
                      action: str | None = None, h: Hub = Depends(hub)) -> Response:
@@ -169,8 +298,20 @@ async def player_api(request: Request, username: str | None = None, password: st
         raise error(400, "bad_request", "The hub doesn't pass that on")
     params = {name: str(request.query_params[name])[:40] for name in tvxtream.ACTIONS[action]
               if request.query_params.get(name)}
-    kids = tv.get("profile") == "kids" and action is not None and (
+    is_kids_tv = tv.get("profile") == "kids"
+    kids = is_kids_tv and action is not None and (
         action in tvxtream.KIDS_LISTS or action.endswith("_categories"))
+    kid_sets: dict[str, set[str]] | None = None
+    if is_kids_tv and action in ("get_vod_info", "get_series_info", "get_short_epg", "get_simple_data_table"):
+        kid_sets = await _kid_sets(h, provider)
+        if action == "get_vod_info" and str(params.get("vod_id") or "") not in kid_sets["vod_ids"]:
+            raise error(404, "not_found", "That title isn't on a kids' TV")
+        if action == "get_series_info" and str(params.get("series_id") or "") not in kid_sets["series_ids"]:
+            raise error(404, "not_found", "That show isn't on a kids' TV")
+        if action in ("get_short_epg", "get_simple_data_table") and (
+            str(params.get("stream_id") or "") not in kid_sets["live_ids"]
+        ):
+            return _packed(request, b'{"epg_listings":[]}')
     if action in tvxtream.SHELF_ACTIONS and not params:
         shelved = await _whole(h, provider, action)
         if shelved is not None:
@@ -190,6 +331,9 @@ async def player_api(request: Request, username: str | None = None, password: st
         out = await asyncio.to_thread(tvxtream.scrub, body, user, real, own_user, own_password)
         if kids:
             out = await _kids(h, provider, action, out)
+        elif is_kids_tv and action == "get_series_info":
+            sid = str(params.get("series_id") or "")
+            await asyncio.to_thread(_record_kid_episodes, h, provider, sid, out)
     return await _reply(request, out)
 
 
@@ -208,7 +352,11 @@ async def _kids(h: Hub, provider: str, action: str, body: bytes) -> bytes:
     if categories == action:
         listed = body
     else:
-        listed = shelved.body() if shelved is not None else await _ask(h, provider, categories, {})
+        listed = (
+            await asyncio.to_thread(shelved.body)
+            if shelved is not None
+            else await _ask(h, provider, categories, {})
+        )
     try:
         rows = json.loads(listed)
     except ValueError:
@@ -222,7 +370,7 @@ async def _kids(h: Hub, provider: str, action: str, body: bytes) -> bytes:
 @router.get("/xmltv.php")
 async def xmltv(request: Request, username: str | None = None, password: str | None = None,
                 h: Hub = Depends(hub)) -> Response:
-    _install, provider, _tv = _who(request, h, username, password)
+    _install, provider, tv = _who(request, h, username, password)
     try:
         server, user, real = await asyncio.to_thread(tvxtream.provider_login, h, provider)
     except tvxtream.XtreamError as exc:
@@ -240,6 +388,16 @@ async def xmltv(request: Request, username: str | None = None, password: str | N
         await client.aclose()
         raise error(502, "unavailable", f"The provider's guide answered {upstream.status_code}.")
 
+    if tv.get("profile") == "kids":
+        try:
+            raw = await upstream.aread()
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+        sets = await _kid_sets(h, provider)
+        filtered = await asyncio.to_thread(tvxtream.kids_xmltv, raw, sets["epg_ids"])
+        return Response(filtered, media_type="application/xml", headers={"Cache-Control": "no-store"})
+
     async def body():
         try:
             async for chunk in upstream.aiter_bytes(1 << 16):
@@ -254,10 +412,18 @@ async def xmltv(request: Request, username: str | None = None, password: str | N
 
 async def _redirect(request: Request, h: Hub, folder: str, username: str, password: str, name: str,
                     shift: tuple[str, str] | None = None) -> Response:
-    install_id, provider, _tv = _who(request, h, username, password)
+    install_id, provider, tv = _who(request, h, username, password)
     stream, dot, ext = name.rpartition(".")
     if not dot or not stream or "/" in stream or ".." in stream or ext.lower() not in tvxtream.EXTENSIONS:
         raise error(404, "not_found", "That stream isn't here")
+    if tv.get("profile") == "kids":
+        sets = await _kid_sets(h, provider)
+        if folder == "series":
+            allowed = await asyncio.to_thread(_kid_episode, h, provider, stream, sets["series_ids"])
+        else:
+            allowed = stream in (sets["vod_ids"] if folder == "movie" else sets["live_ids"])
+        if not allowed:
+            raise error(404, "not_found", "That stream isn't on a kids' TV")
     ref = tvxtream.stream_ref(folder, provider, stream)
     held = await asyncio.to_thread(lease, h, ref, install_id)
     if held is None:

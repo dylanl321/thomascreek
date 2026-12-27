@@ -171,3 +171,38 @@ def test_the_addresses_of_the_devices_go_to_grown_ups_only(people, site):
     assert [f["path"] for f in part["files"]] == ["app.js", "img/rack.jpg", "index.html"]
     assert part["version"] != full["version"]
     assert kid.client.get(at, headers=kid.h).status_code == 404
+
+
+def test_concurrent_file_fetches_share_one_lock_and_clean_up(hub, site, monkeypatch):
+    async def run() -> None:
+        target = sha(site.files["img/rack.jpg"])
+        await hub.house_guide.listing()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        fetches = 0
+        orig_request = site.request
+
+        async def slow_request(method: str, path: str, **kw: Any) -> httpx.Response:
+            nonlocal fetches
+            if path == "/img/rack.jpg":
+                fetches += 1
+                started.set()
+                await release.wait()
+            return await orig_request(method, path, **kw)
+
+        monkeypatch.setattr(hub.house_guide, "request", slow_request)
+        t1 = asyncio.create_task(hub.house_guide.file(target))
+        await started.wait()
+        t2 = asyncio.create_task(hub.house_guide.file(target))
+        await asyncio.sleep(0)
+        assert hub.house_guide._fetching_refs[target] == 2
+        release.set()
+        t3 = asyncio.create_task(hub.house_guide.file(target))
+        results = await asyncio.gather(t1, t2, t3)
+        assert fetches == 1
+        assert all(data == site.files["img/rack.jpg"] for data, _ in results)
+        assert not hub.house_guide._fetching
+        assert not hub.house_guide._fetching_refs
+
+    asyncio.run(run())
+

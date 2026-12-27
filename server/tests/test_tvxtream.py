@@ -234,3 +234,209 @@ def test_a_list_that_carries_the_login_is_never_kept_on_disk(hub, home_client):
                                                          "action": "get_live_streams"})
         assert PASSWORD not in got.text and f"/live/{user}/{password}/1.ts" in got.text
     assert not list((hub.tv_app.dir / "xtream_lists").glob("*.json.gz"))
+
+
+def test_a_kids_tv_is_filtered_on_info_epg_xmltv_and_streams(hub, home_client):
+    user, password = _ready(hub, home_client, KID_TV, profile="kids")
+    adult_user, adult_pw = _ready(hub, home_client, TV_ID, profile="adult")
+    live_cats = [{"category_id": "1", "category_name": "News"}, {"category_id": "2", "category_name": "Kids"}]
+    live_streams = [
+        {"stream_id": 10, "name": "News Live", "category_id": "1", "epg_channel_id": "news.tv"},
+        {"stream_id": 11, "name": "Cartoon Live", "category_id": "2", "epg_channel_id": "kids.tv"},
+    ]
+    vod_cats = [{"category_id": "10", "category_name": "Horror"}, {"category_id": "20", "category_name": "Kids"}]
+    vod_streams = [
+        {"stream_id": 100, "name": "Scary Film", "category_id": "10"},
+        {"stream_id": 101, "name": "Fun Film", "category_id": "20"},
+    ]
+    series_cats = [{"category_id": "30", "category_name": "Drama"}, {"category_id": "40", "category_name": "Kids"}]
+    series_list = [
+        {"series_id": 200, "name": "Adult Show", "category_id": "30"},
+        {"series_id": 201, "name": "Kids Show", "category_id": "40"},
+    ]
+    xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<tv>'
+        '<channel id="news.tv"><display-name>News</display-name></channel>'
+        '<channel id="kids.tv"><display-name>Kids</display-name></channel>'
+        '<programme channel="news.tv" start="20261201" stop="20261202"><title>Late News</title></programme>'
+        '<programme channel="kids.tv" start="20261201" stop="20261202"><title>Cartoons</title></programme>'
+        '</tv>'
+    )
+
+    def api_reply(request: httpx.Request) -> httpx.Response:
+        action = request.url.params.get("action")
+        if action == "get_live_categories":
+            return httpx.Response(200, json=live_cats)
+        if action == "get_live_streams":
+            return httpx.Response(200, json=live_streams)
+        if action == "get_vod_categories":
+            return httpx.Response(200, json=vod_cats)
+        if action == "get_vod_streams":
+            return httpx.Response(200, json=vod_streams)
+        if action == "get_series_categories":
+            return httpx.Response(200, json=series_cats)
+        if action == "get_series":
+            return httpx.Response(200, json=series_list)
+        if action == "get_vod_info":
+            return httpx.Response(200, json={"info": {"name": f"vod-{request.url.params['vod_id']}"}})
+        if action == "get_series_info":
+            sid = request.url.params["series_id"]
+            ep_id = "701" if sid == "201" else "700"
+            return httpx.Response(
+                200, json={"episodes": {"1": [{"id": ep_id, "title": "Ep 1"}]}, "info": {"name": sid}}
+            )
+        return httpx.Response(200, json={"epg_listings": [{"title": f"epg-{request.url.params['stream_id']}"}]})
+
+    # Seed one episode from the hub catalog for the allowed kids series (702) and one for adult series (799).
+    details = hub.tv_catalog._details()
+    details["episodes"]["ep:thomas-creek:702"] = {"id": "ep:thomas-creek:702", "series_id": "series:thomas-creek:201"}
+    details["episodes"]["ep:thomas-creek:799"] = {"id": "ep:thomas-creek:799", "series_id": "series:thomas-creek:200"}
+
+    def xml_reply(_r: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=xml, headers={"content-type": "application/xml"})
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{SERVER}/player_api.php").side_effect = api_reply
+        mock.get(f"{SERVER}/xmltv.php").side_effect = xml_reply
+
+        # get_vod_info
+        bad_vod = home_client.get(
+            "/player_api.php",
+            params={"username": user, "password": password, "action": "get_vod_info", "vod_id": "100"},
+        )
+        assert bad_vod.status_code == 404
+        ok_vod = home_client.get(
+            "/player_api.php",
+            params={"username": user, "password": password, "action": "get_vod_info", "vod_id": "101"},
+        )
+        assert ok_vod.status_code == 200 and ok_vod.json()["info"]["name"] == "vod-101"
+
+        # get_series_info (also learns episode 701)
+        bad_sr = home_client.get(
+            "/player_api.php",
+            params={"username": user, "password": password, "action": "get_series_info", "series_id": "200"},
+        )
+        assert bad_sr.status_code == 404
+        ok_sr = home_client.get(
+            "/player_api.php",
+            params={"username": user, "password": password, "action": "get_series_info", "series_id": "201"},
+        )
+        assert ok_sr.status_code == 200 and ok_sr.json()["info"]["name"] == "201"
+
+        # get_short_epg and get_simple_data_table
+        for epg_action in ("get_short_epg", "get_simple_data_table"):
+            blocked = home_client.get(
+                "/player_api.php",
+                params={"username": user, "password": password, "action": epg_action, "stream_id": "10"},
+            )
+            assert blocked.status_code == 200 and blocked.json() == {"epg_listings": []}
+            allowed = home_client.get(
+                "/player_api.php",
+                params={"username": user, "password": password, "action": epg_action, "stream_id": "11"},
+            )
+            assert allowed.status_code == 200 and allowed.json()["epg_listings"][0]["title"] == "epg-11"
+
+        # xmltv.php: kids get only kids.tv; adult keeps full guide
+        kid_xml = home_client.get("/xmltv.php", params={"username": user, "password": password})
+        assert kid_xml.status_code == 200
+        assert "kids.tv" in kid_xml.text and "Cartoons" in kid_xml.text
+        assert "news.tv" not in kid_xml.text and "Late News" not in kid_xml.text
+        adult_xml = home_client.get("/xmltv.php", params={"username": adult_user, "password": adult_pw})
+        assert adult_xml.status_code == 200 and "news.tv" in adult_xml.text and "kids.tv" in adult_xml.text
+
+        # Streams: blocked before any lease is taken for adult/unknown IDs
+        assert home_client.get(f"/live/{user}/{password}/10.ts", follow_redirects=False).status_code == 404
+        bad_shift = home_client.get(
+            f"/timeshift/{user}/{password}/60/2026-12-02:20-00/10.ts", follow_redirects=False
+        )
+        assert bad_shift.status_code == 404
+        assert home_client.get(f"/movie/{user}/{password}/100.mp4", follow_redirects=False).status_code == 404
+        assert home_client.get(f"/series/{user}/{password}/700.mkv", follow_redirects=False).status_code == 404
+        assert home_client.get(f"/series/{user}/{password}/799.mkv", follow_redirects=False).status_code == 404
+        assert not [r for r in (hub.db.kv_get(KV_SESSIONS) or []) if r["tv"] == KID_TV]
+
+        # Allowed streams redirect normally
+        assert home_client.get(f"/live/{user}/{password}/11.ts", follow_redirects=False).status_code == 302
+        ok_shift = home_client.get(
+            f"/timeshift/{user}/{password}/60/2026-12-02:20-00/11.ts", follow_redirects=False
+        )
+        assert ok_shift.status_code == 302
+        assert home_client.get(f"/movie/{user}/{password}/101.mp4", follow_redirects=False).status_code == 302
+        assert home_client.get(f"/series/{user}/{password}/701.mkv", follow_redirects=False).status_code == 302
+        assert home_client.get(f"/series/{user}/{password}/702.mkv", follow_redirects=False).status_code == 302
+
+    # Unparseable XMLTV or empty epg_ids yields empty <tv></tv>
+    assert b"<tv></tv>" in tvxtream.kids_xmltv(b"<broken", {"kids.tv"})
+    assert b"<tv></tv>" in tvxtream.kids_xmltv(xml.encode(), set())
+
+
+def _kids_shows(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={
+        "get_series_categories": [{"category_id": "30", "category_name": "Drama"},
+                                  {"category_id": "40", "category_name": "Kids"}],
+        "get_series": [{"series_id": 200, "name": "Adult Show", "category_id": "30"},
+                       {"series_id": 201, "name": "Kids Show", "category_id": "40"}],
+        "get_series_info": {"episodes": {"1": [{"id": "701", "title": "Ep 1"}]}},
+    }.get(str(request.url.params.get("action")), []))
+
+
+def test_an_episode_the_hub_reads_later_plays_at_once_on_a_kids_tv(hub, home_client):
+    user, password = _ready(hub, home_client, KID_TV, profile="kids")
+
+    def press(episode: int) -> int:
+        return home_client.get(f"/series/{user}/{password}/{episode}.mkv", follow_redirects=False).status_code
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{SERVER}/player_api.php").side_effect = _kids_shows
+        assert press(900) == 404  # nobody has read the show yet; the kids' lists are kept from here on
+        hub.tv_catalog.store_series({"episodes": {"1": [{"id": 900}]}}, "series:thomas-creek:201")
+        hub.tv_catalog.store_series({"episodes": {"1": [{"id": 901}]}}, "series:thomas-creek:200")
+        assert press(900) == 302
+        assert press(901) == 404
+
+
+def test_a_kids_tvs_episodes_are_still_known_after_a_hub_restart(hub, home_client):
+    user, password = _ready(hub, home_client, KID_TV, profile="kids")
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{SERVER}/player_api.php").side_effect = _kids_shows
+        assert home_client.get("/player_api.php", params={
+            "username": user, "password": password, "action": "get_series_info", "series_id": "201"}).status_code == 200
+        for name in [n for n in hub.__dict__ if n.startswith("_xtream_")]:
+            del hub.__dict__[name]  # what a restart forgets
+        got = home_client.get(f"/series/{user}/{password}/701.mkv", follow_redirects=False)
+        assert got.status_code == 302
+
+
+def test_xtream_key_lives_in_vault_and_migrates_from_legacy_kv(hub):
+    # Fresh key lands in vault, not SQLite kv.
+    pw1 = tvxtream.password_for(hub, TV_ID, "thomas-creek")
+    assert hub.vault.has(tvxtream.KEY)
+    assert not hub.db.kv_get(tvxtream.KEY)
+    assert tvxtream.password_for(hub, TV_ID, "thomas-creek") == pw1
+
+    # Legacy key in SQLite kv migrates seamlessly into vault with identical derived passwords.
+    legacy = "a" * 64
+    hub.vault.delete(tvxtream.KEY)
+    hub.db.kv_set(tvxtream.KEY, legacy)
+    migrated_pw = tvxtream.password_for(hub, TV_ID, "thomas-creek")
+    assert hub.vault.get(tvxtream.KEY) == legacy
+    assert hub.db.kv_get(tvxtream.KEY) == ""
+    assert tvxtream.password_for(hub, TV_ID, "thomas-creek") == migrated_pw
+
+
+def test_shelf_put_cleans_up_temp_files_on_failure(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    shelf = tvxtream.Shelf(tmp_path / "shelf")
+
+    def boom(_self, _target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    try:
+        shelf.put("thomas-creek", "get_vod_streams", b"[]")
+    except OSError:
+        pass
+    assert not list((tmp_path / "shelf").glob("*.part"))
+

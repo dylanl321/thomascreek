@@ -455,7 +455,10 @@ def feed_only(app: Any) -> Any:
             return
         await send({"type": "http.response.start", "status": 404,
                     "headers": [(b"content-type", b"text/plain"), (b"cache-control", b"no-store")]})
-        await send({"type": "http.response.body", "body": b"Only the Threadfin feed is served on this port.\n"})
+        await send({
+            "type": "http.response.body",
+            "body": b"Only the Threadfin and TV feeds are served on this port.\n",
+        })
 
     return serve
 
