@@ -124,19 +124,31 @@ final class HouseGuide {
     }
 
     /// Breaker names, answers and wires people added, as the page's own JSON. The last copy when home can't be reached.
-    func notes() async throws -> String {
-        do {
-            let d = try await HubClient.shared.raw("GET", "/v1/house-guide/notes")
-            guard let all = try JSONSerialization.jsonObject(with: d) as? [String: Any], let n = all["notes"] else {
-                throw HubClient.HubError.unreachable
+    /// `quick`: a page that is just opening waits at most a second for home, then starts from the saved copy.
+    func notes(quick: Bool = false) async throws -> String {
+        let saved = OfflineCache.loadFile(Self.notesFile, kind: .kept, category: .house).map { String(decoding: $0, as: UTF8.self) }
+        guard quick, let saved else {
+            do { return try await freshNotes() } catch {
+                guard let saved else { throw error }
+                return saved
             }
-            let out = try JSONSerialization.data(withJSONObject: n)
-            OfflineCache.storeFile(out, name: Self.notesFile, kind: .kept, category: .house)
-            return String(decoding: out, as: UTF8.self)
-        } catch {
-            guard let d = OfflineCache.loadFile(Self.notesFile, kind: .kept, category: .house) else { throw error }
-            return String(decoding: d, as: UTF8.self)
         }
+        let answer = Answer()
+        Task { answer.text = try? await self.freshNotes(); answer.done = true }
+        for _ in 0..<10 where !answer.done { try? await Task.sleep(for: .milliseconds(100)) }
+        return answer.text ?? saved
+    }
+
+    @MainActor private final class Answer { var text: String?; var done = false }
+
+    private func freshNotes() async throws -> String {
+        let d = try await HubClient.shared.raw("GET", "/v1/house-guide/notes")
+        guard let all = try JSONSerialization.jsonObject(with: d) as? [String: Any], let n = all["notes"] else {
+            throw HubClient.HubError.unreachable
+        }
+        let out = try JSONSerialization.data(withJSONObject: n)
+        OfflineCache.storeFile(out, name: Self.notesFile, kind: .kept, category: .house)
+        return String(decoding: out, as: UTF8.self)
     }
 
     func change(_ method: String, _ item: String, _ body: String?) async throws {
@@ -233,6 +245,7 @@ private struct GuideWeb: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         private let list: HouseGuideList
+        private var opened = false
         init(_ list: HouseGuideList) { self.list = list }
 
         func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
@@ -278,7 +291,10 @@ private struct GuideWeb: UIViewRepresentable {
             let item = (m["item"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             do {
                 switch method {
-                case "GET": return (try await HouseGuide.shared.notes(), nil)
+                case "GET":
+                    let first = !opened
+                    opened = true
+                    return (try await HouseGuide.shared.notes(quick: first), nil)
                 case "PUT", "DELETE":
                     guard item.range(of: "^(answers|links|edits)/[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else {
                         return (nil, "bad call")
