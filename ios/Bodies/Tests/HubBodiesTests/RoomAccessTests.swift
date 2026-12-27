@@ -1,7 +1,17 @@
 import XCTest
 @testable import HubBodies
 
-final class RoomLightTests: XCTestCase {
+final class RoomAccessTests: XCTestCase {
+    func testDoorControlsDoNotImplyActivityAccess() {
+        var me = Me(person: Person(id: "test", name: "Test profile"), role: .adult, capabilities: ["doors"])
+        XCTAssertFalse(me.canReadDoorHistory)
+        me.capabilities.append("activity")
+        XCTAssertTrue(me.canReadDoorHistory)
+        me.role = .admin
+        me.capabilities = ["doors"]
+        XCTAssertFalse(me.canReadDoorHistory)
+    }
+
     func testOnlyAvailableLightsWithHubPermissionJoinTheRoomAction() throws {
         let data = Data("""
         [

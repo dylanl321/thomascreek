@@ -177,6 +177,8 @@ struct Me: Codable, Hashable {
     }
 
     func can(_ c: Capability) -> Bool { role == .admin || capabilities.contains(c.rawValue) }
+    /// Reading history is separate from operating doors. Respect the hub's explicit grants and denials.
+    var canReadDoorHistory: Bool { capabilities.contains(Capability.activity.rawValue) }
     var style: UIStyle { person.uiStyle ?? (role == .child ? .kid : .standard) }
     var firstName: String { String(person.name.split(separator: " ").first ?? Substring(person.name)) }
 }

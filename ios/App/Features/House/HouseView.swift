@@ -300,8 +300,10 @@ struct DoorsView: View {
                     }
                 }
                 Text("Opening or unlocking asks for Face ID every time.").font(.footnote).foregroundStyle(Theme.dim).padding(.horizontal, 4)
-                SectionHeader("Recent")
-                DoorHistory()
+                if let me = store.me, me.canReadDoorHistory {
+                    SectionHeader("Recent")
+                    DoorHistory().id(me.person.id)
+                }
             }
             .screen()
         }
