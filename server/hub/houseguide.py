@@ -35,6 +35,8 @@ MIRROR_EVERY_S = 1800.0
 MAX_FILE = 20 << 20
 MAX_FILES = 600
 MAX_ITEM = 20_000
+# Addresses and sign-in pages of the house's devices, cameras included. Only grown-ups get this file.
+GROWN_UPS_ONLY = frozenset({"addresses.json"})
 
 
 class GuideError(Exception):
@@ -99,8 +101,8 @@ class HouseGuide(Adapter):
             raise GuideError(503, "guide_away", "The house guide can't be reached right now") from None
 
     # -- what a phone asks for ------------------------------------------------------------------------------
-    async def listing(self) -> dict[str, Any]:
-        """Every file with its hash. `version` changes when any file does."""
+    async def listing(self, grown_up: bool = True) -> dict[str, Any]:
+        """Every file this person may have, with its hash. `version` changes when any of them does."""
         async with self._lock:
             if not self._files or time.monotonic() - self._listed > LIST_TTL_S:
                 try:
@@ -117,15 +119,17 @@ class HouseGuide(Adapter):
             if not self._files:
                 raise GuideError(503, "guide_away", "The house guide can't be reached right now")
             files = self._files
-        items = [{"path": n, "sha": sha, "bytes": size} for n, (sha, size) in sorted(files.items())]
+        items = [{"path": n, "sha": sha, "bytes": size} for n, (sha, size) in sorted(files.items())
+                 if grown_up or n not in GROWN_UPS_ONLY]
         version = hashlib.sha256(json.dumps(items).encode()).hexdigest()[:16]
         return {"title": self.title, "version": version, "bytes": sum(i["bytes"] for i in items), "files": items}
 
-    async def file(self, sha: str) -> tuple[bytes, str]:
+    async def file(self, sha: str, grown_up: bool = True) -> tuple[bytes, str]:
         """One listed file by its hash, and its name. Checked against the hash before it is kept or handed out."""
         if not self._files:
             await self.listing()
-        name = next((n for n, (h, _) in self._files.items() if h == sha), None)
+        name = next((n for n, (h, _) in self._files.items()
+                     if h == sha and (grown_up or n not in GROWN_UPS_ONLY)), None)
         if name is None:
             raise GuideError(404, "not_found", "That page is not in the house guide any more")
         try:

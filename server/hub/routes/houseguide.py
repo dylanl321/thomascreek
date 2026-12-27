@@ -14,10 +14,11 @@ from .deps import Caller, caller, error, hub
 router = APIRouter(prefix="/v1/house-guide", tags=["house guide"])
 
 READERS = ("admin", "adult", "child")
+GROWN_UPS = ("admin", "adult")
 
 
 def _guide(h: Hub, c: Caller, change: bool = False) -> HouseGuide:
-    if c.subject.role not in (("admin", "adult") if change else READERS):
+    if c.subject.role not in (GROWN_UPS if change else READERS):
         raise error(403, "forbidden", "Only a grown-up can change the house guide" if change
                     else "Not available for this person")
     if not h.house_guide.enabled:
@@ -29,7 +30,8 @@ def _guide(h: Hub, c: Caller, change: bool = False) -> HouseGuide:
 async def listing(h: Hub = Depends(hub), c: Caller = Depends(caller)) -> dict[str, Any]:
     g = _guide(h, c)
     try:
-        return {**await g.listing(), "can_edit": c.subject.role in ("admin", "adult")}
+        grown_up = c.subject.role in GROWN_UPS
+        return {**await g.listing(grown_up), "can_edit": grown_up}
     except GuideError as exc:
         raise error(exc.status, exc.error, exc.message) from None
 
@@ -38,7 +40,7 @@ async def listing(h: Hub = Depends(hub), c: Caller = Depends(caller)) -> dict[st
 async def file(sha: str, h: Hub = Depends(hub), c: Caller = Depends(caller)) -> Response:
     g = _guide(h, c)
     try:
-        data, name = await g.file(sha)
+        data, name = await g.file(sha, c.subject.role in GROWN_UPS)
     except GuideError as exc:
         raise error(exc.status, exc.error, exc.message) from None
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
