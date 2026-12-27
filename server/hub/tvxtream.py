@@ -225,6 +225,23 @@ def kids_only(body: bytes, kid_categories: set[str], *, categories: bool) -> byt
     return json.dumps(kept).encode()
 
 
+def kids_rated(body: bytes, provider: str, action: str, allowed: set[str], certs: Any) -> bytes:
+    """The rows of a kids' list this level allows. A provider files teen series under its kids' category too, so
+    each film and series is judged by its age rating like everywhere else (`kidratings.allows_item`)."""
+    from .kidratings import allows_item
+
+    films, shows = ("movie", "stream_id", "vod"), ("series", "series_id", "series")
+    kind, id_field, prefix = {"get_vod_streams": films, "get_series": shows}.get(action, ("live", "stream_id", "live"))
+    kept = []
+    for row in json.loads(body):
+        year = row.get("year") or row.get("releaseDate") or row.get("release_date")
+        item = {"id": f"{prefix}:{provider}:{row.get(id_field)}", "kind": kind, "name": row.get("name"), "year": year,
+                "rating": row.get("rating"), "tmdb": row.get("tmdb") or row.get("tmdb_id")}
+        if allows_item(allowed, item, certs):
+            kept.append(row)
+    return json.dumps(kept).encode()
+
+
 def kids_xmltv(body: bytes, epg_ids: set[str]) -> bytes:
     """Filter an XMLTV guide to only channels and programmes whose id is in epg_ids."""
     import xml.etree.ElementTree as ET
