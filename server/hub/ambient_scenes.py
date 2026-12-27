@@ -468,10 +468,23 @@ class Scenes:
             pool = [self._out(v, clips) for c in CATEGORIES for v in self._scenes(c["id"], saved, child=True)]
         ready = [i for i in pool if i["state"] == "ready" and not self._black(i, clips)]
         if not ready:
-            return None
+            # The day the season's category changes, its clips are still being saved: until then another saved scene.
+            return self._stand_in(now, saved, clips)
         if choice == "shuffle":
             return ready[(now.timetuple().tm_yday * 24 + now.hour) % len(ready)]
         return ready[0]
+
+    def _stand_in(self, now: datetime, saved: dict[str, Any], clips: dict[str, Any]) -> dict[str, Any] | None:
+        """A saved scene that still fits: this season's other categories, the hub's shelves, then this season's holiday.
+        Never another season's: a summer night doesn't get the Christmas cabin."""
+        from .ambient import season_of
+
+        fits = [c for c in CATEGORIES if season_of(now) in c["seasons"]]
+        pool = [v for c in fits if not c["holidays"] for v in self._scenes(c["id"], saved, child=True)]
+        pool += [v for s in self.ai_shelves(child=True) for v in s["items"]]
+        pool += [v for c in fits if c["holidays"] for v in self._scenes(c["id"], saved, child=True)]
+        items = (self._out(v, clips) for v in pool)
+        return next((i for i in items if i["state"] == "ready" and not self._black(i, clips)), None)
 
     # -- search ---------------------------------------------------------------
     async def search(self, q: str, child: bool = False, long_only: bool = False) -> list[dict[str, Any]]:

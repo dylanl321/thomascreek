@@ -261,3 +261,21 @@ def test_the_hub_looks_at_a_saved_clip(tmp_path):
     assert asyncio.run(_is_dark(fades, 5)) is True
     (tmp_path / "broken.mp4").write_bytes(b"x")
     assert asyncio.run(_is_dark(tmp_path / "broken.mp4", 5)) is None
+
+
+def test_an_idle_tv_has_a_scene_on_the_day_the_category_changes(hub, tmp_path, monkeypatch):
+    scenes = hub.ambient.scenes
+    monkeypatch.setattr(type(scenes), "root", property(lambda self: tmp_path))
+    _fill(hub, datetime(2026, 12, 18, 20, tzinfo=TZ))
+    hub.db.kv_set(KV_CLIPS, {"cabinJazz02": {"status": "ready", "dark": False}})
+    (tmp_path / "cabinJazz02.mp4").write_bytes(b"x")
+    after = datetime(2026, 12, 27, 0, 5, tzinfo=TZ)
+    assert season_category(after) == "fireplace"
+    assert scenes.idle_scene(None, after)["id"] == "cabinJazz02"       # nothing saved for the fireplace yet
+    assert scenes.idle_scene(None, datetime(2026, 7, 4, tzinfo=TZ)) is None
+    # The hub asks for the new category's clips by itself, and shows them once they are there.
+    scenes.auto_save(after)
+    assert hub.db.kv_get(KV_CLIPS)["fireplace01"]["status"] == "queued"
+    hub.db.kv_set(KV_CLIPS, {v: {"status": "ready", "dark": False} for v in ("cabinJazz02", "fireplace01")})
+    (tmp_path / "fireplace01.mp4").write_bytes(b"x")
+    assert scenes.idle_scene(None, after)["id"] == "fireplace01"
