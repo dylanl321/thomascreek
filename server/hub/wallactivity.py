@@ -210,10 +210,19 @@ class WallActivity:
     def over(self) -> None:
         """Somebody pressed Stop: no waiting for a next episode, the wall is the room's own again."""
         self._over = time.time()
+        self.hub.bus.publish({"type": "wall_screen", "data": {"reason": "activity"}})
 
     def gives_way(self, player: str) -> bool:
         """It is paused, and the projector shows a console that is on."""
         return player in self._paused and self.hub.wall_picture.console_up() and self.console("") is not None
+
+    def _dark(self, home: dict[str, Any]) -> bool:
+        """This room watches on the projector and its lamp is off: whatever a box behind it says, nobody sees it.
+        A film the wall is starting right now is still waiting for the lamp."""
+        params = self.hub.wall_on._params(home) or {}
+        return "projector" in str(params.get("name") or "").casefold() \
+            and self.hub.projector.shown() in ("off", "cooling") \
+            and not self.hub.wall_media.starting()
 
     # ------------------------------------------------------------ which view
 
@@ -240,6 +249,9 @@ class WallActivity:
                 log.warning("wall activity %s: %s", a["when"], type(exc).__name__)
                 continue
             key = (home["id"], i)
+            if a["when"] == "playing" and self._dark(home):
+                self._was_on.pop(key, None)
+                continue
             if on:
                 self._was_on[key] = at
                 found = {"when": a["when"], "screen": a["screen"], "why": why}

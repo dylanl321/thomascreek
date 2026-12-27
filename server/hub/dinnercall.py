@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from .home import iso, kind_for
 from .policy import Subject, Target
+from .tvonnow import on_now
 
 if TYPE_CHECKING:
     from .state import Hub
@@ -62,7 +63,7 @@ def _tvs_playing(h: "Hub", now: float) -> list[dict[str, Any]]:
 
     out = []
     for install_id, tv in h.tv_app.tvs().items():
-        if tv.get("status") != "approved" or not tv.get("playing"):
+        if tv.get("status") != "approved" or on_now(h, tv, now) is None:
             continue
         seen = tvs._seen(h, install_id, tv)
         if not seen or now - seen >= tvs.ONLINE_S or not tv.get("foreground", True):

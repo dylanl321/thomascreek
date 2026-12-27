@@ -20,6 +20,7 @@ from . import tvwho, tvcec, tvfleet
 from .home import iso
 from .tvapp import TvAppError, _position
 from .tvlineup import valid_key
+from .tvonnow import on_now
 
 # A TV counts as online when it has checked in within this window (fleet report, state or config pull).
 ONLINE_S = tvfleet.ONLINE_S
@@ -139,7 +140,7 @@ def summary(h: Any, install_id: str, tv: dict[str, Any], now: float,
         "app_version": version,
         "update_available": bool(latest and version and latest != version),
         "foreground": bool(tv.get("foreground", True)) if online else False,
-        "now_playing": _now_playing(h, tv.get("playing")) if online else None,
+        "now_playing": _now_playing(h, on_now(h, tv, now)) if online else None,
         "last_error": health.get("last_error"),
         "model": fleet.get("model") or tv.get("model"),
         "platform": fleet.get("platform") or "unknown",

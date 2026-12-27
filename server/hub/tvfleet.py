@@ -769,8 +769,7 @@ def _touch(h: Any, install_id: str, now: float) -> None:
     tv = tvs.get(install_id)
     if not tv:
         return
-    tv["last_seen_at"] = now
-    tv["state_at"] = now
+    tv["last_seen_at"] = now     # not `state_at`: a device report says nothing about what plays
     tvs[install_id] = tv
     h.tv_app._save_tvs(tvs)
 

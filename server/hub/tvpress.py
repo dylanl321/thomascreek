@@ -26,6 +26,7 @@ from .actions import ActionError
 from .home import media_commands
 from .policy import Subject, Target
 from .tvapp import TvAppError
+from .tvonnow import on_now
 from .tvremote import remote_info
 
 log = logging.getLogger("hub.tvpress")
@@ -154,7 +155,7 @@ def _pointless(key: str, ways: list[str], tv: dict[str, Any], online: bool) -> b
 def _now_playing(h: Any, tv: dict[str, Any], now: float) -> dict[str, Any] | None:
     """What is on, with how old the TV's word on its place is (`position_age_s`): a TV reports now and then, and
     a phone moves the bar on by that age instead of standing still between reports."""
-    out = tvs._now_playing(h, tv.get("playing"))
+    out = tvs._now_playing(h, on_now(h, tv, now))
     if out is not None and out.get("position_s") is not None and tv.get("state_at"):
         age = 0.0 if out.get("paused") else now - float(tv["state_at"])     # a paused film stays where it is
         out["position_age_s"] = int(min(max(age, 0.0), POSITION_AGE_MAX_S))
