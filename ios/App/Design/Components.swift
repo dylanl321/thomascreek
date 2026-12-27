@@ -362,7 +362,9 @@ struct LivePill: View {
             Text(live ? "Live" : (store.reachable ? "Reconnecting" : "Offline"))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+        .fixedSize()    // beside a long title in a navigation bar it was squeezed onto two lines
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(.ultraThinMaterial, in: Capsule())
         .animation(.easeInOut(duration: 0.3), value: live)

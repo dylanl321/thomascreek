@@ -10,13 +10,22 @@ struct FirstRunWelcome: ViewModifier {
     private var key: String { "app.family.welcome_seen" }
     private var token: String { "\(store.me?.person.id ?? "")/\(store.role.rawValue)" }
 
+    /// View as: never show someone else's welcome, or finishing it would mark theirs as seen.
+    private var wanted: Bool { store.previewing == nil && store.me != nil && store.role != .pending && store.role != .tablet }
+
+    /// Seen on this phone or on another one.
+    private func seen(_ t: String) -> Bool {
+        SettingsStore.shared.optionalString(key) == t || UserDefaults.standard.string(forKey: key) == t
+    }
+
     func body(content: Content) -> some View {
         content
-            .onChange(of: token, initial: true) { _, t in
-                // View as: never show someone else's welcome, or finishing it would mark theirs as seen.
-                guard store.previewing == nil, store.me != nil, store.role != .pending, store.role != .tablet else { return }
-                let seen = SettingsStore.shared.optionalString(key) ?? UserDefaults.standard.string(forKey: key)
-                if seen != t { show = true }
+            .task(id: token) {
+                let t = token
+                guard wanted, !seen(t) else { return }
+                // A phone that just joined doesn't have this person's settings yet: ask the hub before asking them.
+                await SettingsStore.shared.loadNow()
+                if !Task.isCancelled, t == token, wanted, !seen(t) { show = true }
             }
             .onChange(of: store.previewing?.id) { _, p in if p != nil { show = false } }
             .fullScreenCover(isPresented: $show) {

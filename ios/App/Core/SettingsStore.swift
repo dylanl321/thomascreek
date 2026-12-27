@@ -63,6 +63,12 @@ final class SettingsStore {
         }
     }
 
+    /// `load`, or the end of the one already running.
+    func loadNow() async {
+        await load()
+        while loading, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
     /// Called by HomeStore with the `settings` event or /v1/me's version.
     func hubVersion(_ version: Int, from device: String? = nil) {
         if device != nil && device == AppSettings.deviceID { return }  // our own change coming back
