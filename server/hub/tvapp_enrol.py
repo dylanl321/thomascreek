@@ -27,6 +27,7 @@ from .tvapp_common import (
     _PERSON_ID,
     _ROOM,
     _UNSET,
+    _household,
     token_message,
 )
 
@@ -233,7 +234,7 @@ class EnrolMixin(TvAppParts):
 
     def set_tv(self, install_id: str, *, status: str | None = None, profile: str | None = None,
                name: str | None = None, room: Any = _UNSET, media_entity: Any = _UNSET,
-               named: bool = True) -> dict[str, Any]:
+               opens_as: Any = _UNSET, named: bool = True) -> dict[str, Any]:
         tvs = self.tvs()
         tv = tvs.get(install_id)
         if tv is None:
@@ -249,6 +250,12 @@ class EnrolMixin(TvAppParts):
             if profile not in PROFILES:
                 raise TvAppError(400, "bad_profile", "Profile is adult or kids")
             tv["profile"] = profile
+        if opens_as is not _UNSET:
+            tv["opens_as"] = self._opens_as(opens_as, tv)
+        elif profile == "kids" and tv.get("opens_as"):
+            # A grown-up it opened as before can't be on a kids' TV; a child stays.
+            if not any(p["id"] == tv["opens_as"] and p["role"] == "child" for p in _household(self.db)):
+                tv["opens_as"] = None
         if name and name[:80] != tv.get("name"):
             # A name a person gave is kept when the TV joins again; one the hub filled in is not
             # (hub/tvboxnames.py). A model name ("Apple TV") never counts as given, so the hub may still fill it.
@@ -265,6 +272,16 @@ class EnrolMixin(TvAppParts):
         self._save_tvs(tvs)
         self.bump_config(install_id)
         return dict(tv, id=install_id)
+
+    def _opens_as(self, value: object, tv: dict[str, Any]) -> str | None:
+        if value is None or value == "":
+            return None
+        person = next((p for p in _household(self.db) if p["id"] == str(value)), None)
+        if person is None:
+            raise TvAppError(400, "bad_person", "That person isn't in the household.")
+        if tv.get("profile") == "kids" and person["role"] != "child":
+            raise TvAppError(400, "kids_tv", "A kids' TV can only open as a child.")
+        return person["id"]
 
     @staticmethod
     def _room(value: object) -> str | None:

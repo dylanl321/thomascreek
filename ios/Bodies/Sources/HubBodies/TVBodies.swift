@@ -302,3 +302,30 @@ extension KeyedDecodingContainer {
         try decodeIfPresent(type, forKey: key) ?? LooseText(wrappedValue: nil)
     }
 }
+
+// MARK: Whose TV it is and what it's plugged into (/v1/tvs/{id}/choices, hub/tvplace.py)
+
+/// What a TV can be set to, as the hub lists it: the rooms, who it can open as, and the TV sets a box can be on.
+struct TVPlaceChoices: Decodable {
+    struct Room: Decodable, Identifiable, Hashable { var id: String; var name: String }
+    struct Person: Decodable, Identifiable, Hashable { var id: String; var name: String; var child: Bool }
+    struct Screen: Decodable, Identifiable, Hashable {
+        var entityId: String
+        var name: String
+        var inputs: [String]
+        var id: String { entityId }
+    }
+    var rooms: [Room]
+    var people: [Person]
+    var screens: [Screen]
+
+    /// A kids' TV can only open as a child; the hub refuses anyone else.
+    func canOpen(kids: Bool) -> [Person] { kids ? people.filter(\.child) : people }
+}
+
+/// The TV set a box is plugged into (`screen` in /v1/tvs/{id}). No `entityId` when Home Assistant doesn't have it.
+struct TVPlaceScreen: Decodable, Hashable {
+    var entityId: String?
+    var name: String
+    var input: String?
+}

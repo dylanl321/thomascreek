@@ -672,6 +672,9 @@ struct HubTvDetail: Decodable {
     var lastCommand: LastCommand?
     var cec: Cec?
     var launcher: Launcher?
+    /// Who the TV opens as without "Who's watching?", and the TV set the box is plugged into (hub/tvplace.py).
+    var opensAs: String?
+    var screen: TVPlaceScreen?
 
     init(from decoder: Decoder) throws {
         tv = try HubTvRow(from: decoder)
@@ -680,8 +683,10 @@ struct HubTvDetail: Decodable {
         lastCommand = try? c.decodeIfPresent(LastCommand.self, forKey: .lastCommand)
         cec = try? c.decodeIfPresent(Cec.self, forKey: .cec)
         launcher = try? c.decodeIfPresent(Launcher.self, forKey: .launcher)
+        opensAs = try? c.decodeIfPresent(String.self, forKey: .opensAs)
+        screen = try? c.decodeIfPresent(TVPlaceScreen.self, forKey: .screen)
     }
-    private enum Keys: String, CodingKey { case device, lastCommand, cec, launcher }
+    private enum Keys: String, CodingKey { case device, lastCommand, cec, launcher, opensAs, screen }
 }
 
 struct TvActionReply: Decodable { var ok: Bool; var via: String?; var message: String?; var id: String? }
@@ -811,6 +816,7 @@ struct TVDetailView: View {
                     }
                     screen(d.tv)
                     if d.tv.status == "approved" {
+                        TVPlaceSection(detail: d) { await load() }
                         TVSettingsSection(tvID: tvID, others: others)
                     }
                     facts(d)
@@ -873,7 +879,7 @@ struct TVDetailView: View {
                 Text(tv.foreground == false ? "Another app is on screen" : "Nothing playing")
                     .font(.title3.weight(.semibold)).foregroundStyle(Theme.fg)
             }
-            Text([TvText.room(tv.room), tv.profile == "kids" ? "Kids profile" : "Adult profile"].compactMap { $0 }.joined(separator: " · "))
+            Text([TvText.room(tv.room), tv.profile == "kids" ? "Kids' TV" : "For everyone"].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(Theme.dim)
         }
         .card()

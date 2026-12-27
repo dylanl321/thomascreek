@@ -23,6 +23,7 @@ import re
 import time
 from typing import Any
 
+from . import tvplace
 from .remotes import APPLE_MODELS, Found, _norm, model_name
 
 log = logging.getLogger("hub.tvboxnames")
@@ -163,6 +164,8 @@ class TvNames:
         for tid, before, change in done:
             if "name" in change and pair is not None:
                 pair.rename_pending(tid, change["name"])
+            if "media_entity" in change and getattr(self.hub, "hookups", None) is not None:
+                tvplace.link(self.hub, tid)
             self.hub.db.log("tv.name", "ok", target=tid, params={"from": before, **change}, source="hub")
             app.bump_config(tid)
 

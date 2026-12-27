@@ -30,6 +30,22 @@ class ConfigMixin(TvAppParts):
     def kids_categories(self) -> list[str]:
         return list(self.db.kv_get(KV_KIDS) or [])
 
+    def shown_kids_categories(self) -> list[str]:
+        """The kids' categories a TV filters a child's profile by: the ones every kids' list on the hub goes by.
+
+        When none of the saved names is in the provider's lists any more, the hub falls back to the categories that
+        say they are for children (TvCatalog._kid_names). The TV got the saved names as they were, matched nothing,
+        and a child's profile came up empty with "Add playlist" (Playroom Shield, Dec 27 2026)."""
+        saved = self.kids_categories()
+        if self.kid_names is None:
+            return saved
+        try:
+            names = set(self.kid_names())
+        except Exception as exc:  # noqa: BLE001 - a catalog that can't be read must not break the TV config
+            log.warning("tvapp: kids' categories not read from the catalog: %s", exc)
+            return saved
+        return saved if not names or names == {c.casefold() for c in saved} else sorted(names)
+
     def set_kids_categories(self, cats: list[str]) -> list[str]:
         clean = list(dict.fromkeys(str(c).strip()[:80] for c in cats if str(c).strip()))[:200]
         self.db.kv_set(KV_KIDS, clean)
@@ -136,6 +152,8 @@ class ConfigMixin(TvAppParts):
             "profile": tv.get("profile", "adult"),
             "room": tv.get("room"),
             "media_entity": tv.get("media_entity"),
+            # Who the app opens as without asking (hub/tvplace.py). None: "Who's watching?" as usual.
+            "opens_as": tv.get("opens_as"),
             "playlists": src["playlists"],
             # Channel-id label. Fixed, so favorites keep their ids when providers are added or reordered.
             "source": "thomas-creek",
@@ -153,7 +171,7 @@ class ConfigMixin(TvAppParts):
             "person_settings": _person_layers(self.db),
         }
         # Every TV gets the kids categories and the household, so it can keep a kids profile per child.
-        out["kids_categories"] = self.kids_categories()
+        out["kids_categories"] = self.shown_kids_categories()
         out["people"] = _household(self.db)
         out["launcher"] = launcher_block(tv)
         return out
@@ -171,6 +189,8 @@ class ConfigMixin(TvAppParts):
             "profile": tv.get("profile", "adult"),
             "room": tv.get("room"),
             "media_entity": tv.get("media_entity"),
+            # Who the app opens as without asking (hub/tvplace.py). None: "Who's watching?" as usual.
+            "opens_as": tv.get("opens_as"),
             "playlists": src["playlists"],
             # Channel-id label. Fixed, so favorites keep their ids when providers are added or reordered.
             "source": "thomas-creek",
@@ -188,7 +208,7 @@ class ConfigMixin(TvAppParts):
             "person_settings": _person_layers(self.db),
         }
         # Every TV gets the kids categories and the household, so it can keep a kids profile per child.
-        out["kids_categories"] = self.kids_categories()
+        out["kids_categories"] = self.shown_kids_categories()
         out["people"] = _household(self.db)
         out["launcher"] = launcher_block(tv)
         return out
