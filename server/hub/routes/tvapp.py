@@ -479,7 +479,10 @@ async def tv_apps(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[st
     if pinned is not None:
         return {"allowed": pinned}
     kids = tv.get("profile") == "kids" or c.subject.is_child_like
-    return {"allowed": allowed_packages(kids=kids)}
+    usual = allowed_packages(kids=kids)
+    # An app put on this TV through the hub shows on its home screen too; on a kids' TV the launcher picker decides.
+    added = [] if kids else h.tv_apps.packages_on(c.subject.tv_id or "")
+    return {"allowed": usual + [p for p in added if p not in usual]}
 
 
 @tv_router.post("/apps/installed")

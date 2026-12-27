@@ -288,6 +288,9 @@ class Hub:
         from .tvinstall import Installer
 
         self.tv_installer = Installer(self)
+        from .tvapps import TvApps
+
+        self.tv_apps = TvApps(self)  # other apps agents put on the Android TVs
         from .hookups import Hookups
         from .watch import Watch
 
@@ -585,6 +588,7 @@ class Hub:
         self._prober = asyncio.create_task(self._probe_services())
         self.app_update.start()
         self.tv_app.start()
+        self.tv_apps.start()
         self.source_health.start()
         self.keep_young.start()
         self.tv_bedtime.start()
@@ -918,6 +922,7 @@ class Hub:
 
     async def stop(self) -> None:
         await self.keep_young.stop()
+        await self.tv_apps.stop()
         await self.ha_ws.stop()
         await self.home.stop()
         await self.devsweep.stop()

@@ -399,6 +399,18 @@ class Adb:
     async def install(self, serial: str, apk: Path) -> AdbResult:
         return await self.run(["-s", serial, "install", "-r", str(apk)], 300)
 
+    async def uninstall(self, serial: str, package: str) -> AdbResult:
+        return await self.run(["-s", serial, "uninstall", package], 60)
+
+    async def open_app(self, serial: str, package: str) -> bool:
+        """Open any app by its package: its TV entry, else its ordinary one."""
+        for category in ("LEANBACK_LAUNCHER", "LAUNCHER"):
+            r = await self.run(["-s", serial, "shell", "monkey", "-p", package,
+                                "-c", f"android.intent.category.{category}", "1"], 20)
+            if r.code == 0 and "No activities found" not in r.out:
+                return True
+        return False
+
     async def pair(self, host_port: str, code: str) -> AdbResult:
         """Android 11+ wireless debugging: `adb pair ip:port code`."""
         return await self.run(["pair", host_port, code], 30)

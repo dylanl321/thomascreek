@@ -113,6 +113,11 @@ here behind an endpoint.
   With the `wall.tablets` scope the login also lists, moves and removes joined wall tablets
   (`/v1/agent/wall/tablets`, `hub/routes/agentwall.py`; Dylan, Dec 26 2026, about the Wall tablets page: "you should
   be able to manage it"). It never lets a waiting tablet in: that stays with an admin.
+- A Claude agent login with the `tv.apps` scope puts any other app on an Android TV without asking first (Dylan's choice,
+  Dec 27 2026: "Agents install without asking"; `hub/tvapps.py`, how to: `server/docs/tv-apps.md`). Home network or
+  home VPN only, every install is in the activity log with the login's name, and an admin blocks an app or takes it off
+  on the hub web page (TVs, Other apps). It never replaces our own apps or Android's, never removes an app, and an app
+  never shows by itself on a kids' TV's home screen.
 - Alert media (doorbell, cameras) follows the person's role. Phone pushes with a picture, the doorbell Live
   Activity and camera history go to admins and adults only (`ALERT_ROLES`); a Home Assistant alert sent to
   the kids reaches them as words, without the picture or the camera link. TV door alerts and their picture,

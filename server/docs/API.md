@@ -438,6 +438,17 @@ The dollhouse rooms of this house that the iPhone app doesn't carry itself: a re
 | `PUT /v1/agent/house-rooms/{id}` | agent login, `scans.layout`, home only | `{room: the row, files: {name: base64}}`; 400 `bad_room` says why it can't be used |
 | `DELETE /v1/agent/house-rooms/{id}` | same | takes the room away |
 
+## Other apps on the Android TVs (`hub/tvapps.py`, `routes/tvapps.py`)
+
+How to use it, step by step: [tv-apps.md](tv-apps.md).
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /v1/agent/tv-apps` | agent login, `tv.apps`, home only | `{tvs: [{id, name, room}], apps: [{key, package, name, tv, tv_name, state, message, version_code, version_name, sha256, size, sent_by, sent_at, installed}]}` |
+| `POST /v1/agent/tv-apps?tv=&name=&now=&sha256=` | same | body: the APK (up to 200 MB). 202 `{app, next}`; the hub installs it in the background |
+
+`GET /v1/tv/apps` also lists the apps put on that TV this way (not on a kids' TV, where the launcher picker decides).
+
 ## House layout (admin, `home.layout`)
 
 | Method | Path | Body | Notes |
