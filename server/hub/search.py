@@ -37,7 +37,7 @@ log = logging.getLogger("hub.search")
 BUDGET_S = 1.2
 MAX_Q = 100
 
-# type id -> heading. The order is only the tie-break; groups sort by their best match.
+# type id -> heading. The order is only the tie-break; groups sort by their best match, WATCH last.
 TYPES: dict[str, str] = {
     "room": "Rooms",
     "light": "Lights and switches",
@@ -59,6 +59,10 @@ TYPES: dict[str, str] = {
     "alert": "Alerts",
     "screen": "Settings and screens",
 }
+
+# Things to watch go under everything else, however well they match (Dylan, Dec 27 2026): the search is for the
+# house first, and a film called "Garage" must not sit above the garage door.
+WATCH = frozenset({"media", "youtube"})
 
 # Frigate labels people search for, with the words they use.
 LABEL_WORDS = {
@@ -860,8 +864,9 @@ async def run(h: "Hub", s: Subject, q: str, types: set[str] | None = None, limit
         groups.setdefault(x["type"], []).append(x)
     order = list(TYPES)
     out_groups = [{"type": t, "title": TYPES[t], "total": len(rows), "items": rows[:limit]}
-                  for t, rows in sorted(groups.items(), key=lambda kv: (-kv[1][0]["score"], order.index(kv[0])))]
-    best = sorted(hits, key=lambda x: -x["score"])
+                  for t, rows in sorted(groups.items(), key=lambda kv: (kv[0] in WATCH, -kv[1][0]["score"],
+                                                                order.index(kv[0])))]
+    best = sorted([x for x in hits if x["type"] not in WATCH] or hits, key=lambda x: -x["score"])
     top = None
     if best and best[0]["score"] >= 6 and (len(best) == 1 or best[0]["score"] > best[1]["score"]):
         top = best[0]

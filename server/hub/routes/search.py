@@ -20,7 +20,7 @@ def _assistant_ready(request: Request) -> bool:
 @router.get("/search")
 async def search(request: Request, q: str = "", types: str | None = None, limit: int = 8,
                  profile: str | None = None, c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
-    """Results grouped by type, best group first. `types` (comma list) narrows it, e.g. to the
+    """Results grouped by type, best group first and things to watch last. `types` (comma list) narrows it, e.g. to the
     `pending` types of an earlier answer. Each item's `action`, when present, is accepted by
     POST /v1/actions as-is, except `batch`, whose `steps` are each such an action. `profile=kids` answers as for a
     child (an Apple TV with its Kids switch on); it only ever narrows."""
