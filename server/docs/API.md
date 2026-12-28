@@ -449,6 +449,11 @@ How to use it, step by step: [tv-apps.md](tv-apps.md).
 
 `GET /v1/tv/apps` also lists the apps put on that TV this way (not on a kids' TV, where the launcher picker decides).
 
+An agent login with `tv.setup` sets up a joined TV from the home network: `GET /v1/agent/tv-setup` lists them,
+`GET /v1/agent/tv-setup/{id}` adds `people` and `screens` to pick from, and `PATCH /v1/agent/tv-setup/{id}` takes any of `name`,
+`profile` (`kids` or `adult`), `opens_as` (a person id, or null to ask who's watching) and `screen` (`{entity_id, input?}`
+from the list, `{name}` or null). Anything else in the body is refused.
+
 ## House layout (admin, `home.layout`)
 
 | Method | Path | Body | Notes |
