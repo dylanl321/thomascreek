@@ -124,7 +124,7 @@ class Certs:
         unknown = unknown and self.can_look_up()
         prefix = "vod:" if bucket == "movies" else "series:"
         out = set()
-        for ident, key in self.ids.items():
+        for ident, key in dict(self.ids).items():  # a copy: the warm scan adds to it from another thread
             cert = str((self.known.get(key) or {}).get("c") or "")
             if not ident.startswith(prefix):
                 continue
@@ -134,7 +134,7 @@ class Certs:
             elif unknown and not cert and ident not in self.rated:
                 out.add(ident)
         if unknown:
-            out |= {ident for ident in self.refused if ident.startswith(prefix)}
+            out |= {ident for ident in set(self.refused) if ident.startswith(prefix)}
         return out
 
     def status(self) -> dict[str, Any]:
