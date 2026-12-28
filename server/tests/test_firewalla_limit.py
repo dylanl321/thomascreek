@@ -64,8 +64,10 @@ async def test_a_refusal_stops_every_request_until_the_time_given(hub, fw, msp, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("headers", "low", "high"), [
     ({}, 290, 310), ({"Retry-After": "soon"}, 290, 310), ({"Retry-After": "40000"}, 3590, 3610),
-    ({"X-RateLimit-Reset": str(int(time.time()) + 900)}, 600, 910)])
+    ({"X-RateLimit-Reset": 900}, 890, 910)])
 async def test_how_long_to_wait(fw, msp, headers, low, high):
+    if "X-RateLimit-Reset" in headers:  # a clock time: worked out here, as a slow run starts minutes after loading
+        headers = {"X-RateLimit-Reset": str(int(time.time()) + headers["X-RateLimit-Reset"])}
     msp.get(f"{BASE}/devices").mock(return_value=httpx.Response(429, headers=headers))
     with pytest.raises(RateLimited) as got:
         await fw.devices()
