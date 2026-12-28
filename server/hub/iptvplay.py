@@ -852,7 +852,8 @@ def logins(h: Any) -> list[dict[str, Any]]:
 
 def _pick(h: Any, item: dict[str, Any], avoid: set[str], now: float,
           mine: set[str] | None = None, rest: set[str] | None = None) -> dict[str, Any] | None:
-    """`mine`: logins whose stream this player just let go. `rest`: taken only when no other has that quality."""
+    """`mine`: logins whose stream this player just let go.
+    `rest`: logins taken only when no other has that quality."""
     sources = item.get("sources") or []
     # A copy in another language (a Turkish dub) plays only for a title that has no English copy at all. A folded
     # show lists its episodes from whichever copy came first, so the asked-for episode can itself be the dub
@@ -883,7 +884,8 @@ def _pick_from(h: Any, sources: list[dict[str, Any]], avoid: set[str], now: floa
             view = _view(login, info, ours, now)
             if view["status"] != "ok":
                 continue
-            rank = (QUALITY.get(str(source.get("quality") or ""), 4), _key(login) in (rest or ()), -view["slots_left"], ours, login["login"])
+            rank = (QUALITY.get(str(source.get("quality") or ""), 4), _key(login) in (rest or ()),
+                    -view["slots_left"], ours, login["login"])
             if best_key is None or rank < best_key:
                 best_key = rank
                 best = {**login, "ref": source.get("ref"), "quality": source.get("quality")}
