@@ -80,6 +80,12 @@ FAIL_S = 600
 # A provider that refuses one channel on one login in every format (405) keeps refusing it for hours while another
 # login plays it (Nov 21 2026, a sports channel): that pair is set aside this long, so plays go to the login that works.
 REFUSED_S = 6 * 3600
+# A stream that sent nothing at all yet is moved to another login, but nothing says the copy is bad: it is passed over
+# only this long, not FAIL_S.
+SILENT_S = 60
+# The provider may go on counting a stream for a while after a player let it go (Dec 27 2026: 17 s before a film's
+# first data, on a login just used, with two rested ones free). Until then the login is taken only after the others.
+CLOSING_S = 60
 QUALITY = {"2160p": 0, "1080p": 1, "720p": 2, "sd": 3}
 # A copy whose name starts with another language's tag ("TR - Community", "|DE| ...", "[FR]") or says it is
 # dubbed is not played unless it is the copy asked for: the house watches in English, and a show folded with its
@@ -357,8 +363,12 @@ def remove_login(h: Any, provider: str, login: str) -> bool:
 
 
 @_pooled
-def tune(h: Any, canonical_id: str, tv_id: str, *, avoid: set[str] | None = None, now: float | None = None) -> dict[str, Any]:
-    """Give this TV one stream. The previous session for that TV is released."""
+def tune(h: Any, canonical_id: str, tv_id: str, *, avoid: set[str] | None = None, now: float | None = None,
+         keep: bool = False) -> dict[str, Any]:
+    """Give this TV one stream. The previous session for that TV is released.
+
+    `keep`: only when another login is free. With none, the session it has stays as it is and the answer says
+    `waiting`, so a stream that is only slow may still come."""
     now = time.time() if now is None else now
     _release_idle(h, now)
     item = (_canonical(h, canonical_id) or _episode(h, canonical_id) or _film(h, canonical_id)
@@ -369,12 +379,22 @@ def tune(h: Any, canonical_id: str, tv_id: str, *, avoid: set[str] | None = None
     # same one) plays opened a second stream on its login, was refused, and then every login counted as failed.
     # Another free login goes first; with none, this TV's own login is its to use again.
     mine = {_key(row) for row in _sessions(h) if row.get("tv") == tv_id}
-    _release_tv(h, tv_id)
-    chosen = _pick(h, item, avoid or set(), now, mine=mine, rest=mine)
+    if keep:
+        chosen = _pick(h, item, avoid or set(), now, rest=mine)
+        if chosen is None:
+            log.info("iptv: nothing came yet and no other login is free (%s)", _states(h, item, avoid or set(), now))
+            return {"ok": False, "waiting": True, "message": "Still waiting for this one to start."}
+        states = _states(h, item, avoid or set(), now)
+        _release_tv(h, tv_id, now)
+    else:
+        _release_tv(h, tv_id, now)
+        chosen = _pick(h, item, avoid or set(), now, mine=mine, rest=mine)
+        states = _states(h, item, avoid or set(), now, mine)
     if chosen is None:
         why, message = why_not(h, item, avoid or set(), now)
-        log.info("iptv: no login for a tune (%s, %d copies)", why, len(item.get("sources") or []))
+        log.info("iptv: no login for a tune (%s, %d copies: %s)", why, len(item.get("sources") or []), states)
         return {"ok": False, "message": message, "reason": why}
+    log.info("iptv: a tune takes login %s; before it: %s", login_number(h, chosen["provider"], chosen["login"]), states)
     session = new_id("ses")
     row = {
         "session": session, "tv": tv_id, "provider": chosen["provider"], "login": chosen["login"],
@@ -415,7 +435,7 @@ def lease(h: Any, ref: str, holder: str, *, avoid: set[str] | None = None,
         "id": ref, "sources": [{"provider": provider, "ref": ref, "quality": None}]}
     clock = _step("item", clock)
     mine = {_key(row) for row in _sessions(h) if row.get("tv") == holder}
-    _release_tv(h, holder)
+    _release_tv(h, holder, now)
     clock = _step("free", clock)
     # The stream this holder just let go may still be counted by the provider; it is this holder's to reuse.
     marked = avoid if avoid is not None else _failed(h, now)
@@ -655,12 +675,15 @@ def _holding(h: Any, ref: str) -> dict[str, Any] | None:
     return recent(h.db).by_ref.get(ref)
 
 
-async def fail_checked(h: Any, session: str, tv_id: str, now: float | None = None) -> dict[str, Any]:
+async def fail_checked(h: Any, session: str, tv_id: str, now: float | None = None, *,
+                       silent: bool = False) -> dict[str, Any]:
     """`fail`, first asking whether the provider address itself stopped answering (a blocked domain).
 
     When the provider has backup addresses and the one this stream used doesn't answer, that address is marked
     down for the house and the title plays again on the next address, on the same login. Otherwise the login
-    is moved on as before."""
+    is moved on as before.
+
+    `silent`: the TV has had no data at all, but no error either. See `fail`."""
     now = time.time() if now is None else now
     current = next((row for row in _sessions(h) if row.get("session") == session and row.get("tv") == tv_id), None)
     login = _login_of(h, current) if current else None
@@ -674,20 +697,29 @@ async def fail_checked(h: Any, session: str, tv_id: str, now: float | None = Non
         ok, why = await iptvaddr.check(used, login["username"], password, transport)
         iptvaddr.note(h.db, login["provider"], used, ok, "" if ok else why, now)
         if not ok:
-            _drop(h, session)
+            _drop(h, session, now)
             return tune(h, str(current.get("canonical_id") or ""), tv_id, avoid=_failed(h, now), now=now)
-    return fail(h, session, tv_id, now)
+    return fail(h, session, tv_id, now, silent=silent)
 
 
 @_pooled
-def fail(h: Any, session: str, tv_id: str, now: float | None = None) -> dict[str, Any]:
-    """The picture did not start, or it dropped. Try the next login."""
+def fail(h: Any, session: str, tv_id: str, now: float | None = None, *, silent: bool = False) -> dict[str, Any]:
+    """The picture did not start, or it dropped. Try the next login.
+
+    `silent`: nothing has come yet, not even an error. Another free login is tried and this one is passed over for
+    SILENT_S only; with no other free the TV keeps the stream it is waiting for."""
     now = time.time() if now is None else now
     current = next((row for row in _sessions(h) if row.get("session") == session and row.get("tv") == tv_id), None)
     if current is None:
         return {"ok": False, "message": "That stream has ended."}
+    if silent:
+        mark = f"{current.get('provider')}|{current.get('login')}|{current.get('ref')}"
+        out = tune(h, str(current.get("canonical_id") or ""), tv_id, avoid=_failed(h, now) | {mark}, now=now, keep=True)
+        if out.get("ok"):
+            _mark_failed(h, current, now, SILENT_S)
+        return out
     _mark_failed(h, current, now)
-    _drop(h, session)
+    _drop(h, session, now)
     return tune(h, str(current.get("canonical_id") or ""), tv_id, avoid=_failed(h, now), now=now)
 
 
@@ -853,7 +885,9 @@ def logins(h: Any) -> list[dict[str, Any]]:
 def _pick(h: Any, item: dict[str, Any], avoid: set[str], now: float,
           mine: set[str] | None = None, rest: set[str] | None = None) -> dict[str, Any] | None:
     """`mine`: logins whose stream this player just let go.
-    `rest`: logins taken only when no other has that quality."""
+    `rest`: logins taken only when no other has that quality.
+
+    A login some player let go in the last CLOSING_S comes after the rested ones, the longest rested first."""
     sources = item.get("sources") or []
     # A copy in another language (a Turkish dub) plays only for a title that has no English copy at all. A folded
     # show lists its episodes from whichever copy came first, so the asked-for episode can itself be the dub
@@ -868,6 +902,7 @@ def _pick_from(h: Any, sources: list[dict[str, Any]], avoid: set[str], now: floa
     usage = _usage(h)
     sessions = _sessions(h)
     pool = logins(h)
+    closing = _closing(h, now)
     best = None
     best_key = None
     for source in sources:
@@ -885,11 +920,45 @@ def _pick_from(h: Any, sources: list[dict[str, Any]], avoid: set[str], now: floa
             if view["status"] != "ok":
                 continue
             rank = (QUALITY.get(str(source.get("quality") or ""), 4), _key(login) in (rest or ()),
-                    -view["slots_left"], ours, login["login"])
+                    closing.get(_key(login), 0.0), -view["slots_left"], ours, login["login"])
             if best_key is None or rank < best_key:
                 best_key = rank
                 best = {**login, "ref": source.get("ref"), "quality": source.get("quality")}
     return best
+
+
+def login_number(h: Any, provider: str, login: str) -> str:
+    """A login as the log may name it: the provider's name and the login's number, never its own id or username."""
+    pool = logins(h)
+    order = sorted(lg["login"] for lg in pool if lg["provider"] == provider)
+    name = provider_names(h).get(provider) or next(
+        (str(lg.get("name") or provider) for lg in pool if lg["provider"] == provider), provider)
+    return f"{name} {order.index(login) + 1 if login in order else '?'}"
+
+
+def _states(h: Any, item: dict[str, Any], avoid: set[str], now: float, mine: set[str] | None = None) -> str:
+    """How each login that carries `item` stood when one was picked, for the log: numbers and words only."""
+    usage, sessions, closing = _usage(h), _sessions(h), _closing(h, now)
+    refs: dict[str, set[str]] = {}
+    for source in item.get("sources") or []:
+        refs.setdefault(str(source.get("provider")), set()).add(str(source.get("ref")))
+    said = []
+    for login in sorted(logins(h), key=lambda lg: (lg["provider"], lg["login"])):
+        if login["provider"] not in refs:
+            continue
+        key = _key(login)
+        info = usage.get(key) or {}
+        if mine and key in mine:
+            info = {**info, "active_cons": max(0, _int(info.get("active_cons"), 0) - 1)}
+        ours = sum(1 for row in sessions if _key(row) == key)
+        state = _view(login, info, ours, now)["status"]
+        words = {"ok": "free", "full": "in use here" if ours else "in use at the provider"}.get(state, state)
+        if any(f"{key}|{ref}" in avoid for ref in refs[login["provider"]]):
+            words += ", failed or silent lately"
+        if key in closing:
+            words += f", let go {max(0, int(now - closing[key]))} s ago"
+        said.append(f"{login_number(h, login['provider'], login['login'])} {words}")
+    return "; ".join(said) or "no login carries it"
 
 
 def must_free(h: Any, canonical_id: str, source_tv: str, to_tv: str) -> bool:
@@ -1201,7 +1270,7 @@ def refused(h: Any, holder: str, now: float | None = None, *, login: str | None 
         return False
     others = [lg for lg in logins(h) if lg["provider"] == row.get("provider") and lg["login"] != row.get("login")]
     _mark_failed(h, row, now, REFUSED_S if others else FAIL_S)
-    _drop(h, str(row.get("session")))
+    _drop(h, str(row.get("session")), now)
     return True
 
 
@@ -1241,13 +1310,26 @@ def _release_idle(h: Any, now: float) -> None:
 
 
 @_pooled
-def _release_tv(h: Any, tv_id: str) -> None:
+def _release_tv(h: Any, tv_id: str, now: float | None = None) -> None:
+    _let_go(h, [row for row in _sessions(h) if row.get("tv") == tv_id], now)
     h.db.kv_set(KV_SESSIONS, [row for row in _sessions(h) if row.get("tv") != tv_id])
 
 
 @_pooled
-def _drop(h: Any, session: str) -> None:
+def _drop(h: Any, session: str, now: float | None = None) -> None:
+    _let_go(h, [row for row in _sessions(h) if row.get("session") == session], now)
     h.db.kv_set(KV_SESSIONS, [row for row in _sessions(h) if row.get("session") != session])
+
+
+def _let_go(h: Any, rows: list[dict[str, Any]], now: float | None) -> None:
+    table = _memo(h, "_iptv_let_go")
+    for row in rows:
+        table[_key(row)] = time.time() if now is None else now
+
+
+def _closing(h: Any, now: float) -> dict[str, float]:
+    """The logins whose stream was let go in the last CLOSING_S, and when."""
+    return {key: at for key, at in _memo(h, "_iptv_let_go").items() if now - at < CLOSING_S}
 
 
 def _sessions(h: Any) -> list[dict[str, Any]]:
