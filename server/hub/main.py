@@ -239,6 +239,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
                 "start": startlog.summary(),
                 "proxies": len(hub._proxies), "callers": tally, "now_playing": _now_playing(),
                 "sidecar": _sidecar(), "canon": _canon(), "find": _find(),
+                "kid_certs": _kid_certs(),
                 "firewalla": hub.firewalla.tally(),
                 "host": host.last(), "host_hour": host.hour(),
                 "pool": _pool(window), "routes": t.summary(window_s=float(window) if window else None),
@@ -267,6 +268,16 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
         except Exception:  # noqa: BLE001 - a reading, never a reason for the page to fail
             pass
         return out
+
+    def _kid_certs() -> dict[str, Any] | None:
+        """How many of the kids' titles have an age rating yet, and how many each level leaves out: an unrated title
+        is hidden from a child, so a short list after an update shows here. Counts only."""
+        from . import kidcerts
+
+        try:
+            return {k: v for k, v in kidcerts.store(hub).status().items() if k != "saved"}
+        except Exception:  # noqa: BLE001 - a reading, never a reason for the page to fail
+            return None
 
     def _now_playing() -> dict[str, Any] | None:
         from . import nowplaying_live
