@@ -133,6 +133,8 @@ The Movie Room and Basement Bedroom scans belong to the models `basement_main_ro
 A scan of the story above the main floor is on Home Assistant's upper floor, or on `upstairs` when it has none, never on
 top of the main floor. A room without a scan goes there with `"floor": "upstairs"` in the layout. An area that holds only
 speakers and is named after another room ("Basement Office Connect") is no room here.
+Parts of a floor that have no rooms between them, such as the rooms over a garage and the other bedrooms, stand at most
+3 m from each other here, so both stay large enough to press. The house plan keeps their true places.
 
 `/admin/wall/map` on the hub's web page moves things: drag a sketched room or its corner, choose its floor, drag a device
 or an outside camera, or say which room a scan is of. Scanned rooms are moved with the scans' own layout. A device's place

@@ -14,6 +14,8 @@ of those it is at. A title that never started is taken back, so it can't begin o
 
 from __future__ import annotations
 
+from . import playback
+
 import asyncio
 import logging
 import random
@@ -169,7 +171,9 @@ class WallMedia:
         approved = {i: tv for i, tv in h.tv_app.tvs().items() if tv.get("status") == "approved"}
         entity: str | None = None
         hits: list[str] = []
-        if wanted:
+        if wanted in approved:
+            hits = [wanted]
+        elif wanted:
             entity = h.wall_tiles._entity(wanted, "media_player")
             hits = [i for i, tv in approved.items() if i == wanted or (entity and tv.get("media_entity") == entity)]
             called = wanted.casefold()
@@ -578,7 +582,7 @@ class WallMedia:
         if old.task is not None and not old.task.done():
             old.task.cancel()
         if old.command:
-            self.hub.tv_app.ack_commands(tv_id, [old.command])
+            playback.transition(self.hub.tv_app, tv_id, old.command, "superseded")
 
     async def _run(self, s: Subject, sc: Screen, job: Job, command: dict[str, Any]) -> None:
         if sc.projector:
@@ -597,24 +601,27 @@ class WallMedia:
         self.hub.wall_signals.nudge()
         if job.phase == "failed":
             if job.command and sc.tv_id:
-                self.hub.tv_app.ack_commands(sc.tv_id, [job.command])
+                playback.transition(self.hub.tv_app, sc.tv_id, job.command, "failed")
             self.hub.db.log("wall.play", "error", person_id=s.person_id, device_id=s.device_id, target=sc.tv_id,
                             params={"title": job.title}, detail=job.line)
 
     async def _start(self, s: Subject, sc: Screen, job: Job, command: dict[str, Any]) -> str:
         h = self.hub
         assert sc.tv_id
-        began = time.time()
         if not self._in_front(sc):
             await self._wake(s, sc, job)
             job.line = f"Opening Thomas Creek TV on {sc.tv_name}"
             await self._open(sc)
+        began = time.time()
         sent = h.tv_app.enqueue_command(sc.tv_id, {"action": "play", **{k: v for k, v in command.items() if v}})
         job.command = str(sent["id"])
         h.bus.publish({"type": "tv_command", "data": sent}, device_id=f"tv:{sc.tv_id}")
         waited, opened, taken = 0.0, False, False
         while True:
-            if self._plays(sc.tv_id, command, began):
+            status = playback.current(h.tv_app, sc.tv_id)
+            if status.get("id") != job.command or status["phase"] in ("timed_out", "failed", "superseded"):
+                raise TileError(409, "no_start", f"Couldn’t confirm playback on {sc.tv_name}. Check the TV.")
+            if status["phase"] == "started" and self._plays(sc.tv_id, command, began):
                 return f"Playing {job.title}"
             if not taken and all(c["id"] != job.command for c in h.tv_app.pending_commands(sc.tv_id)):
                 taken, waited, job.line = True, 0.0, f"Starting {job.title}"
@@ -837,7 +844,15 @@ class WallMedia:
         said = {"mute": volume_words(out["receiver"])} if out.get("receiver") else {}
         out["buttons"] = [{"key": k, "title": said.get(k, t)} for k, t in BUTTONS if k in controls]
         if job is not None and (job.phase == "working" or job.phase == "failed" and now - job.at < KEEP_S):
+            out["buttons"] = [b for b in out["buttons"] if b["key"] not in ("next", "skip_back", "skip_forward")]
+            for field in ("show", "season", "episode", "episode_title", "poster_url", "position_s",
+                          "duration_s", "position_age_s", "about", "next", "seek",
+                          "episode_line", "audio", "subtitles"):
+                out.pop(field, None)
             out.update(state=job.phase, line=job.line, title=job.title)
+        status = playback.snapshot(h.tv_app, sc.tv_id)
+        if status and (not job or out["state"] not in ("working", "failed") or job.command == status["id"]):
+            out["playback_command"] = status
         return {k: v for k, v in out.items() if v is not None}
 
     def _off(self, sc: Screen, controls: set[str], now: dict[str, Any]) -> list[dict[str, str]]:

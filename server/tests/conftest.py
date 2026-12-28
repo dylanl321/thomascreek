@@ -145,6 +145,18 @@ def hub(tmp_path, config) -> Iterator[Hub]:
         if store is not None and hasattr(store, "close"):
             store.close()
 
+    _forget_in_fastapi()
+
+
+def _forget_in_fastapi() -> None:
+    """FastAPI remembers up to 4096 route functions per cache, and each of ours holds its hub: no test's hub was ever
+    freed, and a full run ended with millions of objects that every garbage collection had to walk (issue #617)."""
+    from fastapi.dependencies import models
+
+    for kept in vars(models).values():
+        if callable(clear := getattr(kept, "cache_clear", None)):
+            clear()
+
 
 @pytest.fixture
 def ordinary_day(hub, monkeypatch):

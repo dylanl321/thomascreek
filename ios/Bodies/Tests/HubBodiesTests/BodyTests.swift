@@ -7,6 +7,19 @@ final class BodyTests: XCTestCase {
     /// The same decoder as HubClient.decoder: the hub sends snake_case.
     private let decoder: JSONDecoder = { let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase; return d }()
 
+    func testTVStatusOnlyBelongsToItsInstallation() throws {
+        let json = """
+        {"devices":[{"id":"one","name":"Screen"},{"id":"two","name":"Screen",
+          "playback_command":{"id":"second","version":1,"action":"play","phase":"received",
+            "message":"Player received the request","superseded":"first"}}]}
+        """
+        let rows = try decoder.decode(TVDeviceList.self, from: Data(json.utf8)).devices
+        XCTAssertNil(rows[0].playbackCommand)
+        XCTAssertEqual(rows[1].playbackCommand?.id, "second")
+        XCTAssertEqual(rows[1].playbackCommand?.phase, "received")
+        XCTAssertEqual(rows[1].playbackCommand?.superseded, "first")
+    }
+
     /// Fixture name -> decode with the model the app uses for that route.
     private lazy var decoders: [String: (Data) throws -> Any] = [
         "home": { try self.decoder.decode(HomeSnapshot.self, from: $0) },

@@ -325,6 +325,11 @@ class WallMap:
                 linked.add(of)
             measured.append((sc, of))
         measured = self._whole(measured, saved)
+        for story in {sc["story"] for sc, _ in measured}:
+            here = [i for i, (sc, _) in enumerate(measured) if sc["story"] == story]
+            for i, (dx, dz) in zip(here, shapes.closer([measured[i][0]["outline"] for i in here]), strict=True):
+                if dx or dz:
+                    measured[i] = shapes.moved(measured[i][0], dx, dz), measured[i][1]
         votes: dict[int, Counter[str]] = {}
         for sc, of in measured:
             if of and floor_of(of) != REST:

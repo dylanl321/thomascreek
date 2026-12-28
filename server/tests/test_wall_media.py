@@ -81,6 +81,7 @@ def _play(ph, ref):
 
 
 def _plays(hub, **playing):
+    hub.tv_app.record_state(ATV, {"playing": playing or None})
     rows = hub.tv_app.tvs()
     rows[ATV].update(playing=playing or None, foreground=True, state_at=time.time() + 1)
     hub.tv_app._save_tvs(rows)
@@ -109,7 +110,10 @@ def _box(hub, takes=True, plays=True):
         for c in hub.tv_app.pending_commands(ATV):
             hub.tv_app.ack_commands(ATV, [c["id"]])
             if plays:
-                _plays(hub, title=c["title"], **{k: c[k] for k in ("movie_id", "series_id", "episode_id") if c.get(k)})
+                # The synthetic player has rendered this selection, even when replaying the same film.
+                item = {k: c[k] for k in ("title", "movie_id", "series_id", "episode_id") if c.get(k)}
+                hub.tv_app.record_state(ATV, {"command_id": c["id"], "command_ok": True,
+                                              "command_observed": True, "playing": item})
 
     hub.ha.call_service = call
 
@@ -515,3 +519,30 @@ def test_continue_watching_has_a_show_once(hub, tablet, monkeypatch):
                                  item("ep:thomas-creek:9", "One", "Other", "series:thomas-creek:3")]}]})
     row = next(r for r in _get(tablet, "").json()["rows"] if r["id"] == "continue")
     assert [i["play"] for i in row["items"]] == ["ep:thomas-creek:501", "ep:thomas-creek:9"]
+
+
+def test_restart_same_film_waits_for_the_new_selection(hub, tablet):
+    _plays(hub, title="Sample", movie_id=FILM)
+    hub.home.states[EID]["state"] = "playing"
+    hub.wall_media.pause = lambda _s: asyncio.sleep(0.03)
+
+    def start():
+        assert _play(tablet, FILM).status_code == 200
+        for _ in range(50):
+            queue = hub.tv_app.pending_commands(ATV)
+            if queue:
+                cid = queue[0]["id"]
+                hub.tv_app.ack_commands(ATV, [cid])
+                return cid
+            time.sleep(0.01)
+        raise AssertionError("Missing restart request")
+
+    first, second = start(), start()
+    report = {"playing": {"movie_id": FILM, "title": "Sample"}, "command_ok": True}
+    hub.tv_app.record_state(ATV, dict(report, command_id=first, command_observed=True))
+    hub.tv_app.record_state(ATV, dict(report, command_id=second))
+    _plays(hub, title="Sample", movie_id=FILM)
+    time.sleep(0.08)
+    assert _get(tablet, "/now").json()["state"] == "working"
+    hub.tv_app.record_state(ATV, dict(report, command_id=second, command_observed=True))
+    assert _until(tablet, "playing")["playback_command"]["id"] == second

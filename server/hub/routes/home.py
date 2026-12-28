@@ -55,6 +55,8 @@ def shape_event(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | None
     if ev.get("type") in ("tv_command", "tv_remote", "tv_tune", "tv_manage", "config_changed", "tv_watching"):
         return None
     if ev.get("type") in ("home_alert", "home_alert_end"):
+        if (ev.get("data") or {}).get("kind") == "timer":
+            return None  # Phones receive timer notices only through their opted-in inbox.
         # Door camera alerts are grown-up media; a child's phone gets one only when kids are switched on.
         if s.role in ("pending", "guest"):
             return None
@@ -119,6 +121,10 @@ def _shape_for_tv(h: Hub, s: Subject, ev: dict[str, Any]) -> dict[str, Any] | No
         if s.is_child_like and data.get("profile") not in (None, "kids"):
             return None
         return {"type": "explore", "data": data}
+    if kind == "home_alert" and (ev.get("data") or {}).get("kind") == "timer":
+        if s.is_child_like or not s.tv_id:
+            return None
+        return next((a for a in h.wall_timers.player_alerts(s.tv_id) if a["data"]["id"] == ev["data"]["id"]), None)
     if kind == "home_alert":
         if not h.home_alerts.shows_on(s.is_child_like):
             return None
@@ -207,12 +213,18 @@ async def events(request: Request, c: Caller = Depends(caller), h: Hub = Depends
                 hello["kind"] = "tv"
                 hello["tv"] = s.tv_id
             yield sse({"type": "hello", "data": hello})
+            if s.tv and s.tv_id and not s.is_child_like:
+                for alert in h.wall_timers.player_alerts(s.tv_id):
+                    yield sse(alert)
             while True:
                 if await request.is_disconnected():
                     break
                 try:
                     ev = await asyncio.wait_for(sub.queue.get(), timeout=20)
                     yield sse(ev)
+                    if ev.get("type") == "snapshot" and s.tv and s.tv_id and not s.is_child_like:
+                        for alert in h.wall_timers.player_alerts(s.tv_id):
+                            yield sse(alert)
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
         finally:
