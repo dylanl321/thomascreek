@@ -965,7 +965,12 @@ def _week_html(h: Hub, install_id: str) -> str:
         elif ev["kind"] == "version":
             what, extra = f"Updated to {ev.get('version')}", f"from {ev.get('from')}"
         else:
-            what, extra = "A play didn't start", str(ev.get("message") or "")
+            what = "A film sent nothing at first" if ev.get("silent") else "A play didn't start"
+            after = ev.get("after_s")
+            extra = " · ".join(x for x in (
+                f"login {ev['login']}" if ev.get("login") else "",
+                f"after {after} s" if isinstance(after, int) else "",
+                f"then login {ev['next']}" if ev.get("next") else "", str(ev.get("message") or "")) if x)
         tone = " style='color:var(--bad)'" if ev["problem"] else ""
         items.append(f"<div class=item><div class=grow><div class=t{tone}>{e(what)}</div>"
                      f"<div class=s>{e(extra)}</div></div>"
