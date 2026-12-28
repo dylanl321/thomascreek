@@ -1087,6 +1087,10 @@ It shows only on `GET /v1/tvapp` (`systems`). A TV that has not reported is left
 
 `ok` is true only when boot, the hub, and playback are ok and the TV did not roll back.
 
+When a build didn't go on at all the TV sends `{"version_code":602,"blocked":"needs_confirm"}` to the same address instead: `needs_confirm` (Android wants a person to press Install, always so before Android 12), `refused` or `download`. The TVs pages then say why the TV is behind.
+
+The hub also installs the newest build itself, every 15 minutes from 01:00 to 06:00, on each approved Android TV that is behind and has let the hub in over network debugging before (`hub/tvnights.py`). It never knocks on a TV that hasn't, wakes nothing, and leaves a TV alone while the app is on a lit screen. "Don't update by itself" on the TV's page at `/admin/devices/<id>` switches both off for that TV; `silent` is then false in the manifest.
+
 ### Downloads
 
 The hub web page has a Downloads page at `/admin/downloads`, linked from the nav. It is the same sign-in as `/admin`. It lists the Thomas Creek TV builds the hub has on disk. The latest one is the build behind `GET /v1/tv/update`. Older files sit in a collapsed list. Each row has the version name, version code, date, size, sha256, and a download link. When nothing is stored the page says "No builds yet" and how to publish one.

@@ -266,17 +266,8 @@ class TvApps:
             return None, "The TV isn't on the hub any more."
         if not app.adb.available:
             return None, "The hub can't run adb."
-        if ip in app.boxes():
-            state = (await app.refresh_box(ip)).get("state")
-            serial = app._serial(ip)
-        else:
-            serial = app._serial(ip)
-            state = await app.adb.connect(serial)
-            port = (await app.wireless_ports(ip)).get("connect_port") if state == "offline" else None
-            if port:
-                serial = f"{ip}:{int(port)}"
-                state = await app.adb.connect(serial)
-        if state == "ok":
+        serial, state = await app.reach(ip)
+        if serial is not None:
             return serial, ""
         if state == "needs_allow":
             return None, "The TV asks about debugging. Press Allow on it, with Always allow ticked."

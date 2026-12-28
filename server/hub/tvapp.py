@@ -135,6 +135,7 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         self.db = db
         self.dir = data / "tvapp"
         self.adb = adb or Adb(data / "adb")
+        self.adb.on_ok = self.note_link
         self._transport = transport
         self.notify = notify
         # The whole hub config, for IPTV providers. state.py sets it; tests may leave it None.

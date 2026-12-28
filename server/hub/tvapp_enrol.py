@@ -278,6 +278,14 @@ class EnrolMixin(TvAppParts):
         self.bump_config(install_id)
         return dict(tv, id=install_id)
 
+    def set_updates(self, install_id: str, on: bool) -> None:
+        """Whether this TV gets new builds by itself (hub/tvnights.py and the app's own overnight update)."""
+        tvs = self.tvs()
+        if install_id not in tvs:
+            raise TvAppError(404, "not_found", "No such TV")
+        tvs[install_id]["updates_off"] = not on
+        self._save_tvs(tvs)
+
     def _opens_as(self, value: object, tv: dict[str, Any]) -> str | None:
         if value is None or value == "":
             return None

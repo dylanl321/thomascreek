@@ -14,6 +14,13 @@ from .home import iso
 from .tvapp import TvApp, TvAppError
 
 KV = "tv.update_health"
+KV_BLOCKED = "tv.update_blocked"
+# Why the app's own overnight update didn't go on, as the TV says it.
+BLOCKED = {
+    "needs_confirm": "Android wants someone to confirm the update on the TV.",
+    "refused": "Android refused the update on the TV.",
+    "download": "The TV couldn't download the update.",
+}
 _FLAGS = ("boot_ok", "hub_ok", "playback_ok", "rollback")
 _INSTALL = (
     "Download the APK with this TV's bearer, check sha256 and signer_sha256, "
@@ -35,13 +42,24 @@ def manifest(tv: TvApp, current: str | None) -> dict[str, Any]:
     return body
 
 
+def blocked(tv: TvApp) -> dict[str, dict[str, Any]]:
+    raw = tv.db.kv_get(KV_BLOCKED)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
 def record(tv: TvApp, install_id: str, body: dict[str, Any]) -> None:
-    """Keep the latest report for this TV. Nothing is pushed."""
+    """Keep the latest report for this TV. Nothing is pushed. `blocked` says why a build didn't go on at all."""
     if not isinstance(body, dict):
         raise TvAppError(400, "bad_request", "Say how the update went.")
     code = body.get("version_code")
     if isinstance(code, bool) or not isinstance(code, int) or code < 0:
         raise TvAppError(400, "bad_request", "Say how the update went.")
+    if "blocked" in body:
+        if body["blocked"] not in BLOCKED:
+            raise TvAppError(400, "bad_request", "Say how the update went.")
+        rows = {**blocked(tv), install_id: {"version_code": code, "blocked": body["blocked"], "at": time.time()}}
+        tv.db.kv_set(KV_BLOCKED, rows)
+        return
     flags: dict[str, bool] = {}
     for key in _FLAGS:
         value = body.get(key)

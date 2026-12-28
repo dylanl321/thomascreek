@@ -504,9 +504,10 @@ async def tv_update(request: Request, current: str | None = None, c: Caller = De
         raise error(403, "forbidden", "The TV app reads its own update")
     try:
         pinned = tvfleet.offered_version(h, c.subject.tv_id or "")
-        if pinned is None:
-            return tvupdate.manifest(h.tv_app, current)
-        return tvfleet.manifest_for(h, pinned, current)
+        body = tvupdate.manifest(h.tv_app, current) if pinned is None else tvfleet.manifest_for(h, pinned, current)
+        if body.get("silent") and (h.tv_app.tvs().get(c.subject.tv_id or "") or {}).get("updates_off"):
+            body["silent"] = False  # the TV offers it instead of installing it by itself
+        return body
     except TvAppError as exc:
         raise _err(exc) from None
     except tvfleet.FleetError as exc:
