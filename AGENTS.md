@@ -113,6 +113,9 @@ here behind an endpoint.
   With the `wall.tablets` scope the login also lists, moves and removes joined wall tablets
   (`/v1/agent/wall/tablets`, `hub/routes/agentwall.py`; Dylan, Dec 26 2026, about the Wall tablets page: "you should
   be able to manage it"). It never lets a waiting tablet in: that stays with an admin.
+  With the `tv.setup` scope it renames a joined TV, makes it a kids' TV or not, and sets who it opens as and what it is
+  plugged into (`/v1/agent/tv-setup`, `hub/routes/agenttvs.py`; Dylan, Dec 28 2026: "Yes, any TV from now on"). Not its
+  room, its other settings, a waiting TV or removing one.
 - A Claude agent login with the `tv.apps` scope puts any other app on an Android TV without asking first (Dylan's choice,
   Dec 27 2026: "Agents install without asking"; `hub/tvapps.py`, how to: `server/docs/tv-apps.md`). Home network or
   home VPN only, every install is in the activity log with the login's name, and an admin blocks an app or takes it off

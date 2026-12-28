@@ -32,6 +32,7 @@ METADATA_KEYS = {
     "subdl": "subdl.api_key",
 }
 KV_SIGNER = "tvapp.signer"
+KV_LINKS = "tvapp.links"  # {address: {"port", "at"}} where network debugging worked (hub/tvnights.py)
 KV_BOXES = "tvapp.boxes"
 KV_LATEST = "tvapp.latest"
 KV_BUILDS = "tv.builds"
@@ -324,6 +325,7 @@ class Adb:
         self.binary = binary
         self._run = runner or self._exec
         # Tests replace this to fake binary output (screencap).
+        self.on_ok: Callable[[str], None] | None = None  # told each address that let the hub in
         self.raw_runner: Callable[[list[str], float], Awaitable[bytes]] | None = None
 
     @property
@@ -361,6 +363,8 @@ class Adb:
             if "unauthorized" in s:
                 return "needs_allow"
             if st.code == 0 and "device" in s:
+                if self.on_ok:
+                    self.on_ok(serial)
                 return "ok"
             return "needs_allow" if "authoriz" in s else "offline"
         if "authenticate" in text or "unauthorized" in text:
@@ -378,6 +382,12 @@ class Adb:
             if ("ResumedActivity" in line or "mFocusedApp" in line) and package + "/" in line:
                 return True
         return False
+
+    async def awake(self, serial: str) -> bool:
+        """The screen is on. A TV that doesn't say counts as on."""
+        r = await self.run(["-s", serial, "shell", "dumpsys", "power"], 20)
+        m = re.search(r"mWakefulness=(\w+)", r.out)
+        return m is None or m.group(1) == "Awake"
 
     async def screencap(self, serial: str, timeout: float = 20) -> bytes | None:
         """A PNG of what the box shows now (`adb exec-out screencap -p`), or None."""

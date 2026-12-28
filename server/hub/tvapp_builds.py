@@ -18,6 +18,7 @@ from .tvapp_common import (
     KV_BOXES,
     KV_BUILDS,
     KV_LATEST,
+    KV_LINKS,
     KV_SIGNER,
     MAX_APK,
     PROFILES,
@@ -190,8 +191,31 @@ class BuildsMixin(TvAppParts):
     # -- boxes ---------------------------------------------------------------------------------------------------------
     def _serial(self, ip: str) -> str:
         """ip:port. Wireless debugging (Android 11+) listens on a random port the hub learned from mDNS."""
-        port = (self.boxes().get(ip) or {}).get("connect_port") or self.cfg.adb_port
+        port = ((self.boxes().get(ip) or {}).get("connect_port")
+                or ((self.db.kv_get(KV_LINKS) or {}).get(ip) or {}).get("port") or self.cfg.adb_port)
         return f"{ip}:{int(port)}"
+
+    def note_link(self, serial: str) -> None:
+        """This address let the hub in. Written once a day at most, unless the port moved."""
+        ip, _, port = serial.rpartition(":")
+        links = dict(self.db.kv_get(KV_LINKS) or {})
+        old = links.get(ip) or {}
+        if ip and port.isdigit() and (old.get("port") != int(port) or time.time() - float(old.get("at") or 0) > 86400):
+            links[ip] = {"port": int(port), "at": time.time()}
+            self.db.kv_set(KV_LINKS, links)
+
+    async def reach(self, ip: str) -> tuple[str | None, str]:
+        """(adb address, "ok"), or (None, "needs_allow" | "offline"). Looks a moved wireless port up once."""
+        if ip in self.boxes():
+            state = str((await self.refresh_box(ip)).get("state"))
+            return (self._serial(ip), state) if state == "ok" else (None, state)
+        serial = self._serial(ip)
+        state = await self.adb.connect(serial)
+        port = (await self.wireless_ports(ip)).get("connect_port") if state == "offline" else None
+        if port:
+            serial = f"{ip}:{int(port)}"
+            state = await self.adb.connect(serial)
+        return (serial, state) if state == "ok" else (None, state)
 
     async def wireless_ports(self, ip: str) -> dict[str, Any]:
         """{connect_port?, pairing_port?} this TV advertises for Wireless debugging right now."""
@@ -292,8 +316,9 @@ class BuildsMixin(TvAppParts):
         latest = self.latest()
         if not latest:
             return
+        joined = {tv.get("ip") for tv in self.tvs().values() if tv.get("status") == "approved"}
         for ip, box in self.boxes().items():
-            if not box.get("auto"):
+            if not box.get("auto") or (box.get("overnight_only") and ip in joined):  # hub/tvnights.py does those
                 continue
             try:
                 if box.get("overnight_only") and not self.in_update_window():

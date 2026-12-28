@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 from . import tvlauncher, tvupdate
+from .tvapp_common import KV_LINKS
 from .tvfleet import ONLINE_S, REPORT_ONLINE_S, _devices as fleet_rows, _health as fleet_health
 from .tvonnow import on_now
 
@@ -162,7 +163,10 @@ def signals(h: Any, tv: dict[str, Any], report: dict[str, Any], apple: bool, now
         rep = _signal("warn", "Never reported. This app build may be too old to send device reports.")
     ip = tv.get("ip")
     box = (h.tv_app.boxes() or {}).get(ip) if ip else None
-    if box is None:
+    known = (h.db.kv_get(KV_LINKS) or {}).get(ip) if ip else None
+    if box is None and known:
+        link = _signal("ok", f"Allowed, last used {ago(known.get('at'), now)}")
+    elif box is None:
         link = _signal("warn", "Not added. The hub can't set the home screen or install updates by itself.")
     else:
         st = str(box.get("state") or "")
@@ -320,7 +324,10 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
         state, label, why = "warn", "Limited control", sig["link"]["text"]
     elif late:
         state, label = "warn", "Update waiting"
+        from .tvnights import note  # tvnights reads this module
+
         why = f"{late} build{'s' if late != 1 else ''} behind the newest one on the hub."
+        why = f"{why} {note(h, install_id, tv)}".strip()
     else:
         state, label, why = "ok", "Working", None
     model = tv.get("model") or report.get("model")

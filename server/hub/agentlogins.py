@@ -18,8 +18,9 @@ Face ID sign-in. An agent login lets a Claude session on the home network do jus
     by hand on the whole-house plan and draw a scan's rooms and name its doors on its plan, as Dylan describes
     them; nothing else) and `wall.tablets` (list the joined wall tablets, move one to a room, remove one; never let a
     waiting one in; routes/agentwall.py, Dylan, Dec 26 2026) and `tv.apps` (put an app on an Android TV without
-    asking first; routes/tvapps.py, Dylan's choice, Dec 27 2026). No secrets, no people, no
-    keys.
+    asking first; routes/tvapps.py, Dylan's choice, Dec 27 2026) and `tv.setup` (name a joined TV, make it a kids'
+    TV or not, who it opens as and the screen it is plugged into; routes/agenttvs.py, Dylan, Dec 28 2026).
+    No secrets, no people, no keys.
   - A login for another project can be made narrow: `hub agent-login create NAME --scopes tv.apps`, or
     `NAME=tv.apps:sha256` (scopes joined with +) in HUB_AGENT_LOGINS. A narrow login never grows.
   - A login the NAS env names is given any scope added since it was made (never one turned off).
@@ -40,7 +41,7 @@ from .db import new_id
 PREFIX = "tcagent_"
 KV = "agent.logins"
 SCOPES = ("admin.read", "cloud.approve", "test.pair", "home.rooms", "scans.read", "scans.layout",
-          "wall.tablets", "tv.apps")
+          "wall.tablets", "tv.apps", "tv.setup")
 DEFAULT_DAYS = 180
 
 

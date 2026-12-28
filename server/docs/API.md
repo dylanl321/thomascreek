@@ -449,6 +449,11 @@ How to use it, step by step: [tv-apps.md](tv-apps.md).
 
 `GET /v1/tv/apps` also lists the apps put on that TV this way (not on a kids' TV, where the launcher picker decides).
 
+An agent login with `tv.setup` sets up a joined TV from the home network: `GET /v1/agent/tv-setup` lists them,
+`GET /v1/agent/tv-setup/{id}` adds `people` and `screens` to pick from, and `PATCH /v1/agent/tv-setup/{id}` takes any of `name`,
+`profile` (`kids` or `adult`), `opens_as` (a person id, or null to ask who's watching) and `screen` (`{entity_id, input?}`
+from the list, `{name}` or null). Anything else in the body is refused.
+
 ## House layout (admin, `home.layout`)
 
 | Method | Path | Body | Notes |
@@ -1081,6 +1086,10 @@ It shows only on `GET /v1/tvapp` (`systems`). A TV that has not reported is left
 ```
 
 `ok` is true only when boot, the hub, and playback are ok and the TV did not roll back.
+
+When a build didn't go on at all the TV sends `{"version_code":602,"blocked":"needs_confirm"}` to the same address instead: `needs_confirm` (Android wants a person to press Install, always so before Android 12), `refused` or `download`. The TVs pages then say why the TV is behind.
+
+The hub also installs the newest build itself, every 15 minutes from 01:00 to 06:00, on each approved Android TV that is behind and has let the hub in over network debugging before (`hub/tvnights.py`). It never knocks on a TV that hasn't, wakes nothing, and leaves a TV alone while the app is on a lit screen. "Don't update by itself" on the TV's page at `/admin/devices/<id>` switches both off for that TV; `silent` is then false in the manifest.
 
 ### Downloads
 

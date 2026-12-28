@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from ..state import Hub
-from .. import tvlauncher, tvplace, tvstate, tvs as tvsettings
+from .. import tvlauncher, tvnights, tvplace, tvstate, tvs as tvsettings
 from ..tvapp import TvAppError
 from ..tvbuilds import builds
 from ..tvfleet import (SHELL_TEMPLATES, FleetError, _last_command, _shot_path, command, kill_list, policy, rollout,
@@ -187,6 +187,19 @@ async def devices_who(install_id: str, request: Request, h: Hub = Depends(hub)) 
     h.db.log("tvapp.set_tv", "ok", target=install_id,
              params={"profile": profile or None, "opens_as": person, "by": claims.get("name")}, source="web")
     return _go(f"/admin/devices/{install_id}", "Saved. This is a kids' TV." if profile == "kids" else "Saved.")
+
+
+@pages.post("/admin/devices/{install_id}/updates")
+async def devices_updates(install_id: str, request: Request, h: Hub = Depends(hub)) -> Response:
+    claims, form = await _form_session(request, h)
+    on = str(form.get("updates") or "on") != "off"
+    try:
+        h.tv_app.set_updates(install_id, on)
+    except TvAppError as exc:
+        return _go("/admin/devices", exc.message)
+    h.db.log("tvapp.set_tv", "ok", target=install_id, params={"updates": on, "by": claims.get("name")}, source="web")
+    return _go(f"/admin/devices/{install_id}",
+               "This TV gets new builds overnight." if on else "This TV no longer updates by itself.")
 
 
 @pages.post("/admin/devices/{install_id}/screen")
@@ -717,6 +730,11 @@ def _updates_html(h: Hub, csrf: str, rows: list[dict[str, Any]]) -> str:
                 else f"All {len(android)} Android TVs run the newest build.")
         state = (f"<div class=dim>Newest on the hub: <code>{e(newest)}</code> · {e(line)} "
                  f"Apple TVs update themselves from TestFlight.</div>{split(parts)}")
+    tvs = h.tv_app.tvs()
+    notes = [(r, tvnights.note(h, r["id"], tvs.get(r["id"]) or {}) or "It gets the new build tonight.") for r in behind]
+    held = "".join(f"<li><b>{e(r['name'])}</b> ({e(str(r['version']))}): {e(why)}</li>" for r, why in notes)
+    if held:
+        state += f"<ul class=dim>{held}</ul>"
     stored = builds(h.tv_app)
     current = rollout(h)["rollout"]
     roll = ""
@@ -924,7 +942,7 @@ def _status_html(h: Hub, install_id: str, r: dict[str, Any], csrf: str = "") -> 
 <div class='card pad tv-names'><form method=post action='/admin/devices/{e(install_id)}/name'
  class=tv-form><input type=hidden name=csrf value={csrf}>
 <input name=name value='{e(r['name'], quote=True)}' maxlength=80 aria-label='Name'> <button class=light>Rename</button></form>{_room_form(h, csrf, install_id, r)}
-{_who_form(h, csrf, install_id, r)}{_screen_form(h, csrf, install_id)}</div>"""
+{_who_form(h, csrf, install_id, r)}{_screen_form(h, csrf, install_id)}{_night_form(h, csrf, install_id, r)}</div>"""
 
 
 EXIT_WORDS = {"anr": "Froze (not responding)", "crash": "Crashed", "crash_native": "Crashed (native)",
@@ -1046,6 +1064,18 @@ def _who_form(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:
             f"<option value=adult{'' if kids else ' selected'}>For everyone</option>"
             f"<option value=kids{' selected' if kids else ''}>Kids' TV</option></select> "
             f"<select name=opens_as aria-label='Opens as'>{opts}</select> <button class=light>Save</button></form>")
+
+
+def _night_form(h: Hub, csrf: str, install_id: str, r: dict[str, Any]) -> str:
+    """The switch for overnight updates (hub/tvnights.py). An Apple TV gets its app another way."""
+    if r["apple"]:
+        return ""
+    off = bool((h.tv_app.tvs().get(install_id) or {}).get("updates_off"))
+    return (f"<form method=post action='/admin/devices/{html.escape(install_id)}/updates' class=inline "
+            f"style='margin-top:10px'><input type=hidden name=csrf value={csrf}>"
+            f"<select name=updates aria-label='Updates'><option value=on>Install updates overnight</option>"
+            f"<option value=off{' selected' if off else ''}>Don't update by itself</option></select> "
+            "<button class=light>Save</button></form>")
 
 
 def _screen_form(h: Hub, csrf: str, install_id: str) -> str:
