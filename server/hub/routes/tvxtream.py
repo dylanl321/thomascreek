@@ -154,11 +154,14 @@ async def warm(h: Hub) -> None:
                 await _start_read(h, provider, action)
             except Exception as exc:  # noqa: BLE001
                 log.info("xtream lists: warming %s failed (%s)", action, type(exc).__name__)
-        if any(tv.get("profile") == "kids" and tvxtream.CAP in (tv.get("caps") or [])
-               for tv in h.tv_app.tvs().values()):
+    # Each child's titles too: the first ask after a start took 4.3 s, and a family TV hides the lists from a child
+    # until it has them (Dec 28 2026).
+    levels = {_level(h, tv) for tv in h.tv_app.tvs().values() if tv.get("profile") == "kids"}
+    levels |= {tuple(sorted(kidratings.for_person(h, child["id"]))) for child in kidratings.children(h)}
+    for provider in await _kid_providers(h):
+        for allowed in sorted(levels):
             try:
-                for allowed in {_level(h, tv) for tv in h.tv_app.tvs().values() if tv.get("profile") == "kids"}:
-                    await _kid_sets(h, provider, allowed)
+                await _kid_sets(h, provider, allowed)
             except Exception as exc:  # noqa: BLE001
                 log.info("xtream lists: warming the kids' titles failed (%s)", type(exc).__name__)
 
@@ -304,8 +307,9 @@ async def kids_titles(request: Request, person: str | None = None, c: Caller = D
 
     `person` is the child, asked ahead so the answer is on the TV before they are picked. A child's or kids' caller
     without one gets its own level; a grown-up naming nobody has nothing to ask. Per provider, the raw ids allowed:
-    `{"version", "providers": {"<provider>": {"live": [], "movies": [], "series": []}}, "waiting": ["<provider>"]}`.
-    A provider in `waiting` has no answer yet (its lists aren't read, or couldn't be): the TV keeps what it knew.
+    `{"version", "level", "providers": {"<provider>": {"live": [], "movies": [], "series": []}}, "waiting": [...]}`.
+    A provider in `waiting` has no answer yet (its lists aren't read, or couldn't be): the TV keeps what it knew for
+    the same `level`, and hides the provider's titles when it knew nothing.
     304 when the TV already holds this `version` (sent back as If-None-Match).
     """
     _media(h, c)
@@ -314,12 +318,9 @@ async def kids_titles(request: Request, person: str | None = None, c: Caller = D
         raise error(400, "bad_request", "Name a child")
     allowed = tuple(sorted(level))
     providers: dict[str, dict[str, list[str]]] = {}
-    waiting: list[str] = []
-    main = {row["provider"] for row in logins(h) if row.get("password_secret") == "iptv.xtream_password"}
-    for provider in sorted({str(row["provider"]) for row in logins(h)}):
-        if provider not in main and not await _on_the_shelf(h, provider):
-            waiting.append(provider)  # no TV shows this one: not worth tens of megabytes from the provider
-            continue
+    ready = await _kid_providers(h)
+    waiting = sorted({str(row["provider"]) for row in logins(h)} - set(ready))
+    for provider in ready:
         try:
             sets = await _kid_sets(h, provider, allowed, fresh_s=tvxtream.SHELF_FRESH_S)
         except Exception as exc:  # noqa: BLE001 - one provider's trouble doesn't take the other's answer away
@@ -332,12 +333,21 @@ async def kids_titles(request: Request, person: str | None = None, c: Caller = D
             continue
         providers[provider] = {"live": sorted(sets["live_ids"]), "movies": sorted(sets["vod_ids"]),
                                "series": sorted(sets["series_ids"])}
-    body = json.dumps({"providers": providers, "waiting": waiting}, separators=(",", ":"))
+    body = json.dumps({"level": ",".join(allowed), "providers": providers, "waiting": sorted(waiting)},
+                      separators=(",", ":"))
     version = hashlib.sha256(body.encode()).hexdigest()[:20]
     headers = {"ETag": f'"{version}"', "Cache-Control": "no-store"}
     if request.headers.get("if-none-match") == headers["ETag"]:
         return Response(status_code=304, headers=headers)
     return Response(f'{{"version":"{version}",{body[1:]}', media_type="application/json", headers=headers)
+
+
+async def _kid_providers(h: Hub) -> list[str]:
+    """The providers whose kids' titles are worth making: the main one, and any whose lists a TV has asked for. The
+    others aren't worth tens of megabytes from the provider."""
+    rows = logins(h)
+    main = {str(row["provider"]) for row in rows if row.get("password_secret") == "iptv.xtream_password"}
+    return [p for p in sorted({str(row["provider"]) for row in rows}) if p in main or await _on_the_shelf(h, p)]
 
 
 async def _on_the_shelf(h: Hub, provider: str) -> bool:
