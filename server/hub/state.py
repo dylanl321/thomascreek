@@ -64,6 +64,7 @@ from .events import EventBus
 from .home import HomeModel
 from .household import Household
 from .notify import Notifier
+from . import testkeys
 from .policy import WALL_PLATFORM, Policy, Subject
 from .push import APNs
 from .onepassword import OnePasswordSync
@@ -669,6 +670,7 @@ class Hub:
             try:
                 await self.probe_once()
                 self.downloads.cleanup()
+                testkeys.tidy(self)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
