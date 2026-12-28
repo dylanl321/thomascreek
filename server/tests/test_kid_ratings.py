@@ -240,6 +240,36 @@ def test_little_drops_a_pg_film_on_the_films_page_once_its_certification_is_know
     assert sorted(names(theo_phone.client.get("/v1/tv/movies", headers=theo_phone.h))) == ["Cars", "Shrek"]
 
 
+def test_a_childs_total_counts_only_the_films_the_pages_show(hub, people, monkeypatch):
+    """969 films counted for a child, 709 to be seen (Dec 28 2026): films without a certification were counted and
+    then taken off each page."""
+    from hub import kidcerts
+
+    monkeypatch.setattr(kidcerts, "START_QUIET_S", 0.0)
+    _library(hub)
+    names = ("Cars", "No Rating Yet", "TMDB Has None", "South Park Movie", "Rated Itself")
+    hub.tv_catalog.ingest(
+        vod=[{"stream_id": 100 + n, "name": name, "category_id": "4", "tmdb": str(900 + n),
+              "rating": "PG" if name == "Rated Itself" else "7.0"} for n, name in enumerate(names)],
+        vod_categories=[{"category_id": "4", "category_name": "Kids"}],
+    )
+    store = kidcerts.store(hub)
+    monkeypatch.setattr(store, "can_look_up", lambda: True)  # a TMDB key is in the vault
+    store.known.update({"movie:900": {"c": "G", "t": time.time()}, "movie:902": {"c": "", "t": time.time()}})
+    phone = people["phones"]["Theo"]
+    phone.client.get("/v1/tv/movies", headers=phone.h)
+    for _ in range(100):
+        if len(store.ids) >= len(names):
+            break
+        store.warm()
+        time.sleep(0.05)
+    body = phone.client.get("/v1/tv/movies", headers=phone.h).json()
+    assert sorted(m["name"] for m in body["movies"]) == ["Cars", "Rated Itself"]
+    assert body["total"] == 2
+    first = phone.client.get("/v1/tv/movies", headers=phone.h, params={"limit": 1}).json()
+    assert first["total"] == 2 and len(first["movies"]) == 1  # full pages, not ones with gaps
+
+
 def test_a_grown_ups_search_hides_the_for_adults_section_unless_asked(hub, people):
     _library(hub)
     hub.tv_catalog.ingest(
