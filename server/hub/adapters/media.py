@@ -102,7 +102,8 @@ class Plex(Adapter):
                 item = self._item(raw)
                 tmdb, imdb, tvdb = _external_ids(raw)
                 media = (raw.get("Media") or [{}])[0]
-                item.update(tmdb=tmdb, imdb=imdb, tvdb=tvdb, resolution=(media.get("videoResolution") or None))
+                item.update(tmdb=tmdb, imdb=imdb, tvdb=tvdb, resolution=(media.get("videoResolution") or None),
+                            original_title=raw.get("originalTitle"))
                 out.append(item)
         return out
 

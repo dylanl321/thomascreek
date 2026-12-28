@@ -19,6 +19,7 @@ import re
 import time
 import unicodedata
 from datetime import datetime
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -111,6 +112,18 @@ def match(q: str, *names: object) -> int:
     return best
 
 
+def fits(q: str, *names: object) -> bool:
+    """Whether one of the names has all the words, or starts with nearly the same letters (a small typo). Plex also
+    answers for cast and plots: "digger" brought Modern Family and Ultraviolet (Dec 28 2026)."""
+    want = norm(q)
+    for name in names:
+        have = norm(str(name or ""))
+        if want and have and (all(word in have for word in want.split())
+                              or SequenceMatcher(None, want, have[:len(want) + 1]).ratio() >= 0.75):
+            return True
+    return False
+
+
 def _airing(card: _Card) -> bool:
     """Only the guide has it: nothing to play or to ask for."""
     return bool(card.offers) and all(o["source"] == "guide" for o in card.offers)
@@ -130,7 +143,11 @@ def group_order(q: str, cards: list[_Card]) -> list[str]:
     than every one of those titles ("espn") goes first."""
     used = {o["group"] for c in cards for o in c.offers if o.get("group")}
     used |= {"request" for c in cards if not c.offers and c.kind != "channel"}
-    order = [g for g in GROUPS if g in used]
+    # The heading with the best name leads, so "digger" shows the film Digger before a Plex episode called that.
+    best = {g: max((match(q, *c.names) for c in cards if any(o.get("group") == g for o in c.offers)), default=0)
+            for g in LIBRARY}
+    order = sorted((g for g in LIBRARY if g in used), key=lambda g: -best[g])
+    order += [g for g in GROUPS if g in used and g not in LIBRARY]
     titles = [match(q, *c.names) for c in cards if any(o.get("group") in LIBRARY for o in c.offers)]
     channels = [match(q, *c.names) for c in cards if c.kind == "channel"]
     if channels and max(channels) > max(titles, default=0):
@@ -240,15 +257,21 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
         card.summary = card.summary or row.get("overview")
         _status_from_seerr(card, row.get("mediaInfo") or {})
 
-    for row in plex:
-        kind = "show" if row.get("kind") == "show" else "movie" if row.get("kind") != "episode" else "show"
-        title = row.get("show") or row["title"] if row.get("kind") == "episode" else row["title"]
-        card = take(kind, title, _year(row.get("year")), tmdb=row.get("tmdb"), imdb=row.get("imdb"), tvdb=row.get("tvdb"))
+    for row in sorted(plex, key=lambda r: r.get("kind") == "episode"):  # shows first: an episode joins its show
+        if not fits(q, row.get("title"), row.get("show"), row.get("episode_title"), row.get("original_title")):
+            continue
+        episode = row.get("kind") == "episode"
+        kind = "show" if episode or row.get("kind") == "show" else "movie"
+        title = row.get("show") or row["title"] if episode else row["title"]
+        if episode:  # its year and ids are the episode's: with them "Friends" came twice, once per year (Dec 28 2026)
+            card = take(kind, title, None)
+        else:
+            card = take(kind, title, _year(row.get("year")), tmdb=row.get("tmdb"), imdb=row.get("imdb"),
+                        tvdb=row.get("tvdb"))
         card.score += 3
         card.poster = card.poster or row.get("poster_url")
         card.summary = card.summary or row.get("summary")
         card.rating = card.rating or row.get("rating")
-        episode = row.get("kind") == "episode"
         if episode and any(o["source"] == "plex" for o in card.offers):
             continue  # the show itself is there already; its episode must not take the show's place
         # `plex_show_id` opens the show's page; `plex_id` stays what Plex matched (an episode plays on a phone).
@@ -259,7 +282,10 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
         if not s.tv:
             offer["play_on_phone"] = True
         offer["play_on_tv"] = True
-        card.offer("plex", _plex_label(row.get("resolution")), **offer)
+        label = _plex_label(row.get("resolution"))
+        if episode and row.get("subtitle") and not match(q, title):
+            label = f"{label}: {row['subtitle']}"  # why a show whose name has none of the words is here
+        card.offer("plex", label, **offer)
         card.request_state = "available"  # type: ignore[attr-defined]
 
     for film in iptv.get("movies") or []:
