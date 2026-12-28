@@ -576,7 +576,7 @@ final class HomeStore {
         Task {
             do {
                 let r = try await HubClient.shared.action(action, target: target, params: params, confirm: confirm, requestID: rid)
-                finish(r, action: action, tracked: tracked, requestID: rid, done: done)
+                finish(r, action: action, tracked: tracked, requestID: rid, done: done, title: params["title"] as? String)
             } catch {
                 failed(error, tracked: tracked, requestID: rid)
             }
@@ -609,14 +609,15 @@ final class HomeStore {
         }
     }
 
-    private func finish(_ r: ActionReply, action: String, tracked: Bool, requestID: String, done: String?) {
+    private func finish(_ r: ActionReply, action: String, tracked: Bool, requestID: String, done: String?,
+                        title: String? = nil) {
         if r.dryRun == true {
             revert(requestID: requestID)
             show("Practice mode", r.message ?? "Nothing was changed")
             Task { await loadHome() }
             return
         }
-        if let id = r.commandId, r.dryRun != true, action == "tv.play" || action == "tv.stop" { followPlayback(id) }
+        if let id = r.commandId, r.dryRun != true, action == "tv.play" || action == "tv.stop" { followPlayback(id, title: title) }
         // A tracked tap speaks through the switch and a haptic; only a real message gets a toast.
         if let msg = done ?? r.message, !(tracked && (msg == "Done" || r.accepted == true)) { show(msg) }
         if action == "mode.run" || action == "scene.run" { Task { await loadHome() } }
@@ -689,12 +690,15 @@ final class HomeStore {
     }
 
     /// A fresh snapshot also covers dropped events. Never toast another person's remote presses.
-    private func followPlayback(_ id: String) {
+    /// `title` is what was sent, so a late answer says which one it is about. Nil for a button.
+    private func followPlayback(_ id: String, title: String? = nil) {
+        let name = title.flatMap { $0.isEmpty ? nil : $0 }
+        let unconfirmed = name.map { "No confirmation that \($0) started. Check the player." }
         let owner = me?.person.id
         Task {
             var target: String?
             // The hub offers a title for two minutes (a TV may have to wake) and then waits 35 s for its picture.
-            for delay in [1, 2, 4, 5, 8] + Array(repeating: 10, count: 14) {
+            for delay in [1, 2, 4, 5] + Array(repeating: 5, count: 30) {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 guard owner == me?.person.id, previewing == nil else { return }
                 let result = await hubLoad { try await HubClient.shared.fetch("/v1/tv/devices", as: TVDeviceList.self) }
@@ -704,18 +708,23 @@ final class HomeStore {
                       let status = tv.playbackCommand, status.version == 1 else {
                     if fresh.value.devices.contains(where: { $0.playbackCommand?.superseded == id }) { return }
                     if target == nil { continue }
-                    show(target ?? "TV", "Confirmation unavailable. Check the player.", isError: true)
+                    show(target ?? "TV", unconfirmed ?? "Confirmation unavailable. Check the player.", isError: true)
                     return
                 }
                 target = tv.name
                 if status.phase == "received" || status.phase == "sent" { continue }
                 if status.phase != "superseded" {
-                    show(tv.name, status.message, isError: ["failed", "timed_out"].contains(status.phase))
+                    let said: String? = switch status.phase {
+                    case "timed_out": unconfirmed
+                    case "failed": name.map { "\($0) couldn’t play. Try again." }
+                    default: nil
+                    }
+                    show(tv.name, said ?? status.message, isError: ["failed", "timed_out"].contains(status.phase))
                 }
                 await loadHouseTVs()
                 return
             }
-            show(target ?? "TV", "No confirmation. Check the player.", isError: true)
+            show(target ?? "TV", unconfirmed ?? "No confirmation. Check the player.", isError: true)
         }
     }
 
@@ -727,7 +736,7 @@ final class HomeStore {
                 let payload = try TVHandoffBody(fromDevice: from, toDevice: to.id).json()
                 let reply: HouseHandoffReply = try await HubClient.shared.post(TVRemotePath.handoff, payload)
                 if let message = reply.message { show(message) }
-                if let id = reply.commandId, reply.dryRun != true { followPlayback(id) }
+                if let id = reply.commandId, reply.dryRun != true { followPlayback(id, title: title) }
             } catch { failed("Couldn’t move to \(to.name)", error) }
         }
     }

@@ -7,6 +7,7 @@ import time
 from hub.routes.home import shape_event
 from hub.tvapp import AdbResult
 from hub.tvfleet import report
+from hub.upnext import resume_at, who_key
 
 from tests.test_tv_api import TV_ID, Clock, Key, _auth, _config, _enroll, _token
 from tests.test_tv_fleet import BODY
@@ -317,3 +318,56 @@ def test_the_phone_that_cast_something_can_pause_skip_and_stop_it(hub, home_clie
     hub.tv_app._save_tvs(tvs)
     off = act(action="pause")
     assert off.status_code == 409 and off.json()["message"] == "Living room is offline."
+
+
+def test_a_film_sent_without_a_place_goes_on_where_the_sender_stopped(hub, home_client, people):
+    """A film sent to a TV whose app was closed began at 0:00 (Dec 28 2026): the TV only knew the place once its own
+    lists had loaded, and the first beat then wiped the saved one."""
+    _, headers = _tv(hub, home_client)
+    dylan, me_id = people["phones"]["Dylan"], people["dylan"]["id"]
+    film = {"kind": "movie", "movie_id": "vod:thomas-creek:7", "title": "Paddington"}
+    me = who_key(person=me_id)
+
+    def beat(position, person=None):
+        body = {"foreground": True, "playing": {**film, "position_s": position, "duration_s": 5400}}
+        if person:
+            body["person_id"] = person
+        assert home_client.post("/v1/tv/state", headers=headers, json=body).status_code == 200
+
+    def send(**more):
+        sent = dylan.client.post(f"/v1/tvs/{TV_ID}/actions", headers=dylan.h,
+                                 json={"action": "play", "movie_id": film["movie_id"], **more})
+        assert sent.status_code == 200, sent.text
+        return hub.tv_app.pending_commands(TV_ID)[-1].get("resume")
+
+    beat(1500)
+    assert send() == 1500  # nobody was named: the TV's own place
+    beat(272, me_id)
+    assert send() == 272  # Dylan's own
+    beat(4, me_id)  # began at the beginning after all, and stopped at once
+    assert resume_at(hub, me, movie_id=film["movie_id"])["position_s"] == 272
+    beat(31, me_id)
+    assert resume_at(hub, me, movie_id=film["movie_id"])["position_s"] == 31
+    beat(5390, me_id)
+    assert send() is None  # watched to the end: from the beginning
+    beat(1500, people["avery"]["id"])  # Dylan has seen it: someone else half way through changes nothing for him
+    assert send() is None
+    assert hub.tv_app.enqueue_command(TV_ID, {"action": "play", **film, "resume": 0}, me)["resume"] == 0
+
+
+def test_an_episode_keeps_its_place_only_for_itself(hub, home_client, people):
+    _, headers = _tv(hub, home_client)
+    first, second = ({"kind": "episode", "series_id": "series:thomas-creek:50", "episode_id": f"ep:thomas-creek:{n}"}
+                     for n in (900, 901))
+
+    def beat(episode, position):
+        home_client.post("/v1/tv/state", headers=headers, json={"playing": {**episode, "position_s": position}})
+
+    def place(episode):
+        return hub.tv_app.enqueue_command(TV_ID, {"action": "play", **episode}).get("resume")
+
+    beat(first, 600)
+    beat(first, 3)
+    assert place(first) == 600 and place(second) is None
+    beat(second, 3)
+    assert place(second) is None and place(first) is None

@@ -8,6 +8,7 @@ import time
 import json
 import hashlib
 import logging
+from unittest.mock import AsyncMock
 
 import httpx
 import respx
@@ -608,7 +609,7 @@ def test_a_family_tv_learns_what_each_child_may_see_of_its_whole_lists(hub, home
             200, json=answers.get(str(request.url.params.get("action")), cats))
         got = dylan.client.get(path, headers=dylan.h, params={"person": child["id"]})
         assert got.json()["providers"] == {"thomas-creek": {"live": ["11"], "movies": ["8"], "series": ["2", "3"]}}
-        assert got.json()["waiting"] == []
+        assert got.json()["waiting"] == [] and got.json()["level"] == "G,PG,TV-G,TV-Y,TV-Y7,TV-Y7-FV"
         same = dylan.client.get(path, headers={**dylan.h, "If-None-Match": got.headers["etag"]},
                                 params={"person": child["id"]})
         assert same.status_code == 304
@@ -621,3 +622,47 @@ def test_a_family_tv_learns_what_each_child_may_see_of_its_whole_lists(hub, home
         # A grown-up watching as themselves has no such list.
         assert dylan.client.get(path, headers=dylan.h).status_code == 400
         assert PASSWORD not in got.text
+
+
+def test_a_childs_titles_are_the_ones_a_kids_tv_is_sent_and_are_made_before_a_tv_asks(hub, home_client, people,
+                                                                                     monkeypatch):
+    """The two must never drift: a family TV with the child picked shows what the kids' TV shows."""
+    from hub import kidcerts, kidratings
+    from hub.routes import tvxtream as routes
+
+    user, password = _ready(hub, home_client, KID_TV, profile="kids")
+    child = next(p for p in kidratings.children(hub) if p["name"] == "Theo")
+    kidratings.set_level(hub, child["id"], "kid")
+    tvs = hub.tv_app.tvs()
+    tvs[KID_TV].update(opens_as=child["id"], caps=["hub_xtream"])
+    hub.tv_app._save_tvs(tvs)
+    certs = kidcerts.store(hub)
+    monkeypatch.setattr(certs, "can_look_up", lambda: True)
+    monkeypatch.setattr(certs, "kick", lambda: None)
+    now = time.time()
+    ratings = ["G", "PG", "PG-13", "R", "", None]
+    certs.known = {f"{kind}:{n}": {"c": ratings[n % 6], "t": now} for kind in ("movie", "tv") for n in range(60)
+                   if ratings[n % 6] is not None}
+    cats = [{"category_id": "40", "category_name": "Kids"}, {"category_id": "41", "category_name": "Drama"}]
+    where = [{"category_id": "40"}, {"category_id": "41"}, {"category_id": "41", "category_ids": [41, 40]}]
+    answers = {
+        "get_series": [{"series_id": n, "name": f"Show {n}", "tmdb": str(n), **where[n % 7 % 3]} for n in range(60)],
+        "get_vod_streams": [{"stream_id": n, "name": f"Film {n}", "tmdb": str(n), **where[n % 7 % 3]}
+                            for n in range(60)],
+        "get_live_streams": [{"stream_id": n, "name": f"Channel {n}", **where[n % 3]} for n in range(9)],
+    }
+    dylan = people["phones"]["Dylan"]
+    with respx.mock(assert_all_called=False) as mock:
+        api = mock.get(f"{SERVER}/player_api.php")
+        api.side_effect = lambda request: httpx.Response(
+            200, json=answers.get(str(request.url.params.get("action")), cats))
+        asyncio.run(routes.warm(hub))
+        made = AsyncMock(side_effect=AssertionError("made while a TV waits"))
+        monkeypatch.setattr(routes, "_build_kid_sets", made)
+        got = dylan.client.get("/v1/tv/kids/titles", headers=dylan.h, params={"person": child["id"]}).json()
+        mine = got["providers"]["thomas-creek"]
+        for action, field, name in (("get_live_streams", "stream_id", "live"),
+                                    ("get_vod_streams", "stream_id", "movies"), ("get_series", "series_id", "series")):
+            sent = home_client.get("/player_api.php",
+                                   params={"username": user, "password": password, "action": action}).json()
+            assert sent and sorted(str(row[field]) for row in sent) == mine[name]

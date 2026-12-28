@@ -87,3 +87,36 @@ def test_admin_page_make_and_turn_off_key(hub, people, home_client):
     assert hub.db.device(ph.device_id)["status"] == "revoked"
     _, r3 = _sim(home_client, key, name="Another")
     assert r3.status_code == 403
+
+
+def test_unused_test_devices_go_and_real_ones_stay(hub, people, home_client):
+    _, key = testkeys.create(hub, people["dylan"]["id"], "Mac", created_by=None)
+    old, _ = _sim(home_client, key, name="Old")
+    used, _ = _sim(home_client, key, name="Used today")
+    now = hub.db.device(used.device_id)["last_seen_at"]
+    phones = [p.device_id for p in people["phones"].values()]
+    for did in (old.device_id, *phones):  # everything but one simulator has been quiet for a month
+        hub.db.update("devices", "id", did, {"created_at": now - 30 * 86400, "last_seen_at": now - 30 * 86400})
+
+    def add(did, name=None, **vals):
+        hub.db.insert("devices", {"id": did, "name": name or did, "public_key": did, "status": "active",
+                                  "person_id": people["dylan"]["id"], "created_at": 1.0, "last_seen_at": 1.0, **vals})
+
+    add("untagged_sim", model="arm64", platform="ios")
+    add("emulator", model="sdk_gphone64_arm64", platform="android")
+    add("wall", model="sdk_gphone64_arm64", platform="android-wall")
+    add("pixel", model="Pixel 9", platform="android")
+    add("iphone_in_a_drawer", model="iPhone15,2", platform="ios")
+    add("ipad_in_a_drawer", model="iPad13,1", platform="ipados")
+
+    add("media_sim", name="TC TV iPhone", model="iPhone", platform="ios")
+    add("media_phone", name="iPhone", model="iPhone", platform="ios")
+
+    assert testkeys.tidy(hub, now + 60) == 4
+    gone = {d["id"] for d in hub.db.devices() if d["status"] == "revoked"}
+    assert gone == {old.device_id, "untagged_sim", "emulator", "media_sim"}
+    assert testkeys.tidy(hub, now + 60) == 0
+    # The removed simulator's next call says so, and a fresh key joins again without anyone's tap.
+    r = home_client.post("/v1/auth/challenge", json={"device_id": old.device_id})
+    assert r.status_code == 401 and r.json()["error"] == "unknown_device"
+    assert _sim(home_client, key, name="Old")[1].json()["status"] == "active"

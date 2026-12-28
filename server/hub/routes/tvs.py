@@ -106,7 +106,8 @@ async def tv_action(install_id: str, body: dict[str, Any] = Body(...), c: Caller
     need(h, c, CAP)
     action = str((body or {}).get("action") or "")
     try:
-        out = await tvs.act(h, install_id, body, c.subject.name)
+        out = await tvs.act(h, install_id, body, c.subject.name,
+                            person=None if c.subject.tv else c.subject.person_id)
     except tvs.TvsError as exc:
         h.db.log("tvs.action", "error", person_id=c.subject.person_id, target=install_id,
                  params={"action": action}, detail=exc.message, source="app")

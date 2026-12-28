@@ -53,7 +53,8 @@ def begin(app: Any, target: str, command: dict[str, Any]) -> None:
            "position": command.get("position_s"), "paused": on.get("paused"),
            # A TV that is asleep takes its title as long as the queue offers it. The wait for a picture starts then.
            "deadline": now + (COMMAND_TTL_S if action == "play" else PRESS_S)}
-    if old.get("phase") in ACTIVE:
+    if old:
+        # Also one that ran out or finished a moment ago: the phone that follows it stops, and says nothing about it.
         row["superseded"] = old["id"]
     app.db.kv_set("playback.v1." + target, row)
 

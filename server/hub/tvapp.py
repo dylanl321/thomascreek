@@ -57,7 +57,7 @@ import httpx
 from .db import new_id
 from .home import iso
 from .tvlineup import valid_key
-from .upnext import remember
+from .upnext import place_for, remember, who_key
 from .tvapp_common import (  # noqa: F401  (re-exported: other modules import these from here)
     APK_NAME,
     Adb,
@@ -351,8 +351,12 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
             out["exits"] = exits
         return out
 
-    def enqueue_command(self, install_id: str, command: dict[str, Any]) -> dict[str, Any]:
+    def enqueue_command(self, install_id: str, command: dict[str, Any], who: str | None = None) -> dict[str, Any]:
+        """Queue one command. A film or episode sent without `resume` goes on where `who` (the history bucket of the
+        sender or the screen) stopped, else whoever the TV plays for, else the TV itself. `resume: 0` starts it over."""
         now = time.time()
+        if command["action"] == "play" and command.get("resume") is None:
+            command = dict(command, resume=place_for(self.db, self._viewers(install_id, who), command))
         stored = {"id": new_id("tvc"), "install_id": install_id, "action": command["action"], "at": iso(now), "ts": now}
         for key in _COMMAND_FIELDS:
             if command.get(key) is not None:
@@ -369,6 +373,14 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
             self._remember_play(install_id, stored)
         self.kick(install_id)
         return _public_command(stored)
+
+    def _viewers(self, install_id: str, who: str | None) -> list[str | None]:
+        """Whose place counts, best first. A grown-up's own place is never used on a kids' TV (`_watcher`)."""
+        tv = self.tvs().get(install_id) or {}
+        if who and who.startswith("person:"):
+            who = who_key(person=self._watcher(who.removeprefix("person:"), tv))
+        return [who, who_key(person=self._watcher(None, tv)), who_key(person=self._watcher(tv.get("picked"), tv)),
+                who_key(tv=install_id)]
 
     def _remember_play(self, install_id: str, stored: dict[str, Any]) -> None:
         """What the hub last asked this TV to play, so a title-only heartbeat can still move rooms."""

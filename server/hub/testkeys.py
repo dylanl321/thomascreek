@@ -11,6 +11,8 @@ A device that enrolls with a valid key:
   - shows a "Test" tag in People and on the web page,
   - can't take a VPN client from the Firewalla pool.
 
+A test device nobody has used for a day is removed by itself (`tidy`).
+
 Only the SHA-256 of a key is stored. Turning a key off also removes every device it let in.
 Real phones are unchanged: they still wait as "pending" until Dylan says whose they are.
 """
@@ -83,4 +85,39 @@ def revoke(h: "Hub", key_id: str, by: str | None) -> int:
         h.revoke_device(d, reason="test key turned off")
         n += 1
     h.db.log("admin.test_key_revoke", "ok", person_id=by, target=key_id, params={"devices": n}, source="web")
+    return n
+
+
+# A test phone, simulator or emulator nobody has used for this long is removed by itself (Dylan, Dec 27 2026: "Clean up
+# all the test devices from my name", 35 of them by then). One in use stays; a simulator with a test key joins again.
+STALE_S = 24 * 3600
+SIMULATOR_MODELS = ("arm64", "x86_64")  # what an Apple simulator says; a real one says "iPhone18,2"
+# The media app says just "iPhone" from a simulator and a real phone alike. These are the names our own simulators
+# carry, so that model together with one of them is a simulator too; "iPhone" under any other name stays.
+SIMULATOR_NAMES = ("Thomas Creek QA", "TC TV iPhone")
+
+
+def is_test(device: dict[str, Any]) -> bool:
+    """A phone or tablet that is only for tests: let in as one (a test key, or an agent login), or a simulator or
+    emulator by its model. Never by age, name or person: a real phone in a drawer stays."""
+    from .tvapp_enrol import emulator
+
+    from .policy import WALL_PLATFORM
+
+    if device.get("platform") == WALL_PLATFORM:  # wall tablets have their own page and rules
+        return False
+    model = device.get("model")
+    return (device.get("kind") == "test" or model in SIMULATOR_MODELS or emulator(model)
+            or (model == "iPhone" and device.get("name") in SIMULATOR_NAMES))
+
+
+def tidy(h: "Hub", now: float | None = None) -> int:
+    """Remove the test devices nobody has used for a day. Returns how many."""
+    now = time.time() if now is None else now
+    n = 0
+    for d in h.db.all("SELECT * FROM devices WHERE status='active'"):
+        seen = max(float(d.get("last_seen_at") or 0), float(d.get("created_at") or 0))
+        if now - seen > STALE_S and is_test(d):
+            h.revoke_device(d, reason="test device nobody used for a day")
+            n += 1
     return n
