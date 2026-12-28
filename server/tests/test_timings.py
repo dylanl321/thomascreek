@@ -23,6 +23,19 @@ def test_timings_keep_route_templates_never_addresses(home_client):
     assert "host" in body and "host_hour" in body
 
 
+def test_timings_count_the_kids_ratings_without_naming_a_title(home_client):
+    from hub import kidcerts
+
+    store = kidcerts.store(home_client.app.state.hub)
+    store.known = {"movie:1": {"c": "PG", "t": 1}, "movie:2": {"c": None, "t": 1}}
+    store.ids = {"vod:a:1": "movie:1", "vod:a:2": "movie:2", "vod:a:3": "movie:n:secret title|2020"}
+    res = home_client.get("/v1/ping/timings")
+    certs = res.json()["kid_certs"]
+    assert (certs["mapped"], certs["mapped_known"], certs["with_certification"]) == (3, 2, 1)
+    assert certs["blocked"]["little"] == {"movies": 1, "series": 0}
+    assert "secret title" not in res.text and "vod:a" not in res.text
+
+
 def test_timings_are_home_only(away_client):
     assert away_client.get("/v1/ping/timings").status_code == 403
 

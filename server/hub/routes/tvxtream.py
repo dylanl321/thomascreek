@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import json
 import logging
 import threading
@@ -19,9 +20,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 
 from .. import kidcerts, kidratings, tvxtream
-from ..iptvplay import _split_ref, lease, refresh_usage, target
+from ..iptvplay import _split_ref, lease, logins, refresh_usage, target
 from ..state import Hub
-from .deps import caller_ip, error, hub
+from .deps import Caller, caller, caller_ip, error, hub
+from .tvguide import _media, child_ratings
 
 log = logging.getLogger("hub.tvxtream")
 
@@ -140,8 +142,6 @@ def _quiet(task: asyncio.Task[Any]) -> None:
 async def warm(h: Hub) -> None:
     """Read the main provider's whole lists before a TV asks (after each catalog read), so a new TV gets them at
     once."""
-    from ..iptvplay import logins
-
     if not any(tvxtream.CAP in (tv.get("caps") or []) for tv in h.tv_app.tvs().values()):
         return
     providers = [row["provider"] for row in logins(h) if row.get("password_secret") == "iptv.xtream_password"]
@@ -212,15 +212,16 @@ def _learned_episodes(h: Hub, provider: str) -> dict[str, list[str]]:
     return kept if isinstance(kept, dict) else {}
 
 
-async def _kid_sets(h: Hub, provider: str, allowed: tuple[str, ...] | None = None) -> dict[str, set[str]]:
+async def _kid_sets(h: Hub, provider: str, allowed: tuple[str, ...] | None = None,
+                    fresh_s: float = tvxtream.KEPT_S) -> dict[str, set[str]]:
     """Allowed raw provider IDs for a kids' TV. Kept sets answer at once, up to the age of the lists they are made
-    from (tvxtream.SHELF_KEEP_S); after tvxtream.KEPT_S they are made again behind the answer. Only the first ask,
+    from (tvxtream.SHELF_KEEP_S); after `fresh_s` they are made again behind the answer. Only the first ask,
     or one after the kids' categories changed, waits."""
     names = tuple(sorted(await asyncio.to_thread(h.tv_catalog._kid_names)))
     key = (provider, names, allowed or _level(h))
     hit = _kid_sets_cache(h).get(key)
     age = time.time() - hit[0] if hit is not None else 0.0
-    if hit is not None and age < tvxtream.KEPT_S:
+    if hit is not None and age < fresh_s:
         return hit[1]
     building = h.__dict__.setdefault("_xtream_kid_building", {})
     task = building.get(key)
@@ -293,6 +294,54 @@ async def _build_kid_sets(h: Hub, provider: str, key: KidKey) -> dict[str, set[s
             del cache[old]  # made for the kids' categories as they were
         cache[key] = (now, sets)
     return sets
+
+
+@router.get("/v1/tv/kids/titles")
+async def kids_titles(request: Request, person: str | None = None, c: Caller = Depends(caller),
+                      h: Hub = Depends(hub)) -> Response:
+    """What a child may see of the provider lists a family TV keeps whole, so the TV shows them by the child's own
+    level and not by the kids' categories alone (a provider files teen series there too, Dec 27 2026).
+
+    `person` is the child, asked ahead so the answer is on the TV before they are picked. A child's or kids' caller
+    without one gets its own level; a grown-up naming nobody has nothing to ask. Per provider, the raw ids allowed:
+    `{"version", "providers": {"<provider>": {"live": [], "movies": [], "series": []}}, "waiting": ["<provider>"]}`.
+    A provider in `waiting` has no answer yet (its lists aren't read, or couldn't be): the TV keeps what it knew.
+    304 when the TV already holds this `version` (sent back as If-None-Match).
+    """
+    _media(h, c)
+    level = child_ratings(h, c, person)
+    if level is None:
+        raise error(400, "bad_request", "Name a child")
+    allowed = tuple(sorted(level))
+    providers: dict[str, dict[str, list[str]]] = {}
+    waiting: list[str] = []
+    main = {row["provider"] for row in logins(h) if row.get("password_secret") == "iptv.xtream_password"}
+    for provider in sorted({str(row["provider"]) for row in logins(h)}):
+        if provider not in main and not await _on_the_shelf(h, provider):
+            waiting.append(provider)  # no TV shows this one: not worth tens of megabytes from the provider
+            continue
+        try:
+            sets = await _kid_sets(h, provider, allowed, fresh_s=tvxtream.SHELF_FRESH_S)
+        except Exception as exc:  # noqa: BLE001 - one provider's trouble doesn't take the other's answer away
+            log.info("kids' titles: a provider's lists couldn't be read (%s)", type(exc).__name__)
+            sets = {}
+        # Sets made while one of the lists couldn't be read aren't kept: they would hide every show, say.
+        whole = any(kept[1] is sets for kept in _kid_sets_cache(h).values())
+        if not whole or not any(sets.values()):
+            waiting.append(provider)
+            continue
+        providers[provider] = {"live": sorted(sets["live_ids"]), "movies": sorted(sets["vod_ids"]),
+                               "series": sorted(sets["series_ids"])}
+    body = json.dumps({"providers": providers, "waiting": waiting}, separators=(",", ":"))
+    version = hashlib.sha256(body.encode()).hexdigest()[:20]
+    headers = {"ETag": f'"{version}"', "Cache-Control": "no-store"}
+    if request.headers.get("if-none-match") == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    return Response(f'{{"version":"{version}",{body[1:]}', media_type="application/json", headers=headers)
+
+
+async def _on_the_shelf(h: Hub, provider: str) -> bool:
+    return all([await asyncio.to_thread(_shelf(h).get, provider, action) is not None for action in tvxtream.KIDS_LISTS])
 
 
 def _look_up(certs: kidcerts.Certs) -> None:

@@ -86,6 +86,9 @@ def set_level(h: Any, person_id: str, level: str, *, by: str | None = None) -> N
     if level not in NAMES:
         raise ValueError(level)
     h.db.kv_set(KV.format(person=person_id), {"level": level, "by": by})
+    tv_app = getattr(h, "tv_app", None)
+    if tv_app is not None:
+        tv_app.bump_config()  # the TVs ask again what this child may see (/v1/tv/kids/titles)
 
 
 def children(h: Any) -> list[dict[str, Any]]:

@@ -321,7 +321,9 @@ final class HomeStore {
         case "house_mode":
             // The house moved to another mode (the clock, presence, or someone's pick): Home's line follows at once.
             guard let mode = e.data.flatMap({ Self.decode(HouseModeNow.self, $0) }) else { return }
-            home?.houseMode = mode.merged(into: home?.houseMode)
+            // Read first: reading `home` while it is being changed stops the app (Swift's exclusive access).
+            let before = home?.houseMode
+            home?.houseMode = mode.merged(into: before)
             return
         case "action_result":
             // The hub accepted a tap and answered at once; this is how it finished.
