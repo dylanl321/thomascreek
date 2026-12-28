@@ -6,8 +6,8 @@ nine-year-old on "Kid". This module looks a title up once on TMDB (US certificat
 TV-Y/TV-Y7/TV-G/TV-PG/TV-14 for a show), keeps the answer for the whole house, and `kidratings` judges by it.
 
 It is filled lazily: a kids' card the store doesn't know is queued when it is served, and a background task
-looks a few up at a time. Until a title is known it is judged as before (by its kids' category). The cache lives in
-the hub's own settings (`hub_kv`), apart from the catalog and its rows.
+looks a few up at a time. Until a title is known no child sees it (without a TMDB key: it is judged by its kids'
+category, as before). The cache lives in the hub's own settings (`hub_kv`), apart from the catalog and its rows.
 """
 
 from __future__ import annotations
@@ -82,6 +82,8 @@ class Certs:
         self.warm_task: asyncio.Task[None] | None = None
         self.ids: dict[str, str] = {}  # catalog id -> cache key, from the warm scan of the kids' library
         self.specs: dict[str, dict[str, Any]] = {}
+        self.refused: set[str] = set()  # catalog ids no child sees whatever their certification (`kidratings.denied`)
+        self.rated: set[str] = set()  # catalog ids with an age rating of their own, which judges them
         doc = h.db.kv_get(KV)
         if isinstance(doc, dict):
             self.known = {str(k): v for k, v in doc.items() if isinstance(v, dict)}
@@ -112,17 +114,27 @@ class Certs:
         except Exception:  # noqa: BLE001 - a vault that can't answer: nothing can be looked up
             return False
 
-    def blocked(self, bucket: str, allowed: set[str]) -> set[str]:
+    def blocked(self, bucket: str, allowed: set[str], *, unknown: bool = False) -> set[str]:
         """Catalog ids ("vod:..." in `movies`, "series:..." in `series`) whose known certification this level
-        leaves out, so a list can skip them before it is paged."""
+        leaves out, so a list can skip them before it is paged. With `unknown`, also those `kidratings.allows_item`
+        takes off the page afterwards: no certification yet, or a refused name. Without them a child's `total` counted
+        films no page showed (969 against 709, Dec 28 2026)."""
         from .kidratings import CONTENT
 
+        unknown = unknown and self.can_look_up()
         prefix = "vod:" if bucket == "movies" else "series:"
         out = set()
-        for ident, key in self.ids.items():
+        for ident, key in dict(self.ids).items():  # a copy: the warm scan adds to it from another thread
             cert = str((self.known.get(key) or {}).get("c") or "")
-            if ident.startswith(prefix) and cert in CONTENT and cert not in allowed:
+            if not ident.startswith(prefix):
+                continue
+            if cert in CONTENT:
+                if cert not in allowed:
+                    out.add(ident)
+            elif unknown and not cert and ident not in self.rated:
                 out.add(ident)
+        if unknown:
+            out |= {ident for ident in set(self.refused) if ident.startswith(prefix)}
         return out
 
     def status(self) -> dict[str, Any]:
@@ -161,6 +173,8 @@ class Certs:
             if catalog is None or not catalog.index_ready():
                 self.warmed = 0.0  # try again on the next page, once the index is there
                 return
+            from .kidratings import CONTENT, denied
+
             kids = catalog._kid_names()
             for bucket, kind in (("movies", "movie"), ("series", "series")):
                 rows, _total, _names = catalog.index.titles(bucket, needle="", category=None, kids=kids,
@@ -170,7 +184,12 @@ class Certs:
                     if found is None:
                         continue
                     key, spec = found
-                    self.ids[str(row.get("id"))] = key
+                    ident = str(row.get("id"))
+                    self.ids[ident] = key
+                    if denied(row.get("name")):
+                        self.refused.add(ident)
+                    if str(row.get("rating") or "").strip().upper() in CONTENT:
+                        self.rated.add(ident)
                     self.specs[key] = spec
                     self.cert({**row, "kind": kind})
         except Exception as exc:  # noqa: BLE001 - a catalog still loading: the pages queue their own titles

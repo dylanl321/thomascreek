@@ -1009,7 +1009,8 @@ async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str 
     stamp = cat.snapshot_stamp()
     tag = None
     if stamp is not None:
-        certs_seen = kidcerts.store(h).version if kids else 0  # a page changes as certifications arrive
+        # a page changes as certifications arrive, and once the hub has gone through the kids' titles
+        certs_seen = [kidcerts.store(h).version, len(kidcerts.store(h).ids)] if kids else 0
         # "one-each": pages fold copies of a title since Nov 23 2026, so a page an app kept from before isn't a 304.
         seed = json.dumps([kind, stamp, sorted(cat._kid_names()) if kids else [], sorted(allowed or []), certs_seen, args,
                            "one-each-2"],
@@ -1026,7 +1027,7 @@ async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str 
             # The hub warms on its own after start (`kidcerts.warm_later`); a page only nudges it and never waits.
             certs.warming = True
             certs.warm_task = asyncio.create_task(_warm(certs))  # kept, so the task isn't collected mid-scan
-        args["skip"] = await asyncio.to_thread(certs.blocked, kind, allowed)
+        args["skip"] = await asyncio.to_thread(certs.blocked, kind, allowed, unknown=True)
         lap("skip")
     inner: dict[str, float] = {}
     body = await asyncio.to_thread(fn, **args, timing=inner)
