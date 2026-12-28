@@ -709,7 +709,7 @@ The TV change: play and tune send `canonical_id` to `POST /v1/tv/tune`, open `st
 {"action":"tv.stop","target":"<install_id>"}
 ```
 
-`kind` may be omitted: an episode id means `episode`, a movie id means `movie`, a channel plus `start` means `catchup`, a channel alone means `live`. `start` is unix seconds or an ISO time, and must fall inside the channel's catch-up days and not in the future. `resume` is seconds from 0 to 24 hours. A child, or any caller aiming at a kids' TV, can only play a kids' channel, movie or episode.
+`kind` may be omitted: an episode id means `episode`, a movie id means `movie`, a channel plus `start` means `catchup`, a channel alone means `live`. `start` is unix seconds or an ISO time, and must fall inside the channel's catch-up days and not in the future. `resume` is seconds from 0 to 24 hours. A film or episode sent without it goes on where the sender stopped, else where whoever the TV plays for did; `0` starts it over. A child, or any caller aiming at a kids' TV, can only play a kids' channel, movie or episode.
 
 The response is `{ok, message, dry_run, command_id?}`. In practice mode nothing is delivered and `command_id` is absent. Add `tv.play` and `tv.stop` to `live_actions` (or turn practice mode off) to deliver them.
 

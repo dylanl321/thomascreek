@@ -23,7 +23,7 @@ from .iptvplay import release_tv
 from .home import MP_PAUSE, MP_STOP, MP_TURN_OFF, MP_TURN_ON, iso, kind_for
 from .policy import TIERS, Decision, Subject, Target
 from .tvapp import TvAppError
-from .upnext import remember
+from .upnext import remember, who_key
 from . import playstation, tvwho, wallkids, wallon, wallplay, wallsleep, walltimers
 
 if TYPE_CHECKING:
@@ -1228,7 +1228,8 @@ class ActionRunner:
 
     def _deliver_tv(self, plan: Plan, s: Subject | None = None) -> str:
         info = plan.custom
-        command = self.hub.tv_app.enqueue_command(info["install_id"], info["command"])
+        command = self.hub.tv_app.enqueue_command(
+            info["install_id"], info["command"], who_key(person=s.person_id) if s is not None and not s.tv else None)
         info["command_id"] = command["id"]
         if command.get("action") == "play":
             if s is not None and not s.tv:
@@ -1445,8 +1446,6 @@ def _learn(hub: Any, s: Any, plan: Any) -> None:
     use = getattr(hub, "uselog", None)
     if use is None:
         return
-    from .upnext import who_key
-
     owner = who_key(person=s.person_id, tv=getattr(s, "tv_id", None) if getattr(s, "tv", False) else None)
     if not plan.target.entity_id:
         return

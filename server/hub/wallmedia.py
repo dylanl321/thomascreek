@@ -613,7 +613,8 @@ class WallMedia:
             job.line = f"Opening Thomas Creek TV on {sc.tv_name}"
             await self._open(sc)
         began = time.time()
-        sent = h.tv_app.enqueue_command(sc.tv_id, {"action": "play", **{k: v for k, v in command.items() if v}})
+        sent = h.tv_app.enqueue_command(sc.tv_id, {"action": "play", **{k: v for k, v in command.items() if v}},
+                                        sc.who)
         job.command = str(sent["id"])
         h.bus.publish({"type": "tv_command", "data": sent}, device_id=f"tv:{sc.tv_id}")
         waited, opened, taken = 0.0, False, False

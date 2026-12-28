@@ -45,6 +45,7 @@ TITLES = {
     "onnow": "On now",
     "trending": "For you",
 }
+RESUME_FROM_S = 30  # a place earlier than this starts at the beginning
 
 
 def remember(db: Any, profile: str, playing: dict[str, Any] | None, now: float | None = None, *,
@@ -109,7 +110,8 @@ def _add(bucket: dict[str, Any], playing: dict[str, Any], now: float) -> dict[st
         changed = True
     movie = _text(playing.get("movie_id"))
     if movie:
-        movies[movie] = _touch(movies.get(movie), now, title=title, position_s=position, duration_s=duration)
+        place = _kept(movies.get(movie), position)
+        movies[movie] = _touch(movies.get(movie), now, title=title, position_s=place, duration_s=duration)
         changed = True
     episode = _text(playing.get("episode_id"))
     series_id = _text(playing.get("series_id"))
@@ -118,6 +120,8 @@ def _add(bucket: dict[str, Any], playing: dict[str, Any], now: float) -> dict[st
         extra: dict[str, Any] = {"title": title}
         if episode:
             extra["episode_id"] = episode
+            if (series.get(key) or {}).get("episode_id") == episode:
+                position = _kept(series[key], position)
         if position is not None:
             extra["position_s"] = position
         if duration is not None:
@@ -137,6 +141,30 @@ def _add(bucket: dict[str, Any], playing: dict[str, Any], now: float) -> dict[st
         "series": _trim(series),
         "movies": _trim(movies),
     }
+
+
+def _kept(row: dict[str, Any] | None, position: int | None) -> int | None:
+    """The position to save. The first seconds of a play don't replace a place worth going back to: a film that began
+    at 0:00 by accident, and was stopped at once, lost its place and left Continue watching (Dec 28 2026)."""
+    saved = (row or {}).get("position_s")
+    if position is not None and position < RESUME_FROM_S and isinstance(saved, (int, float)) and saved >= RESUME_FROM_S:
+        return int(saved)
+    return position
+
+
+def place_for(db: Any, whos: list[str | None], command: dict[str, Any]) -> int | None:
+    """The second a film or episode sent to a TV goes on from: the first of [whos] (history buckets) that has played it
+    decides. None for anything else, and for one nobody has begun or that person saw to the end."""
+    kind = command.get("kind")
+    movie = command.get("movie_id") if kind == "movie" else None
+    episode = command.get("episode_id") if kind == "episode" else None
+    if not movie and not episode:
+        return None
+    for who in dict.fromkeys(whos):
+        history = db.watch_bucket(who) if who else {}
+        if _played(history, movie, episode) is not None:
+            return _place(history, movie, episode)["position_s"]
+    return None
 
 
 def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = None,
@@ -224,7 +252,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
         if movie is None or (kids and not movie.get("kids")):
             continue
         position = row.get("position_s")
-        if not isinstance(position, (int, float)) or position < 30:
+        if not isinstance(position, (int, float)) or position < RESUME_FROM_S:
             continue
         duration = movie.get("duration_s") or row.get("duration_s")
         if isinstance(duration, (int, float)) and duration > 0 and position >= duration - 60:
@@ -243,7 +271,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
         if episode is None or (kids and not episode.get("kids")):
             continue
         position = row.get("position_s")
-        if not isinstance(position, (int, float)) or position < 30:
+        if not isinstance(position, (int, float)) or position < RESUME_FROM_S:
             continue
         item = _item(
             h, kind="episode", title=episode.get("title") or row.get("title") or "Episode",
@@ -666,19 +694,28 @@ def resume_at(h: Any, who: str | None, *, movie_id: str | None = None, episode_i
 
     position_s is None when there is nothing to resume: never watched, under 30 seconds, or within a
     minute of the end."""
-    empty: dict[str, Any] = {"position_s": None, "duration_s": None, "at": None}
-    history = _history(h, who) if who else {}
-    row: dict[str, Any] | None = None
+    return _place(_history(h, who) if who else {}, movie_id, episode_id)
+
+
+def _played(history: dict[str, Any], movie_id: str | None, episode_id: str | None) -> dict[str, Any] | None:
+    """What a bucket keeps about one film, or about a show whose last episode was this one."""
+    row: Any = None
     if movie_id:
         row = (history.get("movies") or {}).get(movie_id)
     elif episode_id:
         row = next((r for r in (history.get("series") or {}).values()
                     if isinstance(r, dict) and r.get("episode_id") == episode_id), None)
-    if not isinstance(row, dict):
+    return row if isinstance(row, dict) else None
+
+
+def _place(history: dict[str, Any], movie_id: str | None, episode_id: str | None) -> dict[str, Any]:
+    empty: dict[str, Any] = {"position_s": None, "duration_s": None, "at": None}
+    row = _played(history, movie_id, episode_id)
+    if row is None:
         return empty
     position = row.get("position_s")
     duration = row.get("duration_s")
-    if not isinstance(position, (int, float)) or position < 30:
+    if not isinstance(position, (int, float)) or position < RESUME_FROM_S:
         return empty
     if isinstance(duration, (int, float)) and duration > 0 and position >= duration - 60:
         return empty

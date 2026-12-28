@@ -146,3 +146,13 @@ def test_a_sleeping_tv_gets_its_title_for_two_minutes_and_then_35_seconds(app, m
     play(app, B)
     now[0] += 121
     assert not app.pending_commands(TV_ID) and phase(app) == "timed_out"
+
+
+def test_a_request_that_ran_out_is_named_by_the_one_after_it(app, monkeypatch):
+    """The phone that followed the first said "No confirmation" while the next film was starting (Dec 28 2026)."""
+    first = play(app, A)
+    deadline = playback.current(app, TV_ID)["deadline"]
+    monkeypatch.setattr(playback, "time", SimpleNamespace(time=lambda: deadline + 1))
+    assert phase(app) == "timed_out"
+    play(app, B)
+    assert playback.snapshot(app, TV_ID)["superseded"] == first
