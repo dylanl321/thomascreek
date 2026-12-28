@@ -225,6 +225,35 @@ def test_a_plex_episode_leads_to_its_show(hub):
     assert [o["plex_id"] for o in both[0]["offers"]] == ["70"]
 
 
+def _episode(show, name, show_id, year, ident="7012", **more):
+    return {"id": ident, "title": f"{show}: {name}", "kind": "episode", "show": show, "show_id": show_id, "year": year,
+            "episode_title": name, "subtitle": f"S2 E5 \u00b7 {name}", "tmdb": "55", "imdb": None, "tvdb": None, **more}
+
+
+def test_a_show_and_its_episodes_are_one_card(hub):
+    """Dec 28 2026: "friends" listed Friends twice: the show of 1994 and an episode's year, 1999."""
+    show = {"id": "80", "title": "Friends", "year": 1994, "kind": "show", "tmdb": "1668", "imdb": None, "tvdb": None}
+    episode = _episode("Friends", "The One with the Friends", "80", 1999)
+    for rows in ([show, episode], [episode, show]):
+        cards = _found(hub, "friends", plex=rows)["titles"]
+        assert [(c["title"], c["year"], c["ids"]["tmdb"]) for c in cards] == [("Friends", 1994, "1668")]
+        assert {o["plex_show_id"] for o in cards[0]["offers"]} == {"80"}
+
+
+def test_plex_hits_fit_the_words_and_the_best_name_leads(hub):
+    """Dec 28 2026: "digger" put Modern Family and Ultraviolet, from Plex, above the film Digger."""
+    plex = [{"id": "1", "title": "Ultraviolet", "year": 2006, "kind": "movie"},
+            _episode("Modern Family", "The Gold Digger", "90", 2012)]
+    page = _found(hub, "digger", plex=plex, iptv={"movies": [_vod(1, "EN - Digger (2026)")]})
+    assert page["groups"] == ["movies", "plex"]
+    assert [c["title"] for c in page["titles"]] == ["Digger", "Modern Family"]
+    assert page["titles"][1]["offers"][0]["label"] == "In Plex: S2 E5 \u00b7 The Gold Digger"
+    # A small typo and a title's original name still find it.
+    assert _found(hub, "seinfield", plex=[SEINFELD])["titles"]
+    heist = {"id": "3", "title": "Money Heist", "kind": "show", "year": 2017, "original_title": "La casa de papel"}
+    assert _found(hub, "casa de papel", plex=[heist])["titles"]
+
+
 def test_only_a_title_nobody_has_is_a_request(hub):
     row = {"id": 9, "mediaType": "movie", "title": "Seinfeld the Movie", "mediaInfo": {}}
     assert _found(hub, "seinf", tv=False, seerr=[row])["groups"] == ["request"]
