@@ -368,3 +368,56 @@ def test_continue_watching_keeps_a_shuffle_going(hub, people):
              now=now + 4000, person="p_dylan")
     item = resume()
     assert item["episode_id"] == "ep:thomas-creek:900" and "shuffle" not in item
+
+
+def test_a_child_only_gets_what_their_own_level_allows(hub, people, home_client):
+    """The kids' categories alone let a teen show through, which the child's own lists then hid: the hub listed a
+    title the TV had nothing for (Dec 28 2026). A child named on a family TV counts as a child too."""
+    from hub import kidcerts, kidratings
+    from hub.upnext import KV_PLEX
+
+    from tests.test_tvs import _tv
+
+    _catalog(hub)
+    hub.vault.set("tmdb.api_key", "k")
+    _, tv = _tv(hub, home_client)
+    theo = people["theo"]["id"]
+    kidratings.set_level(hub, theo, "kid")
+    now = datetime.now(timezone.utc).timestamp()
+    remember(hub.db, "kids", {"movie_id": "vod:thomas-creek:101", "title": "Kids Movie", "position_s": 600},
+             now=now, person=theo)
+    remember(hub.db, "kids", {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
+                              "title": "Pilot", "position_s": 80}, now=now - 10, person=theo)
+    hub.db.kv_set(KV_PLEX, {"of": {"502": "500", "602": "600"}, "shows": {
+        "500": {"at": now, "title": "Bluey", "rating": "TV-Y",
+                "episodes": [{"id": "502", "season": 1, "episode": 2, "title": "Hospital"}]},
+        "600": {"at": now, "title": "Grown Show", "rating": "TV-14",
+                "episodes": [{"id": "602", "season": 1, "episode": 2, "title": "Two"}]}}})
+    for show, episode in (("500", "502"), ("600", "602")):
+        remember(hub.db, "kids", {"series_id": f"series:plex:{show}", "episode_id": episode, "title": "x",
+                                  "position_s": 90}, now=now - 20, person=theo)
+    store = kidcerts.store(hub)
+
+    def shown():
+        body = home_client.get("/v1/tv/upnext", headers=tv, params={"person": theo}).json()
+        return {i.get("movie_id") or i.get("episode_id") for r in body["rows"] for i in r["items"]}
+
+    def rate(film, series):
+        for (item, cert) in (({"id": "vod:thomas-creek:101", "kind": "movie", "name": "Kids Movie"}, film),
+                             ({"id": "series:thomas-creek:50", "kind": "series", "name": "Cartoon Show"}, series)):
+            store.known[kidcerts.key_of(item)[0]] = {"c": cert, "t": now}
+
+    assert shown() == {"502"}  # nobody knows the provider titles' ratings yet
+    rate("PG", "TV-Y7")
+    assert shown() == {"vod:thomas-creek:101", "ep:thomas-creek:900", "ep:thomas-creek:901", "502"}
+    rate("PG-13", "TV-14")
+    assert shown() == {"502"}
+
+
+def test_continue_says_when_it_was_last_watched(hub):
+    """A TV that keeps its own places too shows the newer of the two."""
+    _catalog(hub)
+    now = datetime.now(timezone.utc).timestamp()
+    remember(hub.db, "adult", {"movie_id": "vod:thomas-creek:100", "title": "Drama Movie", "position_s": 900}, now=now)
+    [row] = [r for r in shelf(hub, "adult")["rows"] if r["id"] == "continue"]
+    assert row["items"][0]["watched_at"] == int(now)
