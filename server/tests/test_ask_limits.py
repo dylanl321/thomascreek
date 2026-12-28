@@ -139,6 +139,15 @@ def test_one_card_per_title_in_the_houses_language_first():
     assert _titles(tvask._tidy(cards)) == ["A Bug's Life", "A Close Shave", "Men in Black (Hombres de negro)"]
 
 
+def test_one_card_when_only_the_providers_prefix_differs():
+    """The answer goes out with clean names, so these two read the same on the TV."""
+    cards = [{"kind": "series", "title": "Ted Lasso", "year": 2020},
+             {"kind": "series", "title": "EN - Ted Lasso (2020)", "year": None},
+             {"kind": "movie", "title": "EN - Ted Lasso", "year": 2020}]
+    kept = [(c["kind"], c["title"]) for c in tvask._tidy(cards)]
+    assert kept == [("series", "Ted Lasso"), ("movie", "EN - Ted Lasso")]
+
+
 def _plain_card(title, year, pop=0.0, kind="movie"):
     return {"title": title, "kind": kind, "year": year, "genres": [], "_art": True, "_title": title.casefold(),
             "_genre": "", "_pop": pop, "movie_id": title}

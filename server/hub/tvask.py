@@ -454,11 +454,18 @@ def other_language(card: dict[str, Any]) -> bool:
     return _foreign({"title": title, "category": card.get("_category") or ""})
 
 
-def _same_title(card: dict[str, Any]) -> str:
-    """One key for copies of one title: brackets, other scripts and articles don't count."""
-    title = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", str(card.get("title") or ""))
+def _same_title(card: dict[str, Any]) -> tuple[str, int | None]:
+    """One key for copies of one title, and its year: brackets, other scripts and articles don't count, nor does a
+    provider's prefix. The answer is sent with clean names (`tvnames.polish`), so copies that differ only in it read
+    the same on the screen ("Ted Lasso" twice, Dec 28 2026)."""
+    from .tvnames import polish
+
+    raw = str(card.get("title") or "")
+    name, named_year = polish(raw)
+    title = re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", name or raw)
     title = "".join(ch for ch in title if not (ch.isalpha() and ord(ch) > 0x24F))
-    return f"{card.get('kind')}|{norm_title(title)}"
+    year = str(card.get("year") or named_year or "")[:4]
+    return f"{card.get('kind')}|{norm_title(title)}", int(year) if year.isdigit() else None
 
 
 def _tidy(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -466,12 +473,14 @@ def _tidy(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     other-language copies after the rest (Dec 23 2026 live probe: "A Bug's Life (GR AUDIO)" beside
     "A Bug's Life حياة حشرة", "A Close Shave" twice)."""
     out: list[dict[str, Any]] = []
+    named: list[tuple[str, int | None]] = []  # beside `out`
     for card in items:
-        key, year = _same_title(card), card.get("year")
-        twin = next((i for i, c in enumerate(out) if _same_title(c) == key
-                     and (not year or not c.get("year") or abs(int(year) - int(c["year"])) <= 1)), None)
+        key, year = _same_title(card)
+        twin = next((i for i, (k, y) in enumerate(named) if k == key
+                     and (not year or not y or abs(year - y) <= 1)), None)
         if twin is None:
             out.append(card)
+            named.append((key, year))
         elif other_language(out[twin]) and not other_language(card):
             out[twin] = card
     return [c for c in out if not other_language(c)] + [c for c in out if other_language(c)]
