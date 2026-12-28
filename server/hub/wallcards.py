@@ -910,6 +910,8 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
             over = _moment(e.get("end") or e.get("start"))
             if e.get("done") or not e.get("all_day") and over is not None and over < now:
                 continue
+            if not school and wallkids.is_school_bus(e):
+                continue
             rows.append({"icon": "📅", "name": str(e.get("title") or ""),
                          "value": None if e.get("all_day") else self._clock(e.get("start")),
                          **({"sub": str(e["who"])} if e.get("who") and self.hub.wall_kids.together(s) else {})})
@@ -961,6 +963,8 @@ class WallCards(WeatherCards, KitchenCards, PlayCards):
                 buttons.append({k: v for k, v in b.items() if k != "confirm"} | {"title": title, "icon": icon})
         low = [e for e in lit if ((home.states[e].get("attributes") or {}).get("brightness") or 255) <= 30]
         big = "Off" if not lit else "Night light" if len(low) == len(lit) else "On"
+        if int(tile.get("h") or 3) <= 2:  # too low for a large word over the buttons: it stands beside the title
+            return {"line": big, "card": {"choices": True, "buttons": buttons}}
         return {"card": {"icon": {"Off": "🌑", "On": "💡"}.get(big, "🌙"), "big": big, "choices": True,
                          "buttons": buttons}}
 
