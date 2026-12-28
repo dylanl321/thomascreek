@@ -123,7 +123,8 @@ def week(h: Any, install_id: str, now: float | None = None, days: int = DAYS) ->
             d["problems"] += 1 if problem else 0
             events.append({"at": _iso(when, tz), "ts": when, "kind": action.split(".", 1)[1], "problem": problem,
                            **{k: v for k, v in params.items() if k in ("reason", "description", "pss_mb", "foreground",
-                                                                       "version", "from", "message")}})
+                                                                       "version", "from", "message", "login", "next",
+                                                                       "after_s", "silent")}})
     out_days = []
     for key in sorted(by_day, reverse=True):
         d = by_day[key]

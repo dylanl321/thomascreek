@@ -937,14 +937,20 @@ def login_number(h: Any, provider: str, login: str) -> str:
 
 
 def _states(h: Any, item: dict[str, Any], avoid: set[str], now: float, mine: set[str] | None = None) -> str:
-    """How each login that carries `item` stood when one was picked, for the log: numbers and words only."""
+    """How each login stood when one was picked for `item`, for the log: numbers and words only. The best copy it
+    carries is named, because a better copy goes before a rested login."""
     usage, sessions, closing = _usage(h), _sessions(h), _closing(h, now)
+    sources = item.get("sources") or []
+    house = [source for source in sources if not foreign(source.get("name"))] or sources  # as `_pick` chooses
     refs: dict[str, set[str]] = {}
-    for source in item.get("sources") or []:
+    best: dict[str, str] = {}
+    for source in sorted(house, key=lambda row: QUALITY.get(str(row.get("quality") or ""), 4)):
         refs.setdefault(str(source.get("provider")), set()).add(str(source.get("ref")))
+        best.setdefault(str(source.get("provider")), str(source.get("quality") or "quality unknown"))
     said = []
     for login in sorted(logins(h), key=lambda lg: (lg["provider"], lg["login"])):
         if login["provider"] not in refs:
+            said.append(f"{login_number(h, login['provider'], login['login'])} has no copy of it")
             continue
         key = _key(login)
         info = usage.get(key) or {}
@@ -953,12 +959,13 @@ def _states(h: Any, item: dict[str, Any], avoid: set[str], now: float, mine: set
         ours = sum(1 for row in sessions if _key(row) == key)
         state = _view(login, info, ours, now)["status"]
         words = {"ok": "free", "full": "in use here" if ours else "in use at the provider"}.get(state, state)
+        words += f" ({best[login['provider']]})"
         if any(f"{key}|{ref}" in avoid for ref in refs[login["provider"]]):
             words += ", failed or silent lately"
         if key in closing:
             words += f", let go {max(0, int(now - closing[key]))} s ago"
         said.append(f"{login_number(h, login['provider'], login['login'])} {words}")
-    return "; ".join(said) or "no login carries it"
+    return "; ".join(said) or "no logins"
 
 
 def must_free(h: Any, canonical_id: str, source_tv: str, to_tv: str) -> bool:

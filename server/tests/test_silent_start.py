@@ -6,7 +6,10 @@ import logging
 import time
 
 from hub import iptvaddr
+from hub.iptvcanon import observe
 from hub.iptvplay import _failed, held_by, note_usage, release_tv, tune
+from hub.routes.fleet_web import _week_html
+from hub.tvweek import week
 
 from tests.test_iptv_play import EXP, _ready
 from tests.test_tv_api import TV_ID
@@ -93,9 +96,30 @@ def test_the_log_says_which_login_was_taken_and_why_without_naming_it(hub, home_
     _post(home_client, headers, first["session"], silent=True)
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "takes login alpha 1" in text and "takes login alpha 2" in text
-    assert "alpha 1 in use here, failed or silent lately" in text
+    assert "alpha 1 in use here (2160p), failed or silent lately" in text
     for secret in ("user-", "secret-", "alpha.test"):
         assert secret not in text
     row = hub.db.one("SELECT outcome, params FROM activity WHERE action='tv.tune_fail'")
     assert row["outcome"] == "ok"
     assert (row["params"]["login"], row["params"]["next"]) == ("alpha 1", "alpha 2")
+    # The TV's page on the hub says the same, so nobody needs the log for it.
+    event = next(ev for ev in week(hub, TV_ID)["events"] if ev["kind"] == "tune_fail")
+    assert event["silent"] is True and event["problem"] is False
+    page = _week_html(hub, TV_ID)
+    assert "A film sent nothing at first" in page and "login alpha 1 · after 0 s · then login alpha 2" in page
+
+
+def test_the_log_says_when_a_free_login_has_no_copy_or_a_lesser_one(hub, home_client, caplog):
+    canonical, _headers = _ready(hub, home_client)
+    caplog.set_level(logging.INFO, logger="hub.iptvplay")
+    now = time.time()
+    tune(hub, canonical, TV_ID, now=now)
+    release_tv(hub, TV_ID)
+    tune(hub, canonical, TV_ID, now=now + 1)
+    said = [r.getMessage() for r in caplog.records]
+    # The better copy goes first even on a login just let go, and the line shows both.
+    assert "takes login alpha 1" in said[1] and "alpha 1 free (2160p), let go" in said[1] and "beta 1 free (" in said[1]
+    observe(hub.db, [{"provider": "alpha", "kind": "movie", "stream_id": "300", "tmdb": "999", "year": 2001,
+                      "name": "Only Once HD"}])
+    tune(hub, "vod:alpha:300", TV_ID, now=now + 3)
+    assert "beta 1 has no copy of it" in caplog.records[-1].getMessage()
