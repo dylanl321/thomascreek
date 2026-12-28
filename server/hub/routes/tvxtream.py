@@ -523,10 +523,10 @@ async def _redirect(request: Request, h: Hub, folder: str, username: str, passwo
         if not allowed:
             raise error(404, "not_found", "That stream isn't on a kids' TV")
     ref = tvxtream.stream_ref(folder, provider, stream)
-    held = await asyncio.to_thread(lease, h, ref, install_id)
+    held = await asyncio.to_thread(lease, h, ref, install_id, again=True)
     if held is None:
         await refresh_usage(h, ref)  # an old provider count may call a free login busy
-        held = await asyncio.to_thread(lease, h, ref, install_id)
+        held = await asyncio.to_thread(lease, h, ref, install_id, again=True)
     if held is None:
         return Response("Every provider login is in use. Stop another stream and try again.\n", status_code=503,
                         media_type="text/plain", headers={"Retry-After": "15"})

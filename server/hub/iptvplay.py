@@ -365,8 +365,12 @@ def tune(h: Any, canonical_id: str, tv_id: str, *, avoid: set[str] | None = None
             or _channel(h, canonical_id))
     if item is None:
         return {"ok": False, "message": "That title isn't in the catalog."}
+    # The stream this TV lets go stays open at the provider for a few seconds: a title sent while another one (or the
+    # same one) plays opened a second stream on its login, was refused, and then every login counted as failed.
+    # Another free login goes first; with none, this TV's own login is its to use again.
+    mine = {_key(row) for row in _sessions(h) if row.get("tv") == tv_id}
     _release_tv(h, tv_id)
-    chosen = _pick(h, item, avoid or set(), now)
+    chosen = _pick(h, item, avoid or set(), now, mine=mine, rest=mine)
     if chosen is None:
         why, message = why_not(h, item, avoid or set(), now)
         log.info("iptv: no login for a tune (%s, %d copies)", why, len(item.get("sources") or []))
@@ -390,7 +394,7 @@ def tune(h: Any, canonical_id: str, tv_id: str, *, avoid: set[str] | None = None
 
 @_pooled
 def lease(h: Any, ref: str, holder: str, *, avoid: set[str] | None = None,
-          now: float | None = None, exact: bool = False) -> dict[str, Any] | None:
+          now: float | None = None, exact: bool = False, again: bool = False) -> dict[str, Any] | None:
     """Reserve one login for `holder` (a TV's install id, or `phone:<device id>`) to play `ref`.
 
     One login carries one stream, so every player in the house takes its login from this one pool: a TV through
@@ -398,7 +402,8 @@ def lease(h: Any, ref: str, holder: str, *, avoid: set[str] | None = None,
     lives while the holder shows it is playing (a TV's heartbeat with something playing, a phone's /hold or the
     relayed bytes themselves) and is freed IDLE_S after that stops, or at once on stop. A holder has one lease:
     a new one replaces it. None when every login that carries this title is busy. `exact`: this copy only, never
-    another provider's copy of the same title (the admin page's stream test measures one provider at a time)."""
+    another provider's copy of the same title (the admin page's stream test measures one provider at a time).
+    `again`: when only logins it lately failed on are left, the one that failed longest ago is tried."""
     now = time.time() if now is None else now
     clock = time.perf_counter()
     _release_idle(h, now)
@@ -413,7 +418,14 @@ def lease(h: Any, ref: str, holder: str, *, avoid: set[str] | None = None,
     _release_tv(h, holder)
     clock = _step("free", clock)
     # The stream this holder just let go may still be counted by the provider; it is this holder's to reuse.
-    chosen = _pick(h, item, avoid if avoid is not None else _failed(h, now), now, mine=mine)
+    marked = avoid if avoid is not None else _failed(h, now)
+    chosen = _pick(h, item, marked, now, mine=mine)
+    if chosen is None and again:
+        fails = h.db.kv_get("iptv.fails") or {}
+        for mark in sorted(marked, key=lambda key: float(fails.get(key) or 0)):
+            chosen = _pick(h, item, marked - {mark}, now, mine=mine)
+            if chosen is not None:
+                break
     clock = _step("pick", clock)
     if chosen is None:
         return None
@@ -839,18 +851,19 @@ def logins(h: Any) -> list[dict[str, Any]]:
 
 
 def _pick(h: Any, item: dict[str, Any], avoid: set[str], now: float,
-          mine: set[str] | None = None) -> dict[str, Any] | None:
+          mine: set[str] | None = None, rest: set[str] | None = None) -> dict[str, Any] | None:
+    """`mine`: logins whose stream this player just let go. `rest`: taken only when no other has that quality."""
     sources = item.get("sources") or []
     # A copy in another language (a Turkish dub) plays only for a title that has no English copy at all. A folded
     # show lists its episodes from whichever copy came first, so the asked-for episode can itself be the dub
     # (Nov 20 2026: Community S1 E5 played in Turkish though it has an EN copy). With the English copies busy the
     # person gets the usual "all logins busy" answer, not a surprise dub.
     house = [source for source in sources if not foreign(source.get("name"))]
-    return _pick_from(h, house or sources, avoid, now, mine)
+    return _pick_from(h, house or sources, avoid, now, mine, rest)
 
 
 def _pick_from(h: Any, sources: list[dict[str, Any]], avoid: set[str], now: float,
-               mine: set[str] | None) -> dict[str, Any] | None:
+               mine: set[str] | None, rest: set[str] | None = None) -> dict[str, Any] | None:
     usage = _usage(h)
     sessions = _sessions(h)
     pool = logins(h)
@@ -870,7 +883,7 @@ def _pick_from(h: Any, sources: list[dict[str, Any]], avoid: set[str], now: floa
             view = _view(login, info, ours, now)
             if view["status"] != "ok":
                 continue
-            rank = (QUALITY.get(str(source.get("quality") or ""), 4), -view["slots_left"], ours, login["login"])
+            rank = (QUALITY.get(str(source.get("quality") or ""), 4), _key(login) in (rest or ()), -view["slots_left"], ours, login["login"])
             if best_key is None or rank < best_key:
                 best_key = rank
                 best = {**login, "ref": source.get("ref"), "quality": source.get("quality")}
