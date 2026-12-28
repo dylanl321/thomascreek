@@ -142,3 +142,12 @@ def test_an_unknown_reason_is_refused(house, home_client):
     assert bad.status_code == 400
     ok = home_client.post(url, headers=house.tv_headers, json={"version_code": 602, "blocked": "needs_confirm"})
     assert ok.json() == {"ok": True}
+
+
+def test_only_a_build_with_the_button_is_told_to_press_install(house):
+    house.db.kv_set(KV_LINKS, {})
+    tv = house.tv_app.tvs()[TV_ID]
+    old = tvnights.note(house, TV_ID, {**tv, "app_version": "1.4.1-tc.37"})
+    new = tvnights.note(house, TV_ID, {**tv, "app_version": "1.4.1-tc.52"})
+    assert "press Allow once" in old and "Install" not in old
+    assert "press Allow once" in new and "press Install" in new

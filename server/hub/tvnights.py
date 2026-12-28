@@ -24,8 +24,9 @@ log = logging.getLogger("hub.tvnights")
 KV = "tvapp.nights"
 EVERY_S = 900
 OFF = "Updates are off for this TV."
-NO_LINK = ("The hub has no way in. Turn on network debugging on the TV and press Allow once, or open Settings, About "
-           "on the TV and press Install.")
+NO_LINK = "The hub has no way in. Turn on network debugging on the TV and press Allow once."
+ABOUT = "Or open Settings, About on the TV and press Install."
+ABOUT_FROM = 52  # the first build (tc.N) with that button
 
 
 def tried(h: Any) -> dict[str, dict[str, Any]]:
@@ -55,6 +56,10 @@ def _wanted(h: Any, install_id: str) -> int:
     return int((h.tv_app.latest() or {}).get("versionCode") or 0) if offered is None else offered
 
 
+def _no_way_in(tv: dict[str, Any]) -> str:
+    return f"{NO_LINK} {ABOUT}" if (tvstate._tc(tv.get("app_version")) or 0) >= ABOUT_FROM else NO_LINK
+
+
 def note(h: Any, install_id: str, tv: dict[str, Any]) -> str:
     """Why a TV that is behind hasn't been updated, for the TVs pages. Empty when it simply waits for tonight."""
     if _off(h, tv):
@@ -67,8 +72,8 @@ def note(h: Any, install_id: str, tv: dict[str, Any]) -> str:
         return ""
     said = tvupdate.blocked(h.tv_app).get(install_id) or {}
     if said.get("version_code") == code:
-        return f"{tvupdate.BLOCKED[said['blocked']]} {NO_LINK}"
-    return NO_LINK
+        return f"{tvupdate.BLOCKED[said['blocked']]} {_no_way_in(tv)}"
+    return _no_way_in(tv)
 
 
 class Nights:

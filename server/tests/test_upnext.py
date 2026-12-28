@@ -50,10 +50,10 @@ def test_shelf_ranks_history_and_hides_what_a_child_cannot_watch(hub, people):
     remember(hub.db, "adult", {"channel_key": "xc:thomas-creek:10", "title": "Newsroom"}, now=now - 4000)
     remember(hub.db, "adult", {"channel_key": "xc:thomas-creek:10", "title": "Newsroom"}, now=now)
     remember(hub.db, "adult", {"movie_id": "vod:thomas-creek:101", "title": "Kids Movie", "position_s": 600}, now=now)
-    remember(hub.db, "adult", {"movie_id": "vod:thomas-creek:100", "title": "Drama Movie", "position_s": 50}, now=now)
+    remember(hub.db, "adult", {"movie_id": "vod:thomas-creek:100", "title": "Drama Movie", "position_s": 200}, now=now)
     remember(hub.db, "adult", {
         "series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
-        "title": "Pilot", "position_s": 80,
+        "title": "Pilot", "position_s": 230,
     }, now=now)
     remember(hub.db, "adult", {"channel_key": "xc:thomas-creek:12", "title": "Sports"}, now=now)
     remember(hub.db, "kids", {"channel_key": "xc:thomas-creek:11", "title": "Blue"}, now=now)
@@ -267,7 +267,7 @@ def test_plex_episodes_continue_and_the_next_one_follows(hub, people, home_clien
         # Android: a folded series key, so the hub asks Plex which show the episode belongs to.
         hub.db.kv_set(KV_PLEX, None)
         remember(hub.db, "adult", {"series_id": "series:thomas-creek:77", "episode_id": "502", "title": "Hospital",
-                                   "position_s": 90}, now=now + 1, tv="tv-den")
+                                   "position_s": 240}, now=now + 1, tv="tv-den")
         from hub.upnext import shelf as build, warm_plex
         import asyncio
         asyncio.run(warm_plex(hub, who_key(tv="tv-den"), "adult"))
@@ -309,7 +309,7 @@ def test_episode_cards_say_which_episode(hub):
     now = datetime.now(timezone.utc).timestamp()
     remember(hub.db, "adult", {
         "series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
-        "title": "Pilot", "position_s": 80,
+        "title": "Pilot", "position_s": 230,
     }, now=now)
     rows = {row["id"]: row for row in shelf(hub, "adult")["rows"]}
     cont = next(i for i in rows["continue"]["items"] if i.get("episode_id") == "ep:thomas-creek:900")
@@ -387,7 +387,7 @@ def test_a_child_only_gets_what_their_own_level_allows(hub, people, home_client)
     remember(hub.db, "kids", {"movie_id": "vod:thomas-creek:101", "title": "Kids Movie", "position_s": 600},
              now=now, person=theo)
     remember(hub.db, "kids", {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
-                              "title": "Pilot", "position_s": 80}, now=now - 10, person=theo)
+                              "title": "Pilot", "position_s": 230}, now=now - 10, person=theo)
     hub.db.kv_set(KV_PLEX, {"of": {"502": "500", "602": "600"}, "shows": {
         "500": {"at": now, "title": "Bluey", "rating": "TV-Y",
                 "episodes": [{"id": "502", "season": 1, "episode": 2, "title": "Hospital"}]},
@@ -395,7 +395,7 @@ def test_a_child_only_gets_what_their_own_level_allows(hub, people, home_client)
                 "episodes": [{"id": "602", "season": 1, "episode": 2, "title": "Two"}]}}})
     for show, episode in (("500", "502"), ("600", "602")):
         remember(hub.db, "kids", {"series_id": f"series:plex:{show}", "episode_id": episode, "title": "x",
-                                  "position_s": 90}, now=now - 20, person=theo)
+                                  "position_s": 240}, now=now - 20, person=theo)
     store = kidcerts.store(hub)
 
     def shown():
@@ -421,3 +421,34 @@ def test_continue_says_when_it_was_last_watched(hub):
     remember(hub.db, "adult", {"movie_id": "vod:thomas-creek:100", "title": "Drama Movie", "position_s": 900}, now=now)
     [row] = [r for r in shelf(hub, "adult")["rows"] if r["id"] == "continue"]
     assert row["items"][0]["watched_at"] == int(now)
+
+
+def test_a_title_joins_continue_watching_after_two_minutes_and_keeps_its_place_before(hub):
+    """One rule for every screen (Dec 28 2026): the Apple TV showed "at 0 min" for what the Android TV left out."""
+    from hub.upnext import resume_at
+
+    _catalog(hub)
+    now = datetime.now(timezone.utc).timestamp()
+    film = {"movie_id": "vod:thomas-creek:100", "title": "Drama Movie"}
+    episode = {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900", "title": "Pilot"}
+
+    def shown():
+        rows = {row["id"]: row["items"] for row in shelf(hub, "adult")["rows"]}
+        return {i.get("movie_id") or i.get("episode_id") for i in rows.get("continue", [])}
+
+    for item in (film, episode):
+        remember(hub.db, "adult", {**item, "position_s": 119}, now=now)
+    assert shown() == set()
+    assert resume_at(hub, "adult", movie_id=film["movie_id"])["position_s"] == 119
+    for item in (film, episode):
+        remember(hub.db, "adult", {**item, "position_s": 120}, now=now + 1)
+    assert shown() == {film["movie_id"], episode["episode_id"]}
+
+
+def test_a_place_without_its_episode_leaves_the_kept_one_alone(hub):
+    now = datetime.now(timezone.utc).timestamp()
+    show = "series:plex:7"
+    remember(hub.db, "adult", {"series_id": show, "episode_id": "71", "position_s": 900}, now=now)
+    remember(hub.db, "adult", {"series_id": show, "position_s": 200}, now=now + 60)
+    row = hub.db.watch_bucket("adult")["series"][show]
+    assert row["episode_id"] == "71" and row["position_s"] == 900
