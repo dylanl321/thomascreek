@@ -35,6 +35,8 @@ _TITLE = re.compile(
     r"|\bblacked(?:raw)?\b|\btushy\b|\bpornhub\b|\bmilfs?\b|\bgangbang\w*",
     re.I)
 _GENRE = re.compile(r"(?<![\w-])(?:adult|xxx+|porn\w*|erotic\w*|hentai)(?![\w])", re.I)
+# Words that ask for the grown-up section in a search ("Hide unless asked": Dylan, Nov 19 2026).
+_ASKED = re.compile(r"\b(?:adults?|xxx|18\s*\+|porn\w*|erotic\w*)(?!\w)")
 _RATINGS = {"X", "XX", "XXX", "AO"}
 
 
@@ -44,6 +46,11 @@ def category(name: object) -> bool:
     if not text or _CATEGORY_OK.search(text):
         return False
     return bool(_CATEGORY.search(text))
+
+
+def asked(words: str | None) -> bool:
+    """A grown-up's search that asks for this section by name; every other search leaves it out."""
+    return bool(_ASKED.search((words or "").lower()))
 
 
 def title(name: object) -> bool:

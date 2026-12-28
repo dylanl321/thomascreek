@@ -1008,7 +1008,7 @@ async def _title_page(request: Request, h: Hub, c: Caller, kind: str, *, q: str 
             "offset": max(0, offset),
             "sort": _sort(sort)}
     cat = h.tv_catalog
-    if not kids and not category and not _ASKS_ADULT.search((q or "").lower()):
+    if not kids and not category and not adultcontent.asked(q):
         # "All films" (the New movies row's Show all) leaves out the provider's porn section; choosing that
         # category, or a search that asks for it, still lists it for a grown-up (Dec 6 2026).
         args["skip_categories"] = sorted(cat.categories_matching(adultcontent.category))
@@ -1103,7 +1103,7 @@ async def library_search(q: str, response: Response, person: str | None = None, 
         timing["wait"] = round((time.perf_counter() - queued) * 1000, 1)
         # The grown-up section leaves before the top 20 is cut, or its titles crowd out the real matches and
         # `_grown_up_search` leaves nothing (Nov 19 2026: "friends" found no films). Kids never see it anyway.
-        asks = kids or _ASKS_ADULT.search(q.lower())
+        asks = kids or adultcontent.asked(q)
         hide = None if asks else h.tv_catalog.categories_matching(adultcontent.category)
         return h.tv_catalog.search(q, kids_only=kids, timing=timing, skip_categories=hide)
 
@@ -1116,9 +1116,6 @@ async def library_search(q: str, response: Response, person: str | None = None, 
     return _narrow(h, c, found, person) if kids else _grown_up_search(found, q)
 
 
-_ASKS_ADULT = re.compile(r"\b(?:adults?|xxx|18\s*\+|porn\w*|erotic\w*)(?!\w)")
-
-
 def _adult_label(card: dict[str, Any]) -> bool:
     """A card from the provider's grown-up section ("For Adults", "XXX", "18+"), by its category or group."""
     return adultcontent.row(card)
@@ -1127,7 +1124,7 @@ def _adult_label(card: dict[str, Any]) -> bool:
 def _grown_up_search(found: dict[str, Any], q: str) -> dict[str, Any]:
     """A grown-up's search leaves out the provider's "For Adults" section unless the words ask for it
     ("adult", "xxx", "18+"): Dylan, Nov 19 2026, "Hide unless asked"."""
-    if _ASKS_ADULT.search(q.lower()):
+    if adultcontent.asked(q):
         return found
     out = dict(found)
     for key, value in found.items():

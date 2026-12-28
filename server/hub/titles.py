@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
+from . import tvnames
 from .policy import Subject
 
 if TYPE_CHECKING:
@@ -115,10 +116,12 @@ def _airing(card: _Card) -> bool:
     return bool(card.offers) and all(o["source"] == "guide" for o in card.offers)
 
 
-def _place(card: _Card, q: str) -> tuple[bool, bool, int, float]:
-    """Sort key: the exact name first, a title only the guide has after the others, then the better match."""
+def _place(card: _Card, q: str) -> tuple[bool, int, int, float]:
+    """Sort key: the exact name first, then what the house can play, a title nobody has, and one only the guide has;
+    in each the better match first. The page is cut after this order, so titles nobody has must not come before the
+    house's own: TMDB's dozen pushed every film of the provider off a grown-up's page (Dec 28 2026)."""
     fit = match(q, *card.names)
-    return fit != 4, _airing(card), -fit, -card.score
+    return fit != 4, 2 if _airing(card) else 0 if card.offers else 1, -fit, -card.score
 
 
 def group_order(q: str, cards: list[_Card]) -> list[str]:
@@ -211,6 +214,19 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
             card.id = f"tmdb:{kind}:{ids['tmdb']}"
         return card
 
+    def provided(kind: str, row: dict[str, Any]) -> _Card:
+        """The card of a provider's film or series, under the name people read: "EN - Digger (2026)" is TMDB's and
+        Plex's "Digger" of 2026, not a card of its own."""
+        raw = str(row.get("name") or "")
+        name, year = tvnames.polish(raw)
+        year = _year(row.get("year")) or year
+        card = take(kind, name or raw, year)
+        card.names.add(norm(raw))
+        card.year = card.year or year  # so another year's film of that name gets its own card
+        card.score += 2
+        card.poster = card.poster or row.get("cover")
+        return card
+
     for row in seerr:
         kind = "movie" if row.get("mediaType") == "movie" else "show"
         title = row.get("title") or row.get("name") or ""
@@ -247,17 +263,13 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
         card.request_state = "available"  # type: ignore[attr-defined]
 
     for film in iptv.get("movies") or []:
-        card = take("movie", film.get("name") or "", _year(film.get("year")))
-        card.score += 2
-        card.poster = card.poster or film.get("cover")
+        card = provided("movie", film)
         if film.get("id"):
             card.offer("iptv", "IPTV VOD", params={"movie_id": film["id"], "title": film.get("name")}, play_on_tv=True,
                        group="movies")
 
     for show in iptv.get("series") or []:
-        card = take("show", show.get("name") or "", _year(show.get("year")))
-        card.score += 2
-        card.poster = card.poster or show.get("cover")
+        card = provided("show", show)
         if show.get("id"):
             card.offer("iptv", "IPTV series", series_id=show["id"], group="shows")
 
@@ -288,6 +300,8 @@ def merge(h: "Hub", s: Subject, q: str, *, plex: list[dict[str, Any]], seerr: li
                    play_on_tv=True, group="live")
         cards.append(card)
 
+    if s.tv:  # a TV can't ask for a title, so one nobody has is nothing to show there
+        cards = [card for card in cards if card.offers]
     for card in cards:
         card.request = _request_block(card, s, waiting, kids)  # type: ignore[attr-defined]
 
@@ -407,6 +421,8 @@ async def _kids_only(h: "Hub", rows: list[dict[str, Any]], s: Subject | None = N
 
 
 async def search(h: "Hub", s: Subject, q: str) -> dict[str, Any]:
+    from . import adultcontent, kidcerts, kidratings
+
     q = q.strip()
     if len(q) < 2:
         raise TitleError(400, "bad_request", "Type at least two letters")
@@ -420,7 +436,16 @@ async def search(h: "Hub", s: Subject, q: str) -> dict[str, Any]:
             await h.tv_catalog.ensure()
         except Exception as exc:  # noqa: BLE001
             log.info("tv catalog: %s", exc)
-        return h.tv_catalog.search(q, kids_only=kids)
+        # The same rules as the library search: the grown-up section only for words that ask for it, left out before
+        # the best 20 are picked, and a child gets what its rating level allows.
+        hide = None if kids or adultcontent.asked(q) else h.tv_catalog.categories_matching(adultcontent.category)
+        found = h.tv_catalog.search(q, kids_only=kids, skip_categories=hide)
+        if kids:
+            return kidratings.narrow(found, kidratings.for_subject(h, subject), kidcerts.store(h))
+        if hide is None:
+            return found
+        return {key: [r for r in rows if not adultcontent.row(r)] if isinstance(rows, list) else rows
+                for key, rows in found.items()}
 
     plex, seerr, guide = await asyncio.gather(_plex(h, subject, q), _seerr(h, subject, q), iptv())
     return merge(h, subject, q, plex=plex, seerr=seerr, iptv=guide, waiting=_waiting(h, subject))
