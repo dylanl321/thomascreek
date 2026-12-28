@@ -604,7 +604,9 @@ def test_a_family_tv_learns_what_each_child_may_see_of_its_whole_lists(hub, home
                                 params={"person": child["id"]})
         assert same.status_code == 304
         # A stricter level answers at once, not when the kept answer is old.
+        told = hub.tv_app.config_version()
         kidratings.set_level(hub, child["id"], "little")
+        assert hub.tv_app.config_version() == told + 1  # and the TVs hear that they should ask again
         less = theo.client.get(path, headers=theo.h).json()
         assert less["providers"]["thomas-creek"]["series"] == ["3"] and less["version"] != got.json()["version"]
         # A grown-up watching as themselves has no such list.
