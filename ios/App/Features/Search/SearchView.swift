@@ -54,6 +54,28 @@ struct SearchView: View {
     // MARK: - Empty box: recent searches and shortcuts
 
     @ViewBuilder private var idle: some View {
+        if !kid && store.role != .guest {
+            let dock = AppsStore.shared.dockEntries(store: store, limit: 6).items
+            SectionHeader("Jump to")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ChipButton(title: "All apps", symbol: "square.grid.3x3.fill", active: true) {
+                        dismiss()
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(300))
+                            router.show(.apps)
+                        }
+                    }
+                    ForEach(dock) { app in
+                        ChipButton(title: app.title, symbol: app.symbol) {
+                            go(app.url)
+                        }
+                    }
+                }
+            }
+            .scrollClipDisabled()
+            .task { await AppsStore.shared.loadIfNeeded() }
+        }
         if !recent.isEmpty {
             SectionHeader(title: "Recent") { MoreButton("Clear") { recent = []; Self.saveRecent([]) } }
             FlowChips(items: recent) { query = $0 }
@@ -586,7 +608,16 @@ enum LocalSearch {
                                score: s, symbol: "person.crop.circle"))
             }
         }
-        let order = ["room", "light", "door", "climate", "player", "camera", "person"]
+        if store.role != .guest && store.role != .pending {
+            for a in AppsStore.shared.searchableItems(store: store) {
+                let s = score(words, a.title, a.detail)
+                if s > 0 {
+                    add(SearchItem(id: "screen:\(a.id)", type: "screen", title: a.title, subtitle: a.detail,
+                                   score: max(0.5, s - 0.5), deepLink: a.url, verb: "Open", symbol: a.symbol))
+                }
+            }
+        }
+        let order = ["room", "light", "door", "climate", "player", "camera", "person", "screen"]
         return groups.map { t, items in
             let sorted = items.sorted { ($0.score ?? 0) > ($1.score ?? 0) }
             return SearchGroup(type: t, title: title(t), total: sorted.count, items: Array(sorted.prefix(8)))
@@ -599,7 +630,7 @@ enum LocalSearch {
 
     static func title(_ t: String) -> String {
         ["room": "Rooms", "light": "Lights and switches", "door": "Doors and garage", "climate": "Climate",
-         "player": "TVs and speakers", "camera": "Cameras", "person": "People"][t] ?? t.capitalized
+         "player": "TVs and speakers", "camera": "Cameras", "person": "People", "screen": "Settings and apps"][t] ?? t.capitalized
     }
 
     static func norm(_ s: String) -> String {

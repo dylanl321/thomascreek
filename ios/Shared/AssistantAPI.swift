@@ -15,6 +15,12 @@ struct AskReply {
         static func == (a: Confirm, b: Confirm) -> Bool { a.id == b.id }
         func hash(into h: inout Hasher) { h.combine(id) }
     }
+    struct PageLink: Identifiable, Hashable {
+        var title: String
+        var url: String
+        var symbol: String?
+        var id: String { url }
+    }
     var conversationID: String
     var reply: String
     var steps: [Step]
@@ -22,6 +28,10 @@ struct AskReply {
     var changed: Bool
     /// Steps the assistant will do once the confirm cards are answered (the rest of a several-step ask).
     var then: [String] = []
+    /// Tappable pages returned by `open_screen` or extracted from inline `thomascreek://` links.
+    var links: [PageLink] = []
+    /// A page the assistant asked the app to open right away (`open_now: true`).
+    var open: PageLink? = nil
 }
 
 extension HubClient {
@@ -33,7 +43,7 @@ extension HubClient {
     }
 
     /// One turn. Parsed by hand: confirm bodies are sent back to the hub byte-for-byte as JSON,
-    /// so their keys must not go through the snake_case decoder.
+    /// so their keys must not go through the snake-case decoder.
     func ask(_ text: String, conversation: String?, screen: String?, place: String? = nil,
              confirmed: [(id: String, ok: Bool, message: String?)] = []) async throws -> AskReply {
         var body: [String: Any] = ["text": text]
@@ -61,9 +71,15 @@ extension HubClient {
             return AskReply.Confirm(id: id, kind: c["kind"] as? String ?? "tap", summary: c["summary"] as? String ?? "Confirm",
                                     method: c["method"] as? String ?? "POST", path: path, query: q, body: b)
         }
+        let parseLink: ([String: Any]) -> AskReply.PageLink? = { l in
+            guard let url = l["url"] as? String, !url.isEmpty else { return nil }
+            return AskReply.PageLink(title: l["title"] as? String ?? "Open", url: url, symbol: l["symbol"] as? String)
+        }
+        let links = (j["links"] as? [[String: Any]] ?? []).compactMap(parseLink)
+        let open = (j["open"] as? [String: Any]).flatMap(parseLink)
         return AskReply(conversationID: j["conversation_id"] as? String ?? "", reply: j["reply"] as? String ?? "",
                         steps: steps, confirms: confirms, changed: j["changed"] as? Bool ?? false,
-                        then: j["then"] as? [String] ?? [])
+                        then: j["then"] as? [String] ?? [], links: links, open: open)
     }
 
     /// What to ask or do on this screen (`tab/kind:id`). Works with the AI off: then only things the app can

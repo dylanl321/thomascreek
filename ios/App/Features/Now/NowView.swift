@@ -35,6 +35,7 @@ struct NowView: View {
                     RightNowSection(kid: true)
                 }
                 TodaySection()
+                AppsDock()
                 FavoritesSection()
                 NowHandledLine()
                 if let plan = home?.plan, plan.arranged, let why = plan.why {

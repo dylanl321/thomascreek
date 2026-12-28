@@ -22,7 +22,7 @@ from .policy import Subject
 if TYPE_CHECKING:
     from .state import Hub
 
-FAVORITE_KINDS = ("room", "device", "camera", "mode", "media", "recipe", "youtube", "channel", "title")
+FAVORITE_KINDS = ("room", "device", "camera", "mode", "media", "recipe", "youtube", "channel", "title", "app")
 MAX_FAVORITES = 60
 # Filling Favorites for someone who hasn't starred anything: what they tapped most in the last four weeks.
 AUTO_DAYS = 28
@@ -31,8 +31,8 @@ AUTO_ACTIONS = {"light.set": "device", "switch.set": "device", "fan.set": "devic
                 "garage.set": "device", "climate.set": "device", "cover.set": "device", "mode.run": "mode"}
 AUTO_MAX = {"device": 6, "mode": 3}
 AUTO_TTL_S = 600.0
-HOME_SECTIONS = ("whos_home", "rightnow", "weather", "status", "favorites", "modes", "kids", "playing", "printer", "cameras", "holiday",
-                 "trip", "today", "systems")
+HOME_SECTIONS = ("whos_home", "rightnow", "weather", "status", "apps", "favorites", "modes", "kids", "playing",
+                 "printer", "cameras", "holiday", "trip", "today", "systems")
 
 _ID = re.compile(r"^[A-Za-z0-9_.:\-/]{1,200}$")
 _APP_KEY = re.compile(r"^app\.[a-z0-9_.]{1,60}$")
@@ -227,6 +227,10 @@ class PersonSettings:
                 continue
             if self._allowed(s, kind, target):
                 out.setdefault(kind, []).append({"id": target, "uses": n})
+        if use is not None:
+            for aid in use.top(f"person:{pid}"[:80], "app", 4, now):
+                if self._allowed(s, "app", aid):
+                    out.setdefault("app", []).append({"id": aid, "uses": AUTO_MIN_USES})
         cache[pid] = (now, out)
         return out
 
@@ -272,6 +276,10 @@ class PersonSettings:
             return pol.has(s, "family.view")
         if kind == "youtube":
             return s.role in ("admin", "adult", "child")
+        if kind == "app":
+            from . import apps
+
+            return apps.allowed(h, s, item_id)
         return False
 
     # -- writing ------------------------------------------------------------
