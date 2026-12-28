@@ -234,7 +234,7 @@ class WallMedia:
         h = self.hub
         profile = "kids" if sc.kids else "adult"
         await upnext.warm_plex(h, sc.who, profile)
-        shelf = await asyncio.to_thread(upnext.shelf, h, profile, who=sc.who)
+        shelf = await asyncio.to_thread(upnext.shelf, h, profile, who=sc.who, allowed=sc.allowed)
         await asyncio.to_thread(tvpicks.warm_rows, h)
         body = tvhome.edit(h, tvpicks.personal_feed(h, profile, sc.who), sc.who, None, kids=sc.kids)
         going: list[dict[str, Any]] = []

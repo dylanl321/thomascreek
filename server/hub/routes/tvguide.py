@@ -608,16 +608,19 @@ async def up_next(response: Response, profile: str | None = None, person: str | 
 
     A phone gets its own person's rows. A TV names who is watching with `person`; with nobody named it gets
     its own history. Either falls back to the profile's rows until there is history of its own. `Server-Timing`
-    names how long Plex and each row took."""
+    names how long Plex and each row took. A child (named, a child's phone, a kids' TV) only gets what their own
+    level allows, as on /explore."""
+    from .. import kidratings
+
     kids = _media(h, c)
-    if profile == "kids":
-        kids = True
-    elif profile == "adult" and kids:
+    if profile == "kids" or tvexplore._profile(h, c.subject) == "kids":
         kids = True
     subject = c.subject
     if getattr(subject, "tv", False):
-        named = person if person and any(p["id"] == person for p in household(h.db)) else None
-        who = who_key(person=named or subject.person_id, tv=subject.tv_id)
+        found = next((p for p in household(h.db) if p["id"] == person), None) if person else None
+        if found is not None and found.get("role") == "child":
+            kids = True
+        who = who_key(person=(found or {}).get("id") or subject.person_id, tv=subject.tv_id)
         group = _tv_group(h, c, person)
         if group:
             # Watching together: Continue watching is what the group watched together, nobody's own.
@@ -626,12 +629,15 @@ async def up_next(response: Response, profile: str | None = None, person: str | 
         watching, narrowed = watcher(h, c, person)
         kids = kids or narrowed
         who = who_key(person=watching)
+        person = watching
+    allowed = (child_ratings(h, c, person) or kidratings.for_person(h, None)) if kids else None
     timing: dict[str, float] = {}
     began = time.perf_counter()
     await warm_plex(h, who, "kids" if kids else "adult")
     timing["plex"] = round((time.perf_counter() - began) * 1000, 1)
     # reads the catalog: off the loop
-    body = await asyncio.to_thread(shelf, h, "kids" if kids else "adult", who=who, timing=timing)
+    body = await asyncio.to_thread(shelf, h, "kids" if kids else "adult", who=who, timing=timing,
+                                   allowed=allowed)
     response.headers["Server-Timing"] = ", ".join(f"{name};dur={ms}" for name, ms in timing.items())
     return body
 

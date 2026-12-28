@@ -168,12 +168,14 @@ def place_for(db: Any, whos: list[str | None], command: dict[str, Any]) -> int |
 
 
 def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = None,
-          timing: dict[str, float] | None = None, fallback: bool = True) -> dict[str, Any]:
+          timing: dict[str, float] | None = None, fallback: bool = True,
+          allowed: set[str] | None = None) -> dict[str, Any]:
     """Rows for one profile. Kids only see kids' titles. Empty groups are left out.
 
     `who` is a person's or a TV's bucket (see who_key). It is used when it has any history; a person or TV
     with none yet gets the profile's rows, so a new TV is not empty. `timing` (optional) is filled with the
-    milliseconds each row took, for the route's Server-Timing. `fallback` False keeps an empty history empty."""
+    milliseconds each row took, for the route's Server-Timing. `fallback` False keeps an empty history empty.
+    `allowed` is a child's own level (`kidratings`): the kids' categories alone let a teen series through."""
     now = time.time() if now is None else now
     kids = profile == "kids"
     marks = timing if timing is not None else {}
@@ -185,6 +187,9 @@ def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = N
         marks[name] = round((at - clock) * 1000, 1)
         clock = at
 
+    def fit(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return items if allowed is None else [i for i in items if _may_see(h, i, allowed)]
+
     # People watching together (`group:` bucket) get only what they watched together: the profile's rows mix
     # everyone's viewing, so a shared screen never falls back to them.
     if who and who.startswith(GROUP_PREFIX):
@@ -192,17 +197,42 @@ def shelf(h: Any, profile: str, now: float | None = None, *, who: str | None = N
     history = (_history(h, who) if who else {}) or (_history(h, profile) if fallback else {})
     lap("history")
     seen: set[str] = set()
-    rows = [_row("continue", _continue(h, history, kids), seen)]
+    rows = [_row("continue", fit(_continue(h, history, kids)), seen)]
     lap("continue")
-    rows.append(_row("next", _next_episodes(h, history, kids), seen))
+    rows.append(_row("next", fit(_next_episodes(h, history, kids)), seen))
     lap("next")
     rows.append(_row("recordings", _recordings(h, kids, now) + _ready(h, kids), seen))
     lap("recordings")
     rows.append(_row("onnow", _starting(h, history, kids, now), seen))
     lap("onnow")
-    rows.append(_row("trending", _trending(h, history, kids, now), seen))
+    rows.append(_row("trending", fit(_trending(h, history, kids, now)), seen))
     lap("trending")
     return {"rows": [row for row in rows if row]}
+
+
+def _may_see(h: Any, item: dict[str, Any], allowed: set[str]) -> bool:
+    """Whether a child of this level may see a card, by the same rule as the lists: a provider's film or show by its
+    certification (unknown = no), a Plex one by its own rating. A child's TV can't show a title its lists leave out,
+    so a card for one was a dead tap at best (Dec 28 2026)."""
+    from . import kidcerts, kidratings
+
+    kind = item.get("kind")
+    if kind == "movie":
+        bucket, ident = "movies", str(item.get("movie_id") or "")
+    elif kind == "episode":
+        bucket, ident = "series", str(item.get("series_id") or "")
+    else:
+        return True  # a channel or a recording: the kids' categories and the recording's own mark decide
+    name = item.get("subtitle") if kind == "episode" else item.get("title")
+    if ident.startswith("vod:plex:"):
+        rating = (_plex_movie(h, ident) or {}).get("rating")
+        return str(rating or "") in allowed and not kidratings.denied(name)
+    if ident.startswith("series:plex:"):
+        rating = (_plex_doc(h)["shows"].get(ident.removeprefix("series:plex:")) or {}).get("rating")
+        return str(rating or "") in allowed and not kidratings.denied(name)
+    row = (h.tv_catalog.known_row(bucket, ident) if h.tv_catalog else None) or {}
+    judged = {"name": name, **row, "id": ident, "kind": "series" if kind == "episode" else "movie"}
+    return kidratings.allows_item(allowed, judged, kidcerts.store(h))
 
 
 def _ready(h: Any, kids: bool) -> list[dict[str, Any]]:
@@ -263,6 +293,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
             subtitle=_left(position), reason="continue", movie_id=movie["id"],
             poster=movie.get("poster_url"), backdrop=movie.get("backdrop_url"),
             progress=_progress(position, duration), rank=float(row.get("last") or 0), position_s=int(position),
+            watched_at=row.get("last"),
         ))
     for key, row in (history.get("series") or {}).items():
         episode_id = row.get("episode_id")
@@ -281,6 +312,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
             episode_id=episode["id"], series_id=episode.get("series_id") or key,
             progress=_progress(position, row.get("duration_s") or episode.get("duration_s")),
             rank=float(row.get("last") or 0), position_s=int(position), episode_line=_episode_line(episode),
+            watched_at=row.get("last"),
         )
         # A show stopped mid-episode in a shuffle: the card carries the order, so a press on any screen resumes this
         # episode and goes on shuffling, and the card says so (Dylan, Dec 22 2026: it used to go on in order).
@@ -318,6 +350,7 @@ def _plex_movie(h: Any, movie_id: str) -> dict[str, Any] | None:
             "poster_url": row.get("poster_url") or art("poster"),
             "backdrop_url": row.get("backdrop_url") or art("backdrop"),
             "kids": bool(row.get("kids")) or row.get("rating") in _KID_RATINGS,
+            "rating": row.get("rating"),
         }
     return None
 
@@ -662,7 +695,7 @@ def _item(h: Any, *, kind: str, title: str, subtitle: str | None, reason: str, r
           episode_id: str | None = None, recording_id: str | None = None,
           poster: str | None = None, backdrop: str | None = None, progress: float | None = None,
           position_s: int | None = None, episode_line: str | None = None,
-          kids: bool | None = None) -> dict[str, Any]:
+          kids: bool | None = None, watched_at: object = None) -> dict[str, Any]:
     shown = _clean_name(title) if kind in ("movie", "episode") else title
     item: dict[str, Any] = {
         "kind": kind, "title": shown, "reason": REASONS[reason], "_rank": rank,
@@ -697,6 +730,9 @@ def _item(h: Any, *, kind: str, title: str, subtitle: str | None, reason: str, r
     if position_s is not None:
         # Where to start: any screen resumes here (the phone, or a TV that only has its own position).
         item["position_s"] = position_s
+    if isinstance(watched_at, (int, float)) and watched_at > 0:
+        # When it last played, in unix seconds: a TV that also keeps its own places shows the newer of the two.
+        item["watched_at"] = int(watched_at)
     return item
 
 
