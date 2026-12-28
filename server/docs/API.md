@@ -670,6 +670,10 @@ Both are `200`. The same object is delivered to that TV on `GET /v1/events`:
 
 If the picture fails to start or drops, the TV posts `POST /v1/tv/tune/fail` `{session}`. The hub frees the slot and sends another `tv_tune` for the next source or login. When nothing else is free, the event is not sent and the answer is `{"ok":false,"message":"Every login is busy. Try again in a moment."}`. `tv.stop` for that TV frees its slot. A TV that has not checked in for 90 seconds frees it too.
 
+`{session, "silent": true}` says something weaker: the stream has sent no data at all yet, and no error. The hub moves the title only when another login is free, and passes over the silent one for one minute instead of ten. With no other login free the answer is `{"ok":false,"waiting":true,...}`, the session stays as it is and the TV goes on waiting; the ordinary report still follows if no picture comes.
+
+A login that any player let go in the last minute is given out after the rested ones, because the provider may still count its old stream. The hub log says for every tune which login was taken and how the others stood (provider name and login number only), and the activity entry `tv.tune_fail` carries `login`, `next`, `after_s` and `silent`.
+
 #### Backup addresses
 
 A provider can have backup addresses: other domains that accept the same logins (admin page, the provider's "Backup addresses" box; kept in `iptv.addresses`, health in `iptv.address_health`, see `hub/iptvaddr.py`). Every address the hub builds (the catalog reads, `/v1/tv/stream/{session}`, the phone relay and direct play) uses the first address not marked down, in the saved order. An address is marked down for 15 minutes when it can't be reached, redirects (a block page), answers 5xx or answers with a web page instead of the provider, and is tried again after that. The hub checks every address of a provider with backups every 5 minutes, and after each admin change.
