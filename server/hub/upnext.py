@@ -259,6 +259,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
             continue
         items.append(_item(
             h, kind="movie", title=movie.get("name") or row.get("title") or "Movie",
+            kids=bool(movie.get("kids")),
             subtitle=_left(position), reason="continue", movie_id=movie["id"],
             poster=movie.get("poster_url"), backdrop=movie.get("backdrop_url"),
             progress=_progress(position, duration), rank=float(row.get("last") or 0), position_s=int(position),
@@ -275,6 +276,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
             continue
         item = _item(
             h, kind="episode", title=episode.get("title") or row.get("title") or "Episode",
+            kids=bool(episode.get("kids")),
             subtitle=episode.get("series_name"), reason="continue",
             episode_id=episode["id"], series_id=episode.get("series_id") or key,
             progress=_progress(position, row.get("duration_s") or episode.get("duration_s")),
@@ -341,6 +343,7 @@ def _next_episodes(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str
                 continue
             item = _item(
                 h, kind="episode", title=nxt.get("title") or "Next episode",
+                kids=bool(nxt.get("kids")),
                 subtitle=nxt.get("series_name"), reason="shuffle",
                 episode_id=nxt.get("id"), series_id=series_id,
                 rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0), episode_line=_episode_line(nxt),
@@ -362,6 +365,7 @@ def _next_episodes(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str
             continue
         items.append(_item(
             h, kind="episode", title=nxt.get("title") or "Next episode",
+            kids=bool(nxt.get("kids")),
             subtitle=nxt.get("series_name"), reason="next",
             episode_id=nxt.get("id"), series_id=series_id,
             rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0), episode_line=_episode_line(nxt),
@@ -485,6 +489,7 @@ def _plex_next(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, An
             continue
         items.append(_item(
             h, kind="episode", title=nxt["title"], subtitle=nxt["series_name"], reason="next",
+            kids=bool(nxt.get("kids")),
             episode_id=nxt["id"], series_id=nxt["series_id"],
             rank=float(row.get("n") or 0) * 1000 + float(row.get("last") or 0), episode_line=_episode_line(nxt),
         ))
@@ -608,6 +613,7 @@ def _starting(h: Any, history: dict[str, Any], kids: bool, now: float) -> list[d
             continue
         items.append(_item(
             h, kind="live", title=current.get("title") or channel.get("name") or "On now",
+            kids=bool(channel.get("kids")),
             subtitle=channel.get("name"), reason="onnow", channel_key=channel.get("key"),
             poster=current.get("poster_url"), backdrop=current.get("backdrop_url"),
             rank=float(row.get("n") or 0),
@@ -628,6 +634,7 @@ def _trending(h: Any, history: dict[str, Any], kids: bool, now: float) -> list[d
             continue
         items.append(_item(
             h, kind="live", title=channel.get("name") or row.get("title") or "Channel",
+            kids=bool(channel.get("kids")),
             subtitle="You watch this", reason="trending", channel_key=channel["key"],
             rank=float(row.get("n") or 0),
         ))
@@ -639,6 +646,7 @@ def _trending(h: Any, history: dict[str, Any], kids: bool, now: float) -> list[d
             continue
         items.append(_item(
             h, kind="movie", title=movie.get("name") or row.get("title") or "Movie",
+            kids=bool(movie.get("kids")),
             subtitle="You watched this", reason="trending", movie_id=movie["id"],
             poster=movie.get("poster_url"), backdrop=movie.get("backdrop_url"),
             rank=float(row.get("n") or 0),
@@ -653,7 +661,8 @@ def _item(h: Any, *, kind: str, title: str, subtitle: str | None, reason: str, r
           channel_key: str | None = None, movie_id: str | None = None, series_id: str | None = None,
           episode_id: str | None = None, recording_id: str | None = None,
           poster: str | None = None, backdrop: str | None = None, progress: float | None = None,
-          position_s: int | None = None, episode_line: str | None = None) -> dict[str, Any]:
+          position_s: int | None = None, episode_line: str | None = None,
+          kids: bool | None = None) -> dict[str, Any]:
     shown = _clean_name(title) if kind in ("movie", "episode") else title
     item: dict[str, Any] = {
         "kind": kind, "title": shown, "reason": REASONS[reason], "_rank": rank,
@@ -662,6 +671,8 @@ def _item(h: Any, *, kind: str, title: str, subtitle: str | None, reason: str, r
         subtitle = _clean_name(subtitle)
     if subtitle:
         item["subtitle"] = subtitle
+    if kids is not None:
+        item["kids"] = kids  # the phone's "Play on" list locks a kids' TV for anything else
     if channel_key:
         item["channel_key"] = channel_key
     if movie_id:

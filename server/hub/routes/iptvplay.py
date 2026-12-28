@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 
 from ..iptvcanon import copies
-from ..iptvplay import accounts, fail_checked, read_twins, target, tune, warm_twins
+from ..iptvplay import accounts, fail_checked, held_by, login_number, read_twins, target, tune, warm_twins
 from ..policy import Target
 from ..tvapp import TvAppError
 from .deps import Caller, caller, caller_ip, error, hub, need
@@ -104,10 +105,19 @@ async def tv_tune_fail(body: dict[str, Any], c: Caller = Depends(caller), h=Depe
     if not c.subject.tv or not c.subject.tv_id:
         return {"ok": False, "message": "That stream has ended."}
     # A blocked provider address moves the stream to the provider's next address before another login.
-    out = await fail_checked(h, str((body or {}).get("session") or ""), c.subject.tv_id)
+    # `silent`: no data at all yet, and no error. The hub moves it only when another login is free (iptvplay.fail).
+    silent = (body or {}).get("silent") is True
+    had = held_by(h, c.subject.tv_id)
+    out = await fail_checked(h, str((body or {}).get("session") or ""), c.subject.tv_id, silent=silent)
+    has = held_by(h, c.subject.tv_id) if out.get("ok") else None
+
+    def number(row: dict[str, Any] | None) -> str | None:
+        return login_number(h, str(row.get("provider")), str(row.get("login"))) if row else None
     # Kept for the TV's past week (hub/tvweek.py): which play failed and what the hub did next, never an address.
-    h.db.log("tv.tune_fail", "error", device_id=f"tv:{c.subject.tv_id}", target=c.subject.tv_id,
+    h.db.log("tv.tune_fail", "ok" if silent else "error", device_id=f"tv:{c.subject.tv_id}", target=c.subject.tv_id,
              params={"retried": bool(out.get("ok")), "reason": out.get("reason"),
+                     "silent": silent or None, "login": number(had), "next": number(has),
+                     "after_s": round(time.time() - float(had.get("since") or 0)) if had else None,
                      "message": str(out.get("message") or "")[:120] or None}, source="tv")
     return out
 

@@ -66,7 +66,7 @@ struct UpNextStrip: View {
             store.show("That's saved on the TV")
             return
         }
-        var request = TVPlayRequest(title: item.title)
+        var request = TVPlayRequest(title: item.title, kids: item.kids)
         if let episode = item.episodeId {
             request.kind = "episode"
             request.episodeId = episode
