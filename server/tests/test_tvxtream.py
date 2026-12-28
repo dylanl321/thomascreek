@@ -560,3 +560,53 @@ def test_a_kids_tv_leaves_out_what_the_provider_files_under_kids_but_is_rated_fo
         hub.tv_app._save_tvs(tvs)
         assert [r["series_id"] for r in ask("get_series").json()] == [3]
         assert ask("get_series_info", series_id="2").status_code == 404
+
+
+def test_a_family_tv_learns_what_each_child_may_see_of_its_whole_lists(hub, home_client, people, monkeypatch):
+    from hub import kidcerts, kidratings
+
+    _ready(hub, home_client)
+    theo, dylan = people["phones"]["Theo"], people["phones"]["Dylan"]
+    child = next(p for p in kidratings.children(hub) if p["name"] == "Theo")
+    kidratings.set_level(hub, child["id"], "kid")
+    certs = kidcerts.store(hub)
+    monkeypatch.setattr(certs, "can_look_up", lambda: True)
+    monkeypatch.setattr(certs, "kick", lambda: None)
+    now = time.time()
+    certs.known = {"tv:1": {"c": "TV-14", "t": now}, "tv:2": {"c": "TV-Y7", "t": now}, "tv:3": {"c": "TV-Y", "t": now},
+                   "movie:9": {"c": "PG-13", "t": now}, "movie:8": {"c": "G", "t": now}}
+    cats = [{"category_id": "40", "category_name": "Kids"}, {"category_id": "41", "category_name": "Drama"}]
+    answers = {
+        "get_series": [{"series_id": n, "name": f"Show {n}", "category_id": "40", "tmdb": str(n)} for n in (1, 2, 3)],
+        "get_vod_streams": [{"stream_id": n, "name": f"Film {n}", "category_id": c, "tmdb": str(n)}
+                            for n, c in ((8, "40"), (9, "40"), (7, "41"))],
+        "get_live_streams": [{"stream_id": 11, "name": "Cartoon Live", "category_id": "40"},
+                             {"stream_id": 12, "name": "News", "category_id": "41"}],
+    }
+    path = "/v1/tv/kids/titles"
+    with respx.mock(assert_all_called=False) as mock:
+        api = mock.get(f"{SERVER}/player_api.php")
+        api.side_effect = httpx.ConnectError("down")
+        # Nothing read yet: said so, and not an empty list, which would leave the child's TV blank.
+        first = dylan.client.get(path, headers=dylan.h, params={"person": child["id"]}).json()
+        assert first["providers"] == {} and first["waiting"] == ["thomas-creek"]
+        api.side_effect = lambda request: (
+            httpx.Response(500) if request.url.params.get("action") == "get_series" else
+            httpx.Response(200, json=answers.get(str(request.url.params.get("action")), cats)))
+        half = dylan.client.get(path, headers=dylan.h, params={"person": child["id"]}).json()
+        assert half["waiting"] == ["thomas-creek"]  # the shows couldn't be read: not "no shows"
+        api.side_effect = lambda request: httpx.Response(
+            200, json=answers.get(str(request.url.params.get("action")), cats))
+        got = dylan.client.get(path, headers=dylan.h, params={"person": child["id"]})
+        assert got.json()["providers"] == {"thomas-creek": {"live": ["11"], "movies": ["8"], "series": ["2", "3"]}}
+        assert got.json()["waiting"] == []
+        same = dylan.client.get(path, headers={**dylan.h, "If-None-Match": got.headers["etag"]},
+                                params={"person": child["id"]})
+        assert same.status_code == 304
+        # A stricter level answers at once, not when the kept answer is old.
+        kidratings.set_level(hub, child["id"], "little")
+        less = theo.client.get(path, headers=theo.h).json()
+        assert less["providers"]["thomas-creek"]["series"] == ["3"] and less["version"] != got.json()["version"]
+        # A grown-up watching as themselves has no such list.
+        assert dylan.client.get(path, headers=dylan.h).status_code == 400
+        assert PASSWORD not in got.text
