@@ -23,6 +23,7 @@ from .home import iso
 from .tvapp import TvAppError, _position
 from .tvlineup import valid_key
 from .tvonnow import on_now
+from .upnext import who_key
 
 # A TV counts as online when it has checked in within this window (fleet report, state or config pull).
 ONLINE_S = tvfleet.ONLINE_S
@@ -247,7 +248,9 @@ def announce(h: Any, install_id: str | None, version: int | None = None) -> None
         h.bus.publish({"type": "config_changed", "data": data}, tvs=True)
 
 
-async def act(h: Any, install_id: str, body: dict[str, Any], who: str | None, now: float | None = None) -> dict[str, Any]:
+async def act(h: Any, install_id: str, body: dict[str, Any], who: str | None, now: float | None = None,
+              person: str | None = None) -> dict[str, Any]:
+    """`who` is the name for the log; `person` is their id, whose place a film goes on from."""
     now = time.time() if now is None else now
     body = body if isinstance(body, dict) else {}
     action = str(body.get("action") or "")
@@ -281,7 +284,7 @@ async def act(h: Any, install_id: str, body: dict[str, Any], who: str | None, no
         return await _update(h, install_id, tv, online, who)
     if action in CONTROLS:
         return _control(h, install_id, tv, action, body, online)
-    return _play(h, install_id, tv, body, online)
+    return _play(h, install_id, tv, body, online, person)
 
 
 # -- helpers ---------------------------------------------------------------------------------------------------------
@@ -466,7 +469,8 @@ async def _update(h: Any, install_id: str, tv: dict[str, Any], online: bool, who
             "message": f"Sent {name} to the TV. If it asks, press Install on the TV."}
 
 
-def _play(h: Any, install_id: str, tv: dict[str, Any], body: dict[str, Any], online: bool) -> dict[str, Any]:
+def _play(h: Any, install_id: str, tv: dict[str, Any], body: dict[str, Any], online: bool,
+          person: str | None = None) -> dict[str, Any]:
     if not online:
         raise TvsError(409, "offline", f"{tv.get('name') or 'The TV'} is offline.")
     command: dict[str, Any] = {"action": "play"}
@@ -491,7 +495,7 @@ def _play(h: Any, install_id: str, tv: dict[str, Any], body: dict[str, Any], onl
     if isinstance(body.get("title"), str) and command.get("kind") != "ambience":
         command["title"] = body["title"][:120]
     _kids_check(h, tv, command)
-    sent = h.tv_app.enqueue_command(install_id, command)
+    sent = h.tv_app.enqueue_command(install_id, command, who_key(person=person))
     h.bus.publish({"type": "tv_command", "data": sent}, device_id=f"tv:{install_id}")
     return {"ok": True, "via": "app", "id": sent["id"], "message": f"Sent to {tv.get('name') or 'the TV'}.",
             "playback_command": playback.snapshot(h.tv_app, install_id)}
