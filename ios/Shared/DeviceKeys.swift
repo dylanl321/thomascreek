@@ -36,12 +36,20 @@ enum DeviceKeys {
 
     // MARK: public keys for enrollment (X9.63 uncompressed point, base64)
 
-    static func devicePublicKey() throws -> String { try publicKey(for: deviceKey(create: true)) }
+    static func devicePublicKey() throws -> String { try publicKey(for: deviceKey()) }
     static func securePublicKey() throws -> String { try publicKey(for: secureKey(create: true)) }
 
-    /// Signs the login challenge. No prompt.
+    /// Signs the login challenge. No prompt. Throws `.missing` only when the key is gone for good (a new iPhone set
+    /// up from the old one's backup brings the app's settings but never its Secure Enclave keys): the phone then
+    /// has to join again. A keychain that can't be read right now throws `.sign`, and the key is kept.
     static func signChallenge(_ nonce: String) throws -> String {
-        try sign(Data(nonce.utf8), with: deviceKey(create: false))
+        let (key, status) = lookup(deviceTag, context: nil)
+        guard let key else {
+            if status == errSecItemNotFound { throw KeyError.missing }
+            throw KeyError.sign("this phone's key can't be read right now (code \(status))")
+        }
+        do { return try sign(Data(nonce.utf8), with: key, secure: true) }
+        catch KeyError.invalidated { throw KeyError.missing }
     }
 
     /// Signs "<nonce>.<sha256 hex of body>" with the Face ID key. Shows the Face ID sheet with `reason`.
@@ -91,9 +99,8 @@ enum DeviceKeys {
         #endif
     }
 
-    private static func deviceKey(create: Bool) throws -> SecKey {
+    private static func deviceKey() throws -> SecKey {
         if let k = find(deviceTag, context: nil) { return k }
-        guard create else { throw KeyError.missing }
         return try make(deviceTag, flags: [.privateKeyUsage])
     }
 
@@ -103,7 +110,9 @@ enum DeviceKeys {
         return try make(secureTag, flags: [.privateKeyUsage, .biometryCurrentSet])
     }
 
-    private static func find(_ tag: String, context: LAContext?) -> SecKey? {
+    private static func find(_ tag: String, context: LAContext?) -> SecKey? { lookup(tag, context: context).key }
+
+    private static func lookup(_ tag: String, context: LAContext?) -> (key: SecKey?, status: OSStatus) {
         var q: [String: Any] = [kSecClass as String: kSecClassKey,
                                 kSecAttrApplicationTag as String: Data(tag.utf8),
                                 kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
@@ -111,8 +120,9 @@ enum DeviceKeys {
         if !AppSettings.groupID.isEmpty { q[kSecAttrAccessGroup as String] = AppSettings.groupID }
         if let context { q[kSecUseAuthenticationContext as String] = context }
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let out else { return nil }
-        return (out as! SecKey)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        guard status == errSecSuccess, let out else { return (nil, status) }
+        return ((out as! SecKey), status)
     }
 
     private static func make(_ tag: String, flags: SecAccessControlCreateFlags) throws -> SecKey {

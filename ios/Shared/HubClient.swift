@@ -106,7 +106,12 @@ actor HubClient {
     private func login() async throws -> String {
         guard let id = AppSettings.deviceID else { throw HubError.notEnrolled }
         let n: Nonce = try await call("POST", "/v1/auth/challenge", body: ["device_id": id], auth: false)
-        let sig = try DeviceKeys.signChallenge(n.nonce)
+        let sig: String
+        do { sig = try DeviceKeys.signChallenge(n.nonce) }
+        catch DeviceKeys.KeyError.missing {
+            keyLost(id)
+            throw HubError.notEnrolled
+        }
         let t: TokenReply = try await call("POST", "/v1/auth/token",
                                            body: ["device_id": id, "nonce": n.nonce, "signature": sig], auth: false)
         token = t.accessToken
@@ -114,6 +119,16 @@ actor HubClient {
         SharedKeychain.set(t.accessToken, for: "access")
         AppSettings.defaults.set(tokenExpiry.timeIntervalSince1970, forKey: "accessExpiry")
         return t.accessToken
+    }
+
+    /// The hub still knows this phone but the phone lost its key, so it can never sign in as that device again.
+    /// Forget the old id and the app joins afresh (it used to say "Offline" for good). Only the app does this:
+    /// a widget or Siri just fails, and the app sorts it out the next time it opens.
+    private func keyLost(_ id: String) {
+        signOut()
+        guard !Bundle.main.bundlePath.hasSuffix(".appex"), AppSettings.deviceID == id else { return }
+        AppSettings.deviceID = nil
+        DeviceKeys.reset()
     }
 
     func signOut() {

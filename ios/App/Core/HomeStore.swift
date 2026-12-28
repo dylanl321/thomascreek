@@ -154,19 +154,25 @@ final class HomeStore {
             // Reading the VPN preferences can take a second or two; Home doesn't wait for it.
             if m.role != .pending { Task { await VPN.shared.ensureInstalled() } }
         } catch HubClient.HubError.notEnrolled {
-            phase = .findingHome
+            joinAgain()
         } catch HubClient.HubError.forbidden {
-            // A revoked phone has had its id cleared by HubClient; start over on home Wi-Fi.
-            if AppSettings.deviceID == nil {
-                me = nil; AppSettings.cachedMe = nil; AppSettings.cachedHome = nil; home = nil
-                Downloads.shared.forgetAll()
-                SpotlightIndex.clear()
-                phase = .findingHome
-            }
         } catch HubClient.HubError.cancelled {
         } catch {
             markUnreachable()
         }
+    }
+
+    /// The hub removed this phone, or the phone lost its key (a new iPhone set up from a backup): HubClient has
+    /// cleared its id. Drop what was on screen; the join screen then registers it again on home Wi-Fi.
+    private func joinAgain() {
+        // Already joining, or joined since: a late answer to an old call must not start it over.
+        guard AppSettings.deviceID == nil, phase == .launching || phase == .ready || phase == .pending else { return }
+        me = nil; AppSettings.cachedMe = nil; AppSettings.cachedHome = nil; home = nil
+        Downloads.shared.forgetAll()
+        SpotlightIndex.clear()
+        stream?.stop(); stream = nil; streamConnected = false
+        poller?.cancel(); poller = nil
+        phase = .findingHome
     }
 
     func loadHome() async {
@@ -176,6 +182,8 @@ final class HomeStore {
             home = h; cacheHome()
             if savedAt == nil { markReachable(); if previewing == nil { SpotlightIndex.update(h, me: me) } } else { markUnreachable() }
             await loadHouseTVs()
+        } catch HubClient.HubError.notEnrolled {
+            joinAgain()
         } catch HubClient.HubError.cancelled {
         } catch { markUnreachable() }
     }
