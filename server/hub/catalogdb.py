@@ -343,6 +343,8 @@ class Reader:
             picked.sort(key=lambda r: (-r[5], -r[0]))
         elif sort == "rating":
             picked.sort(key=lambda r: (-r[6], r[3], r[0]))
+        elif sort == "match":
+            picked.sort(key=lambda r: (-tvnames.fit(needle, r[3]), r[3], r[0]))
         else:
             picked.sort(key=lambda r: (r[3], r[0]))
         ords = [r[0] for r in picked[max(0, offset):max(0, offset) + max(0, limit)]]

@@ -1780,11 +1780,12 @@ class TvCatalog:
               skip_categories: Collection[str] | None = None,
               timing: dict[str, float] | None = None) -> dict[str, Any]:
         """One page of the list. `sort`: `name` (A to Z), `year` (newest first), `added` (last added first; the
-        provider's own order where it sends no date) or `rating` (the provider's rating, highest first; unrated
-        last). `total` counts every match, for paging. `skip` is title ids
-        left out before paging (those a child's level leaves out); `skip_categories` (lower-cased) the same for
-        whole categories (the provider's grown-up section in a search that didn't ask for it). `timing`
-        (optional) gets the milliseconds of the read (`rows`) and of turning the page into public rows (`art`)."""
+        provider's own order where it sends no date), `rating` (the provider's rating, highest first; unrated
+        last) or `match` (how well the name fits `q`, then A to Z). `total` counts every match, for paging.
+        `skip` is title ids left out before paging (those a child's level leaves out); `skip_categories`
+        (lower-cased) the same for whole categories (the provider's grown-up section in a search that didn't ask
+        for it). `timing` (optional) gets the milliseconds of the read (`rows`) and of turning the page into
+        public rows (`art`)."""
         began = time.perf_counter()
         skip = set(skip or ())
         hidden = {name.casefold() for name in skip_categories or ()}
@@ -1837,6 +1838,8 @@ class TvCatalog:
             order = sorted(range(len(found)), key=lambda i: (-(found[i][0].get("added") or 0), -i))
         elif sort == "rating":
             order = sorted(by_name, key=lambda i: -catalogdb.score(found[i][0].get("rating")))
+        elif sort == "match":
+            order = sorted(by_name, key=lambda i: -tvnames.fit(needle, titles[i]))
         else:
             order = by_name
 
@@ -1948,7 +1951,8 @@ class TvCatalog:
         def titles(kind: str) -> tuple[list[dict[str, Any]], float]:
             began = time.perf_counter()
             fn = self.series if kind == "series" else self.movies
-            rows = fn(q=q, category=None, kids_only=kids_only, limit=20, skip_categories=hide)[kind]
+            rows = fn(q=q, category=None, kids_only=kids_only, limit=20, sort="match",
+                      skip_categories=hide)[kind]
             return rows, round((time.perf_counter() - began) * 1000, 1)
 
         pool = _search_pool()

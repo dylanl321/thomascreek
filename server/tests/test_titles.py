@@ -173,9 +173,9 @@ def _programme(title, hours, channel="TBS", key="xc:thomas-creek:9"):
     return {"title": title, "start": at.isoformat(), "channel_name": channel, "channel_key": key}
 
 
-def _found(hub, q, **sources):
+def _found(hub, q, tv=True, **sources):
     from hub.policy import Subject
-    subject = Subject(person_id="p", role="admin", tv=True, tv_id="tv")
+    subject = Subject(person_id="p", role="admin", tv=tv, tv_id="tv" if tv else None)
     iptv = {"movies": [], "series": [], "programmes": [], "channels": [], **sources.pop("iptv", {})}
     return merge(hub, subject, q, plex=sources.pop("plex", []), seerr=sources.pop("seerr", []), iptv=iptv,
                  waiting={}, now=1_800_000_000)
@@ -227,7 +227,78 @@ def test_a_plex_episode_leads_to_its_show(hub):
 
 def test_only_a_title_nobody_has_is_a_request(hub):
     row = {"id": 9, "mediaType": "movie", "title": "Seinfeld the Movie", "mediaInfo": {}}
-    assert _found(hub, "seinf", seerr=[row])["groups"] == ["request"]
+    assert _found(hub, "seinf", tv=False, seerr=[row])["groups"] == ["request"]
+    # A TV can't ask for it: nothing it could draw, so it takes no place there.
+    assert _found(hub, "seinf", seerr=[row]) == {"query": "seinf", "groups": [], "titles": []}
+
+
+def _tmdb(*titles, year=2020):
+    return [{"id": 900 + i, "mediaType": "movie", "title": t, "releaseDate": f"{year}-01-01", "mediaInfo": {}}
+            for i, t in enumerate(titles)]
+
+
+def _vod(ident, name, year=None):
+    return {"id": f"vod:thomas-creek:{ident}", "name": name, "year": year}
+
+
+def _movie_ids(page):
+    return {o["params"]["movie_id"] for c in page["titles"] for o in c["offers"] if o.get("group") == "movies"}
+
+
+@pytest.mark.parametrize("tv", [True, False])
+def test_titles_nobody_has_do_not_push_the_providers_films_off(hub, tv):
+    """Dec 28 2026: "digger" on the TV as a grown-up found nothing. TMDB's twelve filled the page, a TV draws none of
+    them, and the provider's film was cut. A child's TMDB rows are filtered, so a child did find it."""
+    others = _tmdb(*[f"Digger {i}" for i in range(12)])
+    films = [_vod(1, "EN - Digger (2026)"), _vod(2, "EN - Gold Digger (2019)")]
+    page = _found(hub, "digger", tv=tv, seerr=others, iptv={"movies": films})
+    assert _movie_ids(page) == {"vod:thomas-creek:1", "vod:thomas-creek:2"}
+    assert (page["titles"][0]["title"], page["titles"][0]["year"]) == ("Digger", 2026)
+    assert len(page["titles"]) == (2 if tv else 12)
+
+
+def test_a_providers_name_joins_the_same_films_card(hub):
+    page = _found(hub, "digger", tv=False, seerr=_tmdb("Digger", year=2026),
+                  iptv={"movies": [_vod(1, "EN - Digger (2026)"), _vod(2, "EN - Digger (1993)")]})
+    assert [(c["title"], c["year"], c["id"]) for c in page["titles"]] == [
+        ("Digger", 2026, "tmdb:movie:900"), ("Digger", 1993, "name:movie:digger:1993")]
+    ids = [c["offers"][0]["params"]["movie_id"] for c in page["titles"]]
+    assert ids == ["vod:thomas-creek:1", "vod:thomas-creek:2"]
+
+
+def test_the_for_adults_section_stays_out_unless_asked_and_a_childs_level_counts(hub, people):
+    hub.tv_app.set_kids_categories(["Kids"])
+    names = {1: ("Night Movie", "9"), 2: ("Night Drama", "3"), 3: ("[XXX] Night", "3"), 4: ("Night Owls", "2"),
+             5: ("Night Train", "2")}
+    hub.tv_catalog.ingest(live=[], live_categories=[], series=[], series_categories=[], xmltv=b"<tv></tv>",
+                          vod=[{"stream_id": i, "name": n, "category_id": c, "rating": "R" if i == 4 else None}
+                               for i, (n, c) in names.items()],
+                          vod_categories=[{"category_id": "2", "category_name": "Kids"},
+                                          {"category_id": "3", "category_name": "Drama"},
+                                          {"category_id": "9", "category_name": "|EN| FOR ADULTS"}])
+
+    def found(who, q):
+        phone = people["phones"][who]
+        answer = phone.client.get("/v1/titles/search", headers=phone.h, params={"q": q}).json()
+        return {i.rsplit(":", 1)[1] for i in _movie_ids(answer)}
+
+    assert found("Dylan", "night") == {"2", "4", "5"}
+    assert found("Theo", "night") == {"5"}  # the other kids' title is rated above the child's level
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_the_best_names_survive_the_cut_of_a_long_list(hub, monkeypatch, indexed):
+    """The first 20 A to Z were kept: "Digger" fell behind thirty "A Prodigy ..." films."""
+    names = [f"A Prodigy {i:02d}" for i in range(30)] + ["EN - Digger (2026)", "EN - Dig (2022)"]
+    hub.tv_catalog.ingest(live=[], live_categories=[], series=[], series_categories=[], xmltv=b"<tv></tv>",
+                          vod=[{"stream_id": i, "name": n, "category_id": "3"} for i, n in enumerate(names)],
+                          vod_categories=[{"category_id": "3", "category_name": "Movies"}])
+    if indexed:
+        assert hub.tv_catalog.index_ready()
+    else:
+        monkeypatch.setattr(hub.tv_catalog, "index_ready", lambda: False)
+    films = hub.tv_catalog.search("dig", kids_only=False)["movies"]
+    assert [f["display_name"] for f in films[:2]] == ["Dig", "Digger"] and len(films) == 20
 
 
 def test_external_ids_from_plex_guids():

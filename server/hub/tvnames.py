@@ -202,6 +202,16 @@ def _polish(text: str) -> tuple[str, int | None]:
     return name_year(text)
 
 
+def fit(needle: str, name: str) -> int:
+    """How well a search fits a readable name, both lower-cased: 3 the whole name, 2 its start, 1 a word's start, 0
+    inside a word or only in the provider's own tags."""
+    if not needle or needle not in name:
+        return 0
+    if name.startswith(needle):
+        return 3 if name == needle else 2
+    return 1 if re.search(rf"\b{re.escape(needle)}", name) else 0
+
+
 _DASH_YEAR = re.compile(r"\s[-\u2013\u2014]\s*(?:19|20)\d{2}\s*$")
 
 
