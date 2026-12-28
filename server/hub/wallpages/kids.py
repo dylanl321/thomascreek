@@ -20,7 +20,7 @@ def pages(hub: Any) -> dict[str, Page | None]:
         day = next((d for d in days if d.isoformat() == (ask.tab or ident)), None)
         if day is None:
             raise PageError(404, "not_found", "That day isn't in this week")
-        events = (await cards.week_events(s)).get(day, [])
+        events = cards.day_events(await cards.week_events(s), day)
         rows = [cards.school_row(day), *(cards.event_row(e) for e in events)]
         return {"title": cards.day_name(day), "sub": f"{day:%B} {day.day}", "icon": "📅",
                 "tabs": [{"id": d.isoformat(), "title": cards.day_name(d)} for d in days], "tab": day.isoformat(),

@@ -301,8 +301,9 @@ def test_my_lights_are_one_tap_each_and_stay_in_the_room(theo, hub, monkeypatch)
     _light(hub, "overhead", state="on", brightness=255)
     lamp = _light(hub, "bed_lamp")
     _light(hub, "kitchen_main", area="kitchen")
-    card = _tile(theo, "my_lights")["card"]
-    assert card["big"] == "On" and [b["title"] for b in card["buttons"]] == ["On", "Night", "Off"]
+    tile = _tile(theo, "my_lights")
+    card = tile["card"]
+    assert (tile["line"] or card.get("big")) == "On" and [b["title"] for b in card["buttons"]] == ["On", "Night", "Off"]
     assert not any("confirm" in b for b in card["buttons"])
     night = {x["target"]: x["params"] for x in card["buttons"][1]["params"]["steps"]}
     assert night.pop(lamp) == {"on": True, "brightness": 5} and "light.overhead" in night
@@ -332,6 +333,34 @@ def test_my_day_leaves_out_what_is_for_somebody_else(theo, hub):
     names = [r["name"] for r in _tile(theo, "my_day")["card"]["rows"]]
     assert "Swimming" in names and "Bedtime" in names and "School tomorrow" in names
     assert "Wrap the presents" not in names and "Dentist" not in names
+
+
+def test_my_lights_on_a_low_tile_say_it_beside_the_title(theo, hub):
+    _light(hub, "overhead", state="on", brightness=255)
+    s = hub.subject_for(hub.db.device(theo.device_id), True)
+    low = hub.wall_tiles.cards.my_lights(s, {"h": 2})
+    assert low["line"] == "On" and "big" not in low["card"] and len(low["card"]["buttons"]) == 3
+    assert hub.wall_tiles.cards.my_lights(s, {"h": 3})["card"]["big"] == "On"
+
+
+def test_the_school_bus_is_only_there_on_a_school_day(theo, hub, monkeypatch):
+    hub.home.calendar = [{"title": t, "who": "Theo", "start": "2026-12-09T17:00:00-05:00"}
+                         for t in ("Afternoon bus home", "Bus trip to the zoo")]
+
+    def names():
+        s = hub.subject_for(hub.db.device(theo.device_id), True)
+        return {r["name"] for r in hub.wall_tiles.cards.my_day(s, {})["card"]["rows"]}
+
+    assert {"Afternoon bus home", "Bus trip to the zoo"} <= names()
+    monkeypatch.setattr(hub.housemode, "school_day", lambda d: (False, "Winter break"))
+    assert "Afternoon bus home" not in names() and "Bus trip to the zoo" in names()
+
+
+@pytest.mark.parametrize("title,bus", [
+    ("Morning bus", True), ("Afternoon bus home", True), ("School bus", True), ("🚌 Bus", True), ("Bus pickup", True),
+    ("Bus to school", True), ("Bus trip to the zoo", False), ("Bus tour", False), ("Business", False)])
+def test_what_counts_as_the_school_bus(title, bus):
+    assert wallkids.is_school_bus({"title": title}) is bus
 
 
 def test_calling_a_grown_up_reaches_them_once(theo, hub, people, monkeypatch):

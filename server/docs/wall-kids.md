@@ -20,6 +20,9 @@ A room the children share has `play_day`: today, fun, our jobs, our week, this r
 getting-ready screen, since those are one child's list. `my_day`, `my_week`, `kid_stars`, `kid_stars:` and `chores` without a
 `person` show every child there, by name (`WallKids.together`).
 
+On a day without school the school bus in the calendar ("Morning bus", "Afternoon bus home") is left out of `my_day`,
+`my_week` and `kid_day:` (`wallkids.is_school_bus`). Another trip by bus stays.
+
 ## Cards
 
 | card | what it does |

@@ -42,6 +42,9 @@ WHYS: dict[str, tuple[str, str, str]] = {
     "help": ("🙋", "Please come", "is asking for a grown-up"), "ill": ("🤒", "I feel sick", "doesn't feel well"),
     "dream": ("😨", "Bad dream", "had a bad dream"), "drink": ("💧", "I'm thirsty", "is thirsty")}
 ANSWERS = {"coming": "On my way", "soon": "In 5 minutes"}
+# The school bus as the family's calendar names it: "Morning bus", "Afternoon bus home". Never "Bus trip to the zoo".
+_BUS = re.compile(r"((the|school|morning|afternoon|am|pm) )*bus"
+                  r"( (home|stop|ride|pick ?up|drop ?off|(to|from) school))*")
 LITTLE_SCALE = 1.2                  # words for a child who is only starting to read
 
 
@@ -51,6 +54,10 @@ def slug(name: Any) -> str:
 
 def first(name: Any) -> str:
     return (str(name or "").split() or [""])[0]
+
+
+def is_school_bus(event: dict[str, Any]) -> bool:
+    return bool(_BUS.fullmatch(slug(event.get("title")).replace("_", " ")))
 
 
 class WallKids:

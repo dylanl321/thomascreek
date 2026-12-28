@@ -148,6 +148,19 @@ def test_my_week_says_school_and_only_my_plans(theo, hub, monkeypatch):  # noqa:
     assert [r["name"] for r in rows if r.get("group")] == ["School"] * 3 + ["No school"] * 2
 
 
+def test_my_week_has_no_bus_without_school(theo, hub, monkeypatch):  # noqa: F811
+    async def calendar(*a, **k):
+        return {"events": [{"title": "Morning bus", "who": "Theo", "start": f"2026-12-{d}T06:58:00-05:00"}
+                           for d in (11, 12)]}  # a Friday and a Saturday
+
+    monkeypatch.setattr(type(hub.family_board), "enabled", True, raising=False)
+    monkeypatch.setattr(hub.family_board, "calendar", calendar)
+    assert [r["name"] for r in _tile(theo, "my_week")["card"]["rows"]].count("Morning bus") == 1
+    for day, there in (("2026-12-11", True), ("2026-12-12", False)):
+        rows = _page(theo, f"kid_day:{day}")["sections"][0]["card"]["rows"]
+        assert ("Morning bus" in [r["name"] for r in rows]) is there
+
+
 def test_a_call_says_why_and_shows_the_answer(theo, hub, people, monkeypatch):  # noqa: F811
     s = hub.subject_for(hub.db.device(theo.device_id), True)
     whys = hub.wall_tiles.cards.call_grownup(s, {"params": {"reasons": True}})["card"]["buttons"]

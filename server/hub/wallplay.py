@@ -20,6 +20,7 @@ from typing import Any
 
 from .home import iso
 from .policy import Subject
+from .wallkids import is_school_bus
 
 PLAY = "kid.play"
 KV_PLAY = "wall.kid_play"           # {child or device id: {quiz, decks, timer}}
@@ -353,6 +354,11 @@ class PlayCards:
             out.setdefault((at.astimezone(now.tzinfo) if at.tzinfo else at).date(), []).append(e)
         return out
 
+    def day_events(self, events: dict[date, list[dict[str, Any]]], day: date) -> list[dict[str, Any]]:
+        """That day's events, without the school bus on a day it doesn't come."""
+        got = events.get(day, [])
+        return got if self.hub.housemode.school_day(day)[0] else [e for e in got if not is_school_bus(e)]
+
     def day_name(self, day: date) -> str:
         away = (day - self.hub.policy.now().date()).days
         return "Today" if away == 0 else "Tomorrow" if away == 1 else day.strftime("%A")
@@ -372,7 +378,7 @@ class PlayCards:
         for i in range(WEEK_DAYS):
             day = self.hub.policy.now().date() + timedelta(days=i)
             rows.append({"group": self.day_name(day), **self.school_row(day), "open": f"kid_day:{day.isoformat()}"})
-            rows += [self.event_row(e) for e in events.get(day, [])[:3]]
+            rows += [self.event_row(e) for e in self.day_events(events, day)[:3]]
         return {"title": "Our week" if self.hub.wall_kids.together(s) else "My week", "card": {"rows": rows}}
 
     # ------------------------------------------------------------ a press
