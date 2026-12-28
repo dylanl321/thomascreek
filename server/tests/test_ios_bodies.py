@@ -259,7 +259,7 @@ def _bodies(people, hub, home_client, monkeypatch) -> dict[str, Any]:
         "channel_key": "xc:thomas-creek:10", "title": "Newsroom"}})
     ph = people["phones"]["Dylan"]
     remember(hub.db, "adult", {"series_id": "series:thomas-creek:50", "episode_id": "ep:thomas-creek:900",
-                               "title": "Pilot", "position_s": 80}, person=people["dylan"]["id"])
+                               "title": "Pilot", "position_s": 230}, person=people["dylan"]["id"])
     for queued in ("vod:thomas-creek:101", "ep:thomas-creek:901"):
         assert ph.client.post("/v1/tv/phone/queue", headers=ph.h, json={"add": queued}).status_code == 200
     ph.client.patch("/v1/me/taste", headers=ph.h, json={"more": ["comedy"], "less": ["horror"]})

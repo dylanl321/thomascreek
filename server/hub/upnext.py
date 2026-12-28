@@ -46,6 +46,9 @@ TITLES = {
     "trending": "For you",
 }
 RESUME_FROM_S = 30  # a place earlier than this starts at the beginning
+# A title joins Continue watching from here on: the TVs' own rule since Nov 2026, now the hub's for every screen. Below
+# it the card said "at 0 min" on one TV and was missing on another (Dec 28 2026). The place itself is kept.
+CONTINUE_FROM_S = 120
 
 
 def remember(db: Any, profile: str, playing: dict[str, Any] | None, now: float | None = None, *,
@@ -122,7 +125,8 @@ def _add(bucket: dict[str, Any], playing: dict[str, Any], now: float) -> dict[st
             extra["episode_id"] = episode
             if (series.get(key) or {}).get("episode_id") == episode:
                 position = _kept(series[key], position)
-        if position is not None:
+        # A place without its episode would land on the episode kept before it
+        if position is not None and episode:
             extra["position_s"] = position
         if duration is not None:
             extra["duration_s"] = duration
@@ -282,7 +286,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
         if movie is None or (kids and not movie.get("kids")):
             continue
         position = row.get("position_s")
-        if not isinstance(position, (int, float)) or position < RESUME_FROM_S:
+        if not isinstance(position, (int, float)) or position < CONTINUE_FROM_S:
             continue
         duration = movie.get("duration_s") or row.get("duration_s")
         if isinstance(duration, (int, float)) and duration > 0 and position >= duration - 60:
@@ -303,7 +307,7 @@ def _continue(h: Any, history: dict[str, Any], kids: bool) -> list[dict[str, Any
         if episode is None or (kids and not episode.get("kids")):
             continue
         position = row.get("position_s")
-        if not isinstance(position, (int, float)) or position < RESUME_FROM_S:
+        if not isinstance(position, (int, float)) or position < CONTINUE_FROM_S:
             continue
         item = _item(
             h, kind="episode", title=episode.get("title") or row.get("title") or "Episode",
