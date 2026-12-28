@@ -94,6 +94,9 @@ def test_shelf_ranks_history_and_hides_what_a_child_cannot_watch(hub, people):
     grown = dylan.client.get("/v1/tv/upnext", headers=dylan.h)
     assert grown.status_code == 200, grown.text
     assert grown.json()["rows"][0]["id"] == "continue"
+    # Each card says whether it is a kids' title, so the phone locks a kids' TV for the rest.
+    marks = {item["title"]: item["kids"] for row in grown.json()["rows"] for item in row["items"] if "kids" in item}
+    assert True in marks.values() and False in marks.values() and marks["Drama Movie"] is False
     child = theo.client.get("/v1/tv/upnext", headers=theo.h, params={"profile": "adult"})
     assert child.status_code == 200, child.text
     assert "Drama" not in child.text and "Newsroom" not in child.text
