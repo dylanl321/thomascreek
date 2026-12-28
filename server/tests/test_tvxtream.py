@@ -14,7 +14,7 @@ import respx
 from fastapi.testclient import TestClient
 
 from hub import tvxtream
-from hub.iptvplay import KV_SESSIONS
+from hub.iptvplay import KV_SESSIONS, _mark_failed
 from hub.main import XTREAM_PATHS, _RedactAccess, feed_only
 from tests.conftest import AWAY_IP, HOME_IP
 from tests.test_tv_api import KID_TV, PASSWORD, TV_ID, Clock, Key, _enroll, _library
@@ -141,6 +141,15 @@ def test_a_stream_takes_a_login_from_the_pool_and_goes_to_the_provider(hub, home
     shift = home_client.get(f"/timeshift/{user}/{password}/60/2026-12-02:20-00/10.ts", follow_redirects=False)
     assert shift.headers["location"] == f"{SERVER}/timeshift/household/{PASSWORD}/60/2026-12-02:20-00/10.ts"
     assert home_client.get(f"/live/{user}/{password}/10.exe", follow_redirects=False).status_code == 404
+
+
+def test_a_film_that_only_failed_lately_is_tried_again_and_not_called_in_use(hub, home_client):
+    user, password = _ready(hub, home_client)
+    path = f"/movie/{user}/{password}/101.mp4"
+    assert home_client.get(path, follow_redirects=False).status_code == 302
+    (row,) = [row for row in hub.db.kv_get(KV_SESSIONS) if row["tv"] == TV_ID]
+    _mark_failed(hub, row, time.time())
+    assert home_client.get(path, follow_redirects=False).status_code == 302
 
 
 def test_only_the_feed_paths_open_on_the_plain_port_and_the_log_never_holds_a_login(hub, app):

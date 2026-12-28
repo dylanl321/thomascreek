@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 
 from hub.iptvcanon import observe
-from hub.iptvplay import note_usage
+from hub.iptvplay import _mark_failed, held_by, lease, note_usage, tune
 from hub.routes.home import shape_event
 
 from tests.test_tv_api import TV_ID, Clock, Key, _auth, _enroll, _token
@@ -559,3 +560,40 @@ def test_an_unfolded_channel_tunes_by_its_lineup_key(hub, people, home_client):
     assert opened.status_code == 302 and "/main/" in opened.headers["location"]
     unknown = home_client.post("/v1/tv/tune", headers=tv_headers, json={"canonical_id": "xc:thomas-creek:404"}).json()
     assert unknown == {"ok": False, "message": "That title isn't in the catalog."}
+
+
+def test_a_title_sent_while_one_plays_goes_to_the_login_that_is_free(hub):
+    """The provider still counts the old stream for a few seconds: the same login would be refused."""
+    _two_logins(hub)
+    observe(hub.db, [
+        {"provider": "alpha", "kind": "movie", "stream_id": "7", "tmdb": "603", "year": 1999, "name": "The Matrix"},
+        {"provider": "alpha", "kind": "movie", "stream_id": "8", "tmdb": "604", "year": 2003,
+         "name": "The Matrix Reloaded"},
+    ])
+    film, next_film = [row["id"] for row in hub.db.kv_get("tv.catalog.canonical")["items"]]
+    first = tune(hub, film, "tv_a")
+    before = held_by(hub, "tv_a")["login"]
+    assert first["ok"] and tune(hub, film, "tv_a")["ok"]
+    after = held_by(hub, "tv_a")["login"]
+    assert after != before
+    # The other login is taken by someone else: the TV's own is used again, also while the provider still counts it.
+    other = tune(hub, next_film, "tv_b")
+    assert other["ok"] and held_by(hub, "tv_b")["login"] == before
+    note_usage(hub, "alpha", after, {"max_connections": "1", "active_cons": "1", "exp_date": EXP, "status": "Active"})
+    assert tune(hub, film, "tv_a")["ok"] and held_by(hub, "tv_a")["login"] == after
+
+
+def test_a_title_that_failed_on_every_login_is_tried_again_on_the_oldest(hub):
+    _two_logins(hub)
+    now = time.time()
+    ref = "vod:alpha:7"
+    order = []
+    for at in (now, now + 5):
+        row = lease(hub, ref, "tv_a", now=at)
+        order.append(row["login"])
+        _mark_failed(hub, row, at)
+    assert lease(hub, ref, "tv_a", now=now + 6) is None
+    assert lease(hub, ref, "tv_a", now=now + 6, again=True)["login"] == order[0]
+    # A login someone else plays on is never taken for it.
+    assert lease(hub, "vod:alpha:9", "tv_b", now=now + 7)["login"] == order[1]
+    assert lease(hub, ref, "tv_c", now=now + 8, again=True) is None
