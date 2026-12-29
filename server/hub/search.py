@@ -79,101 +79,14 @@ LABEL_WORDS = {
 LABEL_TITLE = {"person": "Person", "car": "Car", "dog": "Dog", "cat": "Cat", "package": "Package", "bird": "Bird",
                "bicycle": "Bike", "deer": "Deer"}
 
-# App screens: (id, title, subtitle, deep link, keywords, capability or None, roles or None)
-SCREENS: list[tuple[str, str, str, str, str, str | None, tuple[str, ...] | None]] = [
-    ("profile", "Profile", "Your name, this device, sign out", "thomascreek://profile", "me account settings phone",
-     None, None),
-    ("vpn", "Away from home", "Off, when I'm away, or always on", "thomascreek://profile",
-     "vpn wireguard remote tunnel away from home connect", None, ("admin", "adult")),
-    ("alert-settings", "Alert settings", "Choose what pings you", "thomascreek://profile",
-     "alerts notifications push settings quiet hours", None, ("admin", "adult", "child")),
-    ("inbox", "Inbox and alert history", "Everything from the last 30 days", "thomascreek://inbox",
-     "inbox alerts history notifications requests", None, None),
-    ("downloads", "Downloads and storage", "Films and shows saved on this phone", "thomascreek://downloads",
-     "downloads offline storage space saved", None, ("admin", "adult", "child")),
-    ("kids-devices", "Kids' devices", "Pause, more time, schedules", "thomascreek://kids",
-     "kids devices internet wifi pause bedtime screen time firewalla network", "network.manage", None),
-    ("doors", "Doors and garage", "Garage doors and locks", "thomascreek://doors", "doors garage locks lock unlock",
-     "doors", None),
-    ("cameras", "Cameras", "All cameras and recent events", "thomascreek://camera", "cameras frigate live clips events",
-     "cameras", None),
-    ("climate", "Climate", "Thermostats", "thomascreek://climate", "climate thermostat heat cool temperature hvac",
-     "climate.all", None),
-    ("kitchen", "Kitchen", "Ovens and timers", "thomascreek://kitchen", "kitchen oven ovens preheat timer bake",
-     "appliances", None),
-    ("recipes", "Recipes", "Every recipe in Mealie", "thomascreek://recipes", "recipes cookbook mealie cooking",
-     "family.edit", None),
-    ("dinners", "Dinners", "This week's meal plan", "thomascreek://dinners", "dinner meals meal plan week tonight",
-     "family.edit", None),
-    ("shopping", "Shopping list", "Add and tick off", "thomascreek://shopping", "shopping list groceries grocery",
-     "shopping.add", ("admin", "adult", "tablet")),
-    ("calendar", "Calendar", "The family calendar", "thomascreek://calendar", "calendar schedule events today week",
-     "family.view", ("admin", "adult", "tablet")),
-    ("chores", "Chores", "Jobs, stars and rewards", "thomascreek://chores", "chores jobs stars rewards points",
-     None, ("admin", "adult", "child")),
-    ("trips", "Trips", "Plans, places and packing", "thomascreek://trips", "trips travel vacation packing holiday",
-     "trips.view", None),
-    ("inventory", "Where things are", "Search the house inventory", "thomascreek://inventory",
-     "inventory homebox where things stuff find", "inventory.search", ("admin", "adult", "tablet")),
-    ("music", "Music", "Speakers around the house", "thomascreek://music", "music speakers sonos audio",
-     "media.all", None),
-    ("requests", "Requests", "Films and shows asked for", "thomascreek://requests", "requests request jellyseerr ask",
-     "media.request", None),
-    ("pipeline", "Downloads in progress", "Sonarr and Radarr queue", "thomascreek://pipeline",
-     "pipeline downloading sonarr radarr queue", "pipeline", None),
-    ("holiday", "Holiday lights", "Show, looks and schedule", "thomascreek://holiday",
-     "holiday christmas lights show xlights looks", None, ("admin", "adult", "child", "tablet")),
-    ("controllers", "Show controllers", "Light controllers and health", "thomascreek://controllers",
-     "controllers falcon fpp holiday lights health", "holiday.full", None),
-    ("house3d", "House in 3D", "The house model", "thomascreek://house3d", "3d model house", None, ("admin", "adult")),
-    ("systems", "Systems", "NAS, apps and services", "thomascreek://systems", "systems nas truenas apps services",
-     "systems", None),
-    ("storage", "NAS and apps", "Pools, drives, alerts and apps", "thomascreek://nas", "storage nas truenas disk pool space drives scrub",
-     "systems", None),
-    ("nas-apps", "NAS apps", "Start, stop, restart, logs", "thomascreek://nas/apps",
-     "apps docker containers restart logs truenas", "systems", None),
-    ("nas-updates", "App updates", "Update NAS apps", "thomascreek://nas/updates", "updates upgrade apps docker images",
-     "systems", None),
-    ("activity", "Activity", "Who did what", "thomascreek://activity", "activity log history audit", "activity",
-     None),
-    ("people", "People and phones", "Roles, rooms and devices", "thomascreek://people",
-     "people phones devices roles permissions family", "people", None),
-    ("vpn-pool", "VPN configs", "WireGuard configs for phones", "thomascreek://vpnpool",
-     "vpn wireguard pool configs firewalla", "people", None),
-    # Layout A (Dec 23): Ask reaches every screen, so the rest of the app's places are findable too.
-    ("guide", "TV guide", "Live TV, shows and movies on a TV", "thomascreek://guide",
-     "guide tv live channels shows movies watch", None, ("admin", "adult", "tablet")),
-    ("teams", "My teams", "Follow teams and their games", "thomascreek://teams",
-     "teams sport sports games football nfl nba mlb f1 scores follow", None, ("admin", "adult")),
-    ("kids-ipads", "Kids' iPads", "Send shows, see what's on them", "thomascreek://kidsipads",
-     "kids ipads send shows youtube downloads", None, ("admin", "adult")),
-    ("weather", "Weather", "Now, hourly, 10 days and radar", "thomascreek://weather",
-     "weather forecast rain radar temperature alerts", None, None),
-    ("today", "Today", "The day's plan for the family", "thomascreek://today", "today plan schedule bus day",
-     None, ("admin", "adult", "tablet")),
-    ("intercom", "Intercom", "Announce on the speakers, call dinner", "thomascreek://intercom",
-     "intercom announce speakers dinner call broadcast", None, ("admin", "adult")),
-    ("leaving", "Leaving", "Lock up and turn things off", "thomascreek://leaving",
-     "leaving leave lock up last out away", None, ("admin", "adult")),
-    ("guests", "Guest passes", "Let someone in for a while", "thomascreek://guests",
-     "guest guests pass visitor babysitter", None, ("admin",)),
-    ("bedtimes", "Bedtimes", "Kids' TV and iPad bedtimes", "thomascreek://bedtimes",
-     "bedtime bedtimes kids sleep night", None, ("admin", "adult")),
-    ("ratings", "Kids' ratings", "What each child may watch", "thomascreek://ratings",
-     "ratings age kids parental pg", None, ("admin", "adult")),
-    ("workshop", "Workshop", "3D printers", "thomascreek://workshop", "workshop printer printers 3d bambu print",
-     "appliances", None),
-    ("tree", "Christmas tree", "The tree's lights", "thomascreek://tree", "tree christmas lights wled", None,
-     ("admin", "adult", "child", "tablet")),
-    ("youtube", "YouTube for the kids", "Channels and videos saved for them", "thomascreek://youtube",
-     "youtube kids channels videos", None, ("admin", "adult")),
-    ("upkeep", "House upkeep", "Chores for the house that can wait", "thomascreek://upkeep",
-     "upkeep chores keys setup maintenance needs you", None, ("admin",)),
-    ("brain", "House brain", "Background AI: cards, spend, run log", "thomascreek://brain",
-     "brain ai spend cost claude", None, ("admin",)),
-    ("hub-web", "Hub web page", "Sign in on a computer to add keys", "thomascreek://hubweb",
-     "hub web page admin keys secrets computer", "systems", None),
-]
+# App screens come from hub/apps.py (single source of truth); kept here for backward compatibility.
+def _legacy_screens() -> list[tuple[str, str, str, str, str, str | None, tuple[str, ...] | None]]:
+    from . import apps
+
+    return [(a.id, a.title, a.detail, a.url, a.keywords, a.cap, a.roles) for a in apps.APPS]
+
+
+SCREENS: list[tuple[str, str, str, str, str, str | None, tuple[str, ...] | None]] = _legacy_screens()
 
 QUESTION_WORDS = ("is", "are", "was", "what", "whats", "when", "where", "who", "how", "did", "do", "does", "can",
                   "why", "which", "should", "will", "tell", "show", "turn", "make", "set", "please")
@@ -480,16 +393,14 @@ def _person_hits(h: "Hub", s: Subject, ws: list[str]) -> list[dict[str, Any]]:
 
 
 def _screen_hits(h: "Hub", s: Subject, ws: list[str]) -> list[dict[str, Any]]:
-    caps = set(h.policy.capabilities_for(s))
+    from . import apps
+
     out = []
-    for sid, title, sub, link, kw, cap, roles in SCREENS:
-        if cap and cap not in caps:
-            continue
-        if roles and s.role not in roles:
-            continue
-        sc = score(ws, title, f"{sub} {kw}")
+    for a in apps.for_search(h, s):
+        sc = score(ws, a["title"], f"{a['subtitle']} {a['keywords']}")
         if sc > 0:
-            out.append(item("screen", sid, title, sub, sc - 0.5, source="app", link=link, symbol="gearshape"))
+            out.append(item("screen", a["id"], a["title"], a["subtitle"], sc - 0.5, source="app",
+                            link=a["url"], symbol=a["symbol"]))
     return out
 
 

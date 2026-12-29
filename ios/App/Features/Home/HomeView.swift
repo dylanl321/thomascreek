@@ -102,6 +102,7 @@ struct HomeView: View {
                 // Everyone sees the offline strip; Dylan also gets the likely cause.
                 if store.role == .admin { OfflineCard() }
             } else { StatusBlock() }
+        case .apps: AppsDock()
         case .favorites: FavoritesSection()
         case .modes:
             if let modes = home?.modes, !modes.isEmpty {

@@ -124,6 +124,7 @@ struct UseView: View {
         case "card": return "Home card"
         case "tv_row": return "TV row"
         case "notify": return "Notices"
+        case "app": return "App"
         default: return kind.capitalized
         }
     }

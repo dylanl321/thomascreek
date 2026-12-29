@@ -87,6 +87,8 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "devices_tidy": ("/v1/devices/tidy", {}),
     # Places in the Now layout: one line per room, ranked (hub/places.py).
     "places": ("/v1/places", {}),
+    # Full app/system directory with live subtitles, pinned items and frequent ordering (hub/apps.py).
+    "apps": ("/v1/apps", {}),
 }
 
 

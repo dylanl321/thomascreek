@@ -35,6 +35,7 @@ from .routes import houserooms as houserooms_routes
 from .routes import taste as taste_routes
 from .routes import housemode as housemode_routes
 from .routes import places as places_routes
+from .routes import apps as apps_routes
 from .routes import familyread as familyread_routes
 from .routes import phonelogs, phoneproviders, tvpress
 from .routes import scans as scans_routes
@@ -414,6 +415,7 @@ def build_app(hub: Hub | None = None, *, start_background: bool = True) -> FastA
     app.include_router(houseguide_routes.router)  # the house guide, also with no internet (hub/houseguide.py)
     app.include_router(taste_routes.router)  # each person's taste profile (hub/taste.py)
     app.include_router(places_routes.router)  # one line per room, ranked (hub/places.py, house app Places)
+    app.include_router(apps_routes.router)  # full app/system directory with live status and pinning (hub/apps.py)
     app.include_router(housemode_routes.router)  # which mode the house is in, and a grown-up's pick (hub/housemode.py)
     app.include_router(routines_routes.router)  # suggested routines and the daily digest
     app.include_router(devices_routes.router)  # dead devices' fixes and plain names (hub/devsweep.py, devnames.py)

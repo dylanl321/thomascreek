@@ -65,6 +65,9 @@ TAG_CAPS: dict[str, tuple[str, ...]] = {
     "holiday lights": ("holiday.full", "holiday.looks", "holiday.pick"),
 }
 
+MD_LINK = re.compile(r"\[([^\]]{1,80})\]\((thomascreek://[^)\s]+)\)")
+MAX_LINKS = 6
+
 SYSTEM = """You are Thomas Creek, the assistant inside the family's home app. People talk to you by voice or quick chat to control and check on the house and to change things in the app: lights, climate, doors, TVs and speakers, cameras, chores and rewards, calendar, meals and recipes, shopping lists, media requests, trips, the kids' internet time, alerts and settings.
 
 How to work:
@@ -84,7 +87,7 @@ waits for a confirm card and later steps depend on it, call `after_confirm` with
 happen once they confirm, and stop. You will be told what they confirmed, and then you carry on with the rest. \
 Never run a dependent step before its confirm.
 - You can't change the app's code, network firewall rules, storage, or anyone's permissions.
-- When a reply names a specific thing in the house, make the name a link so the person can tap through to it: [kitchen lights](thomascreek://device/<device id>), [Theo's room](thomascreek://room/<room id>), [Theo](thomascreek://person/<person id>), [the forecast](thomascreek://weather), [front door camera](thomascreek://camera/<camera id>), [Plex](thomascreek://nas/app/<app name>), [the trip](thomascreek://trip/<trip id>), [tacos](thomascreek://recipe/<slug>). Only use ids you got from a tool; if you don't have one, write the plain name. Link only the name itself, a few words, never a whole sentence. Mentioning a temperature or the weather counts: link it to thomascreek://weather."""
+- Navigating and linking pages: whenever an answer touches or acts on an app screen, system, list, device, room, camera, recipe, trip, kid setting, printer, or NAS app, call `open_screen` (with `open_now: false`) or write a link `[Name](thomascreek://...)` so the person gets a 1-tap button to jump straight there. When the person asks to open, go to, or show a page or system (like "open kids' devices", "take me to recipes", or "go to NAS apps"), call `open_screen` with `open_now: true` and reply in one short sentence. Only use ids you got from a tool; if you don't have one, link the screen itself or write plain text. Mentioning a temperature or the weather counts: link it to thomascreek://weather."""
 
 
 @dataclass
@@ -106,6 +109,8 @@ class Turn:
     confirms: list[dict[str, Any]] = field(default_factory=list)
     changed: bool = False
     then: list[str] = field(default_factory=list)
+    links: list[dict[str, Any]] = field(default_factory=list)
+    open_page: dict[str, Any] | None = None
 
 
 def _fit(out: dict[str, Any], limit: int = RESULT_CHARS) -> str:
@@ -287,7 +292,26 @@ class Assistant:
                                   "method": {"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]},
                                   "path": {"type": "string"}, "body": {"type": "object"},
                                   "summary": {"type": "string", "description": "Short label for the person."}}}},
+            {"name": "open_screen", "description": (
+                "Offer a tappable page button below your reply, or navigate there immediately when the person asks "
+                "to open, go to, or show a page (set open_now: true). Screens available to this person:\n"
+                + self._screen_catalog(s)
+                + "\nEntity links (only use ids returned by a tool): "
+                "thomascreek://room/<id>, thomascreek://device/<id>, thomascreek://camera/<id>, "
+                "thomascreek://recipe/<slug>, thomascreek://trip/<id>, thomascreek://person/<id>, "
+                "thomascreek://nas/app/<name>, thomascreek://remote/<id>."),
+             "input_schema": {"type": "object", "additionalProperties": False, "required": ["url"],
+                              "properties": {
+                                  "url": {"type": "string", "description": "A thomascreek:// URL from the list above."},
+                                  "title": {"type": "string", "description": "Short button label, e.g. 'Recipes'."},
+                                  "open_now": {"type": "boolean",
+                                               "description": "True when the person asked to open or go there now."}}}},
         ]
+
+    def _screen_catalog(self, s: Subject) -> str:
+        from . import apps
+
+        return apps.assistant_catalog(self.hub, s)
 
     # -- the request -------------------------------------------------------
     def _rate(self, device_id: str) -> None:
@@ -433,6 +457,9 @@ class Assistant:
         _forget_pictures(conv.messages)
         if not reply:
             reply = "Done." if turn.changed and not turn.confirms else "Okay."
+        reply = self._collect_links(subject, turn, reply)
+        if turn.confirms:
+            turn.open_page = None
 
         act_id = self.hub.db.log("assistant.ask", "ok", person_id=subject.person_id, device_id=device_id,
                                  detail=f"in={usage['in']} cached={usage['cached']} out={usage['out']} steps={len(turn.steps)}")
@@ -444,7 +471,32 @@ class Assistant:
         if turn.then and turn.confirms:
             conv.after = turn.then[:10]
         return {"conversation_id": conv.id, "reply": reply, "steps": turn.steps, "confirms": turn.confirms,
-                "changed": turn.changed, "then": conv.after if turn.confirms else []}
+                "changed": turn.changed, "then": conv.after if turn.confirms else [],
+                "links": turn.links, "open": turn.open_page}
+
+    def _add_link(self, turn: Turn, title: str, url: str, symbol: str | None) -> dict[str, Any]:
+        entry: dict[str, Any] = {"title": title[:60], "url": url}
+        if symbol:
+            entry["symbol"] = symbol
+        existing = next((x for x in turn.links if x["url"] == url), None)
+        if existing is not None:
+            return existing
+        if len(turn.links) < MAX_LINKS:
+            turn.links.append(entry)
+        return entry
+
+    def _collect_links(self, s: Subject, turn: Turn, reply: str) -> str:
+        from . import apps
+
+        def replace(match: re.Match[str]) -> str:
+            label, url = match.group(1), apps.plain_url(match.group(2))
+            ok, canon, symbol = apps.url_allowed(self.hub, s, url)
+            if not ok:
+                return label
+            self._add_link(turn, canon or label, url, symbol)
+            return f"[{label}]({url})"
+
+        return MD_LINK.sub(replace, reply)
 
     # -- tools -------------------------------------------------------------
     async def _tool(self, ctx: dict[str, Any], name: str, inp: dict[str, Any]) -> dict[str, Any]:
@@ -469,6 +521,19 @@ class Assistant:
             if name == "hub_change":
                 return await self._call(ctx, str(inp.get("method", "POST")).upper(), str(inp.get("path", "")),
                                         None, inp.get("body"), str(inp.get("summary") or "Change"))
+            if name == "open_screen":
+                from . import apps
+
+                url = apps.plain_url(str(inp.get("url") or "").strip())
+                ok, canon, symbol = apps.url_allowed(self.hub, ctx["subject"], url)
+                if not ok:
+                    return {"error": "not allowed for this person"}
+                title = str(inp.get("title") or "").strip() or canon or "Open"
+                entry = self._add_link(ctx["turn"], title, url, symbol)
+                open_now = bool(inp.get("open_now"))
+                if open_now:
+                    ctx["turn"].open_page = entry
+                return {"ok": True, "url": url, "open_now": open_now}
         except AssistantError as exc:
             return {"error": exc.message}
         return {"error": f"unknown tool {name}"}

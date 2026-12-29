@@ -285,3 +285,66 @@ def test_look_never_hands_over_an_offline_or_unknown_camera(hub, home_client, pe
     fake = ai([[("look", {"camera": "creek ptz"})], "Clear."])
     ask(home_client, people["phones"]["Avery"], "show me the creek ptz")
     assert fake.requests[1]["messages"][-1]["content"][0]["content"][0]["type"] == "image"
+
+
+def test_open_screen_links_and_direct_navigation(hub, home_client, people, ai):
+    # open_now=False adds a link pill without navigating
+    fake = ai([
+        [("open_screen", {"url": "thomascreek://dinners", "title": "Dinners", "open_now": False})],
+        "Here are this week's [Dinners](thomascreek://dinners) and the [Kitchen](thomascreek://room/kitchen).",
+    ])
+    body = ask(home_client, people["phones"]["Avery"], "where is the meal plan?").json()
+    assert body["open"] is None
+    assert [link["url"] for link in body["links"]] == ["thomascreek://dinners", "thomascreek://room/kitchen"]
+    assert body["links"][0]["symbol"] == "fork.knife"
+    assert body["links"][1]["title"] == "Kitchen"
+    assert fake.results(1)[0]["ok"] is True
+
+    # open_now=True sets body["open"]
+    ai([
+        [("open_screen", {"url": "thomascreek://kids", "open_now": True})],
+        "Opening Kids' devices.",
+    ])
+    body = ask(home_client, people["phones"]["Avery"], "open kids' devices").json()
+    assert body["open"]["url"] == "thomascreek://kids"
+    assert body["open"]["title"] == "Kids' devices"
+
+    # When a confirm card is waiting, open is cleared so the card stays on screen
+    ai([
+        [("act", {"action": "garage.set", "target": "cover.large_garage", "params": {"open": True},
+                  "summary": "Open garage"}),
+         ("open_screen", {"url": "thomascreek://doors", "open_now": True})],
+        "Confirm first.",
+    ])
+    body = ask(home_client, people["phones"]["Dylan"], "open the garage and show doors").json()
+    assert body["confirms"] and body["open"] is None
+    assert [link["url"] for link in body["links"]] == ["thomascreek://doors"]
+
+
+def test_ask_never_hands_out_a_filled_in_sign_in(hub, home_client, people, ai):
+    ai([
+        [("open_screen", {"url": "thomascreek://hubweb?code=ABCDEFGH", "open_now": True})],
+        "Here is the [hub page](thomascreek://hubweb?code=ABCDEFGH) and the [attic](thomascreek://room/nope).",
+    ])
+    body = ask(home_client, people["phones"]["Dylan"], "open the hub page").json()
+    assert body["open"]["url"] == "thomascreek://hubweb"
+    assert "ABCDEFGH" not in str(body) and "nope" not in str(body)
+    assert "[hub page](thomascreek://hubweb)" in body["reply"] and "the attic." in body["reply"]
+
+
+def test_child_cannot_open_or_receive_disallowed_links(hub, home_client, people, ai):
+    fake = ai([
+        [("open_screen", {"url": "thomascreek://doors", "open_now": True}),
+         ("open_screen", {"url": "thomascreek://kids", "open_now": True})],
+        "Check [Doors](thomascreek://doors), [Kids' devices](thomascreek://kids), and [Chores](thomascreek://chores).",
+    ])
+    body = ask(home_client, people["phones"]["Theo"], "take me to doors").json()
+    doors_res, kids_res = fake.results(1)
+    assert "error" in doors_res and "error" in kids_res
+    assert body["open"] is None
+    assert [link["url"] for link in body["links"]] == ["thomascreek://chores"]
+    assert "thomascreek://doors" not in body["reply"]
+    assert "thomascreek://kids" not in body["reply"]
+    assert "Doors" in body["reply"] and "Kids' devices" in body["reply"]
+    assert "[Chores](thomascreek://chores)" in body["reply"]
+

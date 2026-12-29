@@ -69,20 +69,20 @@ struct MainTabs: View {
         TabView(selection: $router.tab) {
             switch store.role {
             case .admin where nowLayout, .adult where nowLayout, .tablet where nowLayout:
-                // Layout A (Dec 23): Now, Places, Watch, Family. Systems lives on Now as House upkeep.
+                // Layout A (Dec 23): Now, Places, Watch, Family, Apps. Systems lives under Apps and the top-bar wrench.
                 Tab("Now", image: "tc.home", value: AppTab.home) { stack(.home) { NowView() } }
                 Tab("Places", systemImage: "square.grid.2x2.fill", value: AppTab.house) { stack(.house) { HouseView() } }
                 Tab("Watch", systemImage: "play.tv.fill", value: AppTab.media) { stack(.media) { MediaView() } }
                 Tab("Family", systemImage: "person.2.fill", value: AppTab.family) { stack(.family) { FamilyView() } }
+                Tab("Apps", systemImage: "square.grid.3x3.fill", value: AppTab.apps) { stack(.apps) { AppsView() } }
+                    .badge(store.me?.can(.systems) == true ? (store.home?.systems?.apps?.crashed ?? 0) : 0)
             case .admin, .adult, .tablet:
                 Tab("Home", image: "tc.home", value: AppTab.home) { stack(.home) { if simple { SimpleHomeView() } else { HomeView() } } }
                 Tab("House", systemImage: "square.grid.2x2.fill", value: AppTab.house) { stack(.house) { HouseView() } }
                 Tab("Media", systemImage: "play.tv.fill", value: AppTab.media) { stack(.media) { MediaView() } }
                 Tab("Family", systemImage: "person.2.fill", value: AppTab.family) { stack(.family) { FamilyView() } }
-                if store.me?.can(.systems) == true {
-                    Tab("Systems", systemImage: "server.rack", value: AppTab.systems) { stack(.systems) { SystemsView() } }
-                        .badge(store.home?.systems?.apps?.crashed ?? 0)
-                }
+                Tab("Apps", systemImage: "square.grid.3x3.fill", value: AppTab.apps) { stack(.apps) { AppsView() } }
+                    .badge(store.me?.can(.systems) == true ? (store.home?.systems?.apps?.crashed ?? 0) : 0)
             case .child:
                 Tab("Home", image: "tc.home", value: AppTab.home) { stack(.home) { KidHomeView() } }
                 Tab("My Room", image: "tc.window", value: AppTab.myRoom) { stack(.myRoom) { MyRoomView() } }
@@ -157,7 +157,11 @@ struct MainTabs: View {
         NavigationStack(path: router.path(tab)) {
             root()
                 .offlineStrip()
-                .navigationDestination(for: Destination.self) { DestinationView(destination: $0).offlineStrip() }
+                .navigationDestination(for: Destination.self) {
+                    DestinationView(destination: $0)
+                        .pinAppToolbar(for: $0)
+                        .offlineStrip()
+                }
         }
     }
 }
@@ -250,6 +254,15 @@ struct DestinationView: View {
         case .weatherPlace(let place): WeatherView().task { await WeatherStore.shared.select(place) }
         case .device(let id): DevicePage(deviceID: id)
         case .person(let id): PersonPage(personID: id)
+        case .doorAlerts: DoorAlertSettings()
+        case .channelHealth: ChannelHealthList()
+        case .tvBedtime: TVBedtimeSettings()
+        case .ambiance: AmbianceView()
+        case .alertSettings: AlertsView()
+        case .routines: RoutinesView()
+        case .taste: TasteView()
+        case .learnedUse: UseView()
+        case .homeSuggestions: SuggestionsView()
         }
     }
 }
@@ -290,6 +303,12 @@ struct TopBar: ViewModifier {
                 .accessibilityLabel("Profile")
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if store.me?.can(.systems) == true && router.paths[router.tab]?.contains(.systems) != true {
+                    Button { router.show(.systems) } label: {
+                        Image(systemName: "wrench.and.screwdriver")
+                    }
+                    .accessibilityLabel("Systems")
+                }
                 SearchButton()
                 BellButton()
             }

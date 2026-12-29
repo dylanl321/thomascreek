@@ -151,7 +151,7 @@ struct EditHomeSheet: View {
     @State private var favs: [FavoriteKind: [FavoriteRef]] = [:]
     @State private var arrange = true
 
-    private let kinds: [FavoriteKind] = [.room, .device, .camera, .mode]
+    private let kinds: [FavoriteKind] = [.app, .room, .device, .camera, .mode]
 
     var body: some View {
         NavigationStack {
@@ -242,6 +242,7 @@ struct EditHomeSheet: View {
 
     private func header(_ k: FavoriteKind) -> String {
         switch k {
+        case .app: "Pinned apps"
         case .room: "Rooms"
         case .device: "Lights, doors and TVs"
         case .camera: "Cameras"
@@ -253,6 +254,7 @@ struct EditHomeSheet: View {
     private func name(_ k: FavoriteKind, _ f: FavoriteRef) -> String {
         let h = store.home
         switch k {
+        case .app: return AppsStore.shared.title(for: f.id) ?? f.title ?? f.id
         case .room: return h?.room(f.id)?.name ?? f.title ?? f.id
         case .device: return h?.devices?.first { $0.id == f.id }?.name ?? f.title ?? f.id
         case .camera: return h?.cameras?.first { $0.id == f.id }?.name ?? f.title ?? f.id
@@ -263,6 +265,7 @@ struct EditHomeSheet: View {
 
     private func symbol(_ k: FavoriteKind, _ f: FavoriteRef) -> String {
         switch k {
+        case .app: return AppsStore.shared.symbol(for: f.id) ?? f.image ?? "square.grid.2x2.fill"
         case .room: return store.home?.room(f.id)?.symbol ?? "square.split.bottomrightquarter"
         case .device: return store.home?.devices?.first { $0.id == f.id }.map(DeviceSymbols.symbol) ?? "lightbulb"
         case .camera: return "video.fill"

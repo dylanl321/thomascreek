@@ -19,6 +19,8 @@ final class AssistantModel {
         var steps: [AskReply.Step] = []
         /// What the assistant will do once the confirm cards are answered.
         var then: [String] = []
+        /// Tappable pages linked by the hub assistant.
+        var links: [AskReply.PageLink] = []
     }
     struct Card: Identifiable, Hashable {
         var confirm: AskReply.Confirm
@@ -125,12 +127,20 @@ final class AssistantModel {
                 let r = try await HubClient.shared.ask(t, conversation: conversation, screen: screen, place: where_,
                                                        confirmed: done)
                 conversation = r.conversationID
-                lines.append(Line(kind: .house, text: r.reply, steps: r.steps.filter { $0.status != "confirm" }, then: r.then))
+                lines.append(Line(kind: .house, text: r.reply, steps: r.steps.filter { $0.status != "confirm" }, then: r.then, links: r.links))
                 cards += r.confirms.map { Card(confirm: $0) }
                 thenSteps = r.confirms.isEmpty ? [] : r.then
                 thenCards = Set(r.confirms.map(\.id))
                 if r.changed { Task { await HomeStore.shared.refreshAll() } }
                 if voice && speakReplies { speak(AskText.plain(r.reply)) }
+                if let open = r.open, r.confirms.isEmpty, let url = URL(string: open.url) {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        Router.shared.showAssistant = false
+                        try? await Task.sleep(for: .milliseconds(350))
+                        Router.shared.open(url)
+                    }
+                }
             } catch {
                 outcomes = done + outcomes
                 lines.append(Line(kind: .error, text: (error as? LocalizedError)?.errorDescription ?? "Something went wrong."))
@@ -462,6 +472,36 @@ struct AssistantSheet: View {
                 .textSelection(.enabled)
                 // Things the answer names ("the [kitchen lights](thomascreek://device/light.kitchen)") open in the app.
                 .inAppLinks { router.showAssistant = false }
+            if !l.links.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(l.links) { link in
+                            Button {
+                                router.showAssistant = false
+                                guard let url = URL(string: link.url) else { return }
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(350))
+                                    router.open(url)
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if let sym = link.symbol {
+                                        Image(systemName: sym).imageScale(.small)
+                                    }
+                                    Text(link.title).lineLimit(1)
+                                    Image(systemName: "arrow.up.right").font(.caption2.weight(.bold))
+                                }
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(Theme.card, in: Capsule())
+                                .overlay(Capsule().stroke(Theme.accent.opacity(0.45), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
             if !l.then.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(l.then, id: \.self) { t in
