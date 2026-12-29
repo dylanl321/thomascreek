@@ -171,3 +171,39 @@ async def test_an_updated_tv_counts_as_waiting_to_be_opened_not_as_behind(house)
     # A newer build on the hub: behind again
     house.db.kv_set("tvapp.latest", {**house.tv_app.latest(), "versionCode": 603, "versionName": "1.4.1-tc.3"})
     assert not tvstate.one(house, TV_ID)["updated"] and "are behind" in page()
+
+
+async def test_a_background_report_says_whether_the_update_took(house):
+    import time
+
+    from hub import tvfleet, tvstate
+
+    box = house.box()
+    await house.tv_nights.run()
+    after = time.time() + tvnights.SETTLED_S + 60
+
+    def heard(version, at):
+        tvfleet.report(house, TV_ID, {"capability": "basic", "app_version": version}, now=at)
+        return tvstate.one(house, TV_ID)
+
+    # In the minutes around the install the old app may still be heard
+    assert heard("1.4.1-tc.1", time.time())["updated"]
+    # Well after it the old build is what runs: nobody is told it was updated, and the next night tries again
+    old = heard("1.4.1-tc.1", after)
+    assert old["behind"] == 1 and not old["updated"] and "still reports the old one" in _note(house)
+    assert house.tv_nights.due(after) == []
+    assert house.tv_nights.due(after + tvnights.RETRY_S) == [(TV_ID, 602)]
+    assert len(box.installs) == 1
+    # The new one counts without anybody opening the app
+    new = heard("1.4.1-tc.2", after + 900)
+    assert (new["version"], new["behind"], new["updated"]) == ("1.4.1-tc.2", 0, False)
+    assert house.tv_nights.due(after + tvnights.RETRY_S) == []
+
+
+def test_the_newer_word_about_the_build_counts():
+    from hub.tvstate import version
+
+    tv = {"app_version": "tc.2", "version_at": 100}
+    assert version(tv, {"app_version": "tc.1", "seen": 90}) == ("tc.2", 100)
+    assert version(tv, {"app_version": "tc.3", "seen": 110}) == ("tc.3", 110)
+    assert version(tv, {"seen": 110}) == ("tc.2", 100) and version({}, {}) == (None, 0)

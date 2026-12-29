@@ -6,7 +6,8 @@ asks on the screen every time, so nothing happened: on Dec 28 2026 five TVs were
 Every 15 minutes in the window the hub looks at each approved Android TV that is behind. It only knocks where network
 debugging has worked before (`tvapp.links`, kept by Adb.connect): a TV that never allowed the hub would put its Allow
 question on the screen. The build goes on while the TV is asleep or another app is in front; nothing is woken or
-opened. A refused install is not tried again that night. An admin switches it off for one TV on its page.
+opened. A refused install is not tried again that night. One that went on but left the TV reporting its old build is
+tried again the next night. An admin switches it off for one TV on its page.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from .tvapp_common import KV_LINKS
 log = logging.getLogger("hub.tvnights")
 KV = "tvapp.nights"
 EVERY_S = 900
+SETTLED_S = 600  # a report this long after an install comes from the build that is on the TV
+RETRY_S = 12 * 3600
 OFF = "Updates are off for this TV."
 NO_LINK = "The hub has no way in. Turn on network debugging on the TV and press Allow once."
 ABOUT = "Or open Settings, About on the TV and press Install."
@@ -56,10 +59,13 @@ def _wanted(h: Any, install_id: str) -> int:
     return int((h.tv_app.latest() or {}).get("versionCode") or 0) if offered is None else offered
 
 
-def unopened(h: Any, install_id: str) -> bool:
-    """The build this TV should run is on it, but its app hasn't been opened since, so it still reports the old one."""
+def unopened(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any]) -> bool:
+    """The build this TV should run is on it, but its app hasn't been heard from since, so the old one still shows.
+    False once the TV named a build well after the install: [tvstate.behind] then says whether it took."""
     row = tried(h).get(install_id) or {}
-    return row.get("state") == "installed" and row.get("code") == _wanted(h, install_id)
+    if row.get("state") != "installed" or row.get("code") != _wanted(h, install_id):
+        return False
+    return tvstate.version(tv, report)[1] < float(row.get("at") or 0) + SETTLED_S
 
 
 def _no_way_in(tv: dict[str, Any]) -> str:
@@ -72,6 +78,10 @@ def note(h: Any, install_id: str, tv: dict[str, Any]) -> str:
         return OFF
     code = _wanted(h, install_id)
     row = tried(h).get(install_id) or {}
+    if row.get("code") == code and row["state"] == "installed" and not unopened(
+            h, install_id, tv, tvfleet._devices(h).get(install_id) or {}):
+        return (f"The hub put the new build on it ({tvstate.ago(row.get('at'), time.time())}), but the TV still "
+                "reports the old one. It tries again tonight.")
     if row.get("code") == code and (row["state"] != "offline" or _way_in(h, tv)):
         return f"{row['message']} ({tvstate.ago(row.get('at'), time.time())})"
     if _way_in(h, tv):
@@ -114,14 +124,15 @@ class Nights:
             report = reports.get(install_id) or {}
             if tv.get("status") != "approved" or not tv.get("ip") or tvstate.is_test(tv, report):
                 continue
-            if not tvstate.behind(h, tv, tvstate.is_apple(tv, report)) or _off(h, tv) or not _way_in(h, tv):
+            if not tvstate.behind(h, tv, tvstate.is_apple(tv, report), report) or _off(h, tv) or not _way_in(h, tv):
                 continue
             code = _wanted(h, install_id)
             if code <= 0 or not h.tv_app.apk_path(code).is_file():
                 continue
             row = before.get(install_id) or {}
-            if row.get("code") == code and (row["state"] == "installed" or (
-                    row["state"] in ("failed", "needs_allow") and now - float(row.get("at") or 0) < 12 * 3600)):
+            if row.get("code") == code and (unopened(h, install_id, tv, report) or (
+                    row["state"] in ("installed", "failed", "needs_allow")
+                    and now - float(row.get("at") or 0) < RETRY_S)):
                 continue
             out.append((install_id, code))
         return out

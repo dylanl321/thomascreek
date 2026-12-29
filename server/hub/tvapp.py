@@ -190,7 +190,7 @@ class TvApp(BuildsMixin, EnrolMixin, ConfigMixin):
         # Who is picked on the TV even between shows: a kids' TV's bedtime follows that child (kidbedtime).
         tv["picked"] = watcher if playing else self._watcher(body.get("person_id"), tv)
         if health.get("app_version"):
-            tv["app_version"] = health["app_version"]
+            tv["app_version"], tv["version_at"] = health["app_version"], now
         playback.observe(self, install_id, playing, body)
         if command is not None:
             tv["last_command"] = command
