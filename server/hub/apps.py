@@ -286,9 +286,15 @@ def _live_detail(hub: "Hub", s: Subject, spec: AppSpec, snap: dict[str, Any],
     aid = spec.id
     devices = snap.get("devices") or []
     if aid == "doors":
-        open_n = sum(1 for d in devices if d.get("kind") == "garage" and (d.get("state") or {}).get("open"))
-        open_n += sum(1 for d in devices if d.get("kind") == "lock" and (d.get("state") or {}).get("locked") is False)
-        return ("All closed", "off") if open_n == 0 else (f"{open_n} open", "warn")
+        # At least as many as Home warns with, so the two can't disagree about a door.
+        warned = sum(1 for x in hub.household.open_things() if x["kind"] in ("lock", "garage"))
+        open_n = max(warned, sum(
+            1 for d in devices if d.get("kind") in ("lock", "garage") and d.get("available", True)
+            and ((d.get("state") or {}).get("open") or (d.get("state") or {}).get("locked") is False)))
+        if open_n:
+            return (f"{open_n} open", "warn")
+        silent = sum(1 for d in devices if d.get("kind") in ("lock", "garage") and not d.get("available", True))
+        return (f"{silent} not answering", "warn") if silent else ("All closed", "off")
     if aid == "cameras":
         cams = snap.get("cameras") or []
         return (f"{len(cams)} live", "ok") if cams else (spec.detail, "off")
@@ -418,6 +424,7 @@ def directory(hub: "Hub", s: Subject) -> dict[str, Any]:
             "title": spec.title,
             "detail": detail,
             "about": spec.detail,
+            "keywords": spec.keywords,
             "symbol": spec.symbol,
             "url": spec.url,
             "group": spec.group,
@@ -446,10 +453,11 @@ def directory(hub: "Hub", s: Subject) -> dict[str, Any]:
             gids = use.order(owner, "app", gids, pins=pinned_ids)
         groups.append({"id": gid, "title": gtitle, "items": [entries[i] for i in gids]})
 
-    # The first few: pinned, else used most, else a starter set filled up from the rest of the list.
-    order = [*STARTERS, *(spec.id for spec in visible)]
-    starters = [entries[aid] for aid in dict.fromkeys(order) if aid in entries]
-    dock = (pinned or frequent or starters)[:DOCK]
+    # The first few: pinned, then used most, then a starter set, then the rest of the list. Always filled: one star or
+    # one opened screen must not leave the dock with a single app. More than are shown, so the phone still has enough
+    # when a star is taken off before it reads the list again.
+    order = [*(e["id"] for e in pinned + frequent), *STARTERS, *(spec.id for spec in visible)]
+    dock = [entries[aid] for aid in dict.fromkeys(order) if aid in entries][:len(pinned) + DOCK]
     return {"pinned": pinned, "frequent": frequent, "groups": groups, "dock": dock}
 
 

@@ -127,9 +127,16 @@ struct HouseView: View {
     }
     private var doorsOpen: Int {
         (store.home?.devices(kind: .garage) ?? []).filter { $0["open"]?.bool == true }.count
-            + (store.home?.devices(kind: .lock) ?? []).filter { $0["locked"]?.bool == false }.count
+            + (store.home?.devices(kind: .lock) ?? []).filter { $0.isAvailable && $0["locked"]?.bool == false }.count
     }
-    private var doorsLine: String { doorsOpen == 0 ? "All closed" : "\(doorsOpen) open" }
+    /// A door that doesn't answer isn't known to be closed.
+    private var doorsSilent: Int {
+        ((store.home?.devices(kind: .garage) ?? []) + (store.home?.devices(kind: .lock) ?? [])).filter { !$0.isAvailable }.count
+    }
+    private var doorsLine: String {
+        if doorsOpen > 0 { return "\(doorsOpen) open" }
+        return doorsSilent > 0 ? "\(doorsSilent) not answering" : "All closed"
+    }
     private var appliancesLine: String {
         let list = store.home?.appliances ?? []
         if let open = list.first(where: { $0.doorOpen == true }) { return "\(open.name) door open" }

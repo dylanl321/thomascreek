@@ -6,7 +6,7 @@ struct AppsDirectory: Codable, Hashable {
     var pinned: [AppEntry]
     var frequent: [AppEntry]
     var groups: [AppGroup]
-    /// The first few for the dock on Home and "Jump to" in search: pinned, else used most, else the hub's own start.
+    /// For the dock on Home and "Jump to" in search, best first: pinned, then used most, then the hub's own start.
     var dock: [AppEntry]?
 }
 
@@ -23,6 +23,8 @@ struct AppEntry: Codable, Hashable, Identifiable {
     var detail: String
     /// What it is for, always: shown instead of `detail` when the list is an old one kept on the phone.
     var about: String?
+    /// More words that find it ("thermostat" for Climate).
+    var keywords: String?
     var symbol: String
     var url: String
     var group: String

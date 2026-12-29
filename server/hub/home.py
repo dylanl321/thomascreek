@@ -721,6 +721,38 @@ class HomeModel:
                 "available": st.get("state") not in ("unavailable", "unknown"),
                 "can_set": self.hub.policy.decide(s, "lock.set", target, {}).allowed}
 
+    def _doors_without_a_room(self, s: Subject, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Locks and garage doors Home Assistant has in no room, for whoever sees the whole house. Home warns when one
+        is open, so the Doors page has to show it (a new lock said "unlocked" on Home and was nowhere else, Dec 29
+        2026). Two locks of one model share a name: they are numbered. One lock listed twice shows once: the same
+        device, or, where Home Assistant doesn't say the device, the same name and state."""
+        if self.visible_areas(s) is not None:
+            return []
+
+        def same(d: dict[str, Any]) -> tuple[Any, ...]:
+            shut = d["state"].get("locked", d["state"].get("open"))
+            return d["kind"], self.entity_device.get(d["id"]) or d["name"].strip().lower(), shut
+
+        seen = {same(d) for d in listed if d["kind"] in ("lock", "garage")}
+        named: dict[str, int] = {}
+        for x in listed:
+            if x["kind"] in ("lock", "garage"):
+                named[x["name"].strip().lower()] = 1
+        out = []
+        for eid in sorted(self.states):
+            if not eid.startswith(("lock.", "cover.")) or self.entity_area.get(eid):
+                continue
+            d = self.device(eid, s)
+            if d is None or d["kind"] not in ("lock", "garage") or same(d) in seen:
+                continue
+            seen.add(same(d))
+            name = d["name"].strip().lower()
+            named[name] = named.get(name, 0) + 1
+            if named[name] > 1:
+                d["name"] = f"{d['name']} {named[name]}"
+            out.append(d)
+        return out
+
     def snapshot(self, s: Subject, open_home: bool = False, timing: dict[str, float] | None = None) -> dict[str, Any]:
         """`timing` (optional) gets the milliseconds of each part, for the route's Server-Timing."""
         marks = timing if timing is not None else {}
@@ -742,6 +774,7 @@ class HomeModel:
         devices = [d for eid in list(self.states) if (self.entity_area.get(eid) or eid == steam)
                    and (eid in kept or not self.setting_switch(eid))
                    and (d := self.device(eid, s)) is not None and d["room_id"]]
+        devices += self._doors_without_a_room(s, devices)
         lap("devices")
         vis = self.visible_areas(s)
         rooms = []
@@ -814,7 +847,9 @@ class HomeModel:
             "floors": floors,
             "rooms": rooms,
             **({"groups": groups} if groups else {}),
-            "devices": [d for d in devices if d["room_id"] in room_ids],
+            # A door is on the Doors page whatever Home Assistant or the layout say about its room.
+            "devices": [d for d in devices if d["room_id"] in room_ids
+                        or (vis is None and d["kind"] in ("lock", "garage"))],
             "cameras": cameras,
             "now_playing": now_playing,
             "today": {"events": self.calendar if policy.has(s, "family.view") else [],

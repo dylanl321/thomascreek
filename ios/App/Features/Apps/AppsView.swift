@@ -173,12 +173,20 @@ final class AppsStore {
 
     func symbol(for id: String) -> String? { entry(id)?.symbol }
 
-    /// Dock items: pinned apps first (a new star shows at once), else the hub's choice.
+    /// Dock items: pinned apps first (a new star shows at once), then filled up with the hub's choice.
     func dockEntries(store: HomeStore, limit: Int = 6) -> (items: [AppEntry], usingPinned: Bool) {
         let dir = current(store: store)
-        if !dir.pinned.isEmpty { return (Array(dir.pinned.prefix(limit)), true) }
-        return (Array((dir.dock ?? dir.frequent).prefix(limit)), false)
+        // One that was only there for its star goes when the star does, without waiting for the hub's next list.
+        let wasPinned = Set((directory?.pinned ?? []).map(\.id))
+        let rest = (dir.dock ?? dir.frequent).filter { !$0.pinned && !wasPinned.contains($0.id) }
+        return (Array((dir.pinned + rest).prefix(limit)), !dir.pinned.isEmpty)
     }
+
+    /// The chip and the words on the Apps tab. Kept here so "All apps" can clear them.
+    var filter = "all"
+    var query = ""
+
+    func showAll() { filter = "all"; query = "" }
 
     func searchableItems(store: HomeStore) -> [AppEntry] {
         allEntries(store: store)
@@ -196,14 +204,13 @@ final class AppsStore {
 struct AppsView: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
-    @State private var query = ""
-    @State private var filter = "all"
+    @Bindable private var apps = AppsStore.shared
 
-    private let grid = [GridItem(.adaptive(minimum: 155), spacing: 10)]
+    private var filter: String { apps.filter }
 
     var body: some View {
-        let dir = AppsStore.shared.current(store: store)
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dir = apps.current(store: store)
+        let q = apps.query.trimmingCharacters(in: .whitespacesAndNewlines)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if dir.groups.isEmpty {
@@ -256,7 +263,7 @@ struct AppsView: View {
         .background(Backdrop())
         .navigationTitle("Apps")
         .topBar()
-        .searchable(text: $query, prompt: "Find any app or setting")
+        .searchable(text: $apps.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find any app or setting")
         .task(id: AppsStore.shared.ownerKey(store: store)) { await AppsStore.shared.load(force: true) }
         .refreshable {
             await store.loadHome()
@@ -267,37 +274,51 @@ struct AppsView: View {
     private func filterBar(_ groups: [AppGroup]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ChipButton(title: "All", active: filter == "all") { withAnimation(.snappy) { filter = "all" } }
+                ChipButton(title: "All", active: filter == "all") { withAnimation(.snappy) { apps.filter = "all" } }
                 ForEach(groups) { g in
-                    ChipButton(title: g.title, active: filter == g.id) { withAnimation(.snappy) { filter = g.id } }
+                    ChipButton(title: g.title, active: filter == g.id) { withAnimation(.snappy) { apps.filter = g.id } }
                 }
             }
         }
         .scrollClipDisabled()
     }
 
-    private func appGrid(_ items: [AppEntry]) -> some View {
-        LazyVGrid(columns: grid, spacing: 10) {
-            ForEach(items) { item in
-                AppCardTile(item: item)
+    private func appGrid(_ items: [AppEntry]) -> some View { AppGrid(items: items) }
+
+    /// Every word has to be somewhere in the entry, "thermostat" in Climate's keywords too. Titles come first.
+    private func matches(_ q: String, in groups: [AppGroup]) -> [AppEntry] {
+        let words = q.lowercased().split(separator: " ").map(String.init)
+        func has(_ text: String) -> Bool {
+            let t = text.lowercased()
+            return words.allSatisfy { t.contains($0) }
+        }
+        var byTitle: [AppEntry] = [], others: [AppEntry] = []
+        for g in groups {
+            for item in g.items {
+                if has(item.title) { byTitle.append(item) }
+                else if has([item.title, item.detail, item.about ?? "", item.keywords ?? "", g.title].joined(separator: " ")) {
+                    others.append(item)
+                }
             }
         }
+        return byTitle + others
     }
+}
 
-    private func matches(_ q: String, in groups: [AppGroup]) -> [AppEntry] {
-        let needle = q.lowercased()
-        return groups.flatMap { g in
-            g.items.filter {
-                $0.title.lowercased().contains(needle)
-                    || $0.detail.lowercased().contains(needle)
-                    || g.title.lowercased().contains(needle)
-            }
+/// The cards side by side, or one to a row when the text is very large.
+struct AppGrid: View {
+    @Environment(\.dynamicTypeSize) private var size
+    let items: [AppEntry]
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: size.isAccessibilitySize ? 280 : 155), spacing: 10)], spacing: 10) {
+            ForEach(items) { AppCardTile(item: $0) }
         }
     }
 }
 
 struct AppCardTile: View {
     @Environment(Router.self) private var router
+    @Environment(\.dynamicTypeSize) private var size
     let item: AppEntry
 
     private var iconColor: Color {
@@ -325,14 +346,15 @@ struct AppCardTile: View {
                     Text(item.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.fg)
-                        .lineLimit(1)
+                        .lineLimit(size.isAccessibilitySize ? 3 : 2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(item.detail)
                         .font(.caption)
                         .foregroundStyle(item.tone == "warn" ? Theme.warn : Theme.dim)
-                        .lineLimit(1)
+                        .lineLimit(size.isAccessibilitySize ? 2 : 1)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 100, alignment: .topLeading)
             .card(padding: 12)
         }
         .buttonStyle(.plain)
@@ -351,7 +373,6 @@ struct AppCardTile: View {
 struct AppsDock: View {
     @Environment(HomeStore.self) private var store
     @Environment(Router.self) private var router
-    private let grid = [GridItem(.adaptive(minimum: 155), spacing: 10)]
 
     var body: some View {
         let dock = AppsStore.shared.dockEntries(store: store, limit: 6)
@@ -359,7 +380,7 @@ struct AppsDock: View {
         VStack(alignment: .leading, spacing: 8) {
             if !dock.items.isEmpty {
                 SectionHeader(title: "Apps") {
-                    MoreButton("All apps") { router.show(.apps) }
+                    MoreButton("All apps") { router.showAllApps() }
                 }
                 if !dock.usingPinned {
                     Text("Tap \u{2605} on any screen or hold an app to pin your own.")
@@ -367,11 +388,7 @@ struct AppsDock: View {
                         .foregroundStyle(Theme.dim)
                         .padding(.top, -4)
                 }
-                LazyVGrid(columns: grid, spacing: 10) {
-                    ForEach(dock.items) { item in
-                        AppCardTile(item: item)
-                    }
-                }
+                AppGrid(items: dock.items)
             }
         }
         .task(id: AppsStore.shared.ownerKey(store: store)) { await AppsStore.shared.loadIfNeeded() }

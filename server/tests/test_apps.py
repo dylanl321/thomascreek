@@ -174,12 +174,47 @@ def test_the_dock_is_the_hubs_choice(hub, people, home_client):
     assert len(first) == apps.DOCK and first[0] in apps.STARTERS
     for i in range(3):
         hub.uselog.record(f"person:{people['dylan']['id']}", "app:climate", "press", now=time.time() - i * 60)
-    assert dock() == ["climate"]
+    # One opened screen or one star leads, and the rest stays filled up.
+    assert dock()[0] == "climate" and len(dock()) == apps.DOCK
     assert home_client.put("/v1/me/favorites/app/doors", headers=h).status_code == 200
-    assert dock() == ["doors"]
+    now = dock()
+    assert now[:2] == ["doors", "climate"] and len(now) == len(set(now)) == apps.DOCK + 1
     kid = home_client.get("/v1/apps", headers=people["phones"]["Theo"].h).json()
     assert not {x["id"] for x in kid["dock"]} & {"cameras", "doors", "kids-devices"}
     assert all(x["about"] for g in kid["groups"] for x in g["items"])
+    entries = {x["id"]: x for g in home_client.get("/v1/apps", headers=h).json()["groups"] for x in g["items"]}
+    assert "thermostat" in entries["climate"]["keywords"]
+
+
+def test_an_open_lock_without_a_room_is_on_the_doors_page(hub, people, home_client):
+    h = people["phones"]["Dylan"].h
+
+    def doors():
+        got = home_client.get("/v1/apps", headers=h).json()
+        return next(x["detail"] for g in got["groups"] for x in g["items"] if x["id"] == "doors")
+
+    def locks(phone="Dylan"):
+        return [d for d in home_client.get("/v1/home", headers=people["phones"][phone].h).json()["devices"]
+                if d["kind"] == "lock"]
+    for st in hub.home.states.values():
+        if st["entity_id"].startswith(("lock.", "cover.")):
+            st["state"] = "locked" if st["entity_id"].startswith("lock.") else "closed"
+    assert doors() == "All closed"
+    before = len(locks())
+    for n in ("one", "two"):    # Home Assistant lists this lock twice, in no room
+        hub.home.states[f"lock.new_{n}"] = {"entity_id": f"lock.new_{n}", "state": "unlocked",
+                                            "attributes": {"friendly_name": "Side gate lock"},
+                                            "last_updated": "2026-12-29T01:00:00+00:00"}
+    assert doors() == "1 open"
+    assert [d["name"] for d in locks() if not d["room_id"]] == ["Side gate lock"] and len(locks()) == before + 1
+    assert not [d for d in locks("Theo") if d["name"] == "Side gate lock"]
+    # Two locks of one model are two doors, told apart.
+    hub.home.entity_device.update({"lock.new_one": "dev_a", "lock.new_two": "dev_b"})
+    assert [d["name"] for d in locks() if not d["room_id"]] == ["Side gate lock", "Side gate lock 2"]
+    assert doors() == "2 open"
+    for n in ("one", "two"):
+        hub.home.states[f"lock.new_{n}"]["state"] = "unavailable"
+    assert doors() == "2 not answering"
 
 
 def test_the_iphone_only_knows_the_ids():

@@ -150,6 +150,14 @@ final class Router {
         if let d { paths[t] = [d] }
     }
 
+    /// The Apps tab from its start: no screen on top, no chip or words left from last time.
+    func showAllApps() {
+        AppsStore.shared.showAll()
+        guard hasTab(.apps) else { land([]); return }
+        paths[.apps] = []
+        tab = .apps
+    }
+
     /// The tabs `MainTabs` draws for this person. Selecting any other one leaves nothing on screen.
     private func hasTab(_ t: AppTab) -> Bool {
         switch HomeStore.shared.role {
@@ -253,6 +261,23 @@ final class Router {
         showEditHome = false; showViewAs = false; youtubeAdd = nil; tvApprove = nil; hubWebCode = nil
     }
 
+    /// A link from outside (a push, a widget, Siri, another app). It opens behind a sheet that is still up, where
+    /// nobody sees it, so the sheet goes first. A scanned code opens over whatever is there.
+    func openFromOutside(_ url: URL) {
+        let scanned = url.isFileURL || url.host == "tv" || (url.query ?? "").contains("code=")
+        let asking = ["ask", "talk"].contains(url.host ?? "")
+        let covered = showInbox || showProfile || showVPN || showOffline || showSearch || showEditHome || showViewAs
+            || (showAssistant && !asking)
+        guard covered, !scanned else { open(url); return }
+        showInbox = false; showProfile = false; showVPN = false; showOffline = false; showSearch = false
+        showEditHome = false; showViewAs = false
+        if !asking { showAssistant = false }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            open(url)
+        }
+    }
+
     /// thomascreek://room/kitchen, thomascreek://inbox, christmaslights://show ...
     func open(_ url: URL) {
         if url.isFileURL { if url.pathExtension.lowercased() == "conf" { vpnImport = url }; return }
@@ -270,7 +295,7 @@ final class Router {
         case "house3d": show(.house, .house3D)
         case "controllers": show(.house, .holidayControllers)
         case "alerts", "inbox": showInbox = true
-        case "apps", "all": show(kid ? .home : .apps)
+        case "apps", "all": showAllApps()
         case "watch": kid ? show(.watch) : show(.media, .watch)
         case "appliances": if !kid { show(.house, .appliances) }
         case "outdoor", "irrigation": if !kid { show(.house, .outdoor) }

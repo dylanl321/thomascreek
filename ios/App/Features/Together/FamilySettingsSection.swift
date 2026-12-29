@@ -24,7 +24,7 @@ struct FamilySettingsSection: View {
                                      set: { on in SettingsStore.shared.set(SettingKey.nowLayout, on); router.reset() })) {
                     Label { VStack(alignment: .leading, spacing: 1) {
                         Text("New layout (preview)")
-                        Text("Now, Places, Watch and Family; Systems moves to House upkeep").font(.caption).foregroundStyle(Theme.dim)
+                        Text("Now, Places, Watch, Family and Apps; Systems is under Apps").font(.caption).foregroundStyle(Theme.dim)
                     } } icon: { Image(systemName: "rectangle.3.group") }
                 }
                 Toggle(isOn: $arrivals) {
