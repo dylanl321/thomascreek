@@ -278,15 +278,27 @@ def _tc(value: Any) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def behind(h: Any, tv: dict[str, Any], apple: bool) -> int:
+def version(tv: dict[str, Any], report: dict[str, Any]) -> tuple[str | None, float]:
+    """The build the TV said it runs last, and when: from its app's check-in, or from the device report the app sends
+    every 15 minutes, also from the background. Only the check-in counted, so a TV updated overnight looked old until
+    someone opened the app (Dec 29 2026)."""
+    said = (tv.get("app_version"), float(tv.get("version_at") or tv.get("state_at") or 0))
+    told = (report.get("app_version"), float(report.get("seen") or 0))
+    if not said[0] or (told[0] and told[1] > said[1]):
+        return told
+    return said
+
+
+def behind(h: Any, tv: dict[str, Any], apple: bool, report: dict[str, Any] | None = None) -> int:
     """How many Thomas Creek builds (tc.N) this TV is behind the newest one on the hub; 0 when unknown."""
     if apple:
         return 0
     latest = h.tv_app.latest() or {}
     newest = _tc(latest.get("versionName"))
-    have = _tc(tv.get("app_version"))
+    runs = version(tv, report or {})[0]
+    have = _tc(runs)
     if newest is None or have is None:
-        newest, have = tvupdate._number(str(latest.get("versionCode") or "")), tvupdate._number(tv.get("app_version"))
+        newest, have = tvupdate._number(str(latest.get("versionCode") or "")), tvupdate._number(runs)
     if not newest or have is None or have >= newest:
         return 0
     return newest - have
@@ -299,8 +311,8 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
     home = None if apple else home_screen(tv)
     from . import tvnights  # it reads this module
 
-    late = behind(h, tv, apple)
-    updated = bool(late) and tvnights.unopened(h, install_id)
+    late = behind(h, tv, apple, report)
+    updated = bool(late) and tvnights.unopened(h, install_id, tv, report)
     names = _people_names(h) if names is None else names
     # A TV only plays while its app checks in. Once the app is quiet, what it said last is history, not "on screen"
     # (Dec 23 2026: an off TV still listed ESPN as on screen).
@@ -336,7 +348,7 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
     return {
         "id": install_id, "name": tv.get("name") or "TV", "room": tv.get("room"), "model": model,
         "platform": "Apple TV" if apple else "Android TV", "apple": apple, "profile": tv.get("profile") or "adult",
-        "version": tv.get("app_version") or report.get("app_version"), "behind": late,
+        "version": version(tv, report)[0], "behind": late,
         "updated": updated,  # the newest build is on it and counts once its app is opened
         "state": state, "label": label, "why": why, "signals": sig, "home": home,
         "playing": playing, "foreground": bool(tv.get("foreground", True)), "last": last, "last_text": ago(last, now),
