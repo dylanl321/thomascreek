@@ -162,6 +162,60 @@
      "tile": "clock",
      "x": 0,
      "y": 0,
+     "w": 4,
+     "h": 2,
+     "params": {
+      "bare": true,
+      "line": "weather"
+     }
+    },
+    {
+     "tile": "coming_up",
+     "x": 4,
+     "y": 0,
+     "w": 3,
+     "h": 2,
+     "params": {
+      "bare": true
+     }
+    },
+    {
+     "tile": "plans",
+     "x": 0,
+     "y": 2,
+     "w": 4,
+     "h": 3
+    },
+    {
+     "tile": "dinners",
+     "x": 4,
+     "y": 2,
+     "w": 3,
+     "h": 3
+    },
+    {
+     "tile": "week",
+     "x": 0,
+     "y": 5,
+     "w": 7,
+     "h": 3
+    },
+    {
+     "tile": "floor",
+     "x": 7,
+     "y": 0,
+     "w": 5,
+     "h": 8,
+     "params": {
+      "bare": true
+     }
+    }
+   ],
+   "before_day": [
+    {
+     "tile": "clock",
+     "x": 0,
+     "y": 0,
      "w": 3,
      "h": 2,
      "params": {
@@ -306,13 +360,10 @@
      "motion": "weather",
      "glass": 0.55
     },
-    "style": "scene",
+    "style": "day",
     "shows": [
      "heads_up",
-     "glance",
-     "weather",
-     "hourly",
-     "calendar"
+     "weather"
     ],
     "face": "digital",
     "layout": [
@@ -330,8 +381,8 @@
       "tile": "clock",
       "x": 0,
       "y": 1,
-      "w": 12,
-      "h": 2,
+      "w": 6,
+      "h": 3,
       "params": {
        "bare": true,
        "style": "hero",
@@ -339,52 +390,32 @@
       }
      },
      {
-      "tile": "glance",
-      "x": 0,
-      "y": 3,
-      "w": 12,
-      "h": 1,
-      "params": {
-       "bare": true
-      }
-     },
-     {
       "tile": "weather",
+      "x": 6,
+      "y": 1,
+      "w": 6,
+      "h": 3,
+      "params": {
+       "bare": true
+      }
+     },
+     {
+      "tile": "day_board",
       "x": 0,
       "y": 4,
-      "w": 4,
-      "h": 2,
-      "params": {
-       "bare": true
-      }
-     },
-     {
-      "tile": "hourly",
-      "x": 4,
-      "y": 4,
-      "w": 4,
-      "h": 2,
-      "params": {
-       "bare": true
-      }
-     },
-     {
-      "tile": "calendar",
-      "x": 8,
-      "y": 4,
-      "w": 4,
-      "h": 2,
+      "w": 12,
+      "h": 4,
       "params": {
        "bare": true
       }
      }
-    ],
-    "through_day": true
+    ]
    },
    "moments": {
-    "morning_rush": "family_day",
-    "school_day": "family_day",
-    "dinner": "dinner"
+    "*": "kitchen"
+   },
+   "moment_pages": {
+    "morning_rush": "family_day"
    },
    "name": "Kitchen",
    "pages": [
@@ -2050,7 +2081,9 @@
      "mode_changed"
     ]
    },
-   "name": "Kitchen"
+   "name": "Kitchen",
+   "page_name": "Get ready",
+   "page_icon": "🎒"
   },
   "dinner": {
    "id": "dinner",

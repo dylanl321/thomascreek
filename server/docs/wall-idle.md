@@ -8,7 +8,7 @@ optional: an app that doesn't know it goes on as before.
 
 | key | |
 |---|---|
-| `style` | `clock` big clock · `scene` clock in the sky, the lowest quarter left clear for the picture · `photo` everything low · `dashboard` · `blank` |
+| `style` | `clock` big clock · `scene` clock in the sky, the lowest quarter left clear for the picture · `photo` everything low · `dashboard` · `day` the day in cards (below) · `blank` |
 | `shows`, `face` | what is on it; the clock: `digital, bold, stacked, analog, words, ring, arc` (an app that doesn't know a face draws `digital`) |
 | `through_day` | `true`: the hub picks what is on it for the hour (morning, day, evening) and the look stays |
 | `at_night` | `clock` (default for a ready-made look): a dim clock · `same`: as by day · `dark`: nothing |
@@ -83,7 +83,34 @@ A card with up to three `rows`, the most pressing first: out of the door on a sc
 next event within two hours, rain on its way, a finished machine, a bedtime coming up, dinner, a holiday within a week,
 today's or tomorrow's weather. `hide` when there is nothing. The app shows them as lines.
 
+## The day
+
+The kitchen's look, `style: "day"` (app 0.9.13; an older app gets `scene` with `through_day`): the clock and the weather in the
+sky, and the tile `day_board` with a greeting and up to four cards. The hub picks the cards by the hour (`hub/wallday.py`):
+
+| from | cards |
+|---|---|
+| 4 am, "Good morning" | one for each child (school or not, what is on for them, jobs), "Also today" for everybody else, dinner. The line says when to be out of the door, or why there is no school |
+| 11 am, "Good afternoon" | the same with only what is still to come. The line is the next event |
+| 4 pm, "Good evening" | dinner and when to start, "Tonight", "Bedtime", "Tomorrow". Dinner goes an hour after dinner time |
+
+```json
+"board": {"part": "evening", "title": "Good evening", "line": "Dinner at 6:15 pm", "cards": [
+  {"kind": "dinner", "icon": "🍽️", "color": "#F2994A", "title": "Dinner", "line": "Chili", "image": "/v1/meals/image/r1",
+   "rows": [{"time": null, "name": "Start at 5:15 pm"}]},
+  {"kind": "person", "color": "#7FD6A4", "title": "Sam", "line": "🎒 School",
+   "rows": [{"time": "4 pm", "name": "Swim lesson"}]}]}
+```
+
+`kind` is `person, plans, dinner, bed, tomorrow`. A card without an `icon` is about a person: the app draws their face in `color`. A
+row may have `who[{name, color}]`. A calendar or recipe list that doesn't answer leaves its part out. A child's or guest's
+device gets `hide`. The night is a dim clock as ever.
+
 ## Ending it
+
+Where the day is on the screensaver (`day_board`) every press gives the first page: the cards are for reading. A walk in is
+short there: after 14 seconds the day is back, unless a lamp in the room was pressed.
+
 
 A finger ends it, on the way up: on something with `open` that opens over the first page, anywhere else the first page
 shows. The same touch never presses what lies underneath. Somebody near only makes it brighter.

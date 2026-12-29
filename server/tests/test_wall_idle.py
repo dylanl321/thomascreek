@@ -197,7 +197,8 @@ def test_a_rule_that_breaks_never_costs_the_line(tablet, hub, monkeypatch, quiet
 def test_the_starters_use_the_house_and_pass_their_own_checks():
     for sid in ("kitchen", "basement", "default"):
         saved = ws.check_screen(sid, json.loads(json.dumps(ws.STARTERS[sid])))
-        assert saved["idle"]["background"]["kind"] == "house" and "glance" in _kinds(saved["idle"])
+        assert saved["idle"]["background"]["kind"] == "house"
+        assert ("day_board" if sid == "kitchen" else "glance") in _kinds(saved["idle"])
 
 
 def test_a_tile_with_nothing_to_say_leaves_the_screensavers_picture_alone(hub, tablet, monkeypatch):

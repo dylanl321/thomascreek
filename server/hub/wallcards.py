@@ -33,6 +33,7 @@ from .playstation import BUTTONS
 from .policy import Subject
 from .smart import alert_when, clock
 from .wallcoming import coming_up
+from .wallday import DayCards
 from .wallglance import glance
 from .wallkitchen import KitchenCards
 from .wallplay import PlayCards
@@ -61,6 +62,10 @@ CARDS: dict[str, tuple[str, str, int, int]] = {
     "music": ("Music", "What the speakers play; a tap opens every room and the library", 4, 3),
     "calendar": ("This week", "What's on the family calendar", 4, 4),
     "coming_up": ("When it matters", "One line for a timer, a warning, dinner or what is next; else nothing", 6, 1),
+    "plans": ("Today's plans", "What is still on today and whose it is; tomorrow once today is done", 4, 3),
+    "dinners": ("Dinner, with its photo", "Tonight's dinner, when to start, and the evenings after it", 3, 3),
+    "week": ("The week in a row", "The next seven days beside each other; a tap opens a day", 7, 3),
+    "day_board": ("The day at a glance", "Mornings: what the kids do. Evenings: dinner, tonight and tomorrow", 12, 3),
     "tonight": ("Dinner tonight", "What it is, how long it takes and when to start", 5, 2),
     "recipe": ("Tonight's recipe", "The steps or the ingredients, to cook from", 5, 6),
     "meals": ("Meals this week", "The meal plan", 4, 3),
@@ -218,7 +223,7 @@ class Unread(Exception):
     """A service behind a card didn't answer: its words are the card's line."""
 
 
-class WallCards(WeatherCards, KitchenCards, PlayCards):
+class WallCards(WeatherCards, KitchenCards, DayCards, PlayCards):
     def __init__(self, hub: Any):
         self.hub = hub
 

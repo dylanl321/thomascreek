@@ -91,13 +91,14 @@ CHILD_NOT = frozenset((
     "doors", "cameras", "energy", "steam", "open_things", "activity", "systems", "thermostats", "lights_on", "ovens",
     "radar", "batteries", "appliances", "console", "fridge", "house_mode", "media", "printer", "room_temps",
     "rooms_bar", "music", "timers", "glance", "house_3d", "media_lights",
-    "floor", "coming_up", "goodnight"))
+    "floor", "coming_up", "goodnight", "plans", "dinners", "week", "day_board"))
 # The first wall app that draws cards and pages. An older one gets the screen without them, not a row of apologies.
 CARDS_FROM = (0, 3, 0)
 SKY_FROM = (0, 8, 0)            # and the first that draws the weather behind the tiles without painting them again
 PLAN_FROM = (0, 9, 0)           # and the first that draws the floor plan
 STAGE_FROM = (0, 9, 4)          # and the first with a console's own page, its controller on it
 FULL_FROM = (0, 9, 5)           # and the first that has the clock and the lights inside the page of what is on
+DAY_FROM = (0, 9, 13)           # and the first that draws the overview beside the house and the day on its standby page
 PLAN_TILES = ("floor", "coming_up")
 MEDIA_FROM = (0, 4, 0)          # and the first that draws Watch
 MAX_PAGES = 8                   # besides the first
@@ -116,6 +117,7 @@ MOTIONS: dict[str, str] = {
 IDLE_STYLES: dict[str, str] = {
     "clock": "Big clock", "scene": "Clock in the sky, the picture clear below",
     "photo": "Photo frame", "dashboard": "Dashboard", "blank": "Only the background",
+    "day": "The day: the kids' plans in the morning, dinner and tomorrow in the evening",
 }
 IDLE_SHOWS = ("heads_up", "glance", "weather", "hourly", "forecast", "calendar", "now_playing", "summary", "days_until",
               "trips", "meals", "games", "bins", "appliances", "bedtimes", "sun", "people", "note", "photo",
@@ -288,6 +290,12 @@ def compose_idle(style: str, shows: list[str], cols: int = COLS, rows: int = ROW
     if style == "blank":
         return out
     tall = rows > cols
+    if style == "day":  # its cards say what the rest would (hub/wallday.py), so only the weather is beside them
+        put("clock", 0, 1, cols if tall else cols // 2, 3, style="hero", face=face)
+        put("weather", 0 if tall else cols // 2, 4 if tall else 1, cols if tall else cols - cols // 2, 1 if tall else 3)
+        top = rows - (6 if tall else 4)
+        put("day_board", 0, top, cols, rows - top)
+        return out
     glance = "glance" in shows          # one line of its own, never squeezed in beside the rest
     shows = [k for k in shows if k != "glance"][:12]    # more than that is wallpaper
     clock: tuple[int, int, int, int]
@@ -418,6 +426,12 @@ def check_screen(sid: str, raw: Any) -> dict[str, Any]:
                                                     for k, v in moments.items()):
             raise WallError(400, "bad_screen", "moments maps a house mode to a screen id")
         screen["moments"] = dict(moments)
+    beside = raw.get("moment_pages")
+    if beside is not None:
+        if not isinstance(beside, dict) or not all(isinstance(k, str) and isinstance(v, str) and ID_RE.match(v)
+                                                   for k, v in beside.items()):
+            raise WallError(400, "bad_screen", "moment_pages maps a house mode to a screen id")
+        screen["moment_pages"] = dict(beside)
     links = raw.get("links")
     if links is not None:
         if not isinstance(links, list) or len(links) > 4 or \
@@ -669,7 +683,7 @@ class WallScreens:
         if (view.get("grid") or grid) != (home.get("grid") or grid):
             return []
         first = {"name": HOME, "layout": home["layout"], "background": home.get("background"),
-                 "icon": home.get("page_icon"), "before": home.get("before")}
+                 "icon": home.get("page_icon"), "before": home.get("before"), "before_day": home.get("before_day")}
         own = {"background": home.get("background")}     # else they would take the film's black
         return [first, *({**own, **p} for p in home.get("pages") or [])]
 
@@ -745,13 +759,27 @@ class WallScreens:
         if other and (other.get("grid") or landscape) != (home.get("grid") or landscape):
             other = None  # a landscape screen never lands on an upright panel, or the other way round
         if not other or other["id"] == home["id"]:
-            return {**home, "_extra": extra}
+            return {**self._with_moment(screens, home), "_extra": extra}
         hm_body = extra.get("house_mode")
         mode_id = hm_body.get("id") if isinstance(hm_body, dict) else self.mode()
         # The tablet's own pages stay a touch away: at dinner that is Cook (Dec 24 2026).
         pages = {"pages": home["pages"]} if home.get("pages") and not other.get("pages") else {}
         return {**other, **pages, "room": home.get("room") or other.get("room"), "moment": mode_id,
                 "home_screen": home["id"], "_extra": extra}
+
+    def _with_moment(self, screens: dict[str, dict[str, Any]], home: dict[str, Any]) -> dict[str, Any]:
+        """The tablet's own screen with this mode's page right after its first (`moment_pages`): on a school morning the
+        kitchen keeps its overview, and "Get ready" is one press away."""
+        beside = home.get("moment_pages")
+        if beside is None:
+            beside = STARTERS.get(home["id"], {}).get("moment_pages")
+        view = screens.get((beside or {}).get(self.mode() or "", ""))
+        grid = {"cols": COLS, "rows": ROWS}
+        if view is None or (view.get("grid") or grid) != (home.get("grid") or grid):
+            return home
+        page = {"name": view.get("page_name") or view.get("name"), "icon": view.get("page_icon"),
+                "layout": view["layout"], "background": view.get("background"), "before": view.get("before")}
+        return {**home, "pages": [page, *(home.get("pages") or [])]}
 
     @staticmethod
     def _fits_room(screen: dict[str, Any] | None, home: dict[str, Any]) -> bool:
@@ -816,16 +844,22 @@ class WallScreens:
         extra = screen.pop("_extra", None) or {}
         themes = self.themes()
         theme = self.hub.wall_kids.theme(s, themes.get(screen.get("theme") or "") or themes[DEFAULT_THEME["id"]])
+        day = self._draws(device_id, DAY_FROM)
+        if not day and (screen.get("idle") or {}).get("style") == "day":
+            screen["idle"].update(style="scene", through_day=True)     # what the screensaver was until then
         wallidle.dress(self.hub, screen)
         if not self.hub.wall_kids.on(s) and self._draws(device_id, PLAN_FROM):
             theme = self.hub.wall_on.dress(s, screen, theme, STARTERS.get(screen["id"]))
         screen.pop("kids", None)
         screen.pop("bed_scene", None)
         screen.pop("lights_with", None)
+        screen.pop("moment_pages", None)
         screen.pop("glow", None)  # it reaches the tablet as the light of /now
         cards = self._draws(device_id, CARDS_FROM)
         for part in (screen, *(screen.get("pages") or [])):
-            before = part.pop("before", None)
+            before, plain = part.pop("before", None), part.pop("before_day", None)
+            if plain and not day:
+                part["layout"] = plain
             if before and not self._draws(device_id, PLAN_FROM):
                 part["layout"] = before  # the main page as it was, for an app that can't draw the new one
         if self._draws(device_id, STAGE_FROM):  # the controller is on the console's own page there

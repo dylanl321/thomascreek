@@ -2,8 +2,8 @@
 
 "That is incredibly way too much going on", then "tame it back" (Dylan, Dec 24 2026): the page is the time and the
 house, so this says one thing at a time, and mostly nothing. What can't wait comes first: a timer, a storm warning, a
-door left open, then the minute to start cooking and the next thing on the calendar when it is close. Rules, not a
-model, and only what the hub already keeps for its other tiles.
+door left open, then when to leave for school, the minute to start cooking and the next thing on the calendar when it is
+close. Rules, not a model, and only what the hub already keeps for its other tiles.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from .policy import Subject
 from .smart import clock, hm
+from .wallglance import _out_the_door
 
 if TYPE_CHECKING:
     from .wallcards import WallCards
@@ -29,7 +30,7 @@ Rule = Callable[["WallCards", Subject, datetime], Awaitable["Row | None"]]
 
 async def coming_up(cards: "WallCards", s: Subject, tile: Row) -> Row:
     now = cards._now()
-    rules: tuple[Rule, ...] = (_timer, _warning, _dinner, _event)
+    rules: tuple[Rule, ...] = (_timer, _warning, _door, _dinner, _event)
     for rule in rules:
         try:
             row = await rule(cards, s, now)
@@ -51,6 +52,11 @@ async def _timer(cards: "WallCards", s: Subject, now: datetime) -> Row | None:
 async def _warning(cards: "WallCards", s: Subject, now: datetime) -> Row | None:
     row = next(iter(cards.heads_up(s, {})["card"]["rows"]), None)
     return {"name": row["name"], "tone": row["tone"], "open": row.get("open")} if row else None
+
+
+async def _door(cards: "WallCards", s: Subject, now: datetime) -> Row | None:
+    row = _out_the_door(cards.hub, s, now, {}, [])
+    return {k: row[k] for k in ("name", "tone")} if row else None
 
 
 async def _dinner(cards: "WallCards", s: Subject, now: datetime) -> Row | None:
