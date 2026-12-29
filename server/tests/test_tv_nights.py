@@ -151,3 +151,23 @@ def test_only_a_build_with_the_button_is_told_to_press_install(house):
     new = tvnights.note(house, TV_ID, {**tv, "app_version": "1.4.1-tc.52"})
     assert "press Allow once" in old and "Install" not in old
     assert "press Allow once" in new and "press Install" in new
+
+
+async def test_an_updated_tv_counts_as_waiting_to_be_opened_not_as_behind(house):
+    from hub import tvstate
+    from hub.routes.fleet_web import _summary, _updates_html
+
+    def page():
+        return _updates_html(house, "", tvstate.rows(house, include_test=True))
+
+    assert "1 of 1 Android TVs are behind." in page()
+    house.box()
+    await house.tv_nights.run()
+    row = tvstate.one(house, TV_ID)
+    assert row["behind"] == 1 and row["updated"] and row["state"] != "warn"
+    assert "1 updated, waiting to be opened." in page() and "are behind" not in page()
+    assert "all up to date" in _summary([row])
+    assert not [a for a in tvstate.attention(house) if "update" in a["title"]]
+    # A newer build on the hub: behind again
+    house.db.kv_set("tvapp.latest", {**house.tv_app.latest(), "versionCode": 603, "versionName": "1.4.1-tc.3"})
+    assert not tvstate.one(house, TV_ID)["updated"] and "are behind" in page()

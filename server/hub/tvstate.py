@@ -297,7 +297,10 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
     apple = is_apple(tv, report)
     sig = signals(h, tv, report, apple, now)
     home = None if apple else home_screen(tv)
+    from . import tvnights  # it reads this module
+
     late = behind(h, tv, apple)
+    updated = bool(late) and tvnights.unopened(h, install_id)
     names = _people_names(h) if names is None else names
     # A TV only plays while its app checks in. Once the app is quiet, what it said last is history, not "on screen"
     # (Dec 23 2026: an off TV still listed ESPN as on screen).
@@ -323,11 +326,10 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
     elif not apple and sig["link"]["state"] == "warn":
         state, label, why = "warn", "Limited control", sig["link"]["text"]
     elif late:
-        state, label = "warn", "Update waiting"
-        from .tvnights import note  # tvnights reads this module
-
-        why = f"{late} build{'s' if late != 1 else ''} behind the newest one on the hub."
-        why = f"{why} {note(h, install_id, tv)}".strip()
+        # Updated: nothing is wrong and nobody is needed
+        state, label = ("ok", "Updated, not opened yet") if updated else ("warn", "Update waiting")
+        why = "" if updated else f"{late} build{'s' if late != 1 else ''} behind the newest one on the hub."
+        why = f"{why} {tvnights.note(h, install_id, tv)}".strip()
     else:
         state, label, why = "ok", "Working", None
     model = tv.get("model") or report.get("model")
@@ -335,6 +337,7 @@ def row(h: Any, install_id: str, tv: dict[str, Any], report: dict[str, Any], now
         "id": install_id, "name": tv.get("name") or "TV", "room": tv.get("room"), "model": model,
         "platform": "Apple TV" if apple else "Android TV", "apple": apple, "profile": tv.get("profile") or "adult",
         "version": tv.get("app_version") or report.get("app_version"), "behind": late,
+        "updated": updated,  # the newest build is on it and counts once its app is opened
         "state": state, "label": label, "why": why, "signals": sig, "home": home,
         "playing": playing, "foreground": bool(tv.get("foreground", True)), "last": last, "last_text": ago(last, now),
         "capability": report.get("capability") or "basic",
