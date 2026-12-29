@@ -56,6 +56,12 @@ def _wanted(h: Any, install_id: str) -> int:
     return int((h.tv_app.latest() or {}).get("versionCode") or 0) if offered is None else offered
 
 
+def unopened(h: Any, install_id: str) -> bool:
+    """The build this TV should run is on it, but its app hasn't been opened since, so it still reports the old one."""
+    row = tried(h).get(install_id) or {}
+    return row.get("state") == "installed" and row.get("code") == _wanted(h, install_id)
+
+
 def _no_way_in(tv: dict[str, Any]) -> str:
     return f"{NO_LINK} {ABOUT}" if (tvstate._tc(tv.get("app_version")) or 0) >= ABOUT_FROM else NO_LINK
 

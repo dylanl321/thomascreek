@@ -551,7 +551,7 @@ def _summary(rows: list[dict[str, Any]]) -> str:
     on = sum(1 for r in rows if r["state"] != "off")
     playing = sum(1 for r in rows if r["playing"])
     attn = [r for r in rows if r["state"] in ("bad", "warn")]
-    late = sum(1 for r in rows if r["behind"])
+    late = sum(1 for r in rows if r["behind"] and not r["updated"])
     kinds = " · ".join(x for x in (f"{total - apple} Android" if total - apple else "",
                                    f"{apple} Apple" if apple else "") if x)
     level = "bad" if any(r["state"] == "bad" for r in attn) else "warn" if attn else "ok"
@@ -608,6 +608,8 @@ def _home_cell(r: dict[str, Any]) -> str:
 
 def _version_cell(r: dict[str, Any]) -> str:
     version = f"<code>{html.escape(str(r['version'] or '?'))}</code>"
+    if r["updated"]:
+        return version + " <span class='chip'>updated</span><div class=s>counts once it's opened</div>"
     return version + (f" <span class='chip warn'>{r['behind']} behind</span>" if r["behind"] else "")
 
 
@@ -715,23 +717,29 @@ def _updates_html(h: Hub, csrf: str, rows: list[dict[str, Any]]) -> str:
     order = sorted(groups.items(), key=lambda kv: (kv[1][0]["behind"], kv[0] == "Unknown", kv[0]))
 
     def level(version: str, members: list[dict[str, Any]]) -> str:
-        return "off" if version == "Unknown" or not newest else "warn" if members[0]["behind"] else "ok"
+        if version == "Unknown" or not newest:
+            return "off"
+        return "ok" if all(m["updated"] or not m["behind"] for m in members) else "warn"
 
     parts = [(f"{version} · {', '.join(m['name'] for m in members)}", len(members), level(version, members))
              for version, members in order]
-    behind = [r for r in android if r["behind"]]
+    behind = [r for r in android if r["behind"] and not r["updated"]]
+    updated = [r for r in android if r["updated"]]
     if not android:
         state = "<p class=dim>No Android TVs yet. Apple TVs update themselves from TestFlight.</p>"
     elif not newest:
         state = ("<div class=dim>No TV build is stored on the hub yet, so it can't tell which TVs are behind. "
                  f"Apple TVs update themselves from TestFlight.</div>{split(parts)}")
     else:
-        line = (f"{len(behind)} of {len(android)} Android TVs are behind." if behind
-                else f"All {len(android)} Android TVs run the newest build.")
+        line = " ".join(x for x in (
+            f"{len(behind)} of {len(android)} Android TVs are behind." if behind else "",
+            f"{len(updated)} updated, waiting to be opened." if updated else "",
+            "" if behind or updated else f"All {len(android)} Android TVs run the newest build.") if x)
         state = (f"<div class=dim>Newest on the hub: <code>{e(newest)}</code> · {e(line)} "
                  f"Apple TVs update themselves from TestFlight.</div>{split(parts)}")
     tvs = h.tv_app.tvs()
-    notes = [(r, tvnights.note(h, r["id"], tvs.get(r["id"]) or {}) or "It gets the new build tonight.") for r in behind]
+    notes = [(r, tvnights.note(h, r["id"], tvs.get(r["id"]) or {}) or "It gets the new build tonight.")
+             for r in behind + updated]
     held = "".join(f"<li><b>{e(r['name'])}</b> ({e(str(r['version']))}): {e(why)}</li>" for r, why in notes)
     if held:
         state += f"<ul class=dim>{held}</ul>"
@@ -890,7 +898,8 @@ def _facts_html(h: Hub, r: dict[str, Any]) -> str:
     if screen:
         port = f" · {screen['input']}" if screen.get("input") else ""
         rows.append(("Plugged into", e(f"{screen['name']}{port}")))
-    late = f" · <span style='color:var(--warn)'>{r['behind']} behind</span>" if r["behind"] else ""
+    late = (" · updated, not opened yet" if r["updated"]
+            else f" · <span style='color:var(--warn)'>{r['behind']} behind</span>" if r["behind"] else "")
     rows.append(("App", f"<code>{e(str(r['version'] or '?'))}</code>{late}"))
     if d.get("android"):
         rows.append(("Android", e(str(d["android"]))))
