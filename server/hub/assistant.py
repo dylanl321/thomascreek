@@ -567,8 +567,9 @@ class Assistant:
         # Devices Home Assistant hasn't put in a room: the app leaves them out, but adults can still ask.
         home = self.hub.home
         if home.visible_areas(s) is None:
+            there = {d["id"] for d in snap.get("devices", [])}
             for eid in home.states:
-                if home.entity_area.get(eid):
+                if home.entity_area.get(eid) or eid in there:
                     continue
                 d = home.device(eid, s)
                 if d is None or (kind and d["kind"] != kind) or (words and not hit(d["name"], d["id"], d["kind"])):

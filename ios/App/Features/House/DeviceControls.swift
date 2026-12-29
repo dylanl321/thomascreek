@@ -393,6 +393,7 @@ struct ClimateCard: View {
                     } label: {
                         Label(Self.modeName(device["hvac"]?.string), systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold))
+                            .lineLimit(1).fixedSize()   // beside two range controls it broke into "Au / t / o"
                     }
                 }
             }

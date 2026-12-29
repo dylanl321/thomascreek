@@ -63,7 +63,7 @@ struct SearchView: View {
                         dismiss()
                         Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(300))
-                            router.show(.apps)
+                            router.showAllApps()
                         }
                     }
                     ForEach(dock) { app in
@@ -610,7 +610,7 @@ enum LocalSearch {
         }
         if store.role != .guest && store.role != .pending {
             for a in AppsStore.shared.searchableItems(store: store) {
-                let s = score(words, a.title, a.detail)
+                let s = score(words, a.title, [a.detail, a.about ?? "", a.keywords ?? ""].joined(separator: " "))
                 if s > 0 {
                     add(SearchItem(id: "screen:\(a.id)", type: "screen", title: a.title, subtitle: a.detail,
                                    score: max(0.5, s - 0.5), deepLink: a.url, verb: "Open", symbol: a.symbol))

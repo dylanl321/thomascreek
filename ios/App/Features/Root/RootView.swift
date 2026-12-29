@@ -285,7 +285,8 @@ struct ToastView: View {
             // Below the View as banner, so its Exit button stays reachable.
             .padding(.top, store.previewing == nil ? 6 : 52)
             .transition(.move(edge: .top).combined(with: .opacity))
-            .onTapGesture { store.toast = nil }
+            // It lies over Back for a moment and says something only: a press goes to what is under it.
+            .allowsHitTesting(false)
         }
     }
 }

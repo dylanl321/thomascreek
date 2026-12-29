@@ -370,6 +370,8 @@ final class HomeStore {
         stream?.stop(); stream = nil
         HubClient.viewAs = person.id
         previewing = person
+        // Nothing of this phone's own person stays up under the other one's name while theirs loads.
+        home = nil; inbox = []; recentEvents = nil
         Router.shared.reset()
         await refreshAll()
         openStream()

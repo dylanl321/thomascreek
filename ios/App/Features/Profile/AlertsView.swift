@@ -116,13 +116,29 @@ final class AlertsModel {
 
     private static let plain = JSONDecoder()
 
+    /// When what is on screen was read, if it is the copy this phone kept: then it can be looked at, not changed.
+    var savedAt: Date?
+
     func load() async {
+        let path = "/v1/alerts", own = HubClient.viewAs == nil    // the copy is this phone's own person's
+        if reply == nil, own { showSaved(path) }
         do {
-            let data = try await HubClient.shared.raw("GET", "/v1/alerts")
+            let data = try await HubClient.shared.raw("GET", path)
             reply = try Self.plain.decode(AlertsReply.self, from: data)
-            error = nil
+            error = nil; savedAt = nil
+            if own { OfflineCache.store(data, path: path) }
             if let d = reply?.devicePrefs { AppSettings.prefs = d }
-        } catch { self.error = error.localizedDescription }
+        } catch HubClient.HubError.cancelled {
+        } catch {
+            self.error = error.localizedDescription
+            if own { showSaved(path) }
+        }
+    }
+
+    private func showSaved(_ path: String) {
+        guard let kept = OfflineCache.load(path: path),
+              let r = try? Self.plain.decode(AlertsReply.self, from: kept.data) else { return }
+        reply = r; savedAt = kept.savedAt
     }
 
     /// Save one change. The screen updates at once; the hub's answer replaces it only on success.
@@ -200,7 +216,14 @@ struct AlertsView: View {
     var body: some View {
         Form {
             if let r = model.reply {
-                content(r)
+                if let at = model.savedAt {
+                    Section {
+                        if let e = model.error { Text(e).foregroundStyle(Theme.warn) }
+                        Text("Your choices from \(at.formatted(date: .abbreviated, time: .shortened)). They can be changed once home answers.")
+                            .font(.footnote).foregroundStyle(Theme.dim)
+                    }
+                }
+                content(r).disabled(model.savedAt != nil)
             } else if let e = model.error {
                 Section { Text(e).foregroundStyle(Theme.dim) }
             } else {
