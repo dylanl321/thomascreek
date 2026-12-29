@@ -61,7 +61,7 @@ class DayCards:
             return {"hide": True}
         now = self._now()
         today = now.date()
-        events = await family._events(today + timedelta(days=1))
+        events = self._real(await family._events(today + timedelta(days=1)))
         day, rows = today, _left(events, today, _minute(now))
         if not rows and now.hour >= 16:
             later = _left(events, today + timedelta(days=1), 0)
@@ -90,15 +90,45 @@ class DayCards:
                 "family": {"meals": week, "today": {"events": [], "dinner": tonight, "dinner_line": line}}}
 
     async def week(self, s: Subject, tile: Row) -> Row:
-        """The next seven days side by side, today first."""
+        """The next seven days side by side, today first: what is special about each, and today only what is to come.
+        Getting up, the bus and bedtime are the same every day, and filled the few lines a day has."""
         family = self.hub.wall_family
         if not family.may(s):
             return {"hide": True}
-        page = await family.calendar(s)
+        now, names = self._now(), self._names()
+        today, minute = now.date().isoformat(), _minute(now)
+
+        def keep(e: Row) -> bool:
+            if wallkids.is_for_school(e, names) or wallkids.is_bedtime(e, names):
+                return False
+            return e["date"] != today or not e["done"] and (e["all_day"] or e["to_min"] > minute)
+
+        page = await family.calendar(s, keep=keep)
         rows = [{**r, "group": x.get("title") if i == 0 else None} for x in page["sections"]
                 for i, r in enumerate(x["card"].get("rows") or [])]
         return {"title": "This week", "line": None if rows else "Nothing on the calendar these seven days",
                 "open": "calendar:", "card": {"rows": rows[:12]}, "family": page["family"]}
+
+    def _names(self) -> list[str]:
+        return [p["name"] for p in self.hub.wall_family._people()]
+
+    def _real(self, events: list[Row]) -> list[Row]:
+        """The calendar without what isn't so: the bus and getting up for it on a day without school, and a bedtime of
+        its own where the house has set one (hub/kidbedtime.py), so that two times never stand beside each other."""
+        names = self._names()
+        school = {d: self.hub.housemode.school_day(date.fromisoformat(d))[0] for d in {e["date"] for e in events}}
+        beds = {r["name"] for r in kidbedtime.kids(self.hub) if r.get("name")}
+
+        def said(e: Row) -> bool:
+            return wallkids.is_bedtime(e, names) and bool(beds) and all(w["name"] in beds for w in e["who"])
+        return [e for e in events if (school[e["date"]] or not wallkids.is_for_school(e, names)) and not said(e)]
+
+    def _few(self, events: list[Row]) -> list[Row]:
+        """For a card with a few lines: where not all of it fits, getting up and the bus make room."""
+        if len(events) < ROWS_MOST:
+            return events
+        names = self._names()
+        return [e for e in events if not wallkids.is_for_school(e, names)] or events
 
     async def _supper(self, s: Subject, now: datetime) -> Row | None:
         """Tonight's dinner as the family's pages say it (`WallMeal` in the app), or None."""
@@ -124,7 +154,7 @@ class DayCards:
         part = wallidle.part_of_day(now)
         today, minute = now.date(), _minute(now)
         try:
-            events: list[Row] | None = await family._events(today + timedelta(days=1))
+            events: list[Row] | None = self._real(await family._events(today + timedelta(days=1)))
         except Unread:
             events = None                   # said nowhere: the board shows what it does know
         dinner_at = hm(self.hub.config.smart.dinner_time, 1095)
@@ -134,8 +164,6 @@ class DayCards:
         except Unread as exc:
             log.info("day board without dinner: %s", type(exc).__name__)
         school, why = self.hub.housemode.school_day(today)
-        if not school:
-            events = events and [e for e in events if e["date"] != today.isoformat() or not wallkids.is_school_bus(e)]
         cards: list[Row] = []
         dinner = self._dinner_card(s, supper, dinner_at, part)
         if part == "evening":
@@ -157,7 +185,7 @@ class DayCards:
                 cards.append(self._child_card(p, left, school, part, s, known=events is not None))
             if others := [e for e in left if not e["who"] or any(w["name"] not in names for w in e["who"])]:
                 cards.append({"kind": "plans", "icon": "📌", "color": TODAY,
-                              "title": "Also today" if children else "Today", "rows": _rows(others)})
+                              "title": "Also today" if children else "Today", "rows": _rows(self._few(others))})
             cards.append(dinner)
             line = await self._morning_line(school, why, minute) if part == "morning" else _next(left, minute)
         cards = cards[:CARDS_MOST]
@@ -185,7 +213,7 @@ class DayCards:
     def _child_card(self, p: Row, left: list[Row], school: bool, part: str,
                     s: Subject, known: bool) -> Row:
         """What one child does today: school or not, what is on for them, and the jobs still open."""
-        rows = _rows([e for e in left if any(w["name"] == p["name"] for w in e["who"])], whose=False)
+        rows = _rows(self._few([e for e in left if any(w["name"] == p["name"] for w in e["who"])]), whose=False)
         jobs = next((x for x in self.hub.wall_family._chores(s) if x["id"] == p["id"]), None)
         if jobs and jobs["items"] and len(rows) < ROWS_MOST:
             n = jobs["left"]
@@ -222,7 +250,10 @@ class DayCards:
 
     def _tomorrow(self, events: list[Row] | None, day: date) -> Row:
         school, _ = self.hub.housemode.school_day(day)
-        rows = _rows(_left(events or [], day, 0))[:2]
+        names = self._names()
+        # "School" says getting up and the bus already; what is special about the day comes first.
+        ahead = [e for e in _left(events or [], day, 0) if not wallkids.is_for_school(e, names)]
+        rows = _rows(ahead)[:2]
         return {"kind": "tomorrow", "icon": "🎒" if school else "🎈", "color": TOMORROW, "title": "Tomorrow",
                 "line": "School" if school else "No school", "rows": rows}
 

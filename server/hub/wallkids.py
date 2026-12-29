@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -45,6 +46,10 @@ ANSWERS = {"coming": "On my way", "soon": "In 5 minutes"}
 # The school bus as the family's calendar names it: "Morning bus", "Afternoon bus home". Never "Bus trip to the zoo".
 _BUS = re.compile(r"((the|school|morning|afternoon|am|pm) )*bus"
                   r"( (home|stop|ride|pick ?up|drop ?off|(to|from) school))*")
+# What every school day and every evening has: getting up and going to bed. "Theo's bedtime" too, never
+# "Bedtime story hour".
+_WAKE = re.compile(r"(wake ?up|waking up|get up|getting up)( (time|for school))*")
+_BED = re.compile(r"(bed ?time|bed|go to bed|going to bed|time for bed|lights out)")
 LITTLE_SCALE = 1.2                  # words for a child who is only starting to read
 
 
@@ -58,6 +63,25 @@ def first(name: Any) -> str:
 
 def is_school_bus(event: dict[str, Any]) -> bool:
     return bool(_BUS.fullmatch(slug(event.get("title")).replace("_", " ")))
+
+
+def _plain(event: dict[str, Any], names: Iterable[str]) -> str:
+    """The title without the family's names: "Theo's bedtime" is "bedtime"."""
+    own = {slug(first(n)) for n in names} | {"kid", "kids", "s"}
+    return " ".join(w for w in slug(event.get("title")).split("_") if w not in own)
+
+
+def is_wake_up(event: dict[str, Any], names: Iterable[str] = ()) -> bool:
+    return bool(_WAKE.fullmatch(_plain(event, names)))
+
+
+def is_bedtime(event: dict[str, Any], names: Iterable[str] = ()) -> bool:
+    return bool(_BED.fullmatch(_plain(event, names)))
+
+
+def is_for_school(event: dict[str, Any], names: Iterable[str] = ()) -> bool:
+    """The bus and getting up for it. The calendar repeats them through every holiday, where they mean nothing."""
+    return bool(_BUS.fullmatch(_plain(event, names))) or is_wake_up(event, names)
 
 
 class WallKids:

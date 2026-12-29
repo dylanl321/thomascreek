@@ -466,3 +466,12 @@ def test_the_house_line_opens_the_3d_house_for_the_grown_ups_only(theo, hub, hom
     kitchen = _get(_tablet(hub, home_client, "Kitchen Wall Tablet", "android-wall"))
     assert "map" in kitchen["opens"]
     assert [t.get("open") for t in kitchen["screen"]["layout"]] == ["map:", "map:"]
+
+
+@pytest.mark.parametrize("title,up,bed", [
+    ("Wake up", True, False), ("Theo wake-up time", True, False), ("Get up for school", True, False),
+    ("Theo's bedtime", False, True), ("Bed time", False, True), ("Bedtime story hour", False, False),
+    ("Bed delivery", False, False), ("Wake up call with the bank", False, False)])
+def test_what_every_day_has(title, up, bed):
+    assert (wallkids.is_wake_up({"title": title}, ["Theo Example"]),
+            wallkids.is_bedtime({"title": title}, ["Theo Example"])) == (up, bed)

@@ -103,7 +103,9 @@ sky, and the tile `day_board` with a greeting and up to four cards. The hub pick
 ```
 
 `kind` is `person, plans, dinner, bed, tomorrow`. A card without an `icon` is about a person: the app draws their face in `color`. A
-row may have `who[{name, color}]`. A calendar or recipe list that doesn't answer leaves its part out. A child's or guest's
+row may have `who[{name, color}]`. A calendar or recipe list that doesn't answer leaves its part out. On a day without
+school the bus and getting up are left out everywhere (the calendar repeats them), and where the house has set a bedtime the calendar's own
+isn't said beside it. A child's or guest's
 device gets `hide`. The night is a dim clock as ever.
 
 ## Ending it

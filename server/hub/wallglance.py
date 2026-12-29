@@ -16,6 +16,7 @@ from .forecast import wear
 from .home import iso
 from .policy import Subject
 from .smart import clock, hm
+from .wallkids import is_for_school
 
 if TYPE_CHECKING:
     from .wallcards import WallCards
@@ -80,8 +81,10 @@ def _out_the_door(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row
 
 def _next_event(hub: Any, s: Subject, now: datetime, fc: Row, events: list[Row]) -> Row | None:
     best: tuple[datetime, Row] | None = None
+    school, _ = hub.housemode.school_day(now.date())
+    names = [str(p["name"]) for p in hub.db.people()]
     for e in events:
-        if e.get("all_day") or e.get("done") or not e.get("title"):
+        if e.get("all_day") or e.get("done") or not e.get("title") or not school and is_for_school(e, names):
             continue
         try:
             at = datetime.fromisoformat(str(e.get("start")).replace("Z", "+00:00"))

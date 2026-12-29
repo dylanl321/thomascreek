@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from .policy import Subject
 from .smart import clock, hm
 from .wallglance import _out_the_door
+from .wallkids import is_for_school
 
 if TYPE_CHECKING:
     from .wallcards import WallCards
@@ -77,9 +78,11 @@ async def _event(cards: "WallCards", s: Subject, now: datetime) -> Row | None:
         return None
     tz = cards.hub.config.hub.timezone
     got = await cards._kept("calendar", 300, 3600, lambda: cards.hub.family_board.calendar(8, tz), "")
+    school, _ = cards.hub.housemode.school_day(now.date())
+    names = [str(p["name"]) for p in cards.hub.db.people()]
     close: list[tuple[datetime, str]] = []
     for e in got.get("events") or []:
-        if e.get("done") or e.get("all_day") or not e.get("title"):
+        if e.get("done") or e.get("all_day") or not e.get("title") or not school and is_for_school(e, names):
             continue
         try:
             at = datetime.fromisoformat(str(e.get("start")).replace("Z", "+00:00"))

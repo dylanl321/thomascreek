@@ -177,3 +177,53 @@ def test_a_screen_someone_changed_stays_and_may_have_its_own_moment_page(tablet,
     assert [t["tile"] for t in now["layout"]] == ["clock"] and now["pages"][0]["name"] != "Get ready"
     with pytest.raises(ws.WallError):
         ws.check_screen("x", {**ws.STARTERS["kitchen"], "moment_pages": ["family_day"]})
+
+
+def _routine(kid):
+    return [e for d in ("2026-12-21", "2026-12-22", "2026-12-23") for e in (
+        _event(d, "Wake up", "06:00", "06:15", kid), _event(d, "Morning bus", "06:58", "07:10", kid),
+        _event(d, "Afternoon bus home", "15:09", "15:30", kid), _event(d, f"{kid}'s bedtime", "19:45", "20:00", kid),
+        _event(d, "Swim lesson", "16:00", "17:00", kid))]
+
+
+@pytest.fixture
+def routine(tablet, hub, people, monkeypatch):
+    """A calendar that repeats the same school day for ever, holidays or not."""
+    async def calendar(days, tz):
+        return {"events": _routine(people["theo"]["name"].split()[0])}
+
+    monkeypatch.setattr(hub.family_board, "calendar", calendar)
+    hub.no_school = {"2026-12-22", "2026-12-23"}
+    monkeypatch.setattr(hub.housemode, "school_day", lambda d: (d.isoformat() not in hub.no_school, "Winter break"))
+    monkeypatch.setattr("hub.kidbedtime.kids", lambda *_: [
+        {"person_id": people["theo"]["id"], "name": people["theo"]["name"].split()[0], "bedtime": "19:30",
+         "label": "7:30 pm", "phase": "day"}])
+    return tablet
+
+
+def test_a_holiday_has_no_bus_and_no_getting_up(routine, hub, monkeypatch):
+    got = _tiles(hub, monkeypatch, routine, "16:30", day="2026-12-21")
+    tomorrow = _cards(got)["tomorrow"]
+    assert tomorrow["line"] == "No school" and [r["name"] for r in tomorrow["rows"]] == ["Swim lesson"]
+    got = _tiles(hub, monkeypatch, routine, "14:30", day="2026-12-22")
+    assert [e["title"] for e in got["plans"]["family"]["today"]["events"]] == ["Swim lesson"]
+    assert "bus" not in str(got["coming_up"]).lower() and "bus" not in str(got["day_board"]).lower()
+    school = _tiles(hub, monkeypatch, routine, "14:30", day="2026-12-21")
+    assert "bus" in str(school["plans"]).lower() and "bus" in str(school["coming_up"]).lower(), "a school day has it"
+
+
+def test_the_week_says_what_is_special_about_a_day(routine, hub, monkeypatch):
+    days = _tiles(hub, monkeypatch, routine, "18:00", day="2026-12-21")["week"]["family"]["calendar"]["days"]
+    assert [[e["title"] for e in d["events"]] for d in days[:3]] == [[], ["Swim lesson"], ["Swim lesson"]]
+    page = routine.client.get("/v1/wall/page?ref=calendar:", headers=routine.h).json()
+    assert len(page["family"]["calendar"]["days"][1]["events"]) == 5, "the calendar itself has everything"
+
+
+def test_one_bedtime_is_said_and_it_is_the_houses(routine, hub, monkeypatch):
+    for at in ("07:20", "18:00"):
+        got = _tiles(hub, monkeypatch, routine, at, day="2026-12-21")
+        assert "7:45" not in str(got["day_board"]) and "7:45" not in str(got["plans"]), at
+    assert "7:30 pm" in str(_cards(got)["bed"])
+    monkeypatch.setattr("hub.kidbedtime.kids", lambda *_: [])
+    got = _tiles(hub, monkeypatch, routine, "18:00", day="2026-12-21")
+    assert "7:45 pm" in str(got["day_board"]), "none set on the hub: the calendar's stands"
