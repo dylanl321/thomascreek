@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import time
+from pathlib import Path
 
 from hub import apps
 from hub.policy import Subject
@@ -110,6 +112,8 @@ def test_url_allowed_enforces_roles_and_entities(hub, people):
     kid = Subject(person_id=people["theo"]["id"], role="child", areas=["theo_room"], at_home=True)
     pending = Subject(person_id=None, role="pending", at_home=True)
 
+    hub.frigate._info = {"front_door": {"enabled": True}}
+
     # Screen URLs
     assert apps.url_allowed(hub, admin, "thomascreek://systems")[0] is True
     assert apps.url_allowed(hub, adult, "thomascreek://systems")[0] is False
@@ -139,3 +143,48 @@ def test_url_allowed_enforces_roles_and_entities(hub, people):
     assert apps.url_allowed(hub, adult, "thomascreek://nas/app/plex")[0] is False
     assert apps.url_allowed(hub, kid, "thomascreek://camera/front_door")[0] is False
     assert apps.url_allowed(hub, adult, "thomascreek://camera/front_door")[0] is True
+
+
+def test_links_only_to_things_that_exist_and_that_this_person_may_see(hub, people):
+    adult = Subject(person_id=people["avery"]["id"], role="adult", at_home=True)
+    for gone in ("room/nope", "rooms/nope", "dollhouse/nope", "camera/nope", "person/nope", "remote/nope"):
+        assert apps.url_allowed(hub, adult, f"thomascreek://{gone}")[0] is False, gone
+    model = next(iter(hub.house_rooms.of()), None)
+    if model:
+        assert apps.url_allowed(hub, adult, f"thomascreek://dollhouse/{model}")[0] is True
+    # A camera kept from one person is not offered to them.
+    hub.frigate._info = {"front_door": {"enabled": True}}
+    assert apps.url_allowed(hub, adult, "thomascreek://camera/front_door")[0] is True
+    adult.denies.append({"action": "camera.view"})
+    assert apps.url_allowed(hub, adult, "thomascreek://camera/front_door")[0] is False
+
+
+def test_what_comes_after_the_screen_is_dropped():
+    assert apps.plain_url("thomascreek://hubweb?code=ABCDEFGH") == "thomascreek://hubweb"
+    assert apps.plain_url("thomascreek://weather#x") == "thomascreek://weather"
+    assert apps.plain_url("thomascreek://room/kitchen") == "thomascreek://room/kitchen"
+
+
+def test_the_dock_is_the_hubs_choice(hub, people, home_client):
+    h = people["phones"]["Dylan"].h
+
+    def dock():
+        return [x["id"] for x in home_client.get("/v1/apps", headers=h).json()["dock"]]
+    first = dock()
+    assert len(first) == apps.DOCK and first[0] in apps.STARTERS
+    for i in range(3):
+        hub.uselog.record(f"person:{people['dylan']['id']}", "app:climate", "press", now=time.time() - i * 60)
+    assert dock() == ["climate"]
+    assert home_client.put("/v1/me/favorites/app/doors", headers=h).status_code == 200
+    assert dock() == ["doors"]
+    kid = home_client.get("/v1/apps", headers=people["phones"]["Theo"].h).json()
+    assert not {x["id"] for x in kid["dock"]} & {"cameras", "doors", "kids-devices"}
+    assert all(x["about"] for g in kid["groups"] for x in g["items"])
+
+
+def test_the_iphone_only_knows_the_ids():
+    """The phone maps its screens to entries of this list and keeps no second list of titles or rules."""
+    swift = (Path(__file__).parents[2] / "ios/App/Features/Apps/AppsView.swift").read_text()
+    catalog = swift.split("enum AppCatalog {", 1)[1].split("\n}\n", 1)[0]
+    ids = re.findall(r'case [^:]+: "([a-z0-9-]+)"', catalog)
+    assert len(ids) > 50 and set(ids) <= set(apps.BY_ID)

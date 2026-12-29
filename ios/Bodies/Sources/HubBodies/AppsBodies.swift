@@ -6,6 +6,8 @@ struct AppsDirectory: Codable, Hashable {
     var pinned: [AppEntry]
     var frequent: [AppEntry]
     var groups: [AppGroup]
+    /// The first few for the dock on Home and "Jump to" in search: pinned, else used most, else the hub's own start.
+    var dock: [AppEntry]?
 }
 
 struct AppGroup: Codable, Hashable, Identifiable {
@@ -17,7 +19,10 @@ struct AppGroup: Codable, Hashable, Identifiable {
 struct AppEntry: Codable, Hashable, Identifiable {
     var id: String
     var title: String
+    /// What the screen shows right now ("2 open"), else what it is for.
     var detail: String
+    /// What it is for, always: shown instead of `detail` when the list is an old one kept on the phone.
+    var about: String?
     var symbol: String
     var url: String
     var group: String

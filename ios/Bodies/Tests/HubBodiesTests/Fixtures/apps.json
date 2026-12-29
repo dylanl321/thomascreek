@@ -1,10 +1,79 @@
 {
+ "dock": [
+  {
+   "about": "Every recipe in Mealie",
+   "detail": "Needs Mealie on the hub page",
+   "group": "kitchen",
+   "id": "recipes",
+   "pinned": false,
+   "symbol": "book.fill",
+   "title": "Recipes",
+   "tone": "warn",
+   "url": "thomascreek://recipes"
+  },
+  {
+   "about": "Pause, more time, schedules",
+   "detail": "Pause, more time, schedules",
+   "group": "family",
+   "id": "kids-devices",
+   "pinned": false,
+   "symbol": "wifi",
+   "title": "Kids' devices",
+   "tone": "off",
+   "url": "thomascreek://kids"
+  },
+  {
+   "about": "Add and tick off",
+   "detail": "Add and tick off",
+   "group": "kitchen",
+   "id": "shopping",
+   "pinned": false,
+   "symbol": "cart.fill",
+   "title": "Shopping list",
+   "tone": "off",
+   "url": "thomascreek://shopping"
+  },
+  {
+   "about": "All cameras and recent events",
+   "detail": "1 live",
+   "group": "house",
+   "id": "cameras",
+   "pinned": false,
+   "symbol": "video.fill",
+   "title": "Cameras",
+   "tone": "ok",
+   "url": "thomascreek://camera"
+  },
+  {
+   "about": "Garage doors and locks",
+   "detail": "All closed",
+   "group": "house",
+   "id": "doors",
+   "pinned": false,
+   "symbol": "door.garage.closed",
+   "title": "Doors and garage",
+   "tone": "off",
+   "url": "thomascreek://doors"
+  },
+  {
+   "about": "Plans, places and packing",
+   "detail": "Plans, places and packing",
+   "group": "family",
+   "id": "trips",
+   "pinned": false,
+   "symbol": "suitcase.rolling.fill",
+   "title": "Trips",
+   "tone": "off",
+   "url": "thomascreek://trips"
+  }
+ ],
  "frequent": [],
  "groups": [
   {
    "id": "house",
    "items": [
     {
+     "about": "Garage doors and locks",
      "detail": "All closed",
      "group": "house",
      "id": "doors",
@@ -15,6 +84,7 @@
      "url": "thomascreek://doors"
     },
     {
+     "about": "All cameras and recent events",
      "detail": "1 live",
      "group": "house",
      "id": "cameras",
@@ -25,6 +95,7 @@
      "url": "thomascreek://camera"
     },
     {
+     "about": "Thermostats and steam shower",
      "detail": "70\u00b0 inside",
      "group": "house",
      "id": "climate",
@@ -35,6 +106,7 @@
      "url": "thomascreek://climate"
     },
     {
+     "about": "Interactive rooms and map",
      "detail": "Interactive rooms and map",
      "group": "house",
      "id": "house3d",
@@ -45,6 +117,7 @@
      "url": "thomascreek://house3d"
     },
     {
+     "about": "Washer, dryer, vacuums and steam",
      "detail": "Washer, dryer, vacuums and steam",
      "group": "house",
      "id": "appliances",
@@ -55,6 +128,7 @@
      "url": "thomascreek://appliances"
     },
     {
+     "about": "Sprinklers and irrigation",
      "detail": "Sprinklers and irrigation",
      "group": "house",
      "id": "outdoor",
@@ -65,6 +139,7 @@
      "url": "thomascreek://outdoor"
     },
     {
+     "about": "3D printers",
      "detail": "Needs the printer's access code, serial and address on the hub page",
      "group": "house",
      "id": "workshop",
@@ -75,6 +150,7 @@
      "url": "thomascreek://workshop"
     },
     {
+     "about": "Saved 3D models to print",
      "detail": "Saved 3D models to print",
      "group": "house",
      "id": "print-library",
@@ -85,6 +161,7 @@
      "url": "thomascreek://workshop/library"
     },
     {
+     "about": "Show, looks and schedule",
      "detail": "Show, looks and schedule",
      "group": "house",
      "id": "holiday",
@@ -95,6 +172,7 @@
      "url": "thomascreek://holiday"
     },
     {
+     "about": "Light controllers and health",
      "detail": "Light controllers and health",
      "group": "house",
      "id": "controllers",
@@ -105,6 +183,7 @@
      "url": "thomascreek://controllers"
     },
     {
+     "about": "The tree's lights",
      "detail": "Twinkle",
      "group": "house",
      "id": "tree",
@@ -115,6 +194,7 @@
      "url": "thomascreek://tree"
     },
     {
+     "about": "Now, hourly, 10 days and radar",
      "detail": "Now, hourly, 10 days and radar",
      "group": "house",
      "id": "weather",
@@ -125,6 +205,7 @@
      "url": "thomascreek://weather"
     },
     {
+     "about": "Lock up and turn things off",
      "detail": "Lock up and turn things off",
      "group": "house",
      "id": "leaving",
@@ -135,6 +216,7 @@
      "url": "thomascreek://leaving"
     },
     {
+     "about": "How the house works, offline",
      "detail": "Fix it, breakers, water",
      "group": "house",
      "id": "house-guide",
@@ -151,6 +233,7 @@
    "id": "watch",
    "items": [
     {
+     "about": "Live TV, shows and movies on a TV",
      "detail": "Live TV, shows and movies on a TV",
      "group": "watch",
      "id": "guide",
@@ -161,6 +244,7 @@
      "url": "thomascreek://guide"
     },
     {
+     "about": "Browse the library to play on a TV",
      "detail": "Browse the library to play on a TV",
      "group": "watch",
      "id": "watch",
@@ -171,6 +255,7 @@
      "url": "thomascreek://watch"
     },
     {
+     "about": "Follow teams and their games",
      "detail": "Follow teams and their games",
      "group": "watch",
      "id": "teams",
@@ -181,6 +266,7 @@
      "url": "thomascreek://teams"
     },
     {
+     "about": "Speakers around the house",
      "detail": "All quiet",
      "group": "watch",
      "id": "music",
@@ -191,6 +277,7 @@
      "url": "thomascreek://music"
     },
     {
+     "about": "Announce on the speakers, call dinner",
      "detail": "Announce on the speakers, call dinner",
      "group": "watch",
      "id": "intercom",
@@ -201,6 +288,7 @@
      "url": "thomascreek://intercom"
     },
     {
+     "about": "Films and shows asked for",
      "detail": "Films and shows asked for",
      "group": "watch",
      "id": "requests",
@@ -211,6 +299,7 @@
      "url": "thomascreek://requests"
     },
     {
+     "about": "Films and shows saved on this phone",
      "detail": "Films and shows saved on this phone",
      "group": "watch",
      "id": "downloads",
@@ -221,6 +310,7 @@
      "url": "thomascreek://downloads"
     },
     {
+     "about": "Ambient scenes and schedules on TVs",
      "detail": "Ambient scenes and schedules on TVs",
      "group": "watch",
      "id": "ambiance",
@@ -231,6 +321,7 @@
      "url": "thomascreek://ambiance"
     },
     {
+     "about": "Doorbell alerts on the TVs",
      "detail": "Doorbell alerts on the TVs",
      "group": "watch",
      "id": "door-tv",
@@ -241,6 +332,7 @@
      "url": "thomascreek://door-tv"
     },
     {
+     "about": "Live TV channel status",
      "detail": "Live TV channel status",
      "group": "watch",
      "id": "channel-health",
@@ -257,6 +349,7 @@
    "id": "kitchen",
    "items": [
     {
+     "about": "Every recipe in Mealie",
      "detail": "Needs Mealie on the hub page",
      "group": "kitchen",
      "id": "recipes",
@@ -267,6 +360,7 @@
      "url": "thomascreek://recipes"
     },
     {
+     "about": "This week's meal plan",
      "detail": "This week's meal plan",
      "group": "kitchen",
      "id": "dinners",
@@ -277,6 +371,7 @@
      "url": "thomascreek://dinners"
     },
     {
+     "about": "Add and tick off",
      "detail": "Add and tick off",
      "group": "kitchen",
      "id": "shopping",
@@ -287,6 +382,7 @@
      "url": "thomascreek://shopping"
     },
     {
+     "about": "Build a grocery list from meals",
      "detail": "Build a grocery list from meals",
      "group": "kitchen",
      "id": "shop-meals",
@@ -297,6 +393,7 @@
      "url": "thomascreek://shoplist"
     },
     {
+     "about": "Ovens and timers",
      "detail": "Ovens and timers",
      "group": "kitchen",
      "id": "kitchen",
@@ -307,6 +404,7 @@
      "url": "thomascreek://kitchen"
     },
     {
+     "about": "Menus, prep and cooking timelines",
      "detail": "Menus, prep and cooking timelines",
      "group": "kitchen",
      "id": "feasts",
@@ -323,6 +421,7 @@
    "id": "family",
    "items": [
     {
+     "about": "Pause, more time, schedules",
      "detail": "Pause, more time, schedules",
      "group": "family",
      "id": "kids-devices",
@@ -333,6 +432,7 @@
      "url": "thomascreek://kids"
     },
     {
+     "about": "What their devices used, in plain words",
      "detail": "What their devices used, in plain words",
      "group": "family",
      "id": "kids-online",
@@ -343,6 +443,7 @@
      "url": "thomascreek://network"
     },
     {
+     "about": "Send shows, see what's on them",
      "detail": "Send shows, see what's on them",
      "group": "family",
      "id": "kids-ipads",
@@ -353,6 +454,7 @@
      "url": "thomascreek://kidsipads"
     },
     {
+     "about": "Channels and videos saved for them",
      "detail": "Add a channel to start",
      "group": "family",
      "id": "youtube",
@@ -363,6 +465,7 @@
      "url": "thomascreek://youtube"
     },
     {
+     "about": "Kids' night screen and bedtimes",
      "detail": "Kids' night screen and bedtimes",
      "group": "family",
      "id": "bedtimes",
@@ -373,6 +476,7 @@
      "url": "thomascreek://bedtimes"
     },
     {
+     "about": "Daily TV time limits and lock",
      "detail": "Daily TV time limits and lock",
      "group": "family",
      "id": "tv-bedtime",
@@ -383,6 +487,7 @@
      "url": "thomascreek://tv-bedtime"
     },
     {
+     "about": "What each child may watch",
      "detail": "What each child may watch",
      "group": "family",
      "id": "ratings",
@@ -393,6 +498,7 @@
      "url": "thomascreek://ratings"
     },
     {
+     "about": "Jobs, stars and rewards",
      "detail": "Jobs, stars and rewards",
      "group": "family",
      "id": "chores",
@@ -403,6 +509,7 @@
      "url": "thomascreek://chores"
     },
     {
+     "about": "The family calendar",
      "detail": "The family calendar",
      "group": "family",
      "id": "calendar",
@@ -413,6 +520,7 @@
      "url": "thomascreek://calendar"
     },
     {
+     "about": "The day's plan for the family",
      "detail": "The day's plan for the family",
      "group": "family",
      "id": "today",
@@ -423,6 +531,7 @@
      "url": "thomascreek://today"
     },
     {
+     "about": "Plans, places and packing",
      "detail": "Plans, places and packing",
      "group": "family",
      "id": "trips",
@@ -433,6 +542,7 @@
      "url": "thomascreek://trips"
     },
     {
+     "about": "Search the house inventory",
      "detail": "Needs Homebox turned on and its password added on the hub page",
      "group": "family",
      "id": "inventory",
@@ -443,6 +553,7 @@
      "url": "thomascreek://inventory"
     },
     {
+     "about": "Let someone in for a while",
      "detail": "Let someone in for a while",
      "group": "family",
      "id": "guests",
@@ -459,6 +570,7 @@
    "id": "systems",
    "items": [
     {
+     "about": "Everything from the last 30 days",
      "detail": "Everything from the last 30 days",
      "group": "systems",
      "id": "inbox",
@@ -469,6 +581,7 @@
      "url": "thomascreek://inbox"
     },
     {
+     "about": "Choose what pings you",
      "detail": "Choose what pings you",
      "group": "systems",
      "id": "alert-settings",
@@ -479,6 +592,7 @@
      "url": "thomascreek://alert-settings"
     },
     {
+     "about": "Daily digest and learned routines",
      "detail": "Daily digest and learned routines",
      "group": "systems",
      "id": "routines",
@@ -489,6 +603,7 @@
      "url": "thomascreek://routines"
     },
     {
+     "about": "Genres and picks for you",
      "detail": "Genres and picks for you",
      "group": "systems",
      "id": "taste",
@@ -499,6 +614,7 @@
      "url": "thomascreek://taste"
     },
     {
+     "about": "Most-used things and quiet offers",
      "detail": "Most-used things and quiet offers",
      "group": "systems",
      "id": "use",
@@ -509,6 +625,7 @@
      "url": "thomascreek://use"
     },
     {
+     "about": "Choose which smart cards appear",
      "detail": "Choose which smart cards appear",
      "group": "systems",
      "id": "suggestions",
@@ -519,6 +636,7 @@
      "url": "thomascreek://suggestions"
     },
     {
+     "about": "Off, when I'm away, or always on",
      "detail": "Off, when I'm away, or always on",
      "group": "systems",
      "id": "vpn",
@@ -529,6 +647,7 @@
      "url": "thomascreek://vpn"
     },
     {
+     "about": "Your name, this device, appearance",
      "detail": "Your name, this device, appearance",
      "group": "systems",
      "id": "profile",
@@ -539,6 +658,7 @@
      "url": "thomascreek://profile"
     },
     {
+     "about": "Add and manage TVs and boxes",
      "detail": "Add and manage TVs and boxes",
      "group": "systems",
      "id": "tv-setup",
@@ -549,6 +669,7 @@
      "url": "thomascreek://tvs"
     },
     {
+     "about": "Install and update on all Android TVs",
      "detail": "Install and update on all Android TVs",
      "group": "systems",
      "id": "tv-fleet",
@@ -559,6 +680,7 @@
      "url": "thomascreek://tvs/fleet"
     },
     {
+     "about": "Sonarr and Radarr queue",
      "detail": "Sonarr and Radarr queue",
      "group": "systems",
      "id": "pipeline",
@@ -569,6 +691,7 @@
      "url": "thomascreek://pipeline"
     },
     {
+     "about": "NAS, apps and services",
      "detail": "NAS, apps and services",
      "group": "systems",
      "id": "systems",
@@ -579,6 +702,7 @@
      "url": "thomascreek://systems"
     },
     {
+     "about": "Pools, drives, alerts and apps",
      "detail": "Pools, drives, alerts and apps",
      "group": "systems",
      "id": "storage",
@@ -589,6 +713,7 @@
      "url": "thomascreek://nas"
     },
     {
+     "about": "Start, stop, restart, logs",
      "detail": "Start, stop, restart, logs",
      "group": "systems",
      "id": "nas-apps",
@@ -599,6 +724,7 @@
      "url": "thomascreek://nas/apps"
     },
     {
+     "about": "Update NAS apps",
      "detail": "Up to date",
      "group": "systems",
      "id": "nas-updates",
@@ -609,6 +735,7 @@
      "url": "thomascreek://nas/updates"
     },
     {
+     "about": "Roles, rooms and devices",
      "detail": "Roles, rooms and devices",
      "group": "systems",
      "id": "people",
@@ -619,6 +746,7 @@
      "url": "thomascreek://people"
     },
     {
+     "about": "WireGuard configs for phones",
      "detail": "WireGuard configs for phones",
      "group": "systems",
      "id": "vpn-pool",
@@ -629,6 +757,7 @@
      "url": "thomascreek://vpnpool"
     },
     {
+     "about": "Who did what",
      "detail": "Who did what",
      "group": "systems",
      "id": "activity",
@@ -639,6 +768,7 @@
      "url": "thomascreek://activity"
     },
     {
+     "about": "Clean up devices and set up rooms",
      "detail": "Clean up devices and set up rooms",
      "group": "systems",
      "id": "hidden-devices",
@@ -649,6 +779,7 @@
      "url": "thomascreek://hidden-devices"
     },
     {
+     "about": "Approve plain names for devices",
      "detail": "Approve plain names for devices",
      "group": "systems",
      "id": "devicenames",
@@ -659,6 +790,7 @@
      "url": "thomascreek://devicenames"
     },
     {
+     "about": "Chores for the house that can wait",
      "detail": "Chores for the house that can wait",
      "group": "systems",
      "id": "upkeep",
@@ -669,6 +801,7 @@
      "url": "thomascreek://upkeep"
     },
     {
+     "about": "Background AI: cards, spend, run log",
      "detail": "Background AI: cards, spend, run log",
      "group": "systems",
      "id": "brain",
@@ -679,6 +812,7 @@
      "url": "thomascreek://brain"
     },
     {
+     "about": "Sign in on a computer to add keys",
      "detail": "Sign in on a computer to add keys",
      "group": "systems",
      "id": "hub-web",

@@ -489,12 +489,12 @@ class Assistant:
         from . import apps
 
         def replace(match: re.Match[str]) -> str:
-            label, url = match.group(1), match.group(2)
+            label, url = match.group(1), apps.plain_url(match.group(2))
             ok, canon, symbol = apps.url_allowed(self.hub, s, url)
             if not ok:
                 return label
             self._add_link(turn, canon or label, url, symbol)
-            return match.group(0)
+            return f"[{label}]({url})"
 
         return MD_LINK.sub(replace, reply)
 
@@ -524,7 +524,7 @@ class Assistant:
             if name == "open_screen":
                 from . import apps
 
-                url = str(inp.get("url") or "").strip()
+                url = apps.plain_url(str(inp.get("url") or "").strip())
                 ok, canon, symbol = apps.url_allowed(self.hub, ctx["subject"], url)
                 if not ok:
                     return {"error": "not allowed for this person"}

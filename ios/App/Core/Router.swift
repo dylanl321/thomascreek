@@ -64,8 +64,8 @@ final class Router {
                 if case .room(let id) = top {
                     AppMetrics.shared.use("room:\(id)")
                 }
-                if let app = AppCatalog.forDestination(top) {
-                    AppMetrics.shared.use("app:\(app.id)", label: app.title)
+                if let id = AppCatalog.id(for: top) {
+                    AppMetrics.shared.use("app:\(id)", label: AppsStore.shared.title(for: id))
                 }
             }
         }
@@ -145,13 +145,32 @@ final class Router {
             return
         }
         if inPlace, let d { go(d); return }
+        guard hasTab(t) else { land(d.map { [$0] } ?? []); return }
         tab = t
         if let d { paths[t] = [d] }
+    }
+
+    /// The tabs `MainTabs` draws for this person. Selecting any other one leaves nothing on screen.
+    private func hasTab(_ t: AppTab) -> Bool {
+        switch HomeStore.shared.role {
+        case .admin, .adult, .tablet: [.home, .house, .media, .family, .apps].contains(t)
+        case .child: [.home, .myRoom, .watch, .chores].contains(t)
+        case .guest: [.home, .space].contains(t)
+        case .pending: true     // also before the hub said who this is: a link that starts the app waits in its tab
+        }
+    }
+
+    /// A link to a tab this person doesn't have (a child's digest lives under Apps, which children don't have): the
+    /// same screens open on Home when they may see them, else just Home.
+    private func land(_ ds: [Destination]) {
+        tab = .home
+        paths[.home] = ds.allSatisfy { allows($0) } ? ds : []
     }
 
     /// Open several screens at once (Weather › an alert), as `show` does for one.
     private func stack(_ t: AppTab, _ ds: [Destination]) {
         if inPlace { paths[tab, default: []] += ds; return }
+        guard hasTab(t) else { land(ds); return }
         tab = t
         paths[t] = ds
     }

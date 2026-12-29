@@ -356,6 +356,12 @@ both with `ETag` / `If-None-Match`. 404 until the files are placed on the NAS.
 
 ## Search
 
+`GET /v1/apps` -> `{pinned, frequent, groups: [{id, title, items}], dock}`: every screen of the house app this person may
+open (`hub/apps.py`, the only list; the phone keeps ids, not titles or rules). An item is `{id, title, detail, about,
+symbol, url, group, tone, pinned}`: `detail` is what it shows right now, `about` what it is for. `dock` is the first six for
+Home and search: pinned, else used most, else the hub's own start. Links in an Ask answer go through the same list: only
+to things that exist and this person may see, and never with anything after `?` or `#`.
+
 `GET /v1/search?q=&types=&limit=8` runs as the caller. Instant sources (rooms, lights and switches, scenes and
 modes, doors and garage, climate, TVs and speakers, ovens, cameras, people, app screens) answer from memory; the
 slower ones (Plex and Jellyseerr, YouTube, Mealie, Frigate events, family calendar, chores, TREK trips, alert

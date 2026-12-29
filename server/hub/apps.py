@@ -7,6 +7,7 @@ the assistant and search may offer. The phone draws what this returns.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -16,6 +17,8 @@ from .policy import Subject
 
 if TYPE_CHECKING:
     from .state import Hub
+
+log = logging.getLogger("hub.apps")
 
 GROUPS: tuple[tuple[str, str], ...] = (
     ("house", "House & Places"),
@@ -212,6 +215,10 @@ APPS: tuple[AppSpec, ...] = (
             "thomascreek://hubweb", "systems", "hub web page admin keys secrets computer", cap="systems"),
 )
 
+# What the dock on Home and "Jump to" in search show until a person has pinned or used anything.
+STARTERS = ("recipes", "kids-devices", "shopping", "cameras", "doors", "trips")
+DOCK = 6
+
 BY_ID: dict[str, AppSpec] = {a.id: a for a in APPS}
 BY_URL: dict[str, AppSpec] = {a.url: a for a in APPS}
 _ALIAS_URLS: dict[str, str] = {
@@ -397,6 +404,7 @@ def directory(hub: "Hub", s: Subject) -> dict[str, Any]:
         try:
             snap = hub.home.snapshot(s)
         except Exception:  # noqa: BLE001 - fall back to static subtitles if the snapshot builder fails
+            log.warning("apps: no live status, the home snapshot failed", exc_info=True)
             snap = {}
 
     pinned_ids = list(hub.settings.favorite_ids(s, "app")) if s.person_id else []
@@ -409,6 +417,7 @@ def directory(hub: "Hub", s: Subject) -> dict[str, Any]:
             "id": spec.id,
             "title": spec.title,
             "detail": detail,
+            "about": spec.detail,
             "symbol": spec.symbol,
             "url": spec.url,
             "group": spec.group,
@@ -437,7 +446,11 @@ def directory(hub: "Hub", s: Subject) -> dict[str, Any]:
             gids = use.order(owner, "app", gids, pins=pinned_ids)
         groups.append({"id": gid, "title": gtitle, "items": [entries[i] for i in gids]})
 
-    return {"pinned": pinned, "frequent": frequent, "groups": groups}
+    # The first few: pinned, else used most, else a starter set filled up from the rest of the list.
+    order = [*STARTERS, *(spec.id for spec in visible)]
+    starters = [entries[aid] for aid in dict.fromkeys(order) if aid in entries]
+    dock = (pinned or frequent or starters)[:DOCK]
+    return {"pinned": pinned, "frequent": frequent, "groups": groups, "dock": dock}
 
 
 def for_search(hub: "Hub", s: Subject) -> list[dict[str, Any]]:
@@ -460,6 +473,12 @@ def assistant_catalog(hub: "Hub", s: Subject) -> str:
     """Compact screen directory for the assistant's `open_screen` tool, filtered to what `s` may open."""
     visible, _ = _visible_specs(hub, s)
     return "\n".join(f"- {spec.title}: {spec.url}  # {spec.detail}" for spec in visible)
+
+
+def plain_url(url: str) -> str:
+    """A link as Ask may offer it: the screen or thing only. Whatever comes after it (`?code=` signs a browser in to
+    the hub page) is for the app's own pushes and QR codes, never for a link a model wrote."""
+    return re.split(r"[?#]", url, maxsplit=1)[0]
 
 
 def url_allowed(hub: "Hub", s: Subject, url: str) -> tuple[bool, str | None, str | None]:
@@ -504,8 +523,15 @@ def url_allowed(hub: "Hub", s: Subject, url: str) -> tuple[bool, str | None, str
                 if vis is not None and rid not in vis:
                     return False, None, None
                 return True, str(home.areas[rid].get("name") or rid), "square.split.2x2"
-            return (True, rid.replace("_", " ").title(), "square.split.2x2") if grown_up else (False, None, None)
-        return (True, rid.replace("_", " ").title(), "cube.transparent") if grown_up else (False, None, None)
+            return False, None, None
+        if not grown_up:
+            return False, None, None
+        if head == "rooms":
+            group = next((g for g in home.snapshot(s).get("groups") or [] if g.get("id") == rid), None)
+            return (True, str(group.get("name") or rid), "square.split.2x2") if group else (False, None, None)
+        if rid not in hub.house_rooms.of():
+            return False, None, None
+        return True, rid.replace("_", " ").title(), "cube.transparent"
     if head == "device" and len(parts) > 1:
         eid = "/".join(parts[1:])
         d = home.device(eid, s)
@@ -517,6 +543,9 @@ def url_allowed(hub: "Hub", s: Subject, url: str) -> tuple[bool, str | None, str
             return False, None, None
         if len(parts) > 1 and head == "camera":
             cid = parts[1]
+            # Only a camera that exists and that this person may see.
+            if cid not in hub.camera_sense.allowed_cameras(s):
+                return False, None, None
             name: str | None = None
             try:
                 from .routes.cameras import camera_list
@@ -539,8 +568,9 @@ def url_allowed(hub: "Hub", s: Subject, url: str) -> tuple[bool, str | None, str
             return False, None, None
         pid = parts[1]
         row = hub.db.one("SELECT name FROM people WHERE id=?", [pid])
-        title = str(row["name"]) if row and row.get("name") else "Person"
-        return True, title, "person.crop.circle"
+        if not row:
+            return False, None, None
+        return True, str(row.get("name") or "Person"), "person.crop.circle"
     if head in ("trip", "trips"):
         if "trips.view" not in caps:
             return False, None, None
@@ -564,7 +594,8 @@ def url_allowed(hub: "Hub", s: Subject, url: str) -> tuple[bool, str | None, str
         d = home.device(eid, s)
         if d is not None:
             return True, str(d.get("name") or "Remote"), "appletvremote.gen4"
-        return (True, "Remote", "appletvremote.gen4") if grown_up else (False, None, None)
+        known = eid in (hub.tv_app.tvs() or {})
+        return (True, "Remote", "appletvremote.gen4") if grown_up and known else (False, None, None)
     if head == "tvs":
         if len(parts) > 1 and parts[1] == "fleet":
             return (True, "Thomas Creek TV fleet", "square.and.arrow.down.on.square") if s.role == "admin" else (

@@ -321,6 +321,17 @@ def test_open_screen_links_and_direct_navigation(hub, home_client, people, ai):
     assert [link["url"] for link in body["links"]] == ["thomascreek://doors"]
 
 
+def test_ask_never_hands_out_a_filled_in_sign_in(hub, home_client, people, ai):
+    ai([
+        [("open_screen", {"url": "thomascreek://hubweb?code=ABCDEFGH", "open_now": True})],
+        "Here is the [hub page](thomascreek://hubweb?code=ABCDEFGH) and the [attic](thomascreek://room/nope).",
+    ])
+    body = ask(home_client, people["phones"]["Dylan"], "open the hub page").json()
+    assert body["open"]["url"] == "thomascreek://hubweb"
+    assert "ABCDEFGH" not in str(body) and "nope" not in str(body)
+    assert "[hub page](thomascreek://hubweb)" in body["reply"] and "the attic." in body["reply"]
+
+
 def test_child_cannot_open_or_receive_disallowed_links(hub, home_client, people, ai):
     fake = ai([
         [("open_screen", {"url": "thomascreek://doors", "open_now": True}),
