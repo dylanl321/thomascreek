@@ -45,7 +45,7 @@ from typing import Any, Iterable
 log = logging.getLogger("hub.uselog")
 
 KV_PREFIX = "use:"
-KINDS = ("device", "room", "camera", "scene", "card", "tv_row", "notify")
+KINDS = ("device", "room", "camera", "scene", "card", "tv_row", "notify", "app")
 EVENTS = ("shown", "press", "dismiss")
 HALF_LIFE_S = 14 * 86400.0
 LEARNED_MIN = 1.5            # decayed presses before something counts as "used"

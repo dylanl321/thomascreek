@@ -1,0 +1,696 @@
+{
+ "frequent": [],
+ "groups": [
+  {
+   "id": "house",
+   "items": [
+    {
+     "detail": "All closed",
+     "group": "house",
+     "id": "doors",
+     "pinned": false,
+     "symbol": "door.garage.closed",
+     "title": "Doors and garage",
+     "tone": "off",
+     "url": "thomascreek://doors"
+    },
+    {
+     "detail": "1 live",
+     "group": "house",
+     "id": "cameras",
+     "pinned": false,
+     "symbol": "video.fill",
+     "title": "Cameras",
+     "tone": "ok",
+     "url": "thomascreek://camera"
+    },
+    {
+     "detail": "70\u00b0 inside",
+     "group": "house",
+     "id": "climate",
+     "pinned": false,
+     "symbol": "thermometer.medium",
+     "title": "Climate",
+     "tone": "ok",
+     "url": "thomascreek://climate"
+    },
+    {
+     "detail": "Interactive rooms and map",
+     "group": "house",
+     "id": "house3d",
+     "pinned": false,
+     "symbol": "cube.transparent",
+     "title": "House in 3D",
+     "tone": "off",
+     "url": "thomascreek://house3d"
+    },
+    {
+     "detail": "Washer, dryer, vacuums and steam",
+     "group": "house",
+     "id": "appliances",
+     "pinned": false,
+     "symbol": "washer.fill",
+     "title": "Appliances",
+     "tone": "off",
+     "url": "thomascreek://appliances"
+    },
+    {
+     "detail": "Sprinklers and irrigation",
+     "group": "house",
+     "id": "outdoor",
+     "pinned": false,
+     "symbol": "drop.fill",
+     "title": "Outdoor",
+     "tone": "off",
+     "url": "thomascreek://outdoor"
+    },
+    {
+     "detail": "Needs the printer's access code, serial and address on the hub page",
+     "group": "house",
+     "id": "workshop",
+     "pinned": false,
+     "symbol": "printer.fill",
+     "title": "Workshop",
+     "tone": "warn",
+     "url": "thomascreek://workshop"
+    },
+    {
+     "detail": "Saved 3D models to print",
+     "group": "house",
+     "id": "print-library",
+     "pinned": false,
+     "symbol": "cube.box.fill",
+     "title": "Print library",
+     "tone": "off",
+     "url": "thomascreek://workshop/library"
+    },
+    {
+     "detail": "Show, looks and schedule",
+     "group": "house",
+     "id": "holiday",
+     "pinned": false,
+     "symbol": "sparkles",
+     "title": "Holiday lights",
+     "tone": "off",
+     "url": "thomascreek://holiday"
+    },
+    {
+     "detail": "Light controllers and health",
+     "group": "house",
+     "id": "controllers",
+     "pinned": false,
+     "symbol": "bolt.horizontal.circle.fill",
+     "title": "Show controllers",
+     "tone": "off",
+     "url": "thomascreek://controllers"
+    },
+    {
+     "detail": "Twinkle",
+     "group": "house",
+     "id": "tree",
+     "pinned": false,
+     "symbol": "tree.fill",
+     "title": "Christmas tree",
+     "tone": "off",
+     "url": "thomascreek://tree"
+    },
+    {
+     "detail": "Now, hourly, 10 days and radar",
+     "group": "house",
+     "id": "weather",
+     "pinned": false,
+     "symbol": "cloud.sun.fill",
+     "title": "Weather",
+     "tone": "off",
+     "url": "thomascreek://weather"
+    },
+    {
+     "detail": "Lock up and turn things off",
+     "group": "house",
+     "id": "leaving",
+     "pinned": false,
+     "symbol": "key.horizontal.fill",
+     "title": "Leaving",
+     "tone": "off",
+     "url": "thomascreek://leaving"
+    },
+    {
+     "detail": "Fix it, breakers, water",
+     "group": "house",
+     "id": "house-guide",
+     "pinned": false,
+     "symbol": "book.pages.fill",
+     "title": "House guide",
+     "tone": "off",
+     "url": "thomascreek://house-guide"
+    }
+   ],
+   "title": "House & Places"
+  },
+  {
+   "id": "watch",
+   "items": [
+    {
+     "detail": "Live TV, shows and movies on a TV",
+     "group": "watch",
+     "id": "guide",
+     "pinned": false,
+     "symbol": "play.tv.fill",
+     "title": "TV guide",
+     "tone": "off",
+     "url": "thomascreek://guide"
+    },
+    {
+     "detail": "Browse the library to play on a TV",
+     "group": "watch",
+     "id": "watch",
+     "pinned": false,
+     "symbol": "film.stack.fill",
+     "title": "Movies and shows",
+     "tone": "off",
+     "url": "thomascreek://watch"
+    },
+    {
+     "detail": "Follow teams and their games",
+     "group": "watch",
+     "id": "teams",
+     "pinned": false,
+     "symbol": "sportscourt.fill",
+     "title": "My teams",
+     "tone": "off",
+     "url": "thomascreek://teams"
+    },
+    {
+     "detail": "All quiet",
+     "group": "watch",
+     "id": "music",
+     "pinned": false,
+     "symbol": "hifispeaker.2.fill",
+     "title": "Music",
+     "tone": "off",
+     "url": "thomascreek://music"
+    },
+    {
+     "detail": "Announce on the speakers, call dinner",
+     "group": "watch",
+     "id": "intercom",
+     "pinned": false,
+     "symbol": "megaphone.fill",
+     "title": "Intercom",
+     "tone": "off",
+     "url": "thomascreek://intercom"
+    },
+    {
+     "detail": "Films and shows asked for",
+     "group": "watch",
+     "id": "requests",
+     "pinned": false,
+     "symbol": "tray.and.arrow.down.fill",
+     "title": "Requests",
+     "tone": "off",
+     "url": "thomascreek://requests"
+    },
+    {
+     "detail": "Films and shows saved on this phone",
+     "group": "watch",
+     "id": "downloads",
+     "pinned": false,
+     "symbol": "arrow.down.circle.fill",
+     "title": "Downloads and storage",
+     "tone": "off",
+     "url": "thomascreek://downloads"
+    },
+    {
+     "detail": "Ambient scenes and schedules on TVs",
+     "group": "watch",
+     "id": "ambiance",
+     "pinned": false,
+     "symbol": "sparkles.tv",
+     "title": "Ambiance",
+     "tone": "off",
+     "url": "thomascreek://ambiance"
+    },
+    {
+     "detail": "Doorbell alerts on the TVs",
+     "group": "watch",
+     "id": "door-tv",
+     "pinned": false,
+     "symbol": "bell.and.waves.left.and.right",
+     "title": "Door on the TV",
+     "tone": "off",
+     "url": "thomascreek://door-tv"
+    },
+    {
+     "detail": "Live TV channel status",
+     "group": "watch",
+     "id": "channel-health",
+     "pinned": false,
+     "symbol": "antenna.radiowaves.left.and.right",
+     "title": "Channel health",
+     "tone": "off",
+     "url": "thomascreek://channel-health"
+    }
+   ],
+   "title": "Watch & Music"
+  },
+  {
+   "id": "kitchen",
+   "items": [
+    {
+     "detail": "Needs Mealie on the hub page",
+     "group": "kitchen",
+     "id": "recipes",
+     "pinned": false,
+     "symbol": "book.fill",
+     "title": "Recipes",
+     "tone": "warn",
+     "url": "thomascreek://recipes"
+    },
+    {
+     "detail": "This week's meal plan",
+     "group": "kitchen",
+     "id": "dinners",
+     "pinned": false,
+     "symbol": "fork.knife",
+     "title": "Dinners",
+     "tone": "off",
+     "url": "thomascreek://dinners"
+    },
+    {
+     "detail": "Add and tick off",
+     "group": "kitchen",
+     "id": "shopping",
+     "pinned": false,
+     "symbol": "cart.fill",
+     "title": "Shopping list",
+     "tone": "off",
+     "url": "thomascreek://shopping"
+    },
+    {
+     "detail": "Build a grocery list from meals",
+     "group": "kitchen",
+     "id": "shop-meals",
+     "pinned": false,
+     "symbol": "list.bullet.clipboard",
+     "title": "Shop for meals",
+     "tone": "off",
+     "url": "thomascreek://shoplist"
+    },
+    {
+     "detail": "Ovens and timers",
+     "group": "kitchen",
+     "id": "kitchen",
+     "pinned": false,
+     "symbol": "oven.fill",
+     "title": "Kitchen",
+     "tone": "off",
+     "url": "thomascreek://kitchen"
+    },
+    {
+     "detail": "Menus, prep and cooking timelines",
+     "group": "kitchen",
+     "id": "feasts",
+     "pinned": false,
+     "symbol": "leaf.fill",
+     "title": "Holiday feasts",
+     "tone": "off",
+     "url": "thomascreek://feasts"
+    }
+   ],
+   "title": "Kitchen & Food"
+  },
+  {
+   "id": "family",
+   "items": [
+    {
+     "detail": "Pause, more time, schedules",
+     "group": "family",
+     "id": "kids-devices",
+     "pinned": false,
+     "symbol": "wifi",
+     "title": "Kids' devices",
+     "tone": "off",
+     "url": "thomascreek://kids"
+    },
+    {
+     "detail": "What their devices used, in plain words",
+     "group": "family",
+     "id": "kids-online",
+     "pinned": false,
+     "symbol": "network",
+     "title": "Kids online",
+     "tone": "off",
+     "url": "thomascreek://network"
+    },
+    {
+     "detail": "Send shows, see what's on them",
+     "group": "family",
+     "id": "kids-ipads",
+     "pinned": false,
+     "symbol": "ipad.and.arrow.forward",
+     "title": "Kids' iPads",
+     "tone": "off",
+     "url": "thomascreek://kidsipads"
+    },
+    {
+     "detail": "Add a channel to start",
+     "group": "family",
+     "id": "youtube",
+     "pinned": false,
+     "symbol": "play.rectangle.fill",
+     "title": "YouTube for the kids",
+     "tone": "off",
+     "url": "thomascreek://youtube"
+    },
+    {
+     "detail": "Kids' night screen and bedtimes",
+     "group": "family",
+     "id": "bedtimes",
+     "pinned": false,
+     "symbol": "moon.stars.fill",
+     "title": "Bedtimes",
+     "tone": "off",
+     "url": "thomascreek://bedtimes"
+    },
+    {
+     "detail": "Daily TV time limits and lock",
+     "group": "family",
+     "id": "tv-bedtime",
+     "pinned": false,
+     "symbol": "tv.and.mediabox",
+     "title": "Kids' TV",
+     "tone": "off",
+     "url": "thomascreek://tv-bedtime"
+    },
+    {
+     "detail": "What each child may watch",
+     "group": "family",
+     "id": "ratings",
+     "pinned": false,
+     "symbol": "checkmark.shield.fill",
+     "title": "Kids' ratings",
+     "tone": "off",
+     "url": "thomascreek://ratings"
+    },
+    {
+     "detail": "Jobs, stars and rewards",
+     "group": "family",
+     "id": "chores",
+     "pinned": false,
+     "symbol": "star.fill",
+     "title": "Chores",
+     "tone": "off",
+     "url": "thomascreek://chores"
+    },
+    {
+     "detail": "The family calendar",
+     "group": "family",
+     "id": "calendar",
+     "pinned": false,
+     "symbol": "calendar",
+     "title": "Calendar",
+     "tone": "off",
+     "url": "thomascreek://calendar"
+    },
+    {
+     "detail": "The day's plan for the family",
+     "group": "family",
+     "id": "today",
+     "pinned": false,
+     "symbol": "sun.max.fill",
+     "title": "Today",
+     "tone": "off",
+     "url": "thomascreek://today"
+    },
+    {
+     "detail": "Plans, places and packing",
+     "group": "family",
+     "id": "trips",
+     "pinned": false,
+     "symbol": "suitcase.rolling.fill",
+     "title": "Trips",
+     "tone": "off",
+     "url": "thomascreek://trips"
+    },
+    {
+     "detail": "Needs Homebox turned on and its password added on the hub page",
+     "group": "family",
+     "id": "inventory",
+     "pinned": false,
+     "symbol": "shippingbox.fill",
+     "title": "Where things are",
+     "tone": "warn",
+     "url": "thomascreek://inventory"
+    },
+    {
+     "detail": "Let someone in for a while",
+     "group": "family",
+     "id": "guests",
+     "pinned": false,
+     "symbol": "ticket.fill",
+     "title": "Guest passes",
+     "tone": "off",
+     "url": "thomascreek://guests"
+    }
+   ],
+   "title": "Kids & Family"
+  },
+  {
+   "id": "systems",
+   "items": [
+    {
+     "detail": "Everything from the last 30 days",
+     "group": "systems",
+     "id": "inbox",
+     "pinned": false,
+     "symbol": "bell.badge.fill",
+     "title": "Inbox and alert history",
+     "tone": "off",
+     "url": "thomascreek://inbox"
+    },
+    {
+     "detail": "Choose what pings you",
+     "group": "systems",
+     "id": "alert-settings",
+     "pinned": false,
+     "symbol": "bell.badge",
+     "title": "Alert settings",
+     "tone": "off",
+     "url": "thomascreek://alert-settings"
+    },
+    {
+     "detail": "Daily digest and learned routines",
+     "group": "systems",
+     "id": "routines",
+     "pinned": false,
+     "symbol": "wand.and.stars",
+     "title": "Digest and routines",
+     "tone": "off",
+     "url": "thomascreek://routines"
+    },
+    {
+     "detail": "Genres and picks for you",
+     "group": "systems",
+     "id": "taste",
+     "pinned": false,
+     "symbol": "heart.text.square",
+     "title": "What you like to watch",
+     "tone": "off",
+     "url": "thomascreek://taste"
+    },
+    {
+     "detail": "Most-used things and quiet offers",
+     "group": "systems",
+     "id": "use",
+     "pinned": false,
+     "symbol": "hand.tap",
+     "title": "What the house learned",
+     "tone": "off",
+     "url": "thomascreek://use"
+    },
+    {
+     "detail": "Choose which smart cards appear",
+     "group": "systems",
+     "id": "suggestions",
+     "pinned": false,
+     "symbol": "sparkles.rectangle.stack",
+     "title": "Suggestions on Home",
+     "tone": "off",
+     "url": "thomascreek://suggestions"
+    },
+    {
+     "detail": "Off, when I'm away, or always on",
+     "group": "systems",
+     "id": "vpn",
+     "pinned": false,
+     "symbol": "lock.shield.fill",
+     "title": "Away from home",
+     "tone": "off",
+     "url": "thomascreek://vpn"
+    },
+    {
+     "detail": "Your name, this device, appearance",
+     "group": "systems",
+     "id": "profile",
+     "pinned": false,
+     "symbol": "person.crop.circle",
+     "title": "Profile",
+     "tone": "off",
+     "url": "thomascreek://profile"
+    },
+    {
+     "detail": "Add and manage TVs and boxes",
+     "group": "systems",
+     "id": "tv-setup",
+     "pinned": false,
+     "symbol": "tv.badge.wifi",
+     "title": "TVs and remotes",
+     "tone": "off",
+     "url": "thomascreek://tvs"
+    },
+    {
+     "detail": "Install and update on all Android TVs",
+     "group": "systems",
+     "id": "tv-fleet",
+     "pinned": false,
+     "symbol": "square.and.arrow.down.on.square",
+     "title": "Thomas Creek TV fleet",
+     "tone": "off",
+     "url": "thomascreek://tvs/fleet"
+    },
+    {
+     "detail": "Sonarr and Radarr queue",
+     "group": "systems",
+     "id": "pipeline",
+     "pinned": false,
+     "symbol": "arrow.down.doc.fill",
+     "title": "Downloads in progress",
+     "tone": "off",
+     "url": "thomascreek://pipeline"
+    },
+    {
+     "detail": "NAS, apps and services",
+     "group": "systems",
+     "id": "systems",
+     "pinned": false,
+     "symbol": "server.rack",
+     "title": "Systems",
+     "tone": "off",
+     "url": "thomascreek://systems"
+    },
+    {
+     "detail": "Pools, drives, alerts and apps",
+     "group": "systems",
+     "id": "storage",
+     "pinned": false,
+     "symbol": "externaldrive.fill.badge.checkmark",
+     "title": "NAS and apps",
+     "tone": "off",
+     "url": "thomascreek://nas"
+    },
+    {
+     "detail": "Start, stop, restart, logs",
+     "group": "systems",
+     "id": "nas-apps",
+     "pinned": false,
+     "symbol": "shippingbox.and.arrow.backward.fill",
+     "title": "NAS apps",
+     "tone": "off",
+     "url": "thomascreek://nas/apps"
+    },
+    {
+     "detail": "Up to date",
+     "group": "systems",
+     "id": "nas-updates",
+     "pinned": false,
+     "symbol": "arrow.triangle.2.circlepath.circle.fill",
+     "title": "App updates",
+     "tone": "off",
+     "url": "thomascreek://nas/updates"
+    },
+    {
+     "detail": "Roles, rooms and devices",
+     "group": "systems",
+     "id": "people",
+     "pinned": false,
+     "symbol": "person.2.badge.key.fill",
+     "title": "People and phones",
+     "tone": "off",
+     "url": "thomascreek://people"
+    },
+    {
+     "detail": "WireGuard configs for phones",
+     "group": "systems",
+     "id": "vpn-pool",
+     "pinned": false,
+     "symbol": "key.fill",
+     "title": "VPN configs",
+     "tone": "off",
+     "url": "thomascreek://vpnpool"
+    },
+    {
+     "detail": "Who did what",
+     "group": "systems",
+     "id": "activity",
+     "pinned": false,
+     "symbol": "clock.arrow.circlepath",
+     "title": "Activity",
+     "tone": "off",
+     "url": "thomascreek://activity"
+    },
+    {
+     "detail": "Clean up devices and set up rooms",
+     "group": "systems",
+     "id": "hidden-devices",
+     "pinned": false,
+     "symbol": "eye.slash",
+     "title": "Hidden devices",
+     "tone": "off",
+     "url": "thomascreek://hidden-devices"
+    },
+    {
+     "detail": "Approve plain names for devices",
+     "group": "systems",
+     "id": "devicenames",
+     "pinned": false,
+     "symbol": "character.cursor.ibeam",
+     "title": "Device names",
+     "tone": "off",
+     "url": "thomascreek://devicenames"
+    },
+    {
+     "detail": "Chores for the house that can wait",
+     "group": "systems",
+     "id": "upkeep",
+     "pinned": false,
+     "symbol": "wrench.and.screwdriver.fill",
+     "title": "House upkeep",
+     "tone": "off",
+     "url": "thomascreek://upkeep"
+    },
+    {
+     "detail": "Background AI: cards, spend, run log",
+     "group": "systems",
+     "id": "brain",
+     "pinned": false,
+     "symbol": "sparkles",
+     "title": "House brain",
+     "tone": "off",
+     "url": "thomascreek://brain"
+    },
+    {
+     "detail": "Sign in on a computer to add keys",
+     "group": "systems",
+     "id": "hub-web",
+     "pinned": false,
+     "symbol": "globe",
+     "title": "Hub web page",
+     "tone": "off",
+     "url": "thomascreek://hubweb"
+    }
+   ],
+   "title": "You & Systems"
+  }
+ ],
+ "pinned": []
+}

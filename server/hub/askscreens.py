@@ -134,9 +134,13 @@ class Screens:
         elif kind in ("tvDetail", "remote", "houseRemote") and ref:
             out += self._tv(s, ref)
         elif kind in ("watch", "tvGuide", "music", "kidsIPads") or tab in ("media", "watch"):
-            out += ([_ask("Put on something for me to watch"), _ask("What's my show called?")] if kid
-                    else [_ask("What's on TV the kids can watch?"), _ask("What's playing in the house right now?"),
-                          _ask("Find a family movie for tonight")])
+            if kid:
+                out += [_ask("Put on something for me to watch"), _ask("What's my show called?")]
+            else:
+                out += [_ask("What's on TV the kids can watch?"), _ask("Find a family movie for tonight"),
+                        _open("TV guide", "thomascreek://guide"), _open("My teams", "thomascreek://teams")]
+                if has(s, "media.request"):
+                    out.append(_open("Requests", "thomascreek://requests"))
         elif kind in ("requests", "pipeline", "askMedia", "mediaRequest"):
             out += [_ask("Has my request finished downloading?"), _ask("Request the new season of our show")]
         elif kind == "outdoor":
@@ -158,6 +162,34 @@ class Screens:
         elif kid and kind in ("", "myRoom") and tab in ("myroom", "home"):
             out += [_ask("Make my room lights purple"), _ask("What chores do I have left?"),
                     _ask("Can I have more iPad time?")]
+        elif not kind and tab == "house" and not kid:
+            if has(s, "doors"):
+                out.append(_open("Doors", "thomascreek://doors"))
+            if has(s, "cameras"):
+                out.append(_open("Cameras", "thomascreek://camera"))
+            if has(s, "climate.all"):
+                out.append(_open("Climate", "thomascreek://climate"))
+            out.append(_open("All apps", "thomascreek://apps"))
+        elif not kind and tab == "family" and not kid:
+            if has(s, "family.view"):
+                out.append(_open("Recipes", "thomascreek://recipes"))
+            if has(s, "shopping.add"):
+                out.append(_open("Shopping list", "thomascreek://shopping"))
+            if has(s, "network.manage"):
+                out.append(_open("Kids' devices", "thomascreek://kids"))
+            out.append(_open("All apps", "thomascreek://apps"))
+        elif not kind and tab == "apps" and not kid:
+            if has(s, "family.view"):
+                out.append(_open("Recipes", "thomascreek://recipes"))
+            if has(s, "network.manage"):
+                out.append(_open("Kids' devices", "thomascreek://kids"))
+            if has(s, "cameras"):
+                out.append(_open("Cameras", "thomascreek://camera"))
+            if has(s, "systems"):
+                out.append(_open("Systems", "thomascreek://systems"))
+        elif not kind and tab == "home" and not kid:
+            out += self._general(s, kid, hour)[:3]
+            out.append(_open("All apps", "thomascreek://apps"))
 
         # Every screen gets something: the time of day picks the general ones.
         if len(out) < 3:

@@ -13,7 +13,7 @@ def test_settings_start_from_defaults_and_follow_the_person(hub, people, home_cl
     assert body["version"] == 0
     assert body["settings"]["downloads.cellular"] is False and body["settings"]["appearance"] == "system"
     assert set(body["favorites"]) == {"room", "device", "camera", "mode", "media", "recipe", "youtube",
-                                      "channel", "title"}
+                                      "channel", "title", "app"}
 
     r = home_client.patch("/v1/me/settings", headers=dylan.h,
                           json={"changes": {"downloads.cellular": True, "home.order": ["favorites", "cameras", "rightnow"]}})
@@ -86,10 +86,22 @@ def test_children_can_only_star_what_they_can_use(people, home_client):
     h = people["phones"]["Theo"].h
     assert home_client.put("/v1/me/favorites/device/light.theo_room", headers=h).status_code == 200
     assert home_client.put("/v1/me/favorites/room/theo_room", headers=h).status_code == 200
-    for path in ("device/lock.front_door", "device/cover.large_garage", "camera/driveway", "room/garage"):
+    for path in ("device/lock.front_door", "device/cover.large_garage", "camera/driveway", "room/garage", "app/doors"):
         r = home_client.put(f"/v1/me/favorites/{path}", headers=h)
         assert r.status_code == 403, path
         assert r.json()["error"] == "not_allowed"
+
+
+def test_app_favorites_pin_and_reorder(people, home_client):
+    h = people["phones"]["Dylan"].h
+    assert home_client.put("/v1/me/favorites/app/recipes", headers=h,
+                           json={"title": "Recipes", "image": "book.fill"}).status_code == 200
+    assert home_client.put("/v1/me/favorites/app/doors", headers=h,
+                           json={"title": "Doors and garage", "image": "door.garage.closed"}).status_code == 200
+    r = home_client.post("/v1/me/favorites/app/order", headers=h, json={"ids": ["doors", "recipes"]})
+    assert r.status_code == 200
+    assert [f["id"] for f in r.json()["favorites"]["app"]] == ["doors", "recipes"]
+    assert home_client.put("/v1/me/favorites/app/not-a-real-app", headers=h).status_code == 403
 
 
 def test_room_stars_are_per_person_and_seeded_from_config(hub, people, home_client):

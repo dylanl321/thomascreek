@@ -145,7 +145,7 @@ class McpServer:
     def tools(self, app: Any, s: "Subject") -> list[dict[str, Any]]:
         out = []
         for t in self.hub.assistant.tools(app, s):
-            if t["name"] == "after_confirm":  # the app's confirm cards; here approvals are asked on the iPhone
+            if t["name"] in ("after_confirm", "open_screen"):  # app UI tools; approvals go to the iPhone
                 continue
             desc = t["description"].replace("as this person", "as the person this connection belongs to")
             out.append({"name": t["name"], "description": desc, "inputSchema": t["input_schema"]})
@@ -156,6 +156,8 @@ class McpServer:
         s: Subject = who["subject"]
         if name == "approval":
             out = self.approval_status(s, str(args.get("id") or ""))
+        elif name in ("after_confirm", "open_screen"):
+            out = {"error": f"Unknown tool {name}"}
         else:
             if name == "act":
                 held = await self._secure_act(who, args)

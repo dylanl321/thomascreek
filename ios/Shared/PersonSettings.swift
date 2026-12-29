@@ -2,7 +2,7 @@ import Foundation
 
 /// What can be starred. The hub checks each star against the person's role.
 enum FavoriteKind: String, CaseIterable, Codable, Hashable {
-    case room, device, camera, mode, media, recipe, youtube
+    case room, device, camera, mode, media, recipe, youtube, app
 }
 
 /// One favorite. `title`, `subtitle` and `image` let a screen or widget draw it without another fetch.

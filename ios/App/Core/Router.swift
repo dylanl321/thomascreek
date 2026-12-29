@@ -2,7 +2,7 @@ import SwiftUI
 import Observation
 
 enum AppTab: String, Hashable {
-    case home, house, media, family, systems
+    case home, house, media, family, apps, systems
     case myRoom, watch, chores          // children
     case space                          // guests
 }
@@ -43,6 +43,8 @@ enum Destination: Hashable {
     case weatherPlace(String)
     /// One device on its own page, and one person (the web of links: anything mentioned opens).
     case device(String), person(String)
+    /// Previously buried Profile sub-screens, now deep-linkable and pinnable.
+    case doorAlerts, channelHealth, tvBedtime, ambiance, alertSettings, routines, taste, learnedUse, homeSuggestions
 }
 
 @MainActor
@@ -58,8 +60,13 @@ final class Router {
             AppMetrics.shared.screen(String(describing: top))
             // A room opened (not one come back to with Back): the house learns which rooms this person uses.
             // Cameras are learned on the hub when a stream opens.
-            if (paths[tab]?.count ?? 0) > (oldValue[tab]?.count ?? 0), case .room(let id) = top {
-                AppMetrics.shared.use("room:\(id)")
+            if (paths[tab]?.count ?? 0) > (oldValue[tab]?.count ?? 0) {
+                if case .room(let id) = top {
+                    AppMetrics.shared.use("room:\(id)")
+                }
+                if let app = AppCatalog.forDestination(top) {
+                    AppMetrics.shared.use("app:\(app.id)", label: app.title)
+                }
             }
         }
     }
@@ -131,8 +138,12 @@ final class Router {
     /// Switch tab (and optionally open a screen there). While following a link in place, the screen
     /// opens on top of the current one instead, so Back returns to where the person tapped.
     func show(_ t: AppTab, _ d: Destination? = nil) {
-        // The Now layout has no Systems tab: House upkeep opens on Now instead.
-        if t == .systems, NowLayout.on { stack(.home, [.systems] + (d.map { [$0] } ?? [])); return }
+        // Systems lives under the universal Apps tab (and the top-bar wrench).
+        if t == .systems {
+            let tail = d.map { $0 == .systems ? [] : [$0] } ?? []
+            stack(.apps, [.systems] + tail)
+            return
+        }
         if inPlace, let d { go(d); return }
         tab = t
         if let d { paths[t] = [d] }
@@ -147,9 +158,9 @@ final class Router {
 
     private var inPlace = false
 
-    /// Screens under Systems: on the Systems tab, or on Now under House upkeep in the Now layout.
+    /// Screens under Systems: on the Apps tab under Systems.
     private func openSystems(_ ds: [Destination]) {
-        if NowLayout.on { stack(.home, [.systems] + ds) } else { paths[.systems] = ds; tab = .systems }
+        stack(.apps, [.systems] + ds)
     }
 
     /// Follow a reference the person tapped (a temperature, a device, a person…): open it on top of
@@ -198,6 +209,8 @@ final class Router {
         case .calendar, .shopping, .inventory, .chores: return !kid && store.role != .guest
         case .kidNet: return me?.can(.networkManage) == true
         case .netActivity: return store.role == .admin || store.role == .adult
+        case .doorAlerts, .channelHealth, .tvBedtime, .ambiance: return store.role.isGrownUp
+        case .alertSettings, .routines, .taste, .learnedUse, .homeSuggestions: return store.role != .guest && store.role != .pending
         default: return !kid && store.role != .guest
         }
     }
@@ -234,10 +247,24 @@ final class Router {
             if parts.first == "talk" { Task { await AssistantModel.shared.startListening(screen: screenName) } }
         case "show", "lights", "holiday": kid ? show(.home, .holiday) : show(.house, .holiday)
         case "tree", "christmas-tree": kid ? show(.home, .tree) : show(.house, .tree)
-        case "guide", "house-guide": if !kid { show(.house, .houseGuide(parts.count > 1 ? parts[1] : "")) }
+        case "house-guide": if !kid { show(.house, .houseGuide(parts.count > 1 ? parts[1] : "")) }
         case "house3d": show(.house, .house3D)
         case "controllers": show(.house, .holidayControllers)
         case "alerts", "inbox": showInbox = true
+        case "apps", "all": show(kid ? .home : .apps)
+        case "watch": kid ? show(.watch) : show(.media, .watch)
+        case "appliances": if !kid { show(.house, .appliances) }
+        case "outdoor", "irrigation": if !kid { show(.house, .outdoor) }
+        case "hidden-devices": if role == .admin { show(.house, .hiddenDevices) }
+        case "ambiance": if role.isGrownUp { show(.media, .ambiance) }
+        case "door-tv": if role.isGrownUp { show(.media, .doorAlerts) }
+        case "channel-health": if role.isGrownUp { show(.media, .channelHealth) }
+        case "tv-bedtime": if role.isGrownUp { show(.family, .tvBedtime) }
+        case "alert-settings": if role != .guest && role != .pending { show(.apps, .alertSettings) }
+        case "routines", "digest": if role != .guest && role != .pending { show(.apps, .routines) }
+        case "taste": if role != .guest && role != .pending { show(.apps, .taste) }
+        case "use": if role != .guest && role != .pending { show(.apps, .learnedUse) }
+        case "suggestions": if role != .guest && role != .pending { show(.apps, .homeSuggestions) }
         case "room": if parts.count > 1 { kid ? show(.myRoom) : show(.house, .room(parts[1])) }
         case "rooms": if parts.count > 1 { kid ? show(.myRoom) : show(.house, .roomGroup(parts[1])) }
         case "dollhouse", "living-room", "livingroom":
@@ -263,11 +290,11 @@ final class Router {
             let tab: AppTab = kid ? .home : .family
             show(tab, id.map { Destination.trip($0) } ?? (kid ? nil : Destination.trips))
         case "requests": kid ? show(.watch) : show(.media, .requests)
-        case "guide": show(kid ? .watch : .media, .tvGuide)
+        case "guide", "tv-guide": show(kid ? .watch : .media, .tvGuide)
         case "media":
             // thomascreek://media/requests/123 (the "ready to watch" push), thomascreek://media/ask
             let t: AppTab = kid ? .watch : .media
-            if parts.count > 2, parts[1] == "requests" { tab = t; paths[t] = (kid ? [] : [.requests]) + [.mediaRequest(parts[2])] }
+            if parts.count > 2, parts[1] == "requests" { stack(t, (kid ? [] : [.requests]) + [.mediaRequest(parts[2])]) }
             else if parts.count > 1, parts[1] == "requests" { kid ? show(.watch) : show(.media, .requests) }
             else if parts.count > 1, parts[1] == "ask" { show(t, .askMedia) }
             else { show(t) }
@@ -289,7 +316,7 @@ final class Router {
             }
         case "people", "devices": show(role == .admin ? .systems : .home, role == .admin ? .people : nil); if role != .admin { showProfile = true }
         case "activity": show(.systems, .activity)
-        case "settings", "profile", "routines", "digest": showProfile = true
+        case "settings", "profile": showProfile = true
         case "vpn": if !kid { showVPN = true }
         case "favorites", "edit-home": if !kid { show(.home) }; showEditHome = true
         case "view-as": if role == .admin { showProfile = true }
@@ -300,9 +327,9 @@ final class Router {
             if parts.count > 2, parts[2] == "move" {
                 moveFrom = MoveRequest(id: parts[1])
             } else if role == .admin, parts.count > 1, parts[1] == "fleet" {
-                tab = .media; paths[.media] = [.tvSetup, .tvFleet]
+                stack(.media, [.tvSetup, .tvFleet])
             } else if role == .admin || role == .adult {
-                if parts.count > 1 { tab = .media; paths[.media] = [.tvSetup, .tvDetail(parts[1])] } else { show(.media, .tvSetup) }
+                if parts.count > 1 { stack(.media, [.tvSetup, .tvDetail(parts[1])]) } else { show(.media, .tvSetup) }
             } else { show(.home) }
         case "play":
             // thomascreek://play?kind=episode&episode_id=…&series_id=…&title=… (the hub's "New for you" card).
@@ -317,14 +344,18 @@ final class Router {
                 show(kid ? .watch : .media, .tvSeries(series))
             }
         case "tv":
-            // thomascreek://tv/{code}: the QR on a TV that is waiting to be approved.
-            let code = parts.count > 1 ? parts[1] : ""
-            if !code.isEmpty { tvApprove = code }
+            // thomascreek://tv/fleet (from tvfleet alerts), or thomascreek://tv/{code} (approval QR).
+            if parts.count > 1, parts[1] == "fleet" {
+                if role == .admin { stack(.media, [.tvSetup, .tvFleet]) }
+            } else {
+                let code = parts.count > 1 ? parts[1] : ""
+                if !code.isEmpty { tvApprove = code }
+            }
         case "remote": if parts.count > 1, !kid { show(.media, .remote(parts[1])) } else if kid { show(.myRoom) }
         case "climate":
             // thomascreek://climate, /climate/<entity_id> (one thermostat's history)
             if parts.count > 1, parts[1].hasPrefix("climate.") {
-                if kid { show(.myRoom, .climateHistory(parts[1])) } else { tab = .house; paths[.house] = [.climate, .climateHistory(parts[1])] }
+                if kid { show(.myRoom, .climateHistory(parts[1])) } else { stack(.house, [.climate, .climateHistory(parts[1])]) }
             } else { kid ? show(.myRoom) : show(.house, .climate) }
         case "music": if !kid { show(.media, .music) }
         case "sport", "teams": kid ? show(.watch, .myTeams) : show(.media, .myTeams)   // sport/game/<id> from a game alert

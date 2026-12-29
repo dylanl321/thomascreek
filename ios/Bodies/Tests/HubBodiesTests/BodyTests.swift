@@ -29,6 +29,7 @@ final class BodyTests: XCTestCase {
         "house_guide": { try self.decoder.decode(HouseGuideList.self, from: $0) },
         "house_rooms": { try self.decoder.decode(HouseRoomList.self, from: $0) },
         "places": { try self.decoder.decode(PlacesBody.self, from: $0) },
+        "apps": { try self.decoder.decode(AppsDirectory.self, from: $0) },
         "smart": { try self.decoder.decode(SmartList.self, from: $0) },
         "inbox": { try self.decoder.decode(InboxList.self, from: $0) },
         "activity": { try self.decoder.decode(ActivityList.self, from: $0) },
