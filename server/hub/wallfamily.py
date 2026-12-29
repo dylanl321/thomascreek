@@ -406,7 +406,7 @@ class FamilyPages:
             sections += [{"card": {"rows": head}},
                          {"title": "To do today", "line": mine["line"], "card": {"rows": mine["items"]}}]
         try:
-            events = [e for e in await self._events(today + timedelta(days=NEAR_DAYS - 1))
+            events = [e for e in self.cards._real(await self._events(today + timedelta(days=NEAR_DAYS - 1)))
                       if any(w["name"] == p["name"] for w in e["who"])]
             own["days"] = self._days(events, today)
             sections.append({"title": "This week", "side": bool(mine), "line": None if events else "Nothing planned",

@@ -227,3 +227,11 @@ def test_one_bedtime_is_said_and_it_is_the_houses(routine, hub, monkeypatch):
     monkeypatch.setattr("hub.kidbedtime.kids", lambda *_: [])
     got = _tiles(hub, monkeypatch, routine, "18:00", day="2026-12-21")
     assert "7:45 pm" in str(got["day_board"]), "none set on the hub: the calendar's stands"
+
+
+def test_a_childs_own_page_says_the_same_as_the_overview(routine, hub, people, monkeypatch):
+    _tiles(hub, monkeypatch, routine, "07:20", day="2026-12-21")
+    page = routine.client.get(f"/v1/wall/page?ref=person:{people['theo']['id']}", headers=routine.h).json()
+    days = {d["date"]: [e["title"] for e in d["events"]] for d in page["family"]["person"]["days"]}
+    assert days["2026-12-21"] == ["Wake up", "Morning bus", "Afternoon bus home", "Swim lesson"]
+    assert days["2026-12-22"] == ["Swim lesson"], "no bus in the holidays, and the bedtime is the hub's"
