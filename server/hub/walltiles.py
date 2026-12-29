@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from collections.abc import Callable
 from typing import Any
 
-from . import kidbedtime
+from . import kidbedtime, wallidle
 from .db import new_id
 from .home import iso
 from .policy import WALL_PLATFORM, Subject
@@ -132,7 +132,8 @@ class WallTiles:
                 viewer = self.hub.wall_media.viewer(s, t) if t["tile"] == "media" else None
             except Exception:  # noqa: BLE001  the read itself says what is wrong
                 return await read(t, None)
-            name = repr((s, t["tile"], t.get("params"), t["w"], t["h"], viewer))
+            hour = wallidle.asked() if t["tile"] == "day_board" else None    # a test looking at another hour
+            name = repr((s, t["tile"], t.get("params"), t["w"], t["h"], viewer, hour))
             task = self._reading.get(name)
             if task is None:
                 task = self._reading[name] = asyncio.create_task(read(t, name))

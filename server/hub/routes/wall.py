@@ -163,7 +163,8 @@ async def data(request: Request, id: str | None = None, c: Caller = Depends(call
     idle = screen.get("idle") or {}
     layouts = [screen["layout"], idle.get("layout") or [], (idle.get("night") or {}).get("layout") or []]
     layouts += [p["layout"] for p in screen.get("pages") or []]
-    out: dict[str, Any] = {"tiles": await h.wall_tiles.data(request.app, c.subject, layouts)}
+    with wallidle.as_if(h.wall.hour(id)):   # an admin's test device: the day board says what it would at that hour
+        out: dict[str, Any] = {"tiles": await h.wall_tiles.data(request.app, c.subject, layouts)}
     if any(x["id"] == "steam_shower" for x in screen["links"]) and not c.subject.is_child_like:
         out["steam"] = h.wall_tiles.steam(c.subject)  # the pill that opens the screen says how long is left
     return out

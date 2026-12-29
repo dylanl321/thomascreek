@@ -194,7 +194,8 @@ def test_the_basement_stays_the_basement_in_every_mode(hub, monkeypatch):
         monkeypatch.setattr(hub.housemode, "wall_for", lambda *_a, s=swap, **_k: {"screen": s, "by": "ai"})
         shown = hub.wall._moment(screens, screens["basement"])
         assert shown["id"] == "basement" and shown["_extra"]["picked"]["screen"] == "basement", mode
-        assert hub.wall._moment(screens, screens["kitchen"])["id"] == swap, "only where it was asked for"
+        assert hub.wall._moment(screens, screens["kitchen"])["id"] == "kitchen", "always the overview"
+        assert hub.wall._moment(screens, screens["default"])["id"] == swap, "only where it was asked for"
     assert "basement" in {sc["id"] for sc in home_screens(screens)}, "still one a room can be given"
 
 

@@ -370,6 +370,9 @@ class WallEdit:
                "activities": wall._activities_of(screen),
                # One that stays up through a moment by naming itself keeps doing so.
                "moments": {k: sid if v == screen["id"] else v for k, v in (moments or {}).items()}}
+        beside = screen.get("moment_pages") or ws.STARTERS.get(screen["id"], {}).get("moment_pages")
+        if beside:
+            out["moment_pages"] = beside
         out.pop("kids", None)
         return sid, out
 

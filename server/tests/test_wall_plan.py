@@ -94,7 +94,9 @@ def test_a_calendar_that_does_not_answer_says_nothing(tablet, hub, monkeypatch):
 def test_no_page_holds_more_than_four_things(sid):
     screen = ws.STARTERS[sid]
     for page in (screen, *screen["pages"]):
-        assert len(page["layout"]) <= 4, page.get("name")
+        # The kitchen's overview is asked for as one page with all of the day on it, beside the house.
+        most = 6 if sid == "kitchen" and page is screen else 4
+        assert len(page["layout"]) <= most, page.get("name")
 
 
 @pytest.mark.parametrize("sid", MAIN)
@@ -125,13 +127,19 @@ def test_a_screen_someone_changed_stays_as_they_left_it(tablet, hub):
         assert [t["tile"] for t in got] == ["clock"]
 
 
+def _house_page(hub):
+    """A tablet with the house as its first page, which the house's moments may swap (the kitchen's overview stays)."""
+    hub.wall.save_screen("kitchen", {**ws.STARTERS["default"], "room": "Kitchen", "moments": {}, "moment_pages": {}})
+
+
 def test_at_dinner_the_house_stays_with_dinner_beside_it(tablet, hub, monkeypatch):
+    _house_page(hub)
     monkeypatch.setattr(hub.housemode, "wall_for", lambda room, screens, own=None: {"screen": "dinner", "light": None})
 
     def screen(app):
         return tablet.client.get(f"/v1/wall/screen?app={app}", headers=tablet.h).json()["screen"]
 
-    own, now = ws.STARTERS["kitchen"], screen("0.9.0")
+    own, now = ws.STARTERS["default"], screen("0.9.0")
     assert (now["id"], now["home_screen"]) == ("dinner", "kitchen")
     assert [t["tile"] for t in now["layout"]] == ["clock", "dinner", "chores", "floor"]
     where = {t["tile"]: [t[k] for k in "xywh"] for t in now["layout"]}
@@ -143,13 +151,14 @@ def test_at_dinner_the_house_stays_with_dinner_beside_it(tablet, hub, monkeypatc
 
 
 def test_a_school_morning_is_two_lists_and_the_time_left(tablet, hub, monkeypatch):
+    _house_page(hub)
     monkeypatch.setattr(hub.housemode, "wall_for",
                         lambda room, screens, own=None: {"screen": "family_day", "light": None})
 
     def screen(app):
         return tablet.client.get(f"/v1/wall/screen?app={app}", headers=tablet.h).json()["screen"]
 
-    now, own = screen("0.9.0"), ws.STARTERS["kitchen"]
+    now, own = screen("0.9.0"), ws.STARTERS["default"]
     assert [t["tile"] for t in now["layout"]] == ["clock", "countdown", "chores", "chores"]
     assert own["layout"][0].items() <= now["layout"][0].items(), "the clock stays where it is on the main page"
     assert len({t["params"]["person"] for t in now["layout"][2:]}) == 2
@@ -160,5 +169,5 @@ def test_a_school_morning_is_two_lists_and_the_time_left(tablet, hub, monkeypatc
 def test_wind_down_is_the_time_left_and_the_next_childs_steps():
     screen = ws.STARTERS["wind_down"]
     assert [t["tile"] for t in screen["layout"]] == ["clock", "countdown", "chores", "scenes"]
-    assert screen["layout"][0] == ws.STARTERS["kitchen"]["layout"][0], "the clock stays where it always is"
+    assert screen["layout"][0] == ws.STARTERS["default"]["layout"][0], "the clock stays where it always is"
     assert "now_playing" in {t["tile"] for t in screen["before"]}

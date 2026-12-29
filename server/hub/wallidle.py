@@ -87,6 +87,11 @@ def clock(h: Any) -> datetime:
     return _AS_IF.get() or h.policy.now()
 
 
+def asked() -> datetime | None:
+    """The other hour this answer is drawn for, if any."""
+    return _AS_IF.get()
+
+
 @contextmanager
 def as_if(when: datetime | None) -> Iterator[None]:
     """Draws the screensaver for another hour. Only the picture, its words and its night follow it, for this one answer:
@@ -192,9 +197,9 @@ def dress(h: Any, screen: dict[str, Any]) -> None:
     grid = screen.get("grid") or {}
     cols, rows = int(grid.get("cols") or COLS), int(grid.get("rows") or ROWS)
     face = str(idle.get("face") or "digital")
-    middle = idle.get("style") == "scene" and (idle.get("background") or {}).get("kind") == "house" \
+    middle = idle.get("style") in ("scene", "day") and (idle.get("background") or {}).get("kind") == "house" \
         and h.wall_house.outside() is not None
-    if idle.get("style") and (idle.get("through_day") or middle):
+    if idle.get("style") == "day" or idle.get("style") and (idle.get("through_day") or middle):
         shows = list(BY_PART[part_of_day(clock(h))]) if idle.get("through_day") else idle.get("shows") or []
         idle["layout"] = compose_idle(idle["style"], shows, cols, rows, face, middle) or idle["layout"]
     if middle:                              # an app that knows how lays these tiles out by the house's own shapes

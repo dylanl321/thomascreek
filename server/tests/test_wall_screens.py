@@ -160,7 +160,9 @@ def test_guests_get_nothing(hub, home_client):
     assert ph.client.get("/v1/wall/screen", headers=ph.h).status_code == 403
 
 
-def test_getting_ready_for_school_and_dinner_swap_the_kitchen_screen(tablet, hub):
+def test_getting_ready_for_school_and_dinner_swap_the_screen(tablet, hub):
+    hub.wall.assign(tablet.device_id, "default")
+
     class Mode:
         now = "morning_rush"
 
@@ -170,21 +172,22 @@ def test_getting_ready_for_school_and_dinner_swap_the_kitchen_screen(tablet, hub
     hub.housemode = Mode()  # type: ignore[attr-defined]
     b = tablet.client.get("/v1/wall/screen", headers=tablet.h).json()
     assert b["screen"]["id"] == "family_day" and b["screen"]["moment"] == "morning_rush"
-    assert b["screen"]["home_screen"] == "kitchen" and b["screen"]["room"] == "Kitchen"
+    assert b["screen"]["home_screen"] == "default" and b["screen"]["room"] == "Kitchen"
     hub.housemode.now = "dinner"
     assert tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]["id"] == "dinner"
     hub.housemode.now = "wind_down"
-    assert tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]["id"] == "kitchen"
+    assert tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]["id"] == "default"
 
     class Broken:
         def current(self):
             raise RuntimeError("no mode")
 
     hub.housemode = Broken()  # type: ignore[attr-defined]
-    assert tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]["id"] == "kitchen"
+    assert tablet.client.get("/v1/wall/screen", headers=tablet.h).json()["screen"]["id"] == "default"
 
 
 def test_house_mode_picks_the_screen_and_the_light(tablet, hub):
+    hub.wall.save_screen("kitchen", {**STARTERS["default"], "room": "Kitchen", "moments": {}})
     seen = {}
 
     class Mode:
