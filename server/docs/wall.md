@@ -137,7 +137,8 @@ tree, energy, ask, steam, countdown, media, floor, coming_up, plans, dinners, we
 - `plans`, `dinners`, `week` (app 0.9.13, `hub/wallday.py`): the kitchen's overview beside `floor`: what is still to come today
   and the children's jobs, tonight's dinner and the next ones, the next seven days. Each has `open` (`family:`, `meals:`,
   `calendar:`), rows in `card`, and under `family` the same parts as the family's pages (`wall-family.md`): `today` and
-  `chores`; `today.dinner` and `meals`; `calendar`. When today is done `plans` is titled "Tomorrow" and has tomorrow's.
+  `chores`; `today.dinner` and `meals`; `calendar`. When today is done `plans` is titled "Tomorrow" and has tomorrow's. `week` leaves out
+  getting up, the bus, bedtimes and what is over today: the calendar behind it has them.
 - `day_board` (app 0.9.13): the day on the screensaver, see `wall-idle.md`, "The day".
 - `clock` with `params.line: "weather"` has the weather in the line under the time, and `scenes` with `bare` shows only
   the scenes named in `params.scenes`, as words.

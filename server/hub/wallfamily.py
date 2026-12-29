@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import re
 import zlib
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -236,8 +237,10 @@ class FamilyPages:
         last = today + timedelta(days=AHEAD_DAYS - (7 if view == "week" else 1))
         return view, min(max(start, today), last)
 
-    async def calendar(self, s: Subject, span: str | None = None) -> dict[str, Any]:
-        """`span` is `week:<first day>` or `day:<day>`. The week is the next seven days, so today always leads it."""
+    async def calendar(self, s: Subject, span: str | None = None,
+                       keep: Callable[[dict[str, Any]], bool] | None = None) -> dict[str, Any]:
+        """`span` is `week:<first day>` or `day:<day>`. The week is the next seven days, so today always leads it.
+        `keep` leaves entries out, for a card with room for a few (the whole calendar is a press away)."""
         now = self.cards._now()
         today = now.date()
         view, start = self._range(span, today)
@@ -246,7 +249,7 @@ class FamilyPages:
         # One day comes with the seven around it to turn to, counted from today like the weeks are.
         first = today + timedelta(days=(start - today).days // 7 * 7)
         around = [first + timedelta(days=i) for i in range(7)] if view == "day" else []
-        events = await self._events(dates[-1])
+        events = [e for e in await self._events(dates[-1]) if keep is None or keep(e)]
         days, sections = [], []
         lo, hi = DAY_FROM * 60, DAY_TO * 60
         for d in dates:
