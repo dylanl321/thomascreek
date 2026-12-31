@@ -146,3 +146,51 @@ def test_two_players_in_one_room_need_a_binding_and_reassignment_never_moves_an_
         assert not timers.player_alerts(TV) and not timers.player_alerts(OTHER)
         if not params:
             assert timers._player(hub.subject_for(hub.db.device(wall.device_id), True)) is None
+
+
+def _watch_name(hub, wall, name):
+    hub.wall.save_screen("test", {"layout": [{"tile": "media", "x": 0, "y": 0, "w": 12, "h": 8,
+                                             "params": {"player": name}}]})
+    return hub.subject_for(hub.db.device(wall.device_id), True)
+
+
+@pytest.mark.parametrize("change", ["rename", "move", "reapprove", "duplicate"])
+def test_named_watch_pins_the_same_installation_until_the_pair_changes(hub, setup_timer, change):
+    wall, timer, clock = setup_timer
+    assert _act(wall, "timer.stop", timer).status_code == 200
+    hub.tv_app.set_tv(TV, name="Studio Screen")
+    hub.tv_app.record_state(TV, {"foreground": True})
+    subject = _watch_name(hub, wall, "studio SCREEN")
+    params = hub.wall_media.params(subject, wall.device_id, None)
+    assert hub.wall_media.screen(subject, params).tv_id == TV
+    assert _act(wall, "timer.start", seconds=30).status_code == 200
+    assert hub.wall_timers._rows()[0]["player"] == TV
+    clock[0] += 31
+    restored = WallTimers(hub)
+    assert restored.player_alerts(TV) and not restored.player_alerts(OTHER)
+    if change == "move":
+        hub.tv_app.set_tv(TV, room="other")
+    elif change == "reapprove":
+        hub.tv_app.set_tv(TV, status="revoked")
+        hub.tv_app.set_tv(TV, status="approved")
+    else:
+        if change == "rename":
+            hub.tv_app.set_tv(TV, name="Another screen")
+        hub.tv_app.set_tv(OTHER, name="Studio Screen")
+        hub.tv_app.record_state(OTHER, {"foreground": True})
+    assert not restored.player_alerts(TV) and not restored.player_alerts(OTHER)
+
+
+def test_watch_name_requires_a_unique_current_allowed_player(hub, setup_timer):
+    wall, _, clock = setup_timer
+    timers = hub.wall_timers
+    hub.tv_app.set_tv(TV, name="Studio Screen", room="")
+    hub.tv_app.record_state(TV, {"foreground": True})
+    assert timers._player(_watch_name(hub, wall, "Missing")) is None
+    subject = _watch_name(hub, wall, "Studio Screen")
+    assert timers._player(subject) == TV
+    subject.denies.append({"action": "tv.play"})
+    assert timers._player(subject) is None
+    subject.denies.clear()
+    clock[0] += 30 * 86400
+    assert timers._player(subject) is None
