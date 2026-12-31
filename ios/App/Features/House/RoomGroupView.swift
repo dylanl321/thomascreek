@@ -69,13 +69,7 @@ struct RoomGroupView: View {
             Label(on == 0 ? "Lights off" : "\(on) light\(on == 1 ? "" : "s") on", systemImage: on == 0 ? "lightbulb" : "lightbulb.fill")
                 .font(.headline)
             Spacer()
-            Button(on > 0 ? "All off" : "All on") {
-                store.performBatch("light.set", items: lights.map { l in
-                    (target: l.id, params: ["on": on == 0] as [String: Any],
-                     optimistic: { (d: inout DeviceItem) in d.state["on"] = .bool(on == 0) })
-                })
-            }
-            .buttonStyle(.bordered)
+            RoomLightsButton(devices: lights).buttonStyle(.bordered)
         }
         .card()
     }

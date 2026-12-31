@@ -19,7 +19,10 @@ final class Enrollment {
         // 1. Find the hub (or use the address saved from a previous attempt).
         if AppSettings.hubLAN.isEmpty {
             store.phase = .findingHome
-            guard let found = await Discovery.find(timeout: 12) else { return }   // stays on the "join home Wi-Fi" screen
+            guard let found = await Discovery.find(timeout: 12) else {
+                store.phase = .failed("Couldn’t find the hub. Check home Wi-Fi and Local Network access, then try again.")
+                return
+            }
             AppSettings.hubPin = found.pin ?? ""
             AppSettings.hubLAN = found.url
         }
@@ -32,7 +35,7 @@ final class Enrollment {
             await store.enrolled(status: r.status)
         } catch HubClient.HubError.unreachable {
             AppSettings.hubLAN = ""          // look again next time
-            store.phase = .findingHome
+            store.phase = .failed("Couldn’t reach the hub. Check home Wi-Fi, then try again.")
         } catch {
             store.phase = .failed(error.localizedDescription)
         }

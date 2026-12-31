@@ -162,10 +162,8 @@ struct WatchView: View {
     @Environment(Router.self) private var router
     @State private var query = ""
     @State private var continueItems: [MediaItem] = []
-    @State private var library: [MediaItem]?
-    @State private var results: [MediaItem] = []
-    @State private var requestable: [Findable] = []
-    @State private var searched = false
+    @State private var library = ScreenLoad<MediaList>()
+    @State private var search = ScreenLoad<WatchSearch>()
     @State private var picked: MediaItem?
     @AppStorage("watch.kind") private var kind = "all"
 
@@ -181,16 +179,19 @@ struct WatchView: View {
                         Text("All").tag("all"); Text("Movies").tag("movie"); Text("Shows").tag("show")
                     }
                     .pickerStyle(.segmented).padding(.top, 6)
-                    if let library {
+                    if library.key == kind, let failure = library.failure {
+                        LoadFailureNote(message: failure) { await loadLibrary(kind) }
+                    }
+                    if library.key == kind, let items = library.value?.items {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 14) {
-                            ForEach(library) { m in Poster(item: m).onTapGesture { picked = m } }
+                            ForEach(items) { m in Poster(item: m).onTapGesture { picked = m } }
                         }
-                        if library.isEmpty {
+                        if library.confirmed && items.isEmpty {
                             EmptyCard(symbol: store.reachable ? "film.stack" : "wifi.slash",
                                       title: store.reachable ? "Nothing here yet" : "Library needs home",
                                       detail: store.reachable ? nil : "Downloads still play. Open Downloads on the Media tab.")
                         }
-                    } else { LoadingCard() }
+                    } else if library.key != kind || library.failure == nil { LoadingCard() }
                     if store.me?.can(.mediaRequest) == true {
                         Button { router.go(.askMedia) } label: {
                             Label("Not here? Ask for it", systemImage: "plus.circle").font(.headline).frame(maxWidth: .infinity, minHeight: 46)
@@ -198,6 +199,14 @@ struct WatchView: View {
                         .buttonStyle(.bordered).padding(.top, 4)
                     }
                 } else {
+                    if search.key != query || search.loading {
+                        ProgressView("Searching…")
+                    } else if let failure = search.failure {
+                        LoadFailureNote(message: failure) { await find(query) }
+                    }
+                    let answer = search.key == query ? search.value : nil
+                    let results = answer?.items ?? []
+                    let requestable = answer?.requestable ?? []
                     if !results.isEmpty {
                         SectionHeader("On Plex")
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 14) {
@@ -212,7 +221,7 @@ struct WatchView: View {
                             }
                         }
                     }
-                    if searched && results.isEmpty && requestable.isEmpty {
+                    if search.key == query && search.confirmed && results.isEmpty && requestable.isEmpty {
                         EmptyCard(symbol: "magnifyingglass", title: "No matches", detail: "Try another spelling.")
                     }
                 }
@@ -223,21 +232,30 @@ struct WatchView: View {
         .navigationTitle("Watch")
         .searchable(text: $query, prompt: "Movies and shows")
         .task { if continueItems.isEmpty, let l: MediaList = await hubQuiet("media/continue", { try await HubClient.shared.get("/v1/media/continue") }) { continueItems = l.items } }
-        .task(id: kind) {
-            library = nil
-            let q = kind == "all" ? [:] : ["kind": kind]
-            library = (await hubQuiet("media/library", { try await HubClient.shared.get("/v1/media/library", q, as: MediaList.self) }))?.items ?? []
-        }
+        .task(id: kind) { await loadLibrary(kind) }
         .task(id: query) {
-            guard !query.isEmpty else { searched = false; return }
+            let text = query
+            guard !text.isEmpty else { search = ScreenLoad(); return }
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            if let l: WatchSearch = await hubQuiet("media/search", { try await HubClient.shared.get("/v1/media/search", ["q": query]) }) {
-                results = l.items; requestable = l.requestable ?? []
-            }
-            searched = true
+            await find(text)
         }
         .sheet(item: $picked) { PlayOnSheet(item: $0) }
+    }
+
+    private func find(_ text: String) async {
+        let id = search.begin(text)
+        let got = await screenRead { try await HubClient.shared.fetch("/v1/media/search", ["q": text], as: WatchSearch.self) }
+        guard !Task.isCancelled else { return }
+        search.finish(id, got.value, failure: got.failure, keepPrevious: got.keepPrevious)
+    }
+
+    private func loadLibrary(_ kind: String) async {
+        let id = library.begin(kind)
+        let q = kind == "all" ? [:] : ["kind": kind]
+        let got = await screenRead { try await HubClient.shared.fetch("/v1/media/library", q, as: MediaList.self) }
+        guard !Task.isCancelled else { return }
+        library.finish(id, got.value, failure: got.failure, keepPrevious: got.keepPrevious)
     }
 }
 

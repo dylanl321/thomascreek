@@ -36,7 +36,8 @@ struct DevicePage: View {
             case .valve:
                 outside
             case .garage, .lock:
-                row("All doors", "Doors and history", symbol: "door.garage.closed").links(to: .doors, "Doors")
+                row("All doors", store.me?.canReadDoorHistory == true ? "Doors and history" : "Door controls",
+                    symbol: "door.garage.closed").links(to: .doors, "Doors")
             case .speaker:
                 row("Music", "What's playing", symbol: "hifispeaker.fill").links(to: .music, "Music")
             case .printer:

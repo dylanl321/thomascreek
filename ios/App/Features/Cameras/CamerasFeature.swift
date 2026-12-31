@@ -395,6 +395,36 @@ struct CameraGrid: View {
 
 // MARK: - One camera
 
+private struct CameraPlayer: View {
+    let url: URL
+    let camera: Camera?
+    let retry: () -> Void
+    @State private var state = PictureState.connecting
+
+    var body: some View {
+        ZStack {
+            WebPlayer(url: url, onPicture: { state = $0 ? .playing : .failed })
+                .opacity(state == .playing ? 1 : 0.01)
+            if state != .playing {
+                if let camera { CameraThumb(camera: camera) }
+                Color.black.opacity(0.45)
+                if state == .connecting {
+                    ProgressView("Connecting…").tint(.white).foregroundStyle(.white)
+                } else {
+                    VStack {
+                        Text("No live picture").foregroundStyle(.white)
+                        Button("Try again", action: retry).buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+        .task {
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            state.timeout()
+        }
+    }
+}
+
 /// Live view through Frigate (a short-lived pass from the hub), at the camera's real shape, then its recent events.
 struct CameraView: View {
     @Environment(HomeStore.self) private var store
@@ -407,9 +437,6 @@ struct CameraView: View {
     @State private var playerURL: URL?
     @State private var reload = 0
     @State private var fullScreen = false
-    /// The WebRTC page takes a few seconds to show video; until then the last snapshot and "Connecting" are shown.
-    @State private var liveStarted = false
-
     var body: some View {
         let cam = camera ?? store.home?.cameras?.first { $0.id == cameraID }
         let aspect = cam?.aspect ?? 16 / 9
@@ -417,7 +444,7 @@ struct CameraView: View {
             VStack(alignment: .leading, spacing: 12) {
                 live(cam, aspect: aspect)
                 if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.warn)
+                    LoadFailureNote(message: error) { reload += 1 }
                 }
                 RecordingsSection(cameraID: cameraID)
                 SectionHeader("Recent events")
@@ -435,7 +462,7 @@ struct CameraView: View {
                             }
                         }
                     }
-                } else { LoadingCard() }
+                } else if eventsFailure == nil { LoadingCard() }
             }
             .padding(.top, 8).screen()
         }
@@ -444,7 +471,7 @@ struct CameraView: View {
         .catsStayAway()
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { reload += 1 } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload live view")
+                Button { retryLive() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload live view")
             }
             if let cam {
                 ToolbarItem(placement: .primaryAction) { StarButton(kind: .camera, id: cam.id, name: cam.name) }
@@ -453,29 +480,28 @@ struct CameraView: View {
         .fullScreenCover(isPresented: $fullScreen) {
             ZStack(alignment: .topTrailing) {
                 Color.black.ignoresSafeArea()
-                if let playerURL { WebPlayer(url: playerURL, reload: reload).aspectRatio(aspect, contentMode: .fit).frame(maxHeight: .infinity) }
+                if let playerURL {
+                    CameraPlayer(url: playerURL, camera: cam) { fullScreen = false; retryLive() }
+                        .aspectRatio(aspect, contentMode: .fit).frame(maxHeight: .infinity)
+                }
                 Button { fullScreen = false } label: {
                     Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
                 }
                 .padding()
             }
         }
-        .task { await start(cam) }
+        .task(id: reload) { await start(cam) }
+        .task { await loadCameraEvents() }
     }
 
     @ViewBuilder private func live(_ cam: Camera?, aspect: Double) -> some View {
         ZStack(alignment: .bottomTrailing) {
             if let url = playerURL {
-                if let cam, !liveStarted {
-                    CameraThumb(camera: cam).overlay {
-                        VStack(spacing: 8) { ProgressView().tint(.white); Text("Connecting…").font(.caption.weight(.semibold)).foregroundStyle(.white) }
-                    }
-                }
-                WebPlayer(url: url, reload: reload).opacity(liveStarted ? 1 : 0.01)
-                    .task(id: reload) { liveStarted = false; try? await Task.sleep(for: .seconds(12)); liveStarted = true }
-            } else if let cam {
-                CameraThumb(camera: cam).overlay { if error == nil { ProgressView().tint(.white) } }
-            } else { Theme.card2 }
+                CameraPlayer(url: url, camera: cam) { retryLive() }.id(reload)
+            } else {
+                if let cam { CameraThumb(camera: cam) } else { Theme.card2 }
+                if error == nil { ProgressView("Connecting…").frame(maxWidth: .infinity, maxHeight: .infinity) }
+            }
             if playerURL != nil {
                 Button { fullScreen = true } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.bold))
@@ -489,15 +515,28 @@ struct CameraView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    private func retryLive() {
+        playerURL = nil
+        reload += 1
+    }
+
     private func start(_ cam: Camera?) async {
+        playerURL = nil
+        error = nil
         if camera == nil, let list: CameraList = await hubQuiet("camera list", { try await HubClient.shared.get("/v1/cameras") }) {
             camera = list.cameras.first { $0.id == cameraID }
         }
+        guard !Task.isCancelled else { return }
         do {
             let p: CameraPass = try await HubClient.shared.post("/v1/cameras/\(cameraID)/pass", [:], confirm: "Watch \(cam?.name ?? "the camera")")
-            playerURL = await HubClient.shared.resolve(p.playerUrl)
-        } catch { self.error = "Live view isn't available right now. \(error.localizedDescription)" }
-        await loadCameraEvents()
+            let url = await HubClient.shared.resolve(p.playerUrl)
+            guard !Task.isCancelled else { return }
+            playerURL = url
+            if url == nil { error = "Live view isn’t available right now." }
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = HubFailure.line(error) ?? "Live view didn’t start."
+        }
     }
 
     private func loadCameraEvents() async {
