@@ -93,6 +93,19 @@ final class BodyTests: XCTestCase {
         }
     }
 
+    func testEvenAnAdminLosesChristmasOutOfSeason() throws {
+        func admin(_ caps: String) throws -> Me {
+            let json = #"{"person":{"id":"a","name":"A"},"role":"admin","capabilities":[\#(caps)]}"#
+            return try decoder.decode(Me.self, from: Data(json.utf8))
+        }
+        let january = try admin(""), december = try admin(#""holiday.full","holiday.looks","holiday.pick""#)
+        XCTAssertTrue(january.can(.doors))
+        for c in [Capability.holidayFull, .holidayLooks, .holidayPick] {
+            XCTAssertFalse(january.can(c))
+            XCTAssertTrue(december.can(c))
+        }
+    }
+
     func testEveryDecodeHasItsFixture() throws {
         let names = Set(try fixtures().map { $0.deletingPathExtension().lastPathComponent })
         for name in decoders.keys where !names.contains(name) {
