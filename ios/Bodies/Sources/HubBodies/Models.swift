@@ -176,7 +176,8 @@ struct Me: Codable, Hashable {
         struct Guidance: Codable, Hashable, Identifiable { var icon: String?; var title: String; var detail: String; var id: String { title } }
     }
 
-    func can(_ c: Capability) -> Bool { role == .admin || capabilities.contains(c.rawValue) }
+    /// An admin may do everything, except what the hub put away for the season: nobody has those, admins included.
+    func can(_ c: Capability) -> Bool { (role == .admin && !c.isSeasonal) || capabilities.contains(c.rawValue) }
     var style: UIStyle { person.uiStyle ?? (role == .child ? .kid : .standard) }
     var firstName: String { String(person.name.split(separator: " ").first ?? Substring(person.name)) }
 }
@@ -198,6 +199,9 @@ enum Capability: String {
     case guests
     case remotesSetup = "remotes.setup"
     case homeLayout = "home.layout"     // hide devices for everyone, set up rooms (admin)
+
+    /// Granted only while Christmas is showing (hub/holidays.py).
+    var isSeasonal: Bool { [.holidayFull, .holidayLooks, .holidayPick].contains(self) }
 }
 
 // MARK: - The house snapshot (GET /v1/home)

@@ -13,7 +13,8 @@ enum SpotlightIndex {
     static func update(_ home: HomeSnapshot?, me: Me?) {
         guard let home, let me, me.role != .pending, CSSearchableIndex.isIndexingAvailable() else { return }
         let rooms = home.rooms ?? [], devices = home.devices ?? [], cameras = home.cameras ?? []
-        let key = "\(me.person.id)|\(me.role.rawValue)|\(rooms.map(\.id).joined())|\(devices.count)|\(cameras.count)"
+        let holiday = holidayLights(me)
+        let key = "\(holiday)|\(me.person.id)|\(me.role.rawValue)|\(rooms.map(\.id).joined())|\(devices.count)|\(cameras.count)"
         // Same person and same house: refresh at most every 6 hours.
         if key == lastKey && Date.now.timeIntervalSince(lastAt) < 6 * 3600 { return }
         lastKey = key; lastAt = .now
@@ -59,6 +60,10 @@ enum SpotlightIndex {
 
     private struct Screen { var link: String; var title: String; var detail: String; var words: [String] }
 
+    private static func holidayLights(_ me: Me) -> Bool {
+        me.can(.holidayFull) || me.can(.holidayLooks) || me.can(.holidayPick)
+    }
+
     private static func screens(_ me: Me) -> [Screen] {
         let grown = me.role == .admin || me.role == .adult
         var out: [Screen] = []
@@ -72,7 +77,7 @@ enum SpotlightIndex {
         if me.can(.tripsView) { out.append(Screen(link: "thomascreek://trips", title: "Trips", detail: "Plans and packing", words: ["trip", "vacation"])) }
         if me.can(.choresDo) || me.can(.choresManage) { out.append(Screen(link: "thomascreek://chores", title: "Chores", detail: "Jobs and stars", words: ["chores", "jobs"])) }
         if me.can(.systems) { out.append(Screen(link: "thomascreek://hubweb", title: "Hub web page", detail: "Add keys from a computer", words: ["hub", "keys"])) }
-        out.append(Screen(link: "thomascreek://holiday", title: "Holiday lights", detail: "Show and looks", words: ["christmas", "lights", "show"]))
+        if holidayLights(me) { out.append(Screen(link: "thomascreek://holiday", title: "Holiday lights", detail: "Show and looks", words: ["christmas", "lights", "show"])) }
         return out
     }
 }
