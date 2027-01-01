@@ -193,7 +193,7 @@ class AmbientSchedules:
         scenes = self.hub.ambient.scenes
         if choice not in SCENE_CHOICES:
             item = scenes.item(choice)
-            if item and not (child and item.get("category") == "search"):
+            if item and not (child and item.get("category") == "search") and not scenes._out_of_season(item):
                 return item
             choice = "season"
         if choice == "favorites":

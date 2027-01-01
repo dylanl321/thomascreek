@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
 
+from .holidays import FESTIVE
 from .yt_find import FILTERS, _best, picture_path
 
 log = logging.getLogger("hub.ambient")
@@ -104,10 +105,10 @@ def video_id(text: object) -> str | None:
     return link["id"] if link.get("kind") == "video" and VIDEO_ID.fullmatch(link.get("id") or "") else None
 
 
-def season_category(moment: datetime) -> str:
+def season_category(moment: datetime, festive: bool = True) -> str:
     from .ambient import holiday_of, season_of
 
-    holiday, season = holiday_of(moment), season_of(moment)
+    holiday, season = holiday_of(moment, festive), season_of(moment)
     if holiday:
         for c in CATEGORIES:
             if holiday in c["holidays"]:
@@ -118,10 +119,10 @@ def season_category(moment: datetime) -> str:
     return "aquarium"
 
 
-def _reason(moment: datetime) -> str:
+def _reason(moment: datetime, festive: bool = True) -> str:
     from .ambient import holiday_of, season_of
 
-    holiday = holiday_of(moment)
+    holiday = holiday_of(moment, festive)
     if holiday == "christmas":
         return "For the holidays"
     if holiday == "halloween":
@@ -177,7 +178,7 @@ class Scenes:
         hidden = set(self._saved().get("hidden") or [])
         clips = self._clips()
         return [{**self._out({**v, "category": "favorites"}, clips), "favorite": True}
-                for v in self._favs().get(owner, []) if v.get("id") not in hidden]
+                for v in self._favs().get(owner, []) if v.get("id") not in hidden and not self._out_of_season(v)]
 
     def favorite_ids(self, owner: str | None) -> set[str]:
         return {str(v.get("id")) for v in self._favs().get(owner or "", [])} if owner else set()
@@ -188,7 +189,7 @@ class Scenes:
         seen: set[str] = set()
         out = []
         for v in rows:
-            if v.get("id") not in seen:
+            if v.get("id") not in seen and not self._out_of_season(v):
                 seen.add(str(v.get("id")))
                 out.append(v)
         return out
@@ -236,7 +237,7 @@ class Scenes:
             if items:
                 categories.append({"id": shelf["id"], "title": shelf["title"], "kind": "ai",
                                    "why": shelf.get("why") or "", "items": items})
-        featured_cat = season_category(now)
+        featured_cat = season_category(now, not self._put_away())
         order = [featured_cat] + [c["id"] for c in CATEGORIES if c["id"] != featured_cat]
         for cid in order:
             items = [self._out(v, clips) for v in self._scenes(cid, saved, child)]
@@ -249,7 +250,7 @@ class Scenes:
         featured = self._featured([c for c in categories if c["kind"] != "favorites"])
         out: dict[str, Any] = {
             "featured": featured,
-            "reason": _reason(now),
+            "reason": _reason(now, not self._put_away()),
             "categories": categories,
             "idle": self.idle(device),
             "can_edit": can_edit,
@@ -267,7 +268,20 @@ class Scenes:
         items = categories[0]["items"]
         return next((i for i in items if i["state"] == "ready"), items[0] if items else None)
 
+    def _put_away(self) -> bool:
+        return bool(self.hub.holidays.away())
+
+    def offered(self) -> list[dict[str, Any]]:
+        """The categories on offer now: every one but the Christmas one while that is put away."""
+        return [c for c in CATEGORIES if not (self._put_away() and "christmas" in c["holidays"])]
+
+    def _out_of_season(self, v: dict[str, Any]) -> bool:
+        """A Christmas scene while Christmas is put away (hub/holidays.py): kept, and not offered."""
+        return self._put_away() and bool(FESTIVE.search(str(v.get("title") or "")))
+
     def _scenes(self, cid: str, saved: dict[str, Any], child: bool) -> list[dict[str, Any]]:
+        if self._put_away() and "christmas" in _CATS[cid]["holidays"]:
+            return []
         hidden = set(saved.get("hidden") or [])
         added = [v for v in (saved.get("added") or {}).values() if isinstance(v, dict) and v.get("category") == cid]
         added.sort(key=lambda v: v.get("added_at") or 0)
@@ -275,7 +289,7 @@ class Scenes:
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
         for v in added:
-            if v["id"] not in hidden and v["id"] not in seen:
+            if v["id"] not in hidden and v["id"] not in seen and not self._out_of_season(v):
                 rows.append({**v, "added": True})
                 seen.add(v["id"])
         for v in ((saved.get("suggested") or {}).get(cid) or {}).get("items") or []:
@@ -283,7 +297,7 @@ class Scenes:
                 continue
             if child and _NOT_FOR_US.search(str(v.get("title") or "")):
                 continue
-            if self._black(v, clips):
+            if self._black(v, clips) or self._out_of_season(v):
                 continue
             rows.append({**v, "category": cid})
             seen.add(v["id"])
@@ -460,12 +474,12 @@ class Scenes:
         choice = settings["choice"]
         if choice not in IDLE_CHOICES:
             v = self.find(choice)
-            if v:
+            if v and not self._out_of_season(v):
                 out = self._out(v, clips)
                 if out["state"] == "ready":
                     return out
         saved = self._saved()
-        cid = season_category(now)
+        cid = season_category(now, not self._put_away())
         pool = [self._out(v, clips) for v in self._scenes(cid, saved, child=True)]
         if choice == "shuffle":
             pool = [self._out(v, clips) for c in CATEGORIES for v in self._scenes(c["id"], saved, child=True)]
@@ -583,7 +597,8 @@ class Scenes:
     def _stale(self) -> list[str]:
         sugg = self._saved().get("suggested") or {}
         limit = int(self.cfg.suggest_every_h) * 3600
-        return [c["id"] for c in CATEGORIES if time.time() - float((sugg.get(c["id"]) or {}).get("at") or 0) > limit]
+        return [c["id"] for c in self.offered()
+                if time.time() - float((sugg.get(c["id"]) or {}).get("at") or 0) > limit]
 
     async def _refresh_safely(self) -> None:
         try:
@@ -623,7 +638,10 @@ class Scenes:
         for shelf in (self._saved().get("ai") or {}).get("shelves") or []:
             if not isinstance(shelf, dict) or (child and not shelf.get("kid_ok", True)):
                 continue
-            items = [v for v in shelf.get("items") or [] if isinstance(v, dict) and not self._black(v, clips)]
+            if self._put_away() and FESTIVE.search(f"{shelf.get('title')} {shelf.get('query')}"):
+                continue
+            items = [v for v in shelf.get("items") or [] if isinstance(v, dict) and not self._black(v, clips)
+                     and not self._out_of_season(v)]
             if child:
                 items = [v for v in items if not _NOT_FOR_US.search(str(v.get("title") or ""))]
             if items:
@@ -654,7 +672,7 @@ class Scenes:
         old_plan = time.time() - float(block.get("planned_at") or 0) > ambient_ai.PLAN_EVERY_S
         if force or block.get("key") != key or old_plan:
             season = season_of(moment)
-            fixed = [c["title"] for c in CATEGORIES]
+            fixed = [c["title"] for c in self.offered()]
             plan = await ambient_ai.ai_plan(self.hub, moment, favs, season, fixed, _NOT_FOR_US) \
                 or ambient_ai.plain_plan(moment, favs, season)
             mine = [{**plan["for_you"], "kid_ok": True, "for_you": True}] if plan.get("for_you") else []
@@ -708,7 +726,7 @@ class Scenes:
             return
         moment = self.hub.ambient._now(now)
         saved = self._saved()
-        for v in self._scenes(season_category(moment), saved, child=True)[:AUTO_SAVE]:
+        for v in self._scenes(season_category(moment, not self._put_away()), saved, child=True)[:AUTO_SAVE]:
             self.want(v["id"])
         for v in (saved.get("added") or {}).values():
             if isinstance(v, dict):

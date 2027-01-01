@@ -46,7 +46,7 @@ async def register_push(body: PushBody, c: Caller = Depends(caller), h: Hub = De
 def _my_categories(h: Hub, c: Caller) -> dict[str, Any]:
     pid = c.subject.person_id
     prefs = h.notify.prefs(pid) if pid else {}
-    return {"prefs": prefs, "categories": categories_for(c.subject.role, prefs)}
+    return {"prefs": prefs, "categories": categories_for(c.subject.role, prefs, h.holidays.on())}
 
 
 class PrefsBody(BaseModel):

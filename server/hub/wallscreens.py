@@ -875,6 +875,8 @@ class WallScreens:
             for part in (screen, *(screen.get("pages") or [])):
                 part["layout"] = [t for t in part["layout"] if t["tile"] != "console" or
                                   (t.get("params") or {}).get("style") not in ("power", "remote")]
+        if self.hub.holidays.away():    # the saved screen keeps its tree tile for next year (hub/holidays.py)
+            hidden.add("tree")
         screen["layout"] = self._for(s, screen["layout"], hidden)
         tall = (screen.get("grid") or {}).get("rows", ROWS) > (screen.get("grid") or {}).get("cols", COLS)
         if not self._draws(device_id, SKY_FROM):

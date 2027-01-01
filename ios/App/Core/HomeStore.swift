@@ -798,6 +798,6 @@ final class HomeStore {
     var holidaySeason: Bool {
         if let s = home?.seasonal?.holidayLights { return s }
         let m = Calendar.current.component(.month, from: .now)
-        return m == 11 || m == 12 || m == 1
+        return m == 11 || m == 12
     }
 }

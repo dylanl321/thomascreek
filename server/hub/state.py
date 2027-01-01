@@ -73,6 +73,7 @@ from .bambu import Workshop
 from .speech import Speech
 from .houseguide import HouseGuide
 from .houserooms import HouseRooms
+from .holidays import Holidays
 from .treelights import TreeLights
 from .bambu_cloud import BambuCloud
 from .timers import Timers
@@ -99,6 +100,8 @@ class Hub:
         self.policy = Policy(timezone=config.hub.timezone, bedtime=cp.bedtime,
                              climate_min=cp.climate_min, climate_max=cp.climate_max)
         self.bus = EventBus()
+        self.holidays = Holidays(self)  # everything Christmas, shown by date (hub/holidays.py)
+        self.policy.away = self.holidays.away
         self.ha = HomeAssistant(config.home_assistant, vault)
         self.frigate = Frigate(config.frigate, vault)
         self._frigate_seen: dict[str, dict[str, Any]] = {}
@@ -141,6 +144,7 @@ class Hub:
         self.trek = Trek(config.trek, vault)
         self.show_player = ShowPlayer(config.show_player, vault)
         self.tree_lights = TreeLights(config.tree_lights, vault)
+        self.show_player.away = self.tree_lights.away = self.holidays.away
         self.house_rooms = HouseRooms(self)
         self.house_guide = HouseGuide(config.house_guide, vault, data_dir() / "house_guide")
         self.wall = WallScreens(self)  # wall tablet screens (hub/wallscreens.py)

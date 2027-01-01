@@ -74,11 +74,15 @@ def role_defaults(role: str | None) -> dict[str, bool]:
     return {c["id"]: (role or "") in c["roles"] for c in CATEGORIES}
 
 
-def categories_for(role: str | None, prefs: dict[str, bool] | None = None) -> list[dict[str, Any]]:
-    """The category list a person sees: technical ones only for admins, or when an admin switched one on."""
+def categories_for(role: str | None, prefs: dict[str, bool] | None = None,
+                   holidays: bool = True) -> list[dict[str, Any]]:
+    """The category list a person sees: technical ones only for admins, or when an admin switched one on. The
+    holiday lights' one only in season (hub/holidays.py); what was chosen for it is kept."""
     out = []
     for c in CATEGORIES:
         if c["id"] == "wall_timer" and role not in ("admin", "adult"):
+            continue
+        if c["id"] == "holiday" and not holidays:
             continue
         if c["group"] == "technical" and role != "admin" and not (prefs or {}).get(c["id"]):
             continue

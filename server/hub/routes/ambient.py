@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, Response
 
 from ..adapters.base import AdapterError
 from ..ambient_schedule import ScheduleError
-from ..ambient_scenes import CATEGORIES, SceneError
+from ..ambient_scenes import SceneError
 from ..state import Hub
 from .deps import Caller, caller, error, hub
 
@@ -108,7 +108,7 @@ async def scenes(device: str | None = None, person: str | None = None, c: Caller
 @router.get("/categories")
 async def categories(c: Caller = Depends(caller), h: Hub = Depends(hub)) -> dict[str, Any]:
     _see(h, c)
-    return {"categories": [{"id": row["id"], "title": row["title"]} for row in CATEGORIES]}
+    return {"categories": [{"id": row["id"], "title": row["title"]} for row in h.ambient.scenes.offered()]}
 
 
 @router.get("/search")

@@ -239,7 +239,7 @@ class Planner:
                 out["trip_days"] = int(min(days))
         except Exception:  # noqa: BLE001
             pass
-        out["holiday_season"] = h.policy.now().month in (11, 12, 1)
+        out["holiday_season"] = h.holidays.on()
         if home == "adult":
             out["kids_online"] = bool(getattr(h.smart, "kids_online", False))
         return out

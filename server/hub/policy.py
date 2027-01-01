@@ -34,6 +34,8 @@ ALL_CAPABILITIES = (
     "trips.view", "trips.plan", "guests", "remotes.setup", "home.layout",
 )
 
+HOLIDAY_CAPS = frozenset({"holiday.full", "holiday.looks", "holiday.pick"})
+
 ROLE_CAPABILITIES: dict[str, frozenset[str]] = {
     "admin": frozenset(ALL_CAPABILITIES),
     "adult": frozenset({
@@ -261,6 +263,7 @@ class Policy:
         self.bedtime = _parse_hhmm(bedtime)
         self.climate_min = climate_min
         self.climate_max = climate_max
+        self.away: Callable[[], bool] | None = None  # Christmas is put away: nobody has `holiday.*` (hub/holidays.py)
 
     def now(self) -> datetime:
         return datetime.now(self.tz)
@@ -275,6 +278,8 @@ class Policy:
         for d in s.denies:
             if "capability" in d:
                 caps.discard(d["capability"])
+        if self.away and self.away():
+            caps -= HOLIDAY_CAPS
         return sorted(caps)
 
     def has(self, s: Subject, cap: str) -> bool:

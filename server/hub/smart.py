@@ -898,7 +898,7 @@ def _habit_label(sm: Smart, c: Ctx, hb: dict[str, Any]) -> str:
 
 
 def r_show(sm: Smart, c: Ctx):
-    if not sm.hub.show_player.enabled or c.now.month not in (11, 12, 1) or not (c.has("holiday.looks") or c.has("holiday.full")):
+    if not sm.hub.show_player.enabled or not (c.has("holiday.looks") or c.has("holiday.full")):
         return None
     sunset = _sunset_m(c)
     if sunset is None or not c.between(sunset - 20, sunset + 45):

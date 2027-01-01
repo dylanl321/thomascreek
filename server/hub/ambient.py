@@ -44,18 +44,19 @@ def season_of(moment: datetime) -> str:
     return "autumn"
 
 
-def holiday_of(moment: datetime) -> str | None:
+def holiday_of(moment: datetime, festive: bool = True) -> str | None:
+    """`festive` is false while Christmas is put away (hub/holidays.py)."""
     if moment.month == 10:
         return "halloween"
-    if moment.month == 12 and moment.day <= 26:
+    if moment.month == 12 and moment.day <= 26 and festive:
         return "christmas"
     return None
 
 
-def pick_id(moment: datetime, pin: str | None) -> str:
-    if pin in _BY_ID:
+def pick_id(moment: datetime, pin: str | None, festive: bool = True) -> str:
+    if pin in _BY_ID and (festive or "christmas" not in _BY_ID[str(pin)]["holidays"]):
         return str(pin)
-    holiday = holiday_of(moment)
+    holiday = holiday_of(moment, festive)
     if holiday:
         for row in CATALOG:
             if holiday in row["holidays"]:
@@ -83,8 +84,9 @@ class Ambient:
     def view(self, device: str | None = None, now: datetime | None = None) -> dict[str, Any]:
         moment = self._now(now)
         season = season_of(moment)
-        holiday = holiday_of(moment)
-        chosen = _BY_ID[pick_id(moment, self._pin(device))]
+        festive = self.hub.holidays.on()
+        holiday = holiday_of(moment, festive)
+        chosen = _BY_ID[pick_id(moment, self._pin(device), festive)]
         ambience = self._ambience(chosen)
         out: dict[str, Any] = {
             "season": season,
@@ -106,11 +108,12 @@ class Ambient:
 
     def library(self, device: str | None = None, now: datetime | None = None) -> dict[str, Any]:
         moment = self._now(now)
-        current = pick_id(moment, self._pin(device))
+        festive = self.hub.holidays.on()
+        current = pick_id(moment, self._pin(device), festive)
         return {
             "pin": self._pin(device),
             "current": current,
-            "items": [self._library_row(row) for row in CATALOG],
+            "items": [self._library_row(row) for row in CATALOG if festive or "christmas" not in row["holidays"]],
         }
 
     def update(self, body: dict[str, Any]) -> dict[str, Any]:

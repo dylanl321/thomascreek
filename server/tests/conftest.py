@@ -129,6 +129,7 @@ def hub(tmp_path, config) -> Iterator[Hub]:
     h.home.entity_area = dict(ENTITY_AREA)
     h.home.floors = [{"id": "main", "name": "Main Floor"}, {"id": "up", "name": "Upstairs"}]
     h.home.ha_ok_at = 1.0
+    h.holidays.always = True  # Christmas features are out whatever day the tests run (tests/test_holidays.py)
     h.ha.last_ok = 1.0
     h.calls = []  # type: ignore[attr-defined]
 

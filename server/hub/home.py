@@ -834,7 +834,6 @@ class HomeModel:
         ran = self.hub.housemode.active_manual()
         modes = [{"id": m.id, "name": m.name, "symbol": m.symbol, "active": m.id == ran}
                  for m in cfg.modes if s.role in m.roles]
-        month = policy.now().month
         lap("cameras")
         plan, smart = self.plan_and_cards(s, open_home=open_home, timing=marks)
         lap("plan")
@@ -854,7 +853,7 @@ class HomeModel:
             "now_playing": now_playing,
             "today": {"events": self.calendar if policy.has(s, "family.view") else [],
                       "dinner": self.dinner},
-            "seasonal": {"holiday_lights": month in (11, 12, 1)},
+            "seasonal": {"holiday_lights": self.hub.holidays.on()},
             "weather": self.weather_now(s),
             "smart": smart,
         }
