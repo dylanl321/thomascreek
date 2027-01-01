@@ -9,6 +9,7 @@ import pytest
 
 from hub import ambient_scenes, tvpicks, wallidle
 from hub.holidays import HolidayError
+from hub.routes import connections_web
 
 from tests.test_tree_lights import tree  # noqa: F401  the fixture
 from tests.test_tv_downloads import _sign_in
@@ -164,3 +165,14 @@ def test_the_hub_page_shows_hides_and_keeps_the_dates(hub, people, home_client, 
     home_client.post("/admin/holidays", data={"csrf": csrf, "do": "dates", "start": "2027-11-20", "end": "2027-12-28"})
     assert hub.holidays.settings()["start"] == "11-20" and not hub.holidays.on()
     assert "Pick a day" in home_client.post("/admin/holidays", data={"csrf": csrf, "do": "dates", "end": "x"}).text
+
+
+def test_the_missing_show_key_nags_only_in_season(hub, people, home_client, clock):
+    hub.config.show_player.enabled = True
+    show = next(c for c in connections_web.CARDS if c.id == "show_player")
+    clock(2027, 1, 1)
+    assert connections_web.card_state(hub, show, {})["state"] == "optional"
+    _sign_in(home_client, people)
+    assert "Show player app token" in home_client.get("/admin/holidays").text, "next year's list still has it"
+    clock(2027, 12, 1)
+    assert connections_web.card_state(hub, show, {})["state"] == "wanted"

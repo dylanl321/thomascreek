@@ -296,6 +296,10 @@ def card_state(h: Hub, c: Card, services: dict[str, dict[str, Any]]) -> dict[str
         from .playstation_web import card_state as console_state
 
         return console_state(h)
+    if c.id == "show_player" and h.holidays.away():  # nobody needs its key in January; Holidays says so in season
+        return {"state": "optional", "pill": "Put away",
+                "why": "Christmas is put away until its season (House, Holidays)."
+                       + ("" if h.vault.has("show_player.app_token") else " It still needs its app token by then.")}
     keys = []
     for k in c.keys:
         have = h.vault.has(k.secret)

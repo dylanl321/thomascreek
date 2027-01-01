@@ -62,6 +62,10 @@ def _body(h: Hub, claims: dict[str, Any], msg: str | None) -> str:
         ready = ("<div class=row><div>Plug in the tree, the light boxes and the light show computer, then press "
                  "Show now<div class=dim>Or wait for the date. Every key, address and saved look is still here, and "
                  "this page then says whether the tree and the show answer.</div></div></div>")
+    if h.show_player.cfg.enabled and not h.vault.has("show_player.app_token"):
+        ready += ("<div class=row><div>Show player app token<div class=dim>Missing. Without it the light show can't be "
+                  "started from the app. Add it under <a href=/admin/connections>Connections</a>, Christmas show."
+                  "</div></div></div>")
     note = f"<div class=msg>{e(msg)}</div>" if msg else ""
     return f"""{_nav(PATH, h)}
 <h1>Holidays</h1>{note}
