@@ -104,11 +104,12 @@ SEASONS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
 }
 
 
-def season_of(day: date) -> str | None:
+def season_of(day: date, festive: bool = True) -> str | None:
+    """`festive` is false while Christmas is put away (hub/holidays.py)."""
     if day.month == 10:
         return "halloween"
     if day.month in (11, 12):
-        return "holiday"
+        return "holiday" if festive else None
     if day.month == 2 and day.day <= 14:
         return "valentine"
     if day.month == 1:
@@ -313,7 +314,8 @@ def _affinity(card: dict[str, Any], weights: dict[str, float]) -> float:
 # -- the rows -------------------------------------------------------------------------------------------------------
 def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kids: bool, now: datetime,
                taken: set[str], prefs: dict[str, Any] | None = None, limit: int | None = None,
-               only: str | None = None, like: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+               only: str | None = None, like: dict[str, Any] | None = None,
+               festive: bool = True) -> dict[str, dict[str, Any]]:
     """Every personal row, built without the model. `taken` holds titles already in the shared rows; personal
     rows don't repeat them, or each other.
 
@@ -350,7 +352,7 @@ def plain_rows(pool: list[dict[str, Any]], watched: list[dict[str, Any]], *, kid
     rows: dict[str, dict[str, Any]] = {}
     weights = taste(watched, now.timestamp(), prefs)
     # The season goes first: in December the Christmas films belong in the holiday row, not "Because you watched".
-    season = like.get("season") if like.get("season") in SEASONS else season_of(now.date())
+    season = like.get("season") if like.get("season") in SEASONS else season_of(now.date(), festive)
     if season and only in (None, "season"):
         ranked = sorted((card for card in pool if _season_score(card, season) > 0),
                         key=lambda card: (-_season_score(card, season), not card.get("backdrop_url"),
@@ -545,10 +547,10 @@ def _brief(card: dict[str, Any], n: int) -> dict[str, Any]:
 
 def situation(*, watched: list[dict[str, Any]], rows: list[dict[str, Any]], pick_pool: list[dict[str, Any]],
               heroes: list[dict[str, Any]], season_pool: list[dict[str, Any]], now: datetime,
-              prefs: dict[str, Any] | None = None) -> dict[str, Any]:
+              prefs: dict[str, Any] | None = None, festive: bool = True) -> dict[str, Any]:
     out = {
         "time": moment_of(now), "day": "weekend" if now.weekday() >= 5 else "weekday",
-        "season": season_of(now.date()) or "none",
+        "season": season_of(now.date(), festive) or "none",
         "watched": [{"title": w["title"], "genres": w["genres"][:4], "plays": w["n"]} for w in watched[:10]],
         "rows": [{"id": r["id"], "title": r["title"], "sample": [c.get("title") for c in (r.get("items") or [])[:4]]}
                  for r in rows],
@@ -733,7 +735,8 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
     if shared is not None:
         # The group's own row picks first; the other personal rows don't repeat it.
         taken = taken | {key_of(card) for card in shared["items"]}
-    extra = plain_rows(cards, watched, kids=kids, now=now, taken=taken, prefs=prefs)
+    festive = h.holidays.on()
+    extra = plain_rows(cards, watched, kids=kids, now=now, taken=taken, prefs=prefs, festive=festive)
     if shared is not None:
         extra = {together.ROW_ID: shared, **extra}
     hero, heroes = plain_hero(base, watched, now.timestamp(), prefs)
@@ -746,7 +749,7 @@ def _personal(h: Any, base: dict[str, Any], profile: str, who: str | None, *, fa
         season_pool = (extra.get("season") or {}).get("items") or []
         rows_for_model = [r for r in base.get("rows") or [] if r.get("id") in BASE_REASONS] + list(extra.values())
         sit = situation(watched=watched, rows=rows_for_model, pick_pool=pick_pool, heroes=heroes,
-                        season_pool=season_pool, now=now, prefs=prefs)
+                        season_pool=season_pool, now=now, prefs=prefs, festive=festive)
         key = situation_key(sit, now.date())
         got = curator.answer(who, key)
         if got is None:

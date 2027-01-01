@@ -34,6 +34,8 @@ def _tree(h: Hub, c: Caller) -> TreeLights:
     if not can_use(h, c):
         raise error(403, "forbidden", "Not available for this person")
     t = h.tree_lights
+    if h.holidays.away():
+        raise error(404, "out_of_season", "The Christmas tree is put away until next season")
     if not t.enabled:
         raise error(404, "not_set_up", "The Christmas tree isn't set up on the hub")
     return t

@@ -44,8 +44,9 @@ def part_of_day(now: datetime) -> str:
 
 # ---------------------------------------------------------------- the house, by season and light
 
-def season(now: datetime) -> str:
-    if now.month == 12:
+def season(now: datetime, festive: bool = True) -> str:
+    """`festive` is false while Christmas is put away (hub/holidays.py)."""
+    if now.month == 12 and festive:
         return "christmas"
     return ("winter", "spring", "summer", "autumn")[now.month % 12 // 3]
 
@@ -132,7 +133,7 @@ def hold_hour(screen: dict[str, Any]) -> None:
 def scene(h: Any, tall: bool) -> str | None:
     now = clock(h)
     lit = light(now.hour * 60 + now.minute, _sun(h, "sunrise", SUNRISE), _sun(h, "sunset", SUNSET))
-    return _path(f"{season(now)}-{lit}-{'tall' if tall else 'wide'}")
+    return _path(f"{season(now, h.holidays.on())}-{lit}-{'tall' if tall else 'wide'}")
 
 
 def scene_file(name: str) -> Path | None:

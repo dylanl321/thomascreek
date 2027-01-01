@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -72,10 +72,11 @@ class Adapter:
         self._client: httpx.AsyncClient | None = None
         self.last_ok: float | None = None
         self.last_error: str | None = None
+        self.away: Callable[[], bool] | None = None  # put away for now: set up, and not enabled (hub/holidays.py)
 
     @property
     def enabled(self) -> bool:
-        return bool(self.cfg.enabled and self.cfg.url)
+        return bool(self.cfg.enabled and self.cfg.url) and not (self.away and self.away())
 
     def secret(self, name: str | None) -> str | None:
         return self.vault.get(name) if name else None

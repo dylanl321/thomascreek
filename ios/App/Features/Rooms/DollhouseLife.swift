@@ -164,6 +164,8 @@ struct DollhouseLifeScene: Decodable {
 /// Picks a life scene, crossfades it, and keeps real hub levels in front of the script.
 /// A scene only changes the model. It does not call the hub.
 final class DollhouseLife {
+    /// Whether the hub says it is the holiday season; the room view sets it before the room comes to life.
+    static var festive = false
     let room: DollhouseRoom
     private weak var stage: DollhouseStage?
     private let script: DollhouseLifeScript
@@ -290,7 +292,8 @@ final class DollhouseLife {
         applyToken += 1
         let token = applyToken
         stage.setDaylight(.look(part), animated: duration > 0)
-        ambient.setProps(names: scene?.props ?? [], duration: duration)
+        // The kitchen island's Christmas runner goes away with the rest of Christmas (the hub's holiday season).
+        ambient.setProps(names: (scene?.props ?? []).filter { Self.festive || $0 != "prop_table_runner" }, duration: duration)
         if moveCat {
             cat.play(cue: scene?.cat, spots: script.spots, motion: motionAllowed)
         }

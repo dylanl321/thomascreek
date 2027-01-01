@@ -135,7 +135,7 @@ def _personal(h: Any, profile: str, who: str | None, row_id: str, shown: dict[st
         history = _history(h, profile)
     watched = seen(h, history, pool)
     built = plain_rows(pool, watched, kids=profile == "kids", now=h.policy.now(), taken=set(), limit=DEEP_MAX,
-                       only=row_id, like=shown)
+                       only=row_id, like=shown, festive=h.holidays.on())
     return list((built.get(row_id) or {}).get("items") or [])
 
 

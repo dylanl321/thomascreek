@@ -147,6 +147,12 @@ Answering a decision clears it from every adult's inbox.
 
 ## Holiday lights
 
+Everything Christmas follows one season (`hub/holidays.py`): November 1 to December 31 unless the hub page says
+otherwise (`/admin/holidays`, which also has Show now, Hide now and the two dates). Out of season `GET /v1/me` has no
+`holiday.*` capability, `seasonal.holiday_lights` is false, `features.tree` is `hidden`, the wall tablets' screens come
+without their `tree` tile, Christmas scenes leave `/v1/ambient`, and `/v1/lights/*` and `/v1/tree` answer `404
+out_of_season`. Nothing saved is deleted. A new Christmas feature asks `hub.holidays.on()`.
+
 `GET|POST /v1/lights/{path}` forwards to the show player with the hub's app token
 (`Authorization: Bearer <APP_TOKEN>`), keeping the method (commands are GET).
 Allowed paths by role: admin everything; adults `status start stop next play queue unqueue look brightness schedule api/live api/notifications house static`;

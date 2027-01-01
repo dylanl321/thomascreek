@@ -110,6 +110,7 @@ private struct DollhouseRoomPage: View {
             controller.setReduceMotion(reduceMotion)
             controller.noteWeather(sunWeather)
             controller.setLifeRunning(lifeRunning)
+            DollhouseLife.festive = store.holidaySeason
             controller.startLife(real: states(), owned: ownedDevices(), sunrise: sunDate(store.home?.weather?.sunrise), sunset: sunDate(store.home?.weather?.sunset))
         }
         .onAppear {

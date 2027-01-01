@@ -62,6 +62,8 @@ async def passthrough(path: str, request: Request, h: Hub = Depends(hub)):
 
 
 async def _forward(path: str, request: Request, h: Hub, c: Caller):
+    if h.holidays.away():
+        raise error(404, "out_of_season", "The holiday lights are put away until next season")
     role = _lights_role(h, c)
     sp = h.show_player
     if role is None or not sp.path_allowed(role, path):

@@ -41,6 +41,7 @@ class AppSpec:
     cap: str | None = None
     roles: tuple[str, ...] | None = None
     feature: str | None = None
+    caps: tuple[str, ...] = ()  # any one of these will do
 
 
 # Every full-fledged system and feature screen in the app. Preserves existing search.py ids and deep links.
@@ -67,7 +68,7 @@ APPS: tuple[AppSpec, ...] = (
             cap="appliances", feature="workshop"),
     AppSpec("holiday", "Holiday lights", "Show, looks and schedule", "sparkles",
             "thomascreek://holiday", "house", "holiday christmas lights show xlights looks",
-            roles=("admin", "adult", "child", "tablet")),
+            roles=("admin", "adult", "child", "tablet"), caps=("holiday.full", "holiday.looks", "holiday.pick")),
     AppSpec("controllers", "Show controllers", "Light controllers and health", "bolt.horizontal.circle.fill",
             "thomascreek://controllers", "house", "controllers falcon fpp holiday lights health", cap="holiday.full"),
     AppSpec("tree", "Christmas tree", "The tree's lights", "tree.fill",
@@ -265,6 +266,8 @@ def _is_visible(spec: AppSpec, s: Subject, caps: set[str], feats: dict[str, dict
     if spec.roles and s.role not in spec.roles:
         return False
     if spec.cap and spec.cap not in caps:
+        return False
+    if spec.caps and not caps & set(spec.caps):
         return False
     if spec.feature and feats.get(spec.feature, {}).get("hidden"):
         return False

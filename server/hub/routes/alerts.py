@@ -38,7 +38,7 @@ def _view(h: Hub, c: Caller) -> dict[str, Any]:
     if not grown:
         prefs = {k: v for k, v in prefs.items() if k in CHILD_KEYS}
     mine = h.notify.prefs(pid)
-    cats = [cat for cat in categories_for(role, mine) if cat["id"] not in REPLACED]
+    cats = [cat for cat in categories_for(role, mine, h.holidays.on()) if cat["id"] not in REPLACED]
     out: dict[str, Any] = {
         "role": role,
         "prefs": prefs,
